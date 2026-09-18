@@ -4,7 +4,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
 use yazi_gui_application::{AppAction, TabId, WindowSession};
 use yazi_gui_bridge::{
     Bridge, FolderSnapshot, SelectionModel, WatchReconciler, WatchedFolderSession,
@@ -48,6 +48,8 @@ struct DesktopShell {
     message: String,
     filter_input: Entity<InputState>,
     address_input: Entity<InputState>,
+    virtual_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
+    virtual_scroll: VirtualListScrollHandle,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
@@ -169,6 +171,66 @@ impl DesktopShell {
         cx.notify();
     }
 
+    fn entry_row(
+        &mut self,
+        index: usize,
+        entry: &Entry,
+        visible_keys: &[String],
+        view_mode: yazi_gui_application::ViewMode,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = self.active_selection().is_selected(&entry.stable_key);
+        let label = if entry.is_directory {
+            format!("📁 {}", entry.display_name)
+        } else {
+            format!("📄 {}", entry.display_name)
+        };
+        let metadata = if entry.is_directory {
+            "文件夹"
+        } else {
+            "文件"
+        };
+        let click_entry = entry.clone();
+        let click_keys = visible_keys.to_vec();
+        div()
+            .id(("entry", index))
+            .px_2()
+            .py_1()
+            .cursor_pointer()
+            .when(selected, |row| row.bg(rgb(0x1d4ed8)))
+            .when(
+                matches!(view_mode, yazi_gui_application::ViewMode::Grid),
+                |row| {
+                    row.w(px(176.))
+                        .h(px(104.))
+                        .p_2()
+                        .border_1()
+                        .border_color(rgb(0x64748b))
+                },
+            )
+            .when(
+                matches!(view_mode, yazi_gui_application::ViewMode::Details),
+                |row| row.flex().gap_2().items_center(),
+            )
+            .child(div().flex_1().child(label))
+            .when(
+                matches!(view_mode, yazi_gui_application::ViewMode::Details),
+                |row| row.child(div().w(px(80.)).text_sm().child(metadata)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.select_entry(
+                        &click_entry,
+                        &click_keys,
+                        event.modifiers,
+                        event.click_count,
+                        cx,
+                    );
+                }),
+            )
+    }
+
     fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.address_input
             .update(cx, |input, cx| input.focus(window, cx));
@@ -244,62 +306,74 @@ impl Render for DesktopShell {
             .reconcile_directory_keys(&directory_keys);
         let selected_keys = self.active_selection().selected().clone();
         let view_mode = self.state.active_tab().view_mode;
-        let entries = entries
-            .into_iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                let selected = selected_keys.contains(&entry.stable_key);
-                let label = if entry.is_directory {
-                    format!("📁 {}", entry.display_name)
-                } else {
-                    format!("📄 {}", entry.display_name)
-                };
-                let metadata = if entry.is_directory {
-                    "文件夹"
-                } else {
-                    "文件"
-                };
-                let click_entry = entry.clone();
-                let click_keys = visible_keys.clone();
-                div()
-                    .id(("entry", index))
-                    .px_2()
-                    .py_1()
-                    .cursor_pointer()
-                    .when(selected, |row| row.bg(rgb(0x1d4ed8)))
-                    .when(
-                        matches!(view_mode, yazi_gui_application::ViewMode::Grid),
-                        |row| {
-                            row.w(px(176.))
-                                .h(px(104.))
-                                .p_2()
-                                .border_1()
-                                .border_color(rgb(0x64748b))
-                        },
-                    )
-                    .when(
-                        matches!(view_mode, yazi_gui_application::ViewMode::Details),
-                        |row| row.flex().gap_2().items_center(),
-                    )
-                    .child(div().flex_1().child(label))
-                    .when(
-                        matches!(view_mode, yazi_gui_application::ViewMode::Details),
-                        |row| row.child(div().w(px(80.)).text_sm().child(metadata)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            this.select_entry(
-                                &click_entry,
-                                &click_keys,
-                                event.modifiers,
-                                event.click_count,
+        if self.virtual_sizes.len() != entries.len() {
+            self.virtual_sizes = Rc::new(vec![size(px(1.), px(32.)); entries.len()]);
+        }
+        let entries = Rc::new(entries);
+        let viewport = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+            let rows = entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| self.entry_row(index, entry, &visible_keys, view_mode, cx))
+                .collect::<Vec<_>>();
+            div()
+                .flex_1()
+                .overflow_y_scrollbar()
+                .border_1()
+                .border_color(rgb(0x64748b))
+                .flex()
+                .flex_wrap()
+                .content_start()
+                .gap_2()
+                .p_2()
+                .children(rows)
+                .into_any_element()
+        } else {
+            let virtual_entries = entries.clone();
+            let virtual_keys = Rc::new(visible_keys.clone());
+            let list = gpui_kit::base::v_virtual_list(
+                cx.entity(),
+                "file-viewport-rows",
+                self.virtual_sizes.clone(),
+                move |this, range, _, cx| {
+                    range
+                        .map(|index| {
+                            this.entry_row(
+                                index,
+                                &virtual_entries[index],
+                                virtual_keys.as_ref(),
+                                view_mode,
                                 cx,
-                            );
-                        }),
-                    )
-            })
-            .collect::<Vec<_>>();
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .track_scroll(&self.virtual_scroll);
+            div()
+                .flex_1()
+                .min_h_0()
+                .border_1()
+                .border_color(rgb(0x64748b))
+                .when(
+                    matches!(view_mode, yazi_gui_application::ViewMode::Details),
+                    |viewport| {
+                        viewport.child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .px_2()
+                                .py_1()
+                                .border_b_1()
+                                .border_color(rgb(0x64748b))
+                                .child(div().flex_1().child("名称"))
+                                .child(div().w(px(80.)).child("类型")),
+                        )
+                    },
+                )
+                .child(list)
+                .into_any_element()
+        };
         let location = self.state.active_tab().location.as_str().to_owned();
         let loading = self.active_snapshot().is_some_and(FolderSnapshot::loading);
         let error = self
@@ -589,36 +663,7 @@ impl Render for DesktopShell {
                                 .child("当前目录 / 标签历史"),
                         )
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_y_scrollbar()
-                            .border_1()
-                            .border_color(rgb(0x64748b))
-                            .when(
-                                matches!(view_mode, yazi_gui_application::ViewMode::Details),
-                                |viewport| {
-                                    viewport.child(
-                                        div()
-                                            .flex()
-                                            .gap_2()
-                                            .px_2()
-                                            .py_1()
-                                            .border_b_1()
-                                            .border_color(rgb(0x64748b))
-                                            .child(div().flex_1().child("名称"))
-                                            .child(div().w(px(80.)).child("类型")),
-                                    )
-                                },
-                            )
-                            .when(
-                                matches!(view_mode, yazi_gui_application::ViewMode::Grid),
-                                |viewport| {
-                                    viewport.flex().flex_wrap().content_start().gap_2().p_2()
-                                },
-                            )
-                            .children(entries),
-                    )
+                    .child(viewport)
                     .when(self.state.layout.preview_visible, |element| {
                         element.child(
                             div()
@@ -692,6 +737,8 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             message: "就绪".into(),
             filter_input,
             address_input,
+            virtual_sizes: Rc::new(Vec::new()),
+            virtual_scroll: VirtualListScrollHandle::new(),
             _subscriptions: vec![subscription, address_subscription],
             layout_store,
             _watcher_tick: None,
