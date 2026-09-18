@@ -1,0 +1,45 @@
+# 0010：桌面 Shell（阶段 C）接线与验收
+
+日期：2026-09-18
+
+## 决定
+
+产品入口为 `yazi-gui-app`，而不是阶段 A 的 `yazi-gui-poc`。应用只将
+GPUI 输入转换为 `yazi-gui-application::AppAction`；目录枚举和 watcher
+仍由 `Bridge` / `WatchedFolderSession` 完成。窗口层不直接调用文件写入
+API，现有 Shell executor 在本阶段仅提供本地 provider 能力事实。
+
+每个 tab 具备独立 Location、后退/前进历史、筛选及 view-mode 状态。导航
+会替换该 tab 的 watcher；所有已到达的 watcher 通知通过 bridge 的
+reconciliation path 重新列举。布局开关（导航、预览、任务 Dock）在 reducer
+中是窗口状态；跨重启持久化属于 storage crate 的后续工作，尚未声称完成。
+
+## 已实现的桌面路径
+
+* `cargo run --locked --offline -p yazi-gui-app` 启动产品 Shell。
+* 地址输入接受绝对本地路径或完整 provider URI，Enter 后导航。
+* 本地文件夹列表可进入目录；后退、前进、上级、刷新、新建/关闭/切换 tab
+  均走 application reducer。
+* 当前目录筛选、导航栏/预览栏/任务 Dock 显隐已连接到状态机。
+* Windows directory watcher 的变化经 bridge 触发当前 tab 重列举。
+
+## 自动证据
+
+`cargo +1.98.0 test --locked --offline` 覆盖 tab 历史、URI 父级计算、命令
+registry、bridge request/revision 和 watcher lifecycle；全 workspace Clippy
+以 `-D warnings` 通过。
+
+## 尚需在本机完成的手工门槛
+
+下面项目不能从编译或单元测试推断，必须由实际操作者在目标显示器上确认：
+
+1. 启动 `cargo run --locked --offline -p yazi-gui-app`，用鼠标进入目录、切换
+   两个 tab、后退/前进并关闭一个 tab；确认另一个 tab 的历史不变。
+2. 在地址栏用中文 IME 输入本地绝对路径，确认组合文本、候选窗和 Enter
+   导航正常；再输入 Emoji 与完整 remote URI，确认无崩溃且错误可见。
+3. 在 100% / 150% / 200% DPI 下确认工具栏、地址栏和滚动区域可点击且无裁切。
+4. 在当前目录通过 Explorer 新建/重命名一个文件，返回应用确认列表自动刷新。
+
+阶段 D 才实现 FileViewport 的虚拟化、行/网格选择、框选、缩略图与拖放；阶段
+E 才呈现写操作计划、冲突对话框和完整 TaskCenter。因此这些能力不在本记录中
+宣称可用。

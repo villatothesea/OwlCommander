@@ -9,8 +9,8 @@
 | 阶段 | 产出 | 退出标准 |
 |---|---|---|
 | A. 冻结与可编译基线 | 根 workspace、vendor、Cargo.lock、`.cargo/config.toml`、离线 build、Yazi actor/action 清单、许可 NOTICE、`UPSTREAM_LOCK.json` | Windows CI `--locked --offline`；`scripts/bootstrap.ps1 -VerifyOnly` 通过；能证明使用的 GPUI ABI 是 `gpui-pre 0.3.5`。 |
-| B. 引擎边界 | `yazi-gui-engine`、bridge DTO、mock platform、Location/VFS、scheduler/task event bridge | 进行中：无 GPUI 依赖的 engine/bridge/platform/testkit 边界、本地/VFS 分批列举、可传播取消、folder session/snapshot 与 stable-key selection reducer、统一 task 状态机、显式 PlanId dispatcher、watcher reconciliation/平台 watcher DTO 和 Windows Shell STA executor 已建立；Shell/VFS/Plugin 与 Yazi scheduler snapshot 均映射为标准任务事件。实际 Windows directory watcher 与直接链接冻结 Yazi runtime 仍待各自独立的生命周期/依赖决策。 |
-| C. 桌面 shell | 多窗口、tab、sidebar、地址栏、布局持久化、主题、命令 registry | 鼠标完成导航、back/forward、切 tab；中文 IME/路径/高 DPI 通过。 |
+| B. 引擎边界 | `yazi-gui-engine`、bridge DTO、mock platform、Location/VFS、scheduler/task event bridge | 已完成：无 GPUI 依赖的 engine/bridge/platform/testkit 边界、本地/VFS 分批列举、可传播取消、folder session/snapshot 与 stable-key selection reducer、统一 task 状态机、显式 PlanId dispatcher、watcher reconciliation/平台 watcher DTO 和 Windows Shell STA executor 均有自动验证。冻结 Yazi runtime relay 与真实远端 provider 仍是后续独立集成/手工服务门槛，不能以 contract 代替。 |
+| C. 桌面 shell | 多窗口、tab、sidebar、地址栏、布局持久化、主题、命令 registry | 实现中：独立 `yazi-gui-app` 已具备本地 Shell、tab、sidebar、地址输入、导航和 watcher 刷新；[0010](decisions/0010-desktop-shell-phase-c-acceptance.md) 记录了自动证据与必须在 Windows 手工执行的 IME/DPI/鼠标验收。布局跨重启持久化、多窗口与完整快捷键绑定仍未实现，阶段不可标为通过。 |
 | D. FileViewport | details/list/grid、虚拟化、列、selection、框选、D&D、Windows external drop | 10 万目录可滚动和选择；5000 图像 grid 切换不阻塞；Explorer 双向拖放通过。 |
 | E. 全文件操作 | 操作计划、clipboard/yank、冲突、任务 Dock、回收站、link、rename/bulk、shell | copy/move/delete/restore/rename/cancel/重试均有自动和人工验收；无 UI 线程 I/O。 |
 | F. 预览与搜索 | Yazi preview adapter、image/PDF/video/archive/font/text presenters、search provider | 预览取消无陈旧结果；缓存预算生效；current/global/VFS search 语义明确。 |
