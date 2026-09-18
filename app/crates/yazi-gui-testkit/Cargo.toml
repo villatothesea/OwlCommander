@@ -1,0 +1,13 @@
+[package]
+name = "yazi-gui-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+yazi-gui-engine = { path = "../yazi-gui-engine" }
+yazi-gui-platform = { path = "../yazi-gui-platform" }
+
+[lints]
+workspace = true

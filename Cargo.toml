@@ -1,7 +1,19 @@
 [workspace]
 resolver = "3"
-members = ["app/crates/yazi-gui-poc"]
-default-members = ["app/crates/yazi-gui-poc"]
+members = [
+  "app/crates/yazi-gui-poc",
+  "app/crates/yazi-gui-engine",
+  "app/crates/yazi-gui-platform",
+  "app/crates/yazi-gui-bridge",
+  "app/crates/yazi-gui-testkit",
+]
+default-members = [
+  "app/crates/yazi-gui-poc",
+  "app/crates/yazi-gui-engine",
+  "app/crates/yazi-gui-platform",
+  "app/crates/yazi-gui-bridge",
+  "app/crates/yazi-gui-testkit",
+]
 
 [workspace.package]
 edition = "2024"
