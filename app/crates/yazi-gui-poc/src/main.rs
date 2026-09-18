@@ -6,8 +6,10 @@ mod shell_drag;
 mod thumbnail_cache;
 
 use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::{collections::BTreeMap, sync::Arc};
 use yazi_gui_application::{AppAction, TabId, WindowSession};
@@ -24,6 +26,8 @@ struct DesktopShell {
     watcher_factory: WindowsDirectoryWatchFactory,
     reconciler: WatchReconciler,
     message: String,
+    filter_input: Entity<InputState>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl DesktopShell {
@@ -193,20 +197,73 @@ impl Render for DesktopShell {
             )
             .child(
                 div()
+                    .flex()
+                    .gap_1()
+                    .child(Button::new("toggle-sidebar").label("侧栏").on_click(
+                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleSidebar, cx)),
+                    ))
+                    .child(Button::new("toggle-preview").label("预览").on_click(
+                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::TogglePreview, cx)),
+                    ))
+                    .child(Button::new("toggle-tasks").label("任务").on_click(
+                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleTaskDock, cx)),
+                    )),
+            )
+            .child(
+                div()
                     .p_2()
                     .border_1()
                     .border_color(rgb(0x64748b))
                     .child(format!("地址：{location}")),
             )
             .child(div().flex().gap_1().children(tabs))
+            .child(Input::new(&self.filter_input).id("folder-filter"))
             .child(
                 div()
                     .flex_1()
-                    .overflow_y_scrollbar()
-                    .border_1()
-                    .border_color(rgb(0x64748b))
-                    .children(entries),
+                    .flex()
+                    .gap_2()
+                    .when(self.state.layout.sidebar_visible, |element| {
+                        element.child(
+                            div()
+                                .w(px(self.state.layout.sidebar_width as f32))
+                                .border_1()
+                                .border_color(rgb(0x64748b))
+                                .p_2()
+                                .child("导航")
+                                .child("当前目录 / 标签历史"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_y_scrollbar()
+                            .border_1()
+                            .border_color(rgb(0x64748b))
+                            .children(entries),
+                    )
+                    .when(self.state.layout.preview_visible, |element| {
+                        element.child(
+                            div()
+                                .w(px(self.state.layout.preview_width as f32))
+                                .border_1()
+                                .border_color(rgb(0x64748b))
+                                .p_2()
+                                .child("预览")
+                                .child("阶段 F 接入真实预览"),
+                        )
+                    }),
             )
+            .when(self.state.layout.task_dock_visible, |element| {
+                element.child(
+                    div()
+                        .h(px(96.))
+                        .border_1()
+                        .border_color(rgb(0x64748b))
+                        .p_2()
+                        .child("任务 Dock：阶段 E 接入操作任务"),
+                )
+            })
             .child(div().text_sm().child(status))
     }
 }
@@ -222,20 +279,35 @@ fn main() {
                         .to_string_lossy(),
                 )
                 .expect("current directory location");
-                // The executor supplies capability facts only. Actual write
-                // plans remain phase-E UI work and never originate here.
+                let filter_input =
+                    cx.new(|cx| InputState::new(window, cx).placeholder("筛选当前目录（实时）"));
                 let capabilities =
                     Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
-                let mut shell = DesktopShell {
-                    state: WindowSession::new(initial),
-                    bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
-                    watches: BTreeMap::new(),
-                    watcher_factory: WindowsDirectoryWatchFactory,
-                    reconciler: WatchReconciler::default(),
-                    message: "就绪".into(),
-                };
-                shell.ensure_active_session();
-                let view = cx.new(|_| shell);
+                let view = cx.new(|cx| {
+                    let subscription = cx.subscribe(
+                        &filter_input,
+                        |this: &mut DesktopShell, input, event, cx| {
+                            if matches!(event, InputEvent::Change) {
+                                this.dispatch(
+                                    AppAction::SetFilter(input.read(cx).value().to_string()),
+                                    cx,
+                                );
+                            }
+                        },
+                    );
+                    let mut shell = DesktopShell {
+                        state: WindowSession::new(initial),
+                        bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
+                        watches: BTreeMap::new(),
+                        watcher_factory: WindowsDirectoryWatchFactory,
+                        reconciler: WatchReconciler::default(),
+                        message: "就绪".into(),
+                        filter_input,
+                        _subscriptions: vec![subscription],
+                    };
+                    shell.ensure_active_session();
+                    shell
+                });
                 cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
             })
             .expect("open desktop shell window");
