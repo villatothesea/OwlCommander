@@ -24,3 +24,31 @@ pub enum LocalShellCapability {
 pub trait OperationCapabilities: LocationCapabilities {
     fn local_shell_capability(&self, location: &Location) -> LocalShellCapability;
 }
+
+/// A platform-bound operation expressed entirely with bridge-safe DTOs.
+/// Implementors must not receive UI entities, COM pointers or filesystem paths.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PlatformOperation {
+    Copy {
+        source: Location,
+        destination: Location,
+    },
+    Move {
+        source: Location,
+        destination: Location,
+    },
+    Rename {
+        source: Location,
+        destination: Location,
+    },
+    Recycle {
+        source: Location,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlatformExecutionError(pub String);
+
+pub trait PlatformOperationExecutor: Send + Sync {
+    fn execute(&self, operation: PlatformOperation) -> Result<(), PlatformExecutionError>;
+}

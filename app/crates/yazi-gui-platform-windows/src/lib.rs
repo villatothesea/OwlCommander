@@ -34,32 +34,14 @@ use windows::{
 use yazi_gui_engine::Location;
 use yazi_gui_platform::{
     DeleteCapability, LocalShellCapability, LocationCapabilities, OperationCapabilities,
+    PlatformExecutionError, PlatformOperation, PlatformOperationExecutor,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum WindowsShellOperation {
-    Copy {
-        source: Location,
-        destination: Location,
-    },
-    Move {
-        source: Location,
-        destination: Location,
-    },
-    Rename {
-        source: Location,
-        new_name: String,
-    },
-    Recycle {
-        source: Location,
-    },
-}
-
 enum Request {
-    Execute(WindowsShellOperation, Sender<Result<()>>),
+    Execute(PlatformOperation, Sender<Result<()>>),
     Shutdown,
 }
 
@@ -86,7 +68,7 @@ impl WindowsShellExecutor {
         })
     }
 
-    pub fn execute(&self, operation: WindowsShellOperation) -> Result<()> {
+    fn execute_inner(&self, operation: PlatformOperation) -> Result<()> {
         validate_operation(&operation)?;
         let (reply_tx, reply_rx) = mpsc::channel();
         self.requests.send(Request::Execute(operation, reply_tx))?;
@@ -107,6 +89,13 @@ impl WindowsShellExecutor {
                 .map_err(|_| anyhow::anyhow!("Windows Shell STA panicked"))?;
         }
         Ok(())
+    }
+}
+
+impl PlatformOperationExecutor for WindowsShellExecutor {
+    fn execute(&self, operation: PlatformOperation) -> Result<(), PlatformExecutionError> {
+        self.execute_inner(operation)
+            .map_err(|error| PlatformExecutionError(format!("{error:#}")))
     }
 }
 
@@ -161,50 +150,66 @@ fn sta_main(requests: Receiver<Request>, ready: mpsc::SyncSender<Result<()>>) {
     unsafe { CoUninitialize() };
 }
 
-fn validate_operation(operation: &WindowsShellOperation) -> Result<()> {
+fn validate_operation(operation: &PlatformOperation) -> Result<()> {
     let locations: Vec<&Location> = match operation {
-        WindowsShellOperation::Copy {
+        PlatformOperation::Copy {
             source,
             destination,
         }
-        | WindowsShellOperation::Move {
+        | PlatformOperation::Move {
             source,
             destination,
         } => vec![source, destination],
-        WindowsShellOperation::Rename { source, .. }
-        | WindowsShellOperation::Recycle { source } => vec![source],
+        PlatformOperation::Rename {
+            source,
+            destination,
+        } => vec![source, destination],
+        PlatformOperation::Recycle { source } => vec![source],
     };
     for location in locations {
         location
             .file_path()
             .map_err(|error| anyhow::anyhow!(error))?;
     }
-    if let WindowsShellOperation::Rename { new_name, .. } = operation
-        && (new_name.is_empty() || Path::new(new_name).components().count() != 1)
-    {
-        bail!("rename target must be one non-empty path component");
+    if let PlatformOperation::Rename { destination, .. } = operation {
+        let name = destination
+            .file_path()?
+            .file_name()
+            .map(|value| value.to_os_string());
+        if name.is_none_or(|value| value.is_empty() || Path::new(&value).components().count() != 1)
+        {
+            bail!("rename destination must end with one non-empty file name");
+        }
     }
     Ok(())
 }
 
-fn execute_sta(operation: WindowsShellOperation) -> Result<()> {
+fn execute_sta(operation: PlatformOperation) -> Result<()> {
     match operation {
-        WindowsShellOperation::Copy {
+        PlatformOperation::Copy {
             source,
             destination,
         } => queue_copy_or_move(source, destination, false),
-        WindowsShellOperation::Move {
+        PlatformOperation::Move {
             source,
             destination,
         } => queue_copy_or_move(source, destination, true),
-        WindowsShellOperation::Rename { source, new_name } => {
+        PlatformOperation::Rename {
+            source,
+            destination,
+        } => {
             let source = shell_item(&source.file_path()?)?;
-            let name = wide_null(new_name);
+            let name = destination
+                .file_path()?
+                .file_name()
+                .context("rename destination has no file name")?
+                .to_os_string();
+            let name = wide_null(name);
             perform(FOF_NOCONFIRMATION | FOF_NOERRORUI, |operation| unsafe {
                 operation.RenameItem(&source, PCWSTR(name.as_ptr()), None)
             })
         }
-        WindowsShellOperation::Recycle { source } => {
+        PlatformOperation::Recycle { source } => {
             let source = shell_item(&source.file_path()?)?;
             perform(
                 FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOFX_RECYCLEONDELETE,
@@ -306,7 +311,7 @@ mod tests {
         std::fs::write(&source, "fixture").expect("write fixture");
         let executor = WindowsShellExecutor::start().expect("start STA");
         executor
-            .execute(WindowsShellOperation::Copy {
+            .execute_inner(PlatformOperation::Copy {
                 source: Location::file(source.to_string_lossy()).expect("source"),
                 destination: Location::file(destination_dir.to_string_lossy())
                     .expect("destination"),
@@ -314,14 +319,15 @@ mod tests {
             .expect("copy");
         let copied = destination_dir.join("source.txt");
         executor
-            .execute(WindowsShellOperation::Rename {
+            .execute_inner(PlatformOperation::Rename {
                 source: Location::file(copied.to_string_lossy()).expect("copy"),
-                new_name: "renamed.txt".into(),
+                destination: Location::file(destination_dir.join("renamed.txt").to_string_lossy())
+                    .expect("rename target"),
             })
             .expect("rename");
         let renamed = destination_dir.join("renamed.txt");
         executor
-            .execute(WindowsShellOperation::Move {
+            .execute_inner(PlatformOperation::Move {
                 source: Location::file(renamed.to_string_lossy()).expect("rename"),
                 destination: Location::file(source_dir.to_string_lossy()).expect("source dir"),
             })
@@ -334,7 +340,7 @@ mod tests {
     #[test]
     fn executor_rejects_non_file_locations_before_the_sta_request() {
         let executor = WindowsShellExecutor::start().expect("start STA");
-        let result = executor.execute(WindowsShellOperation::Recycle {
+        let result = executor.execute_inner(PlatformOperation::Recycle {
             source: Location::parse("remote://host/item").expect("remote"),
         });
         assert!(result.is_err());

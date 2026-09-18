@@ -10,6 +10,7 @@ use yazi_gui_engine::{
 };
 use yazi_gui_platform::{
     DeleteCapability, LocalShellCapability, LocationCapabilities, OperationCapabilities,
+    PlatformOperation, PlatformOperationExecutor,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,6 +119,63 @@ impl DispatchRouter {
         let task = TaskId(self.next_task);
         self.next_task += 1;
         Ok(task)
+    }
+
+    /// Dispatches a plan that this router has already accepted. The adapter
+    /// cannot reroute it: only `WindowsShell` plans are mapped to a platform
+    /// request, and the task always gets a complete normalized event sequence.
+    pub fn execute_windows_plan(
+        &mut self,
+        plan: OperationPlan,
+        executor: &dyn PlatformOperationExecutor,
+    ) -> Result<(TaskId, Vec<NormalizedTaskEvent>), DispatchError> {
+        if plan.executor != ExecutorKind::WindowsShell {
+            return Err(DispatchError::InvalidOperation(
+                "only a WindowsShell plan may enter the Windows executor".into(),
+            ));
+        }
+        let operation = platform_operation(&plan)?;
+        let task = self.dispatch(plan)?;
+        let mut events = vec![
+            NormalizedTaskEvent::Queued { task },
+            NormalizedTaskEvent::Running { task },
+        ];
+        match executor.execute(operation) {
+            Ok(()) => events.push(NormalizedTaskEvent::Succeeded { task }),
+            Err(error) => events.push(NormalizedTaskEvent::Failed {
+                task,
+                message: error.0,
+            }),
+        }
+        Ok((task, events))
+    }
+}
+
+fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, DispatchError> {
+    let source = plan
+        .sources
+        .first()
+        .cloned()
+        .ok_or(DispatchError::EmptySources)?;
+    let destination = || {
+        plan.destination.clone().ok_or_else(|| {
+            DispatchError::InvalidOperation("Windows Shell operation requires a destination".into())
+        })
+    };
+    match plan.kind {
+        OperationKind::Copy => Ok(PlatformOperation::Copy {
+            source,
+            destination: destination()?,
+        }),
+        OperationKind::Move => Ok(PlatformOperation::Move {
+            source,
+            destination: destination()?,
+        }),
+        OperationKind::Rename => Ok(PlatformOperation::Rename {
+            source,
+            destination: destination()?,
+        }),
+        OperationKind::Delete => Ok(PlatformOperation::Recycle { source }),
     }
 }
 
@@ -550,6 +608,83 @@ mod tests {
             Err(DispatchError::UnsupportedDelete(
                 "read-only provider".into()
             ))
+        );
+    }
+
+    struct RecordingExecutor {
+        outcome: Result<(), yazi_gui_platform::PlatformExecutionError>,
+        received: std::sync::Mutex<Vec<PlatformOperation>>,
+    }
+    impl PlatformOperationExecutor for RecordingExecutor {
+        fn execute(
+            &self,
+            operation: PlatformOperation,
+        ) -> Result<(), yazi_gui_platform::PlatformExecutionError> {
+            self.received
+                .lock()
+                .expect("recording executor lock")
+                .push(operation);
+            self.outcome.clone()
+        }
+    }
+
+    #[test]
+    fn accepted_shell_plan_is_executed_once_and_normalized_to_events() {
+        let capabilities = Arc::new(RoutingCapabilities);
+        let mut router = DispatchRouter::new(capabilities);
+        let plan = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/source").expect("source")],
+                Some(Location::file("C:/destination").expect("destination")),
+            )
+            .expect("Shell plan");
+        let executor = RecordingExecutor {
+            outcome: Ok(()),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let (task, events) = router
+            .execute_windows_plan(plan, &executor)
+            .expect("execute plan");
+        assert_eq!(
+            events,
+            vec![
+                NormalizedTaskEvent::Queued { task },
+                NormalizedTaskEvent::Running { task },
+                NormalizedTaskEvent::Succeeded { task },
+            ]
+        );
+        assert!(matches!(
+            executor
+                .received
+                .lock()
+                .expect("recording executor lock")
+                .as_slice(),
+            [PlatformOperation::Copy { .. }]
+        ));
+    }
+
+    #[test]
+    fn failed_platform_execution_stays_a_failed_task_event() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let plan = router
+            .plan(
+                OperationKind::Delete,
+                vec![Location::file("C:/source").expect("source")],
+                None,
+            )
+            .expect("Shell plan");
+        let executor = RecordingExecutor {
+            outcome: Err(yazi_gui_platform::PlatformExecutionError(
+                "access denied".into(),
+            )),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let (_, events) = router
+            .execute_windows_plan(plan, &executor)
+            .expect("dispatch succeeds");
+        assert!(
+            matches!(events.last(), Some(NormalizedTaskEvent::Failed { message, .. }) if message == "access denied")
         );
     }
 }
