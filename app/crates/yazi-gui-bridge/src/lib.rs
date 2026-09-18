@@ -46,6 +46,16 @@ pub trait OperationDispatcher: Send + Sync {
     fn dispatch(&self, plan: OperationPlan) -> Result<u64, DispatchError>;
 }
 
+/// Provider-side write boundary for plans routed to Yazi/VFS. The provider
+/// receives the immutable, already-routed plan and returns only a data error;
+/// it cannot invoke the Windows Shell path or mutate UI state.
+pub trait VfsOperationExecutor: Send + Sync {
+    fn execute(&self, plan: &OperationPlan) -> Result<(), VfsExecutionError>;
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VfsExecutionError(pub String);
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DispatchError {
     EmptySources,
@@ -168,6 +178,33 @@ impl DispatchRouter {
             NormalizedTaskEvent::Running { task },
         ];
         match executor.execute(operation) {
+            Ok(()) => events.push(NormalizedTaskEvent::Succeeded { task }),
+            Err(error) => events.push(NormalizedTaskEvent::Failed {
+                task,
+                message: error.0,
+            }),
+        }
+        Ok((task, events))
+    }
+
+    /// Executes one already-routed VFS plan and normalizes the provider result
+    /// to the same task lifecycle used by Windows Shell operations.
+    pub fn execute_vfs_plan(
+        &mut self,
+        plan: OperationPlan,
+        executor: &dyn VfsOperationExecutor,
+    ) -> Result<(TaskId, Vec<NormalizedTaskEvent>), DispatchError> {
+        if plan.executor != ExecutorKind::YaziVfs {
+            return Err(DispatchError::InvalidOperation(
+                "only a YaziVfs plan may enter a VFS executor".into(),
+            ));
+        }
+        let task = self.dispatch(plan.clone())?;
+        let mut events = vec![
+            NormalizedTaskEvent::Queued { task },
+            NormalizedTaskEvent::Running { task },
+        ];
+        match executor.execute(&plan) {
             Ok(()) => events.push(NormalizedTaskEvent::Succeeded { task }),
             Err(error) => events.push(NormalizedTaskEvent::Failed {
                 task,
@@ -1173,6 +1210,20 @@ mod tests {
         outcome: Result<(), yazi_gui_platform::PlatformExecutionError>,
         received: std::sync::Mutex<Vec<PlatformOperation>>,
     }
+
+    struct RecordingVfsExecutor {
+        outcome: Result<(), VfsExecutionError>,
+        received: std::sync::Mutex<Vec<OperationPlan>>,
+    }
+    impl VfsOperationExecutor for RecordingVfsExecutor {
+        fn execute(&self, plan: &OperationPlan) -> Result<(), VfsExecutionError> {
+            self.received
+                .lock()
+                .expect("recording VFS executor lock")
+                .push(plan.clone());
+            self.outcome.clone()
+        }
+    }
     impl PlatformOperationExecutor for RecordingExecutor {
         fn execute(
             &self,
@@ -1274,6 +1325,76 @@ mod tests {
         assert!(
             matches!(events.last(), Some(NormalizedTaskEvent::Failed { message, .. }) if message == "access denied")
         );
+    }
+
+    #[test]
+    fn vfs_plan_is_executed_once_and_normalized_to_events() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let plan = router
+            .plan(
+                OperationKind::Move,
+                vec![Location::parse("remote://server/source").expect("source")],
+                Some(Location::parse("remote://server/destination").expect("destination")),
+            )
+            .expect("VFS plan");
+        let executor = RecordingVfsExecutor {
+            outcome: Ok(()),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let (task, events) = router
+            .execute_vfs_plan(plan, &executor)
+            .expect("execute VFS plan");
+        assert_eq!(
+            events,
+            vec![
+                NormalizedTaskEvent::Queued { task },
+                NormalizedTaskEvent::Running { task },
+                NormalizedTaskEvent::Succeeded { task },
+            ]
+        );
+        assert_eq!(
+            executor
+                .received
+                .lock()
+                .expect("recording VFS executor lock")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn vfs_failure_is_a_failed_task_event_and_shell_plans_are_rejected() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let vfs_plan = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::parse("remote://server/source").expect("source")],
+                Some(Location::parse("remote://server/destination").expect("destination")),
+            )
+            .expect("VFS plan");
+        let executor = RecordingVfsExecutor {
+            outcome: Err(VfsExecutionError("remote connection lost".into())),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let (_, events) = router
+            .execute_vfs_plan(vfs_plan, &executor)
+            .expect("dispatch VFS plan");
+        assert!(
+            matches!(events.last(), Some(NormalizedTaskEvent::Failed { message, .. }) if message == "remote connection lost")
+        );
+
+        let shell_plan = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/source").expect("source")],
+                Some(Location::file("C:/destination").expect("destination")),
+            )
+            .expect("Shell plan");
+        assert!(matches!(
+            router.execute_vfs_plan(shell_plan, &executor),
+            Err(DispatchError::InvalidOperation(message))
+                if message == "only a YaziVfs plan may enter a VFS executor"
+        ));
     }
 
     #[test]
