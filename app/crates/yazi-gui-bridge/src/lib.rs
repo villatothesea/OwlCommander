@@ -1335,20 +1335,40 @@ impl WatchedFolderSession {
         bridge: &mut Bridge,
         reconciler: &mut WatchReconciler,
     ) -> Vec<WatchDisposition> {
+        let dispositions = self.poll(reconciler);
+        if !dispositions.is_empty() {
+            let _ = self.refresh(bridge);
+        }
+        dispositions
+    }
+
+    /// Drains already-arrived watcher notifications without listing. Desktop
+    /// shells use this phase to coalesce a burst such as Windows' create plus
+    /// rename notifications before a single refresh on their scheduler tick.
+    pub fn poll(&mut self, reconciler: &mut WatchReconciler) -> Vec<WatchDisposition> {
         let mut dispositions = Vec::new();
         while let Some(Ok(event)) = self
             .watcher
             .as_ref()
             .map(|watcher| watcher.events().try_recv())
         {
-            if let Some(disposition) = self
-                .folder
-                .observe_platform_watch(bridge, reconciler, event)
-            {
-                dispositions.push(disposition);
-            }
+            dispositions.push(platform_watch_disposition(reconciler, event));
         }
         dispositions
+    }
+
+    /// Re-lists the current location after a coalesced set of notifications.
+    /// This remains bridge-owned I/O; UI callers receive only success/failure.
+    pub fn refresh(&mut self, bridge: &mut Bridge) -> bool {
+        let Some(location) = self
+            .folder
+            .snapshot()
+            .map(|snapshot| snapshot.request.location.clone())
+        else {
+            return false;
+        };
+        self.folder.begin(bridge, location);
+        self.folder.load(bridge).is_some()
     }
 
     pub fn snapshot(&self) -> Option<&FolderSnapshot> {
@@ -2706,6 +2726,47 @@ mod tests {
             factory.stops.lock().expect("watch stops")[1]
                 .load(std::sync::atomic::Ordering::Acquire)
         );
+    }
+
+    #[test]
+    fn watched_folder_session_coalesces_notifications_before_one_refresh() {
+        let location = Location::file("C:/watched").expect("location");
+        let engine: SharedEngine = Arc::new(
+            MemoryEngine::default()
+                .with_folder(location.clone(), vec![entry("item", "item.txt", false)]),
+        );
+        let mut bridge = Bridge::new(engine, Arc::new(FakeCapabilities));
+        let factory = FakeWatchFactory {
+            senders: std::sync::Mutex::new(Vec::new()),
+            stops: std::sync::Mutex::new(Vec::new()),
+        };
+        let mut session = WatchedFolderSession::default();
+        let mut reconciler = WatchReconciler::default();
+        session
+            .navigate(&mut bridge, &factory, location.clone())
+            .expect("navigate");
+        let initial_request = session.snapshot().expect("snapshot").request.id;
+        for (name, kind) in [
+            ("draft.txt", PlatformWatchKind::Created),
+            ("draft.txt", PlatformWatchKind::Modified),
+            ("final.txt", PlatformWatchKind::Created),
+        ] {
+            factory.send(
+                0,
+                PlatformWatchEvent::Changed {
+                    location: Location::file(format!("C:/watched/{name}")).expect("child"),
+                    kind,
+                    revision: 1,
+                },
+            );
+        }
+        assert_eq!(session.poll(&mut reconciler).len(), 3);
+        assert_eq!(
+            session.snapshot().expect("not refreshed yet").request.id,
+            initial_request
+        );
+        assert!(session.refresh(&mut bridge));
+        assert!(session.snapshot().expect("one refresh").request.id > initial_request);
     }
 
     fn keys(values: &[&str]) -> Vec<String> {

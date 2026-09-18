@@ -4,7 +4,11 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use yazi_gui_application::{AppAction, TabId, WindowSession};
 use yazi_gui_bridge::{Bridge, FolderSnapshot, WatchReconciler, WatchedFolderSession};
 use yazi_gui_engine::{LocalFileEngine, Location};
@@ -45,6 +49,8 @@ struct DesktopShell {
     address_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
+    watcher_refresh_due: Option<Instant>,
+    _watcher_tick: Option<Task<()>>,
 }
 
 impl DesktopShell {
@@ -92,12 +98,26 @@ impl DesktopShell {
         }
     }
 
-    fn pump_watchers(&mut self) {
+    fn poll_watchers(&mut self) {
+        let mut observed = false;
         for session in self.watches.values_mut() {
-            let changes = session.pump(&mut self.bridge, &mut self.reconciler);
+            let changes = session.poll(&mut self.reconciler);
             if !changes.is_empty() {
-                self.message = "目录内容已自动刷新".into();
+                observed = true;
             }
+        }
+        if observed && self.watcher_refresh_due.is_none() {
+            self.watcher_refresh_due = Some(Instant::now() + Duration::from_millis(150));
+        }
+        if self
+            .watcher_refresh_due
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            for session in self.watches.values_mut() {
+                let _ = session.refresh(&mut self.bridge);
+            }
+            self.watcher_refresh_due = None;
+            self.message = "目录内容已自动刷新".into();
         }
     }
 
@@ -115,7 +135,6 @@ impl DesktopShell {
 
 impl Render for DesktopShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.pump_watchers();
         let tabs = self
             .state
             .tabs()
@@ -449,8 +468,26 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             address_input,
             _subscriptions: vec![subscription, address_subscription],
             layout_store,
+            watcher_refresh_due: None,
+            _watcher_tick: None,
         };
         shell.ensure_active_session();
+        shell._watcher_tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if !cx.update(|cx| {
+                    this.update(cx, |shell, cx| {
+                        shell.poll_watchers();
+                        cx.notify();
+                    })
+                    .is_ok()
+                }) {
+                    break;
+                }
+            }
+        }));
         shell
     });
     cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
