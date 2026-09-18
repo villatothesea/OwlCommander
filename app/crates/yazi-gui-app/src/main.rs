@@ -594,8 +594,7 @@ impl Render for DesktopShell {
             let regular_keys = Rc::new(visible_keys.clone());
             let regular_content = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
                 div()
-                    .size_full()
-                    .overflow_y_scrollbar()
+                    .id("ordinary-grid-content")
                     .flex()
                     .flex_wrap()
                     .gap_2()
@@ -605,8 +604,7 @@ impl Render for DesktopShell {
                     .into_any_element()
             } else {
                 div()
-                    .size_full()
-                    .overflow_y_scrollbar()
+                    .id("ordinary-row-content")
                     .flex()
                     .flex_col()
                     .when(
@@ -620,7 +618,11 @@ impl Render for DesktopShell {
                                     .py_1()
                                     .border_b_1()
                                     .border_color(rgb(0x64748b))
-                                    .child(div().flex_1().child("名称"))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .child(format!("名称（{} 项）", regular_entries.len())),
+                                    )
                                     .child(div().w(px(80.)).child("类型")),
                             )
                         },
@@ -634,6 +636,8 @@ impl Render for DesktopShell {
                 .flex_1()
                 .min_h_0()
                 .relative()
+                .flex()
+                .flex_col()
                 .border_1()
                 .border_color(rgb(0x64748b))
                 .on_mouse_down(
@@ -649,7 +653,14 @@ impl Render for DesktopShell {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.end_rubber_band(cx)),
                 )
-                .child(regular_content)
+                .child(
+                    div()
+                        .id("ordinary-folder-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scrollbar()
+                        .child(regular_content),
+                )
                 .into_any_element()
         } else if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
             let virtual_entries = entries.clone();
@@ -760,7 +771,11 @@ impl Render for DesktopShell {
                                 .py_1()
                                 .border_b_1()
                                 .border_color(rgb(0x64748b))
-                                .child(div().flex_1().child("名称"))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .child(format!("名称（{} 项）", entries.len())),
+                                )
                                 .child(div().w(px(80.)).child("类型")),
                         )
                     },
