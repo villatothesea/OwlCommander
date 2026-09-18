@@ -139,13 +139,93 @@ pub enum ListEvent {
     Failed {
         request: ListRequest,
         message: String,
+        failure: ListFailure,
     },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ListFailure {
+    Unavailable,
+    Offline,
+    AuthenticationExpired,
+    ReadOnly,
+    Other,
 }
 
 /// The stable, UI-free folder-listing contract. Implementors may stream pages
 /// on another runtime, but callers must receive the request identity unchanged.
 pub trait FileEngine: Send + Sync {
     fn list(&self, request: ListRequest) -> Vec<ListEvent>;
+}
+
+/// Provider-owned remote/VFS reader. The engine keeps provider URLs opaque and
+/// gives a remote implementation the same request cancellation control as the
+/// local adapter.
+pub trait VfsProvider: Send + Sync {
+    fn read_dir(&self, request: &ListRequest) -> Result<Vec<Vec<Entry>>, VfsProviderError>;
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum VfsProviderError {
+    Offline,
+    AuthenticationExpired,
+    ReadOnly,
+    Other(String),
+}
+
+impl fmt::Display for VfsProviderError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Offline => formatter.write_str("remote provider is offline"),
+            Self::AuthenticationExpired => {
+                formatter.write_str("remote provider authentication expired")
+            }
+            Self::ReadOnly => formatter.write_str("remote provider is read-only"),
+            Self::Other(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for VfsProviderError {}
+
+/// Adapter for one opaque VFS provider. It never converts a provider URL into
+/// a local path and stops streaming as soon as the bridge cancellation token
+/// is observed.
+pub struct ProviderVfsEngine {
+    provider: Arc<dyn VfsProvider>,
+}
+
+impl ProviderVfsEngine {
+    pub fn new(provider: Arc<dyn VfsProvider>) -> Self {
+        Self { provider }
+    }
+}
+
+impl FileEngine for ProviderVfsEngine {
+    fn list(&self, request: ListRequest) -> Vec<ListEvent> {
+        if request.cancellation.is_cancelled() {
+            return vec![ListEvent::Cancelled { request }];
+        }
+        let pages = match self.provider.read_dir(&request) {
+            Ok(pages) => pages,
+            Err(error) => return failed_vfs(request, error),
+        };
+        let mut events = vec![ListEvent::Started {
+            request: request.clone(),
+        }];
+        for entries in pages {
+            if request.cancellation.is_cancelled() {
+                events.push(ListEvent::Cancelled { request });
+                return events;
+            }
+            events.push(ListEvent::Entries {
+                request: request.clone(),
+                entries,
+            });
+        }
+        events.push(ListEvent::Finished { request });
+        events
+    }
 }
 
 #[derive(Default)]
@@ -188,6 +268,7 @@ impl FileEngine for MemoryEngine {
             None => vec![ListEvent::Failed {
                 request,
                 message: "location is not available from this provider".into(),
+                failure: ListFailure::Unavailable,
             }],
         }
     }
@@ -315,12 +396,39 @@ fn file_location_from_path(path: &Path) -> Result<Location, LocationError> {
 }
 
 fn failed(request: ListRequest, message: String) -> Vec<ListEvent> {
-    vec![ListEvent::Failed { request, message }]
+    vec![ListEvent::Failed {
+        request,
+        message,
+        failure: ListFailure::Other,
+    }]
+}
+
+fn failed_vfs(request: ListRequest, error: VfsProviderError) -> Vec<ListEvent> {
+    let failure = match error {
+        VfsProviderError::Offline => ListFailure::Offline,
+        VfsProviderError::AuthenticationExpired => ListFailure::AuthenticationExpired,
+        VfsProviderError::ReadOnly => ListFailure::ReadOnly,
+        VfsProviderError::Other(_) => ListFailure::Other,
+    };
+    vec![ListEvent::Failed {
+        request,
+        message: error.to_string(),
+        failure,
+    }]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FakeRemoteProvider {
+        result: Result<Vec<Vec<Entry>>, VfsProviderError>,
+    }
+    impl VfsProvider for FakeRemoteProvider {
+        fn read_dir(&self, _: &ListRequest) -> Result<Vec<Vec<Entry>>, VfsProviderError> {
+            self.result.clone()
+        }
+    }
 
     #[test]
     fn locations_keep_their_provider_scheme() {
@@ -406,6 +514,62 @@ mod tests {
             LocalFileEngine.list(request).as_slice(),
             [ListEvent::Failed { .. }]
         ));
+    }
+
+    #[test]
+    fn provider_vfs_streams_opaque_remote_pages_and_preserves_request_identity() {
+        let location = Location::parse("remote://server/home").expect("remote");
+        let request = ListRequest {
+            id: RequestId(8),
+            location: location.clone(),
+            revision: LocationRevision(2),
+            cancellation: CancellationToken::default(),
+        };
+        let engine = ProviderVfsEngine::new(Arc::new(FakeRemoteProvider {
+            result: Ok(vec![vec![Entry {
+                stable_key: "remote-key".into(),
+                location: Location::parse("remote://server/home/item").expect("item"),
+                display_name: "item".into(),
+                is_directory: false,
+            }]]),
+        }));
+        let events = engine.list(request.clone());
+        assert!(
+            matches!(events.as_slice(), [ListEvent::Started { .. }, ListEvent::Entries { entries, .. }, ListEvent::Finished { .. }] if entries[0].location.as_str() == "remote://server/home/item")
+        );
+        for event in events {
+            let observed = match event {
+                ListEvent::Started { request }
+                | ListEvent::Entries { request, .. }
+                | ListEvent::Finished { request }
+                | ListEvent::Cancelled { request }
+                | ListEvent::Failed { request, .. } => request,
+            };
+            assert_eq!(observed, request);
+        }
+    }
+
+    #[test]
+    fn provider_vfs_surfaces_auth_and_connectivity_failures() {
+        let request = ListRequest {
+            id: RequestId(9),
+            location: Location::parse("remote://server/home").expect("remote"),
+            revision: LocationRevision(1),
+            cancellation: CancellationToken::default(),
+        };
+        for (error, expected_failure) in [
+            (VfsProviderError::Offline, ListFailure::Offline),
+            (
+                VfsProviderError::AuthenticationExpired,
+                ListFailure::AuthenticationExpired,
+            ),
+        ] {
+            let engine =
+                ProviderVfsEngine::new(Arc::new(FakeRemoteProvider { result: Err(error) }));
+            assert!(
+                matches!(engine.list(request.clone()).as_slice(), [ListEvent::Failed { message, failure, .. }] if message.contains("remote provider") && failure == &expected_failure)
+            );
+        }
     }
 
     #[test]
