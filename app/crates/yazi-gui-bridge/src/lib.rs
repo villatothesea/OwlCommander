@@ -935,6 +935,22 @@ impl SelectionModel {
         self.anchor = None;
     }
 
+    /// Reconciles selection after a completed directory snapshot, not after a
+    /// temporary filter. Entries which no longer exist are removed; filtered
+    /// but still-present entries remain selected. The anchor is cleared only
+    /// if that underlying entry disappeared.
+    pub fn reconcile_directory_keys(&mut self, directory_keys: &[String]) {
+        let present = directory_keys.iter().collect::<BTreeSet<_>>();
+        self.selected.retain(|key| present.contains(key));
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| !present.contains(anchor))
+        {
+            self.anchor = None;
+        }
+    }
+
     /// Replaces the selection with one visible item and establishes the range
     /// anchor. Returns false when a hit-test result is no longer visible.
     pub fn select_only(&mut self, stable_key: &str, visible_keys: &[String]) -> bool {
@@ -1902,5 +1918,27 @@ mod tests {
         assert_eq!(selection.anchor(), Some("c"));
         assert!(!selection.toggle("missing", &filtered));
         assert_eq!(selection.selected(), &BTreeSet::from(["c".into()]));
+    }
+
+    #[test]
+    fn selection_model_reconciles_removed_entries_without_treating_filter_as_removal() {
+        let complete = keys(&["a", "b", "c"]);
+        let after_refresh = keys(&["a", "c"]);
+        let mut selection = SelectionModel::default();
+        assert!(selection.select_only("b", &complete));
+        assert!(selection.toggle("c", &complete));
+
+        selection.reconcile_directory_keys(&complete);
+        assert_eq!(
+            selection.selected(),
+            &BTreeSet::from(["b".into(), "c".into()])
+        );
+        assert_eq!(selection.anchor(), Some("c"));
+
+        // A filter never calls `reconcile_directory_keys`; only a completed
+        // directory snapshot may remove keys from selection.
+        selection.reconcile_directory_keys(&after_refresh);
+        assert_eq!(selection.selected(), &BTreeSet::from(["c".into()]));
+        assert_eq!(selection.anchor(), Some("c"));
     }
 }
