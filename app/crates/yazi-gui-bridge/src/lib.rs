@@ -229,6 +229,18 @@ impl DispatchRouter {
         Ok(plan)
     }
 
+    /// Creates a fresh immutable plan for retry. A dispatched `PlanId` can
+    /// never be reused; dangerous permanent-delete retries must obtain a new
+    /// confirmation rather than inheriting a stale dialog decision.
+    pub fn retry(&mut self, plan: &OperationPlan) -> OperationPlan {
+        let mut retry = plan.clone();
+        retry.id = self.allocate_plan_id();
+        if retry.kind == OperationKind::PermanentDelete {
+            retry.confirmation = Confirmation::Required;
+        }
+        retry
+    }
+
     /// Dispatches a plan that this router has already accepted. The adapter
     /// cannot reroute it: only `WindowsShell` plans are mapped to a platform
     /// request, and the task always gets a complete normalized event sequence.
@@ -1565,6 +1577,33 @@ mod tests {
             platform_operation(&confirmed),
             Ok(PlatformOperation::DeletePermanently { .. })
         ));
+    }
+
+    #[test]
+    fn retry_uses_a_new_plan_id_and_renews_dangerous_confirmation() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let copy = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/source").expect("source")],
+                Some(Location::file("C:/destination").expect("destination")),
+            )
+            .expect("copy plan");
+        assert!(router.dispatch(copy.clone()).is_ok());
+        let retry = router.retry(&copy);
+        assert_ne!(retry.id, copy.id);
+        assert!(router.dispatch(retry).is_ok());
+
+        let dangerous = router
+            .plan(
+                OperationKind::PermanentDelete,
+                vec![Location::file("C:/source").expect("source")],
+                None,
+            )
+            .expect("dangerous plan");
+        let confirmed = router.confirm(dangerous).expect("confirmation");
+        let retry = router.retry(&confirmed);
+        assert_eq!(retry.confirmation, Confirmation::Required);
     }
 
     struct RoutingCapabilities;
