@@ -484,6 +484,17 @@ impl DesktopShell {
             Ok(location) => {
                 self.message = format!("正在导航至：{}", location.as_str());
                 self.dispatch(AppAction::Navigate { location }, cx);
+                // Local listing is reduced synchronously by the bridge today.
+                // Do not leave a completed navigation looking like a stalled
+                // request; errors are set by `refresh_active` and remain
+                // visible instead.
+                if self
+                    .active_snapshot()
+                    .is_some_and(|snapshot| !snapshot.loading() && snapshot.error().is_none())
+                {
+                    self.message = format!("已打开：{}", self.state.active_tab().location.as_str());
+                    cx.notify();
+                }
             }
             Err(error) => {
                 self.message = format!("地址无效：{error}");
