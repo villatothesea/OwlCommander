@@ -9,7 +9,7 @@
 | 阶段 | 产出 | 退出标准 |
 |---|---|---|
 | A. 冻结与可编译基线 | 根 workspace、vendor、Cargo.lock、`.cargo/config.toml`、离线 build、Yazi actor/action 清单、许可 NOTICE、`UPSTREAM_LOCK.json` | Windows CI `--locked --offline`；`scripts/bootstrap.ps1 -VerifyOnly` 通过；能证明使用的 GPUI ABI 是 `gpui-pre 0.3.5`。 |
-| B. 引擎边界 | `yazi-gui-engine`、bridge DTO、mock platform、Location/VFS、scheduler/task event bridge | 进行中：无 GPUI 依赖的 engine/bridge/platform/testkit 边界、本地/VFS 分批列举、可传播取消、folder snapshot reducer、统一 task 状态机、dispatcher contract、watcher reconciliation 和 Windows Shell STA executor 已建立；Shell 与 Yazi scheduler snapshot 均已映射为标准任务事件，直接链接冻结 Yazi runtime 仍待独立依赖决策。 |
+| B. 引擎边界 | `yazi-gui-engine`、bridge DTO、mock platform、Location/VFS、scheduler/task event bridge | 进行中：无 GPUI 依赖的 engine/bridge/platform/testkit 边界、本地/VFS 分批列举、可传播取消、folder session/snapshot 与 stable-key selection reducer、统一 task 状态机、显式 PlanId dispatcher、watcher reconciliation/平台 watcher DTO 和 Windows Shell STA executor 已建立；Shell/VFS/Plugin 与 Yazi scheduler snapshot 均映射为标准任务事件。实际 Windows directory watcher 与直接链接冻结 Yazi runtime 仍待各自独立的生命周期/依赖决策。 |
 | C. 桌面 shell | 多窗口、tab、sidebar、地址栏、布局持久化、主题、命令 registry | 鼠标完成导航、back/forward、切 tab；中文 IME/路径/高 DPI 通过。 |
 | D. FileViewport | details/list/grid、虚拟化、列、selection、框选、D&D、Windows external drop | 10 万目录可滚动和选择；5000 图像 grid 切换不阻塞；Explorer 双向拖放通过。 |
 | E. 全文件操作 | 操作计划、clipboard/yank、冲突、任务 Dock、回收站、link、rename/bulk、shell | copy/move/delete/restore/rename/cancel/重试均有自动和人工验收；无 UI 线程 I/O。 |
