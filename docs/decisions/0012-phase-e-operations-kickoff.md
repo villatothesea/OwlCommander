@@ -1,28 +1,33 @@
-# 0012：阶段 E 全文件操作启动
+# 0012：阶段 E 全文件操作（整阶段范围）
 
 日期：2026-09-18
 
-## 背景
+## 状态
 
-阶段 D 的 FileViewport（虚拟化、选择、缩略图）已由 Villa 确认。Explorer 双向拖放手测仍是 D 的最后一道设备门；**真正的写入语义属于阶段 E**。
+阶段 D 已设备退出。本决策覆盖**整阶段 E**，退出标准见 `docs/delivery-plan.md`：
 
-桥接层已具备：
+> copy/move/delete/restore/rename/cancel/重试均有自动和人工验收；无 UI 线程 I/O。
 
-* `DispatchRouter::plan` / `dispatch` / `execute_windows_plan`
-* `WindowsShellExecutor`（`IFileOperation` copy / rename / recycle）
-* `TaskCenter` 与 `NormalizedTaskEvent`
+## 必须交付
 
-尚未接线：UI 意图、确认对话框、任务 Dock 展示、冲突策略、yank/clipboard、批量重命名、回收站恢复。
+1. **OperationPlan 唯一写入路径**：所有 UI 意图经 `DispatchRouter`；禁止 UI 直接 `IFileOperation`。
+2. **Rename**（单文件 + 合理的批量/连续重命名入口）。
+3. **Copy / Move**：含同目录冲突策略（至少：取消 / 替换 / 保留两者之一的可测行为）；外部拖入在 E 可转为 Copy plan（不再仅提示）。
+4. **Delete → 回收站**（默认）与 **永久删除**（二次确认）；**Restore** from recycle 若 Shell 能力允许。
+5. **Hard link / symbolic link**（capability 不允许则禁用并说明原因）。
+6. **Clipboard / Yank**：复制与剪切语义，粘贴到当前目录生成 plan。
+7. **Task Dock**：Queued/Running/Progress/WaitingForConflict/Cancelled/Succeeded/Failed；支持取消与重试（按 executor 声明的取消语义）。
+8. **Shell 打开**：用系统默认应用打开选中项（只读 shell execute，不经 OperationPlan 写入亦可，但须走 platform adapter）。
 
-## 第一刀（本决策范围）
+## 约束
 
-1. 单文件 **Rename**：选中一项 → 输入新名 → 生成 `OperationPlan { Rename }` → `execute_windows_plan` → 刷新当前目录 → 任务 Dock / 状态栏显示 Queued/Running/Succeeded|Failed。
-2. 不在本刀实现：copy/move UI、永久删除、冲突对话框、批量 rename、clipboard。
-3. 禁止 UI 直接调用 `IFileOperation`；必须经过 `DispatchRouter`。
-4. 继续 `--locked --offline`；不改 `vendor/`。
+* `--locked --offline`；不改 `vendor/`。
+* 危险操作先形成可显示 plan；默认删除进回收站。
+* 自动化测试覆盖 plan 路由与至少一组 temp-dir 上的 copy/rename/recycle 效果（可复用 WindowsShellExecutor 测试风格）。
+* 每完成一个逻辑切片可提交；最终须 clippy `-D warnings`、相关 test、`git diff --check` 通过，并启动应用供 Villa 验收。
 
-## 成功标准
+## 复用
 
-* 单元/集成测试覆盖 plan 路由与 rename 成功/失败事件序列（可用临时目录 fixture）。
-* 手工：在临时目录重命名一个文件，列表刷新且任务区可见成功；失败路径有可读错误。
-* `cargo +1.98.0 test/clippy --locked --offline` 与 `git diff --check` 通过。
+* `yazi-gui-bridge`：`DispatchRouter`、`TaskCenter`、`NormalizedTaskEvent`
+* `yazi-gui-platform-windows`：`WindowsShellExecutor`（copy/rename/recycle 已有）
+* `docs/platform-operation-contract.md`
