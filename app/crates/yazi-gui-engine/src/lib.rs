@@ -8,7 +8,10 @@ use std::{
     collections::BTreeMap,
     fmt, fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
@@ -92,6 +95,30 @@ pub struct ListRequest {
     pub id: RequestId,
     pub location: Location,
     pub revision: LocationRevision,
+    pub cancellation: CancellationToken,
+}
+
+/// Cloneable request control that providers can check without receiving UI
+/// state. The bridge owns cancellation and passes only this token downward.
+#[derive(Clone, Debug, Default)]
+pub struct CancellationToken(Arc<AtomicBool>);
+
+impl PartialEq for CancellationToken {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for CancellationToken {}
+
+impl CancellationToken {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -138,6 +165,9 @@ impl MemoryEngine {
 
 impl FileEngine for MemoryEngine {
     fn list(&self, request: ListRequest) -> Vec<ListEvent> {
+        if request.cancellation.is_cancelled() {
+            return vec![ListEvent::Cancelled { request }];
+        }
         let entries = self
             .folders
             .lock()
@@ -204,14 +234,64 @@ impl FileEngine for LocalFileEngine {
         let mut events = vec![ListEvent::Started {
             request: request.clone(),
         }];
-        events.extend(
-            entries
-                .chunks(LOCAL_LIST_BATCH_SIZE)
-                .map(|entries| ListEvent::Entries {
-                    request: request.clone(),
-                    entries: entries.to_vec(),
-                }),
-        );
+        for entries in entries.chunks(LOCAL_LIST_BATCH_SIZE) {
+            if request.cancellation.is_cancelled() {
+                events.push(ListEvent::Cancelled { request });
+                return events;
+            }
+            events.push(ListEvent::Entries {
+                request: request.clone(),
+                entries: entries.to_vec(),
+            });
+        }
+        events.push(ListEvent::Finished { request });
+        events
+    }
+}
+
+/// Provider-safe VFS stream assembled from opaque provider pages. No local
+/// path conversion occurs, so remote/archive locations retain identity.
+pub struct PagedVfsEngine {
+    pages: Mutex<BTreeMap<Location, Vec<Vec<Entry>>>>,
+}
+
+impl PagedVfsEngine {
+    pub fn with_pages(location: Location, pages: Vec<Vec<Entry>>) -> Self {
+        let mut folders = BTreeMap::new();
+        folders.insert(location, pages);
+        Self {
+            pages: Mutex::new(folders),
+        }
+    }
+}
+
+impl FileEngine for PagedVfsEngine {
+    fn list(&self, request: ListRequest) -> Vec<ListEvent> {
+        if request.cancellation.is_cancelled() {
+            return vec![ListEvent::Cancelled { request }];
+        }
+        let Some(pages) = self
+            .pages
+            .lock()
+            .expect("VFS pages lock")
+            .get(&request.location)
+            .cloned()
+        else {
+            return failed(request, "VFS provider did not expose this location".into());
+        };
+        let mut events = vec![ListEvent::Started {
+            request: request.clone(),
+        }];
+        for entries in pages {
+            if request.cancellation.is_cancelled() {
+                events.push(ListEvent::Cancelled { request });
+                return events;
+            }
+            events.push(ListEvent::Entries {
+                request: request.clone(),
+                entries,
+            });
+        }
         events.push(ListEvent::Finished { request });
         events
     }
@@ -256,6 +336,7 @@ mod tests {
             id: RequestId(7),
             location: location.clone(),
             revision: LocationRevision(3),
+            cancellation: CancellationToken::default(),
         };
         let engine = MemoryEngine::default().with_folder(
             location.clone(),
@@ -288,6 +369,7 @@ mod tests {
             id: RequestId(1),
             location,
             revision: LocationRevision(1),
+            cancellation: CancellationToken::default(),
         };
         let events = LocalFileEngine.list(request);
         let listed = events
@@ -318,6 +400,7 @@ mod tests {
             id: RequestId(2),
             location: Location::parse("remote://server/home").expect("remote location"),
             revision: LocationRevision(1),
+            cancellation: CancellationToken::default(),
         };
         assert!(matches!(
             LocalFileEngine.list(request).as_slice(),
@@ -336,6 +419,7 @@ mod tests {
             id: RequestId(3),
             location: file_location_from_path(&fixture).expect("fixture location"),
             revision: LocationRevision(1),
+            cancellation: CancellationToken::default(),
         });
         let batches = events
             .iter()
@@ -346,5 +430,53 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(batches, [LOCAL_LIST_BATCH_SIZE, 1]);
         fs::remove_dir_all(fixture).expect("remove fixture");
+    }
+
+    #[test]
+    fn paged_vfs_keeps_remote_locations_and_returns_provider_pages() {
+        let location = Location::parse("remote://server/home").expect("remote location");
+        let entry = Entry {
+            stable_key: "remote-a".into(),
+            location: Location::parse("remote://server/home/a").expect("entry"),
+            display_name: "a".into(),
+            is_directory: false,
+        };
+        let engine =
+            PagedVfsEngine::with_pages(location.clone(), vec![vec![entry.clone()], vec![]]);
+        let events = engine.list(ListRequest {
+            id: RequestId(4),
+            location,
+            revision: LocationRevision(1),
+            cancellation: CancellationToken::default(),
+        });
+        let listed = events
+            .iter()
+            .filter_map(|event| match event {
+                ListEvent::Entries { entries, .. } => Some(entries.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>();
+        assert_eq!(listed, vec![entry]);
+        assert!(listed[0].location.as_str().starts_with("remote://"));
+    }
+
+    #[test]
+    fn cancelled_vfs_request_stops_before_the_first_page() {
+        let location = Location::parse("remote://server/home").expect("remote location");
+        let token = CancellationToken::default();
+        token.cancel();
+        let engine = PagedVfsEngine::with_pages(location.clone(), vec![Vec::new()]);
+        assert!(matches!(
+            engine
+                .list(ListRequest {
+                    id: RequestId(5),
+                    location,
+                    revision: LocationRevision(1),
+                    cancellation: token,
+                })
+                .as_slice(),
+            [ListEvent::Cancelled { .. }]
+        ));
     }
 }

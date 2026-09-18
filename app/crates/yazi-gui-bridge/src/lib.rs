@@ -6,7 +6,8 @@ use std::{
     sync::Arc,
 };
 use yazi_gui_engine::{
-    Entry, FileEngine, ListEvent, ListRequest, Location, LocationRevision, RequestId,
+    CancellationToken, Entry, FileEngine, ListEvent, ListRequest, Location, LocationRevision,
+    RequestId,
 };
 use yazi_gui_platform::{
     DeleteCapability, LocalShellCapability, LocationCapabilities, OperationCapabilities,
@@ -343,6 +344,7 @@ pub struct Bridge {
     next_request: u64,
     active_revision: LocationRevision,
     cancelled: BTreeSet<RequestId>,
+    requests: BTreeMap<RequestId, CancellationToken>,
 }
 
 impl Bridge {
@@ -353,6 +355,7 @@ impl Bridge {
             next_request: 1,
             active_revision: LocationRevision(0),
             cancelled: BTreeSet::new(),
+            requests: BTreeMap::new(),
         }
     }
 
@@ -362,13 +365,19 @@ impl Bridge {
             id: RequestId(self.next_request),
             location,
             revision: self.active_revision,
+            cancellation: CancellationToken::default(),
         };
+        self.requests
+            .insert(request.id, request.cancellation.clone());
         self.next_request += 1;
         request
     }
 
     pub fn cancel(&mut self, request: RequestId) {
         self.cancelled.insert(request);
+        if let Some(token) = self.requests.get(&request) {
+            token.cancel();
+        }
     }
 
     pub fn list(&self, request: ListRequest) -> Vec<ListEvent> {
