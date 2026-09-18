@@ -6,7 +6,8 @@
 
 use std::{
     collections::BTreeMap,
-    fmt,
+    fmt, fs,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -36,6 +37,15 @@ impl Location {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Converts only `file://` locations into a local engine-internal path.
+    /// Other providers remain opaque URLs and never become `PathBuf`s.
+    pub fn file_path(&self) -> Result<PathBuf, LocationError> {
+        let Some(path) = self.0.strip_prefix("file://") else {
+            return Err(LocationError::NotFileLocation(self.0.clone()));
+        };
+        Ok(PathBuf::from(path))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,6 +53,7 @@ pub enum LocationError {
     MissingScheme(String),
     Malformed(String),
     NotAbsolute(String),
+    NotFileLocation(String),
 }
 
 impl fmt::Display for LocationError {
@@ -51,6 +62,9 @@ impl fmt::Display for LocationError {
             Self::MissingScheme(value) => write!(formatter, "location has no scheme: {value}"),
             Self::Malformed(value) => write!(formatter, "malformed location: {value}"),
             Self::NotAbsolute(value) => write!(formatter, "file location is not absolute: {value}"),
+            Self::NotFileLocation(value) => {
+                write!(formatter, "location is not a file provider URL: {value}")
+            }
         }
     }
 }
@@ -149,6 +163,74 @@ impl FileEngine for MemoryEngine {
 
 pub type SharedEngine = Arc<dyn FileEngine>;
 
+/// Read-only local provider. It converts a `file://` location into a path only
+/// inside this engine adapter and returns data-only DTOs to callers.
+#[derive(Default)]
+pub struct LocalFileEngine;
+
+impl FileEngine for LocalFileEngine {
+    fn list(&self, request: ListRequest) -> Vec<ListEvent> {
+        let path = match request.location.file_path() {
+            Ok(path) => path,
+            Err(error) => return failed(request, error.to_string()),
+        };
+        let directory = match fs::read_dir(&path) {
+            Ok(directory) => directory,
+            Err(error) => return failed(request, format!("read {}: {error}", path.display())),
+        };
+
+        let mut entries = Vec::new();
+        for entry in directory {
+            match entry.and_then(local_entry) {
+                Ok(entry) => entries.push(entry),
+                Err(error) => return failed(request, error.to_string()),
+            }
+        }
+        entries.sort_by(|left, right| {
+            right
+                .is_directory
+                .cmp(&left.is_directory)
+                .then_with(|| {
+                    left.display_name
+                        .to_lowercase()
+                        .cmp(&right.display_name.to_lowercase())
+                })
+                .then_with(|| left.stable_key.cmp(&right.stable_key))
+        });
+        vec![
+            ListEvent::Started {
+                request: request.clone(),
+            },
+            ListEvent::Entries {
+                request: request.clone(),
+                entries,
+            },
+            ListEvent::Finished { request },
+        ]
+    }
+}
+
+fn local_entry(entry: fs::DirEntry) -> Result<Entry, std::io::Error> {
+    let path = entry.path();
+    let metadata = entry.file_type()?;
+    let display_name = entry.file_name().to_string_lossy().into_owned();
+    let location = file_location_from_path(&path).map_err(std::io::Error::other)?;
+    Ok(Entry {
+        stable_key: path.to_string_lossy().into_owned(),
+        location,
+        display_name,
+        is_directory: metadata.is_dir(),
+    })
+}
+
+fn file_location_from_path(path: &Path) -> Result<Location, LocationError> {
+    Location::file(path.to_string_lossy())
+}
+
+fn failed(request: ListRequest, message: String) -> Vec<ListEvent> {
+    vec![ListEvent::Failed { request, message }]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +269,52 @@ mod tests {
             };
             assert_eq!(observed, request);
         }
+    }
+
+    #[test]
+    fn local_engine_lists_real_files_without_leaking_paths_from_its_dto() {
+        let fixture = std::env::temp_dir().join(format!("yazi-gui-engine-{}", std::process::id()));
+        fs::create_dir_all(fixture.join("directory")).expect("create directory fixture");
+        fs::write(fixture.join("zeta.txt"), "fixture").expect("write file fixture");
+        let location = file_location_from_path(&fixture).expect("fixture location");
+        let request = ListRequest {
+            id: RequestId(1),
+            location,
+            revision: LocationRevision(1),
+        };
+        let events = LocalFileEngine.list(request);
+        let listed = events
+            .into_iter()
+            .find_map(|event| match event {
+                ListEvent::Entries { entries, .. } => Some(entries),
+                _ => None,
+            })
+            .expect("entries event");
+        assert_eq!(
+            listed
+                .iter()
+                .map(|entry| entry.display_name.as_str())
+                .collect::<Vec<_>>(),
+            ["directory", "zeta.txt"]
+        );
+        assert!(
+            listed
+                .iter()
+                .all(|entry| entry.location.as_str().starts_with("file://"))
+        );
+        fs::remove_dir_all(fixture).expect("remove fixture");
+    }
+
+    #[test]
+    fn local_engine_rejects_non_file_locations() {
+        let request = ListRequest {
+            id: RequestId(2),
+            location: Location::parse("remote://server/home").expect("remote location"),
+            revision: LocationRevision(1),
+        };
+        assert!(matches!(
+            LocalFileEngine.list(request).as_slice(),
+            [ListEvent::Failed { .. }]
+        ));
     }
 }

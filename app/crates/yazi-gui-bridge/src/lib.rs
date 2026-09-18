@@ -84,6 +84,13 @@ impl Bridge {
             .collect()
     }
 
+    /// Starts a local/remote provider request through the same generation gate
+    /// used by every later engine implementation.
+    pub fn list_current(&mut self, location: Location) -> Vec<ListEvent> {
+        let request = self.begin_list(location);
+        self.list(request)
+    }
+
     pub fn build_delete_plan(
         &self,
         sources: Vec<Location>,
@@ -177,5 +184,14 @@ mod tests {
                 empty: true
             })
         );
+    }
+
+    #[test]
+    fn current_request_is_visible_through_the_bridge() {
+        let location = Location::file("C:/fixture").expect("location");
+        let engine: SharedEngine =
+            Arc::new(MemoryEngine::default().with_folder(location.clone(), Vec::new()));
+        let mut bridge = Bridge::new(engine, Arc::new(FakeCapabilities));
+        assert!(!bridge.list_current(location).is_empty());
     }
 }
