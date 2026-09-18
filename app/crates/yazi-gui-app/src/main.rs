@@ -1315,7 +1315,19 @@ impl Render for DesktopShell {
                 this.permanent_delete_selection(cx)
             }))
             .on_action(cx.listener(|this, _: &RenameSelection, _, cx| this.rename_selection(cx)))
-            .on_action(cx.listener(|this, _: &OpenSelection, _, cx| this.open_selection(cx)))
+            .on_action(cx.listener(|this, _: &OpenSelection, window, cx| {
+                // Enter is also the address/filter/rename commit key. When an
+                // input owns focus, do not open the current file selection
+                // (that was popping the system "Open with" dialog for e.g. data.csv
+                // while typing D: in the address bar).
+                if this.address_input.read(cx).focus_handle(cx).is_focused(window)
+                    || this.filter_input.read(cx).focus_handle(cx).is_focused(window)
+                    || this.rename_input.read(cx).focus_handle(cx).is_focused(window)
+                {
+                    return;
+                }
+                this.open_selection(cx);
+            }))
             .on_action(cx.listener(|this, _: &HardLinkSelection, _, cx| {
                 this.link_selection(true, cx)
             }))
