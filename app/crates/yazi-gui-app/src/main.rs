@@ -1316,13 +1316,30 @@ impl Render for DesktopShell {
             }))
             .on_action(cx.listener(|this, _: &RenameSelection, _, cx| this.rename_selection(cx)))
             .on_action(cx.listener(|this, _: &OpenSelection, window, cx| {
-                // Enter is also the address/filter/rename commit key. When an
-                // input owns focus, do not open the current file selection
-                // (that was popping the system "Open with" dialog for e.g. data.csv
-                // while typing D: in the address bar).
-                if this.address_input.read(cx).focus_handle(cx).is_focused(window)
-                    || this.filter_input.read(cx).focus_handle(cx).is_focused(window)
-                    || this.rename_input.read(cx).focus_handle(cx).is_focused(window)
+                // Global Enter is bound to OpenSelection. Inputs also use Enter,
+                // but the keymap action wins and would otherwise swallow commit.
+                // Route by focus: address bar navigates; other inputs ignore;
+                // shell focus opens the selection.
+                if this
+                    .address_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+                {
+                    let value = this.address_input.read(cx).value().to_string();
+                    this.navigate_address(value, cx);
+                    return;
+                }
+                if this
+                    .filter_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+                    || this
+                        .rename_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
                 {
                     return;
                 }
