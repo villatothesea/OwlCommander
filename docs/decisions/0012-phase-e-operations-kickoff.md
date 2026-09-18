@@ -4,9 +4,9 @@
 
 ## 状态
 
-阶段 D 已设备退出。本决策覆盖**整阶段 E**，退出标准见 `docs/delivery-plan.md`：
+**已关闭。** 整阶段范围见下文；设备验收与后补项见 [0013](0013-phase-e-operations-acceptance.md)（2026-09-18 Villa 有条件通过）。
 
-> copy/move/delete/restore/rename/cancel/重试均有自动和人工验收；无 UI 线程 I/O。
+退出标准见 `docs/delivery-plan.md`。
 
 ## 必须交付
 

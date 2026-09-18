@@ -1,4 +1,5 @@
 mod operations;
+mod preview;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
@@ -15,6 +16,7 @@ use std::{
 };
 use yazi_gui_application::{AppAction, TabId, WindowSession};
 use operations::{ClipboardPayload, location_file_name, unique_child_path};
+use preview::{PreviewClass, PreviewState, classify_name, read_text_preview, MAX_TEXT_BYTES};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
     TaskCenter, WatchReconciler, WatchedFolderSession,
@@ -90,6 +92,9 @@ struct DesktopShell {
     rubber_band: Option<RubberBand>,
     thumbnail_cache: Entity<ThumbnailCache>,
     thumbnail_location: String,
+    preview: PreviewState,
+    preview_key: Option<String>,
+    preview_generation: u64,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
@@ -230,6 +235,9 @@ impl DesktopShell {
                     "任务 Dock 已隐藏".into()
                 };
             }
+            if self.state.layout.preview_visible {
+                self.refresh_preview(cx);
+            }
             if let Err(error) = self.layout_store.save(&self.state.layout) {
                 self.message = format!("无法保存布局：{error}");
             }
@@ -317,6 +325,7 @@ impl DesktopShell {
                 cx,
             );
         } else {
+            self.refresh_preview(cx);
             cx.notify();
         }
     }
@@ -324,12 +333,101 @@ impl DesktopShell {
     fn select_all_visible(&mut self, visible_keys: &[String], cx: &mut Context<Self>) {
         self.active_selection().select_all_visible(visible_keys);
         self.message = format!("已选择 {} 项", visible_keys.len());
+        self.refresh_preview(cx);
         cx.notify();
+    }
+
+
+    fn refresh_preview(&mut self, cx: &mut Context<Self>) {
+        if !self.state.layout.preview_visible {
+            return;
+        }
+        let entries = self.selected_entries();
+        match entries.as_slice() {
+            [] => {
+                self.preview_key = None;
+                self.preview = PreviewState::Hint("选择一个文件以预览".into());
+            }
+            [entry] if entry.is_directory => {
+                self.preview_key = Some(entry.stable_key.clone());
+                self.preview = PreviewState::Hint(format!(
+                    "文件夹：{}\n（目录预览后续接入）",
+                    entry.display_name
+                ));
+            }
+            [entry] => {
+                let Ok(path) = entry.location.file_path() else {
+                    self.preview_key = Some(entry.stable_key.clone());
+                    self.preview = PreviewState::Error {
+                        label: entry.display_name.clone(),
+                        message: "当前项不是本地文件路径".into(),
+                    };
+                    return;
+                };
+                let key = path.to_string_lossy().to_string();
+                let already = self.preview_key.as_deref() == Some(key.as_str())
+                    && !matches!(self.preview, PreviewState::Loading { .. });
+                if already {
+                    return;
+                }
+                self.preview_key = Some(key.clone());
+                let label = entry.display_name.clone();
+                match classify_name(&entry.display_name) {
+                    PreviewClass::Image => {
+                        self.preview = PreviewState::Image {
+                            label,
+                            path: path.clone(),
+                        };
+                    }
+                    PreviewClass::Text => {
+                        self.preview_generation = self.preview_generation.wrapping_add(1);
+                        let generation = self.preview_generation;
+                        self.preview = PreviewState::Loading {
+                            label: label.clone(),
+                        };
+                        let read_path = path.clone();
+                        cx.spawn(async move |this, cx| {
+                            let loaded = cx
+                                .background_executor()
+                                .spawn(async move { read_text_preview(&read_path, MAX_TEXT_BYTES) })
+                                .await;
+                            this.update(cx, |shell, cx| {
+                                if shell.preview_generation != generation {
+                                    return;
+                                }
+                                shell.preview = match loaded {
+                                    Ok((body, truncated)) => PreviewState::Text {
+                                        label,
+                                        body,
+                                        truncated,
+                                    },
+                                    Err(message) => PreviewState::Error { label, message },
+                                };
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
+                    PreviewClass::Other => {
+                        self.preview = PreviewState::Unsupported {
+                            label,
+                            detail: format!("路径：{}\n暂不支持该类型预览（F0）", path.display()),
+                        };
+                    }
+                }
+            }
+            many => {
+                self.preview_key = None;
+                self.preview = PreviewState::Hint(format!("已选中 {} 项，请只选一个文件预览", many.len()));
+            }
+        }
     }
 
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.active_selection().clear();
         self.message = "已清除选择".into();
+        self.refresh_preview(cx);
         cx.notify();
     }
 
@@ -1458,15 +1556,69 @@ impl Render for DesktopShell {
                         )
                     })
                     .child(viewport)
-                    .when(self.state.layout.preview_visible, |element| {
+                                        .when(self.state.layout.preview_visible, |element| {
+                        let thumbnail_cache = self.thumbnail_cache.clone();
+                        let preview_body = match &self.preview {
+                            PreviewState::Idle => div().child("预览"),
+                            PreviewState::Hint(text) => div()
+                                .text_sm()
+                                .child(text.clone()),
+                            PreviewState::Loading { label } => div()
+                                .text_sm()
+                                .child(format!("正在加载 {label}…")),
+                            PreviewState::Text {
+                                label,
+                                body,
+                                truncated,
+                            } => {
+                                let mut text = format!("文本 · {label}\n\n{body}");
+                                if *truncated {
+                                    text.push_str("\n\n…（已截断到 64 KiB）");
+                                }
+                                div().text_sm().child(text)
+                            }
+                            PreviewState::Image { label, path } => div()
+                                .gap_2()
+                                .child(div().text_sm().child(format!("图片 · {label}")))
+                                .child(
+                                    img(path.clone())
+                                        .image_cache(&thumbnail_cache)
+                                        .id("preview-image")
+                                        .w(px(
+                                            (self.state.layout.preview_width as f32 - 24.0).max(64.0),
+                                        ))
+                                        .h(px(240.))
+                                        .with_loading(|| {
+                                            div()
+                                                .w(px(120.))
+                                                .h(px(120.))
+                                                .child("加载中…")
+                                                .into_any_element()
+                                        })
+                                        .with_fallback(|| {
+                                            div()
+                                                .w(px(120.))
+                                                .h(px(120.))
+                                                .child("图片不可用")
+                                                .into_any_element()
+                                        }),
+                                ),
+                            PreviewState::Unsupported { label, detail } => div()
+                                .text_sm()
+                                .child(format!("{label}\n{detail}")),
+                            PreviewState::Error { label, message } => div()
+                                .text_sm()
+                                .child(format!("{label}\n{message}")),
+                        };
                         element.child(
                             div()
                                 .w(px(self.state.layout.preview_width as f32))
+                                .min_h_0()
                                 .border_1()
                                 .border_color(rgb(0x64748b))
                                 .p_2()
-                                .child("预览")
-                                .child("阶段 F 接入真实预览"),
+                                .child(div().child("预览"))
+                                .child(preview_body),
                         )
                     }),
             )
@@ -1543,6 +1695,9 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             rubber_band: None,
             thumbnail_cache: cx.new(|cx| ThumbnailCache::new(THUMBNAIL_CACHE_CAPACITY, cx)),
             thumbnail_location: String::new(),
+            preview: PreviewState::Hint("选择一个文件以预览".into()),
+            preview_key: None,
+            preview_generation: 0,
             _subscriptions: vec![subscription],
             layout_store,
             _watcher_tick: None,

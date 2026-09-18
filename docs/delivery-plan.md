@@ -12,8 +12,8 @@
 | B. 引擎边界 | `yazi-gui-engine`、bridge DTO、mock platform、Location/VFS、scheduler/task event bridge | 已完成：无 GPUI 依赖的 engine/bridge/platform/testkit 边界、本地/VFS 分批列举、可传播取消、folder session/snapshot 与 stable-key selection reducer、统一 task 状态机、显式 PlanId dispatcher、watcher reconciliation/平台 watcher DTO 和 Windows Shell STA executor 均有自动验证。冻结 Yazi runtime relay 与真实远端 provider 仍是后续独立集成/手工服务门槛，不能以 contract 代替。 |
 | C. 桌面 shell | 多窗口、tab、sidebar、地址栏、布局持久化、主题、命令 registry | 已完成：独立 `yazi-gui-app` 已具备多窗口、tab、sidebar、地址输入、导航、watcher 刷新、布局跨重启保存、深浅主题和 Windows 快捷键；[0010](decisions/0010-desktop-shell-phase-c-acceptance.md) 已记录自动证据及 Windows 手工 IME/DPI/鼠标验收。 |
 | D. FileViewport | details/list/grid、虚拟化、列、selection、框选、D&D、Windows external drop | 实现已完成：details/list/grid、稳定 selection、框选、可见行虚拟化、128 项有界异步缩略图缓存和 Explorer 双向传输均已接线；已完成设备退出（2026-09-18）：见 [0011](decisions/0011-file-viewport-phase-d-acceptance.md)。(decisions/0011-file-viewport-phase-d-acceptance.md) 的目标设备与数据规模验收。 |
-| E. 全文件操作 | 操作计划、clipboard/yank、冲突、任务 Dock、回收站、link、rename/bulk、shell | copy/move/delete/restore/rename/cancel/重试均有自动和人工验收；无 UI 线程 I/O。 |
-| F. 预览与搜索 | Yazi preview adapter、image/PDF/video/archive/font/text presenters、search provider | 预览取消无陈旧结果；缓存预算生效；current/global/VFS search 语义明确。 |
+| E. 全文件操作 | 操作计划、clipboard/yank、冲突、任务 Dock、回收站、link、rename/bulk、shell | **有条件退出（2026-09-18）**：见 [0013](decisions/0013-phase-e-operations-acceptance.md)。copy/cut/paste、回收站删除、永久删除二次确认、重命名、硬链、打开、Explorer 拖入、Task Dock 已手测通过；后补：系统剪贴板、批量重命名、执行中取消、应用内回收站恢复、冲突对话框。 |
+| F. 预览与搜索 | Yazi preview adapter、image/PDF/video/archive/font/text presenters、search provider | **进行中**：开干见 [0014](decisions/0014-phase-f-preview-kickoff.md)。F0 先做文本+图片侧栏预览（取消陈旧结果）；PDF/视频/搜索后置。 |
 | G. Yazi 扩展完整性 | config/keymap/theme import、Lua host、GuiView IR、DDS/chooser、插件清单 | actor/action diff 为零；功能插件与 GUI plugin contract tests 通过。 |
 | H. 发布硬化 | settings、accessibility、Windows installer/signing、crash/log、migration、性能回归 | 全矩阵、offline release、升级/降级、长路径/UNC/权限/回收站手测通过。 |
 
