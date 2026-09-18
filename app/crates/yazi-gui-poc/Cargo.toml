@@ -11,6 +11,10 @@ gpui-kit.workspace = true
 log.workspace = true
 windows.workspace = true
 windows-core.workspace = true
+yazi-gui-application = { path = "../yazi-gui-application" }
+yazi-gui-bridge = { path = "../yazi-gui-bridge" }
+yazi-gui-engine = { path = "../yazi-gui-engine" }
+yazi-gui-platform-windows = { path = "../yazi-gui-platform-windows" }
 
 [lints]
 workspace = true

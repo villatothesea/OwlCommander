@@ -46,7 +46,7 @@
     "gpui": "package gpui-pre, version 0.3.5, crates.io checksum 2a9ca98fdcad06276de623c2f48ebd710f1e7724eebef2f2673c583e85dc8335"
   },
   "integrity": {
-    "cargo_lock_sha256": "8d9d19c543b75668525f2fe6deba26e1f8201d74fafae6ea8fdc4e6d75e0778b",
+    "cargo_lock_sha256": "8d4d6ab4094747023a1bcfead01dca28fc94ace8a16e978ad8922ed1186cedee",
     "cargo_vendor_manifest_sha256": "89f85d89b23d7550919b4f8b6f943c4fead08516df7f440cd0867754ed73a38c"
   }
 }
