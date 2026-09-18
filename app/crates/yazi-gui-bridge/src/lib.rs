@@ -235,7 +235,7 @@ fn plan_key(plan: &OperationPlan) -> String {
 /// Filesystem change observed by a provider watcher. The monotonically
 /// increasing revision is provider-owned; it replaces wall-clock comparisons
 /// so reconciliation is deterministic in tests and across machines.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum WatchKind {
     Created,
     Modified,
@@ -258,7 +258,7 @@ pub enum WatchDisposition {
 #[derive(Clone, Debug)]
 struct ExpectedEffect {
     task: TaskId,
-    locations: BTreeSet<Location>,
+    events: BTreeSet<(Location, WatchKind)>,
     expires_after_revision: u64,
 }
 
@@ -272,13 +272,10 @@ pub struct WatchReconciler {
 
 impl WatchReconciler {
     pub fn expect(&mut self, task: TaskId, plan: &OperationPlan, current_revision: u64) {
-        let mut locations = plan.sources.iter().cloned().collect::<BTreeSet<_>>();
-        if let Some(destination) = &plan.destination {
-            locations.insert(destination.clone());
-        }
+        let events = expected_watch_events(plan);
         self.expected.push(ExpectedEffect {
             task,
-            locations,
+            events,
             expires_after_revision: current_revision.saturating_add(8),
         });
     }
@@ -287,7 +284,9 @@ impl WatchReconciler {
         self.expected
             .retain(|effect| effect.expires_after_revision >= event.revision);
         let Some(index) = self.expected.iter().position(|effect| {
-            effect.locations.contains(&event.location)
+            effect
+                .events
+                .contains(&(event.location.clone(), event.kind.clone()))
                 && effect.expires_after_revision >= event.revision
         }) else {
             return WatchDisposition::RefreshExternal;
@@ -296,6 +295,55 @@ impl WatchReconciler {
         self.expected.remove(index);
         WatchDisposition::ConsumedExpected { task }
     }
+}
+
+/// Derives concrete file events instead of suppressing broad directory
+/// notifications. A watcher update for an unrelated child of the destination
+/// directory therefore remains an external refresh.
+fn expected_watch_events(plan: &OperationPlan) -> BTreeSet<(Location, WatchKind)> {
+    let mut events = BTreeSet::new();
+    match plan.kind {
+        OperationKind::Copy | OperationKind::Move => {
+            let Some(destination) = plan.destination.as_ref() else {
+                return events;
+            };
+            for source in &plan.sources {
+                if let Some(created) = child_location(destination, source) {
+                    events.insert((created, WatchKind::Created));
+                }
+                if plan.kind == OperationKind::Move {
+                    events.insert((source.clone(), WatchKind::Removed));
+                }
+            }
+        }
+        OperationKind::Delete => {
+            for source in &plan.sources {
+                events.insert((source.clone(), WatchKind::Removed));
+            }
+        }
+        OperationKind::Rename => {
+            if let Some(source) = plan.sources.first() {
+                events.insert((source.clone(), WatchKind::Removed));
+            }
+            if let Some(destination) = plan.destination.as_ref() {
+                events.insert((destination.clone(), WatchKind::Created));
+            }
+        }
+    }
+    events
+}
+
+fn child_location(directory: &Location, source: &Location) -> Option<Location> {
+    let name = source.as_str().rsplit('/').next()?;
+    if name.is_empty() {
+        return None;
+    }
+    Location::parse(format!(
+        "{}/{}",
+        directory.as_str().trim_end_matches('/'),
+        name
+    ))
+    .ok()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -1243,8 +1291,8 @@ mod tests {
         reconciler.expect(TaskId(7), &plan, 10);
         assert_eq!(
             reconciler.observe(WatchEvent {
-                location: destination,
-                kind: WatchKind::Modified,
+                location: Location::file("C:/destination/source.txt").expect("created"),
+                kind: WatchKind::Created,
                 revision: 12,
             }),
             WatchDisposition::ConsumedExpected { task: TaskId(7) }
@@ -1257,6 +1305,32 @@ mod tests {
             }),
             WatchDisposition::RefreshExternal,
             "one expected event does not silence later unrelated/partial changes"
+        );
+    }
+
+    #[test]
+    fn watcher_does_not_consume_an_unrelated_destination_directory_change() {
+        let mut reconciler = WatchReconciler::default();
+        let source = Location::file("C:/source.txt").expect("source");
+        let destination = Location::file("C:/destination").expect("destination");
+        reconciler.expect(
+            TaskId(11),
+            &OperationPlan {
+                kind: OperationKind::Copy,
+                sources: vec![source],
+                destination: Some(destination.clone()),
+                executor: ExecutorKind::WindowsShell,
+                delete_capability: None,
+            },
+            5,
+        );
+        assert_eq!(
+            reconciler.observe(WatchEvent {
+                location: destination,
+                kind: WatchKind::Modified,
+                revision: 6,
+            }),
+            WatchDisposition::RefreshExternal
         );
     }
 
