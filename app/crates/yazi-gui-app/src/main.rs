@@ -314,7 +314,7 @@ impl Render for DesktopShell {
         } else {
             let selection_count = selected_keys.len();
             if selection_count > 0 {
-                format!("已选择 {selection_count} 项 · {}", self.message)
+                format!("已选择 {selection_count} 项")
             } else {
                 self.message.clone()
             }
