@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 windows.workspace = true
+windows-core.workspace = true
 yazi-gui-engine = { path = "../yazi-gui-engine" }
 yazi-gui-platform = { path = "../yazi-gui-platform" }
 

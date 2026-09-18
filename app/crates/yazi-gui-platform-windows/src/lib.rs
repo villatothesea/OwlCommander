@@ -50,6 +50,9 @@ use yazi_gui_platform::{
     PlatformOperationExecutor, PlatformWatchEvent, PlatformWatchKind,
 };
 
+mod explorer_drag;
+pub use explorer_drag::drag_location_to_explorer;
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
 const WATCH_BUFFER_BYTES: usize = 64 * 1024;
