@@ -665,6 +665,64 @@ impl FolderSnapshot {
     }
 }
 
+/// Owns one viewport's folder request and reducer.  A caller can navigate or
+/// cancel through this type without manually coordinating `ListEvent`s with
+/// the bridge generation gate.  Providers may still stream events by calling
+/// `apply`; synchronous providers can use `load` as a convenience.
+#[derive(Default)]
+pub struct FolderSession {
+    snapshot: Option<FolderSnapshot>,
+}
+
+impl FolderSession {
+    /// Begins a new location request, cancelling this session's prior request
+    /// first so a late provider page cannot update the next location.
+    pub fn begin(&mut self, bridge: &mut Bridge, location: Location) -> &FolderSnapshot {
+        self.cancel(bridge);
+        let request = bridge.begin_list(location);
+        self.snapshot = Some(FolderSnapshot::new(request));
+        self.snapshot.as_ref().expect("folder snapshot was created")
+    }
+
+    /// Loads the current request through the bridge and reduces all accepted
+    /// events. This is suitable for the current synchronous engine contract;
+    /// async adapters use `begin` followed by `apply` instead.
+    pub fn load(&mut self, bridge: &Bridge) -> Option<&FolderSnapshot> {
+        let request = self.snapshot.as_ref()?.request.clone();
+        for event in bridge.list(request) {
+            self.apply(bridge, event);
+        }
+        self.snapshot.as_ref()
+    }
+
+    /// Reduces an event only when both the bridge and this session still
+    /// accept its request identity.
+    pub fn apply(&mut self, bridge: &Bridge, event: ListEvent) -> bool {
+        if !bridge.accepts(&event) {
+            return false;
+        }
+        self.snapshot
+            .as_mut()
+            .is_some_and(|snapshot| snapshot.apply(event))
+    }
+
+    /// Cancels the active request and immediately settles this session's
+    /// loading state. The bridge deliberately filters the provider's later
+    /// cancellation event, so the reducer receives this local terminal event.
+    pub fn cancel(&mut self, bridge: &mut Bridge) {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return;
+        };
+        let request = snapshot.request.clone();
+        bridge.cancel(request.id);
+        let _ = snapshot.apply(ListEvent::Cancelled { request });
+    }
+
+    pub fn snapshot(&self) -> Option<&FolderSnapshot> {
+        self.snapshot.as_ref()
+    }
+}
+
 fn event_request(event: &ListEvent) -> &ListRequest {
     match event {
         ListEvent::Started { request }
@@ -1133,6 +1191,62 @@ mod tests {
                 .map(|entry| entry.display_name.as_str())
                 .collect::<Vec<_>>(),
             ["alpha.txt"]
+        );
+    }
+
+    #[test]
+    fn folder_session_reduces_a_current_bridge_request() {
+        let location = Location::file("C:/folder").expect("location");
+        let engine: SharedEngine = Arc::new(
+            MemoryEngine::default()
+                .with_folder(location.clone(), vec![entry("first", "first.txt", false)]),
+        );
+        let mut bridge = Bridge::new(engine, Arc::new(FakeCapabilities));
+        let mut session = FolderSession::default();
+
+        session.begin(&mut bridge, location);
+        let snapshot = session.load(&bridge).expect("loaded snapshot");
+        assert!(!snapshot.loading());
+        assert_eq!(
+            snapshot
+                .entries()
+                .into_iter()
+                .map(|entry| entry.stable_key.as_str())
+                .collect::<Vec<_>>(),
+            ["first"]
+        );
+    }
+
+    #[test]
+    fn folder_session_navigation_cancels_the_previous_request() {
+        let first = Location::file("C:/first").expect("first");
+        let second = Location::file("C:/second").expect("second");
+        let engine: SharedEngine = Arc::new(
+            MemoryEngine::default()
+                .with_folder(first.clone(), vec![entry("first", "first.txt", false)])
+                .with_folder(second.clone(), vec![entry("second", "second.txt", false)]),
+        );
+        let mut bridge = Bridge::new(engine, Arc::new(FakeCapabilities));
+        let mut session = FolderSession::default();
+
+        session.begin(&mut bridge, first);
+        let stale = request(1, 1);
+        session.begin(&mut bridge, second);
+        assert!(!session.apply(
+            &bridge,
+            ListEvent::Entries {
+                request: stale,
+                entries: vec![entry("stale", "stale.txt", false)],
+            }
+        ));
+        let snapshot = session.load(&bridge).expect("second snapshot");
+        assert_eq!(
+            snapshot
+                .entries()
+                .into_iter()
+                .map(|entry| entry.stable_key.as_str())
+                .collect::<Vec<_>>(),
+            ["second"]
         );
     }
 }
