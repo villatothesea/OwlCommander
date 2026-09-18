@@ -23,6 +23,9 @@ Captured: 2026-09-18, Asia/Shanghai.
   documented manual gate, not an inferred automated result.
 * The fourth platform POC exposes native component inputs for address, search,
   and bulk rename; the manual Windows IME composition matrix remains a gate.
+* The fifth platform POC renders 100,000 deterministic rows through the
+  frozen component library's range-based virtual list. Real filesystem and
+  frame-budget measurements remain benchmark gates.
 * `scripts/bootstrap.ps1 -VerifyOnly` has completed successfully.
 
 ## Integrity values

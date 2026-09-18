@@ -4,7 +4,7 @@ use broker::WindowsComBroker;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::*;
 use gpui_kit::*;
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 struct Poc {
     outbound_path: PathBuf,
@@ -12,6 +12,7 @@ struct Poc {
     address: Entity<InputState>,
     search: Entity<InputState>,
     bulk_rename: Entity<InputState>,
+    large_list_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
 }
 
 impl Render for Poc {
@@ -43,6 +44,25 @@ impl Render for Poc {
                             false,
                         )])))
                     }),
+            )
+            .child("100,000 row virtualization probe")
+            .child(
+                gpui_kit::base::v_virtual_list(
+                    cx.entity(),
+                    "large-file-viewport",
+                    self.large_list_sizes.clone(),
+                    |_, range, _, _| {
+                        range
+                            .map(|index| {
+                                div()
+                                    .id(("virtual-file-row", index))
+                                    .h(px(20.))
+                                    .child(format!("Fixture file {index:06}"))
+                            })
+                            .collect()
+                    },
+                )
+                .h(px(180.)),
             )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.drop_summary = paths
@@ -85,6 +105,7 @@ fn main() {
                     bulk_rename: cx.new(|cx| {
                         InputState::new(window, cx).placeholder("Compose a rename pattern")
                     }),
+                    large_list_sizes: Rc::new(vec![size(px(640.), px(20.)); 100_000]),
                 });
                 cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
             })
