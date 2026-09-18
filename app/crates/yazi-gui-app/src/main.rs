@@ -384,7 +384,9 @@ impl Render for DesktopShell {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap_1()
+                    .child(div().w(px(56.)).child("地址栏："))
                     .child(Input::new(&self.address_input).id("address-input").flex_1())
                     .child(
                         Button::new("go-address")
@@ -395,7 +397,14 @@ impl Render for DesktopShell {
                             })),
                     ),
             )
-            .child(Input::new(&self.filter_input).id("folder-filter"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().w(px(56.)).child("筛选："))
+                    .child(Input::new(&self.filter_input).id("folder-filter").flex_1()),
+            )
             .child(
                 div()
                     .flex_1()
