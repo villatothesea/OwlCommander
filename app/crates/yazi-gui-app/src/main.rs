@@ -1,6 +1,5 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -306,27 +305,58 @@ impl Render for DesktopShell {
             .reconcile_directory_keys(&directory_keys);
         let selected_keys = self.active_selection().selected().clone();
         let view_mode = self.state.active_tab().view_mode;
-        if self.virtual_sizes.len() != entries.len() {
-            self.virtual_sizes = Rc::new(vec![size(px(1.), px(32.)); entries.len()]);
+        let virtual_item_count = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+            entries.len().div_ceil(4)
+        } else {
+            entries.len()
+        };
+        let virtual_item_height = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+            112.
+        } else {
+            32.
+        };
+        if self.virtual_sizes.len() != virtual_item_count {
+            self.virtual_sizes = Rc::new(vec![
+                size(px(1.), px(virtual_item_height));
+                virtual_item_count
+            ]);
         }
         let entries = Rc::new(entries);
         let viewport = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
-            let rows = entries
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| self.entry_row(index, entry, &visible_keys, view_mode, cx))
-                .collect::<Vec<_>>();
+            let virtual_entries = entries.clone();
+            let virtual_keys = Rc::new(visible_keys.clone());
+            let list =
+                gpui_kit::base::v_virtual_list(
+                    cx.entity(),
+                    "file-viewport-grid",
+                    self.virtual_sizes.clone(),
+                    move |this, range, _, cx| {
+                        range
+                            .map(|row_index| {
+                                let start = row_index * 4;
+                                let end = (start + 4).min(virtual_entries.len());
+                                div().h(px(112.)).flex().gap_2().children((start..end).map(
+                                    |index| {
+                                        this.entry_row(
+                                            index,
+                                            &virtual_entries[index],
+                                            virtual_keys.as_ref(),
+                                            view_mode,
+                                            cx,
+                                        )
+                                    },
+                                ))
+                            })
+                            .collect::<Vec<_>>()
+                    },
+                )
+                .track_scroll(&self.virtual_scroll);
             div()
                 .flex_1()
-                .overflow_y_scrollbar()
+                .min_h_0()
                 .border_1()
                 .border_color(rgb(0x64748b))
-                .flex()
-                .flex_wrap()
-                .content_start()
-                .gap_2()
-                .p_2()
-                .children(rows)
+                .child(list)
                 .into_any_element()
         } else {
             let virtual_entries = entries.clone();
