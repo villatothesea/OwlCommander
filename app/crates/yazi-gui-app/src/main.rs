@@ -1,5 +1,6 @@
 mod operations;
 mod preview;
+mod search;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
@@ -17,6 +18,7 @@ use std::{
 use yazi_gui_application::{AppAction, TabId, WindowSession};
 use operations::{ClipboardPayload, location_file_name, unique_child_path};
 use preview::{PreviewClass, PreviewState, classify_name, read_text_preview, MAX_TEXT_BYTES};
+use search::{SearchHit, search_names};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
     TaskCenter, WatchReconciler, WatchedFolderSession,
@@ -95,6 +97,10 @@ struct DesktopShell {
     preview: PreviewState,
     preview_key: Option<String>,
     preview_generation: u64,
+    search_input: Entity<InputState>,
+    search_generation: u64,
+    search_status: String,
+    search_hits: Vec<SearchHit>,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
@@ -337,6 +343,73 @@ impl DesktopShell {
         cx.notify();
     }
 
+
+
+    fn run_recursive_search(&mut self, cx: &mut Context<Self>) {
+        let needle = self.search_input.read(cx).value().trim().to_string();
+        if needle.is_empty() {
+            self.search_hits.clear();
+            self.search_status = "搜索：请输入关键字".into();
+            cx.notify();
+            return;
+        }
+        let Ok(root) = self.state.active_tab().location.file_path() else {
+            self.search_status = "搜索：当前目录不是本地路径".into();
+            cx.notify();
+            return;
+        };
+        self.search_generation = self.search_generation.wrapping_add(1);
+        let generation = self.search_generation;
+        self.search_status = format!("搜索中：{needle}…");
+        self.search_hits.clear();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { search_names(&root, &needle) })
+                .await;
+            this.update(cx, |shell, cx| {
+                if shell.search_generation != generation {
+                    return;
+                }
+                let n = outcome.hits.len();
+                shell.search_status = if outcome.truncated {
+                    format!("找到 {n} 项（已达上限，结果可能不全）")
+                } else {
+                    format!("找到 {n} 项")
+                };
+                shell.search_hits = outcome.hits;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_search_hit(&mut self, hit: SearchHit, cx: &mut Context<Self>) {
+        let Ok(location) = Location::file(hit.path.to_string_lossy()) else {
+            self.message = format!("无法打开搜索结果：{}", hit.path.display());
+            cx.notify();
+            return;
+        };
+        if hit.is_directory {
+            self.dispatch(AppAction::Navigate { location }, cx);
+            return;
+        }
+        let Some(parent) = hit.path.parent() else {
+            self.message = format!("无法定位：{}", hit.path.display());
+            cx.notify();
+            return;
+        };
+        let Ok(parent_loc) = Location::file(parent.to_string_lossy()) else {
+            self.message = format!("无法打开父目录：{}", parent.display());
+            cx.notify();
+            return;
+        };
+        self.dispatch(AppAction::Navigate { location: parent_loc }, cx);
+        self.message = format!("已打开所在目录：{}", hit.display_name);
+        cx.notify();
+    }
 
     fn refresh_preview(&mut self, cx: &mut Context<Self>) {
         if !self.state.layout.preview_visible {
@@ -1331,6 +1404,15 @@ impl Render for DesktopShell {
                     return;
                 }
                 if this
+                    .search_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+                {
+                    this.run_recursive_search(cx);
+                    return;
+                }
+                if this
                     .filter_input
                     .read(cx)
                     .focus_handle(cx)
@@ -1569,19 +1651,47 @@ impl Render for DesktopShell {
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().w(px(56.)).child("搜索："))
+                    .child(Input::new(&self.search_input).id("folder-search").flex_1())
+                    .child(
+                        Button::new("run-search")
+                            .label("搜索")
+                            .on_click(cx.listener(|this, _, _, cx| this.run_recursive_search(cx))),
+                    ),
+            )
+            .child(div().text_sm().child(self.search_status.clone()))
+            .child(
+                div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .gap_2()
                     .when(self.state.layout.sidebar_visible, |element| {
+                        let hits = self.search_hits.clone();
                         element.child(
                             div()
                                 .w(px(self.state.layout.sidebar_width as f32))
+                                .min_h_0()
                                 .border_1()
                                 .border_color(rgb(0x64748b))
                                 .p_2()
-                                .child("导航")
-                                .child("当前目录 / 标签历史"),
+                                .child("侧栏 / 搜索结果")
+                                .child(div().text_sm().child(self.search_status.clone()))
+                                .children(hits.into_iter().enumerate().map(|(index, hit)| {
+                                    let label = if hit.is_directory {
+                                        format!("[目录] {}", hit.path.display())
+                                    } else {
+                                        format!("{}", hit.path.display())
+                                    };
+                                    Button::new(("search-hit", index as u64))
+                                        .label(label)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_search_hit(hit.clone(), cx);
+                                        }))
+                                })),
                         )
                     })
                     .child(viewport)
@@ -1687,6 +1797,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     let layout_store = LayoutStore::user_default();
     let layout = layout_store.load();
     let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("输入新名称后点「重命名」"));
+    let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("递归搜索子目录中的名称，Enter 或点搜索"));
     let shell_executor = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
     let capabilities = shell_executor.clone();
     let view = cx.new(|cx| {
@@ -1727,6 +1838,10 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             preview: PreviewState::Hint("选择一个文件以预览".into()),
             preview_key: None,
             preview_generation: 0,
+            search_input,
+            search_generation: 0,
+            search_status: "搜索：输入关键字后回车".into(),
+            search_hits: Vec::new(),
             _subscriptions: vec![subscription],
             layout_store,
             _watcher_tick: None,

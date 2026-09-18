@@ -4,11 +4,10 @@
 
 ## 状态
 
-阶段 E 已有条件退出（[0013](0013-phase-e-operations-acceptance.md)）。本决策覆盖**阶段 F 首版**：侧栏真实预览先落地；全文/全局搜索可后置切片。
+**F0 已通过（2026-09-18 Villa）。** 文本/图片侧栏预览与地址栏 Enter 分流已手测。
 
-退出标准见 `docs/delivery-plan.md`：
+阶段 E 见 [0013](0013-phase-e-operations-acceptance.md)。本文件继续跟踪 F1+。
 
-> 预览取消无陈旧结果；缓存预算生效；current/global/VFS search 语义明确。
 
 ## 首版必须交付（F0）
 
@@ -35,3 +34,13 @@
 
 * Grid 缩略图：`ThumbnailCache` + `img(...).image_cache`
 * 布局：`preview_visible` / `preview_width`（阶段 C）
+
+## F1 当前切片（进行中）
+
+当前目录**名称筛选**（工具栏「筛选」）已存在，只过滤已列举条目。
+
+F1 新增：
+
+1. **子目录递归搜索**：输入关键字，后台遍历当前文件夹树（有界深度/条数），结果可点选跳转；切换关键字或目录时 generation 丢弃陈旧结果。
+2. **PDF 预览**：不引入新原生依赖的前提下，先做识别 + 元信息/系统打开引导；完整光栅化后置。
+
