@@ -9,14 +9,26 @@ use std::{
     ffi::OsStr,
     os::windows::ffi::OsStrExt as _,
     path::Path,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     thread::{self, JoinHandle},
     time::Duration,
 };
 use windows::{
     Win32::{
+        Foundation::{CloseHandle, ERROR_IO_PENDING, WAIT_OBJECT_0},
+        Storage::FileSystem::{
+            CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
+            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+            FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadDirectoryChangesW,
+        },
         System::Com::{
             CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+        },
+        System::{
+            IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+            Threading::{CreateEventW, WaitForSingleObject},
         },
         UI::{
             Shell::{
@@ -34,11 +46,253 @@ use windows::{
 use yazi_gui_engine::Location;
 use yazi_gui_platform::{
     DeleteCapability, LocalShellCapability, LocationCapabilities, OperationCapabilities,
-    PlatformExecutionError, PlatformOperation, PlatformOperationExecutor,
+    PlatformExecutionError, PlatformOperation, PlatformOperationExecutor, PlatformWatchEvent,
+    PlatformWatchKind,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
+const WATCH_BUFFER_BYTES: usize = 64 * 1024;
+const WATCH_POLL_INTERVAL: u32 = 50;
+
+/// A worker-owned, non-recursive local directory watcher. It sends only
+/// platform DTOs; no native handle can escape to bridge/UI code.
+pub struct WindowsDirectoryWatcher {
+    stop: Sender<()>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl WindowsDirectoryWatcher {
+    pub fn start(directory: Location) -> Result<(Self, Receiver<PlatformWatchEvent>)> {
+        let directory = directory.file_path()?;
+        let (stop, stop_rx) = mpsc::channel();
+        let (events, event_rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        let worker = thread::Builder::new()
+            .name("yazi-windows-directory-watcher".into())
+            .spawn(move || watch_directory(directory, stop_rx, events, ready_tx))?;
+        ready_rx
+            .recv_timeout(REQUEST_TIMEOUT)
+            .context("Windows directory watcher did not become ready")??;
+        Ok((
+            Self {
+                stop,
+                worker: Some(worker),
+            },
+            event_rx,
+        ))
+    }
+
+    pub fn stop(mut self) -> Result<()> {
+        self.stop_inner()
+    }
+
+    fn stop_inner(&mut self) -> Result<()> {
+        if let Some(worker) = self.worker.take() {
+            let _ = self.stop.send(());
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("Windows directory watcher panicked"))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for WindowsDirectoryWatcher {
+    fn drop(&mut self) {
+        let _ = self.stop_inner();
+    }
+}
+
+fn watch_directory(
+    directory: std::path::PathBuf,
+    stop: Receiver<()>,
+    events: Sender<PlatformWatchEvent>,
+    ready: mpsc::SyncSender<Result<()>>,
+) {
+    let root = match Location::file(directory.to_string_lossy()) {
+        Ok(location) => location,
+        Err(error) => {
+            let _ = ready.send(Err(anyhow::anyhow!(error.to_string())));
+            let _ = events.send(PlatformWatchEvent::RefreshRequired {
+                revision: 1,
+                reason: format!("watch directory is not a local location: {error}"),
+            });
+            return;
+        }
+    };
+    let wide = wide_null(directory.as_os_str());
+    let handle = match unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            FILE_LIST_DIRECTORY.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+            None,
+        )
+    } {
+        Ok(handle) => handle,
+        Err(error) => {
+            let _ = ready.send(Err(anyhow::anyhow!(error.to_string())));
+            let _ = events.send(PlatformWatchEvent::RefreshRequired {
+                revision: 1,
+                reason: format!("open directory watcher: {error}"),
+            });
+            return;
+        }
+    };
+    let completion = match unsafe { CreateEventW(None, true, false, None) } {
+        Ok(event) => event,
+        Err(error) => {
+            let _ = unsafe { CloseHandle(handle) };
+            let _ = ready.send(Err(anyhow::anyhow!(error.to_string())));
+            let _ = events.send(PlatformWatchEvent::RefreshRequired {
+                revision: 1,
+                reason: format!("create watcher completion event: {error}"),
+            });
+            return;
+        }
+    };
+    let mut revision = 0;
+    let mut ready = Some(ready);
+    let mut buffer = vec![0_u8; WATCH_BUFFER_BYTES];
+    loop {
+        let mut overlapped = OVERLAPPED {
+            hEvent: completion,
+            ..Default::default()
+        };
+        let pending = unsafe {
+            ReadDirectoryChangesW(
+                handle,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as u32,
+                false,
+                FILE_NOTIFY_CHANGE_FILE_NAME
+                    | FILE_NOTIFY_CHANGE_DIR_NAME
+                    | FILE_NOTIFY_CHANGE_LAST_WRITE,
+                None,
+                Some(&mut overlapped),
+                None,
+            )
+        };
+        if let Err(error) = pending
+            && error.code() != ERROR_IO_PENDING.to_hresult()
+        {
+            revision += 1;
+            let _ = events.send(PlatformWatchEvent::RefreshRequired {
+                revision,
+                reason: format!("request directory notification: {error}"),
+            });
+            break;
+        }
+        if let Some(ready) = ready.take() {
+            let _ = ready.send(Ok(()));
+        }
+        loop {
+            match stop.try_recv() {
+                Ok(()) | Err(TryRecvError::Disconnected) => {
+                    let _ = unsafe { CancelIoEx(handle, Some(&overlapped)) };
+                    let _ = unsafe { CloseHandle(completion) };
+                    let _ = unsafe { CloseHandle(handle) };
+                    return;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+            if unsafe { WaitForSingleObject(completion, WATCH_POLL_INTERVAL) } == WAIT_OBJECT_0 {
+                break;
+            }
+        }
+        let mut bytes = 0;
+        if let Err(error) = unsafe { GetOverlappedResult(handle, &overlapped, &mut bytes, false) } {
+            revision += 1;
+            let _ = events.send(PlatformWatchEvent::RefreshRequired {
+                revision,
+                reason: format!("read directory notification: {error}"),
+            });
+            continue;
+        }
+        revision += 1;
+        if bytes == 0 {
+            let _ = events.send(PlatformWatchEvent::RefreshRequired {
+                revision,
+                reason: "directory notification buffer overflow".into(),
+            });
+            continue;
+        }
+        for event in parse_notify_buffer(&root, &buffer[..bytes as usize], revision) {
+            let _ = events.send(event);
+        }
+    }
+    let _ = unsafe { CloseHandle(completion) };
+    let _ = unsafe { CloseHandle(handle) };
+}
+
+fn parse_notify_buffer(root: &Location, buffer: &[u8], revision: u64) -> Vec<PlatformWatchEvent> {
+    let mut events = Vec::new();
+    let mut offset = 0_usize;
+    while offset + std::mem::size_of::<FILE_NOTIFY_INFORMATION>() - 2 <= buffer.len() {
+        let info = unsafe {
+            std::ptr::read_unaligned(buffer[offset..].as_ptr().cast::<FILE_NOTIFY_INFORMATION>())
+        };
+        let name_length = info.FileNameLength as usize;
+        let name_start = offset + 12;
+        let name_end = name_start.saturating_add(name_length);
+        let kind = match info.Action {
+            FILE_ACTION_ADDED => Some(PlatformWatchKind::Created),
+            FILE_ACTION_REMOVED => Some(PlatformWatchKind::Removed),
+            FILE_ACTION_MODIFIED => Some(PlatformWatchKind::Modified),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            if !name_length.is_multiple_of(2) || name_end > buffer.len() {
+                events.push(PlatformWatchEvent::RefreshRequired {
+                    revision,
+                    reason: "malformed directory notification name".into(),
+                });
+            } else {
+                let units = unsafe {
+                    std::slice::from_raw_parts(
+                        buffer[name_start..name_end].as_ptr().cast(),
+                        name_length / 2,
+                    )
+                };
+                match String::from_utf16(units).ok().and_then(|name| {
+                    Location::parse(format!("{}/{}", root.as_str(), name.replace('\\', "/"))).ok()
+                }) {
+                    Some(location) => events.push(PlatformWatchEvent::Changed {
+                        location,
+                        kind,
+                        revision,
+                    }),
+                    None => events.push(PlatformWatchEvent::RefreshRequired {
+                        revision,
+                        reason: "directory notification has an invalid name".into(),
+                    }),
+                }
+            }
+        } else {
+            events.push(PlatformWatchEvent::RefreshRequired {
+                revision,
+                reason: "unrecognized directory notification".into(),
+            });
+        }
+        let next = info.NextEntryOffset as usize;
+        if next == 0 {
+            break;
+        }
+        if next < 12 || offset.saturating_add(next) > buffer.len() {
+            events.push(PlatformWatchEvent::RefreshRequired {
+                revision,
+                reason: "malformed directory notification offset".into(),
+            });
+            break;
+        }
+        offset = offset.saturating_add(next);
+    }
+    events
+}
 
 enum Request {
     Execute(PlatformOperation, Sender<Result<()>>),
@@ -322,6 +576,67 @@ fn pump_messages() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn notification(action: u32, name: &str, next: u32) -> Vec<u8> {
+        let name = name.encode_utf16().collect::<Vec<_>>();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&next.to_ne_bytes());
+        bytes.extend_from_slice(&action.to_ne_bytes());
+        bytes.extend_from_slice(&((name.len() * 2) as u32).to_ne_bytes());
+        for unit in name {
+            bytes.extend_from_slice(&unit.to_ne_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn watcher_parser_normalizes_child_locations_and_unknown_actions_refresh() {
+        let root = Location::file("C:/folder").expect("root");
+        let events = parse_notify_buffer(&root, &notification(1, "child\\file.txt", 0), 4);
+        assert!(matches!(
+            events.as_slice(),
+            [PlatformWatchEvent::Changed { location, kind: PlatformWatchKind::Created, revision: 4 }]
+                if location.as_str() == "file://C:/folder/child/file.txt"
+        ));
+        let events = parse_notify_buffer(&root, &notification(99, "ignored.txt", 0), 5);
+        assert!(matches!(
+            events.as_slice(),
+            [PlatformWatchEvent::RefreshRequired { revision: 5, .. }]
+        ));
+    }
+
+    #[test]
+    fn watcher_stops_without_waiting_for_a_filesystem_change() {
+        let root =
+            std::env::temp_dir().join(format!("yazi-directory-watcher-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("watch fixture");
+        let (watcher, _events) = WindowsDirectoryWatcher::start(
+            Location::file(root.to_string_lossy()).expect("watch location"),
+        )
+        .expect("start watcher");
+        watcher.stop().expect("stop watcher");
+        std::fs::remove_dir_all(root).expect("remove fixture");
+    }
+
+    #[test]
+    fn watcher_emits_a_created_child_for_a_real_directory_change() {
+        let root =
+            std::env::temp_dir().join(format!("yazi-directory-events-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("watch fixture");
+        let (watcher, events) = WindowsDirectoryWatcher::start(
+            Location::file(root.to_string_lossy()).expect("watch location"),
+        )
+        .expect("start watcher");
+        let child = root.join("created.txt");
+        std::fs::write(&child, "fixture").expect("create watched file");
+        let expected = Location::file(child.to_string_lossy()).expect("child location");
+        let found = (0..4).filter_map(|_| events.recv_timeout(Duration::from_secs(1)).ok()).any(|event| {
+            matches!(event, PlatformWatchEvent::Changed { location, kind: PlatformWatchKind::Created, .. } if location == expected)
+        });
+        watcher.stop().expect("stop watcher");
+        std::fs::remove_dir_all(root).expect("remove fixture");
+        assert!(found, "watcher must report the created child");
+    }
 
     #[test]
     fn shell_executor_copy_move_and_rename_run_on_its_sta() {
