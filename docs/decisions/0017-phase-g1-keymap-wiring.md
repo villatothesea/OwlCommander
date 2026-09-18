@@ -4,7 +4,9 @@
 
 ## 状态
 
-**G1 进行中**。G0 见 [0016](0016-phase-g-extensions-kickoff.md)。
+**G1 有条件通过（2026-09-18 Villa）**：单键接线可用；快捷键统一清单后置，不继续扩 keymap。续 [0018](0018-phase-g2-config-theme.md)。
+
+历史：**G1 进行中**。G0 见 [0016](0016-phase-g-extensions-kickoff.md)。
 
 ## 本切片必须交付
 

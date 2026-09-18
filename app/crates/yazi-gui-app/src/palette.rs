@@ -32,6 +32,8 @@ pub enum PaletteAction {
     RetryLastOperation,
     ToggleTheme,
     OpenKeymapBrowser,
+    OpenConfigPanel,
+    ToggleShowHidden,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +109,18 @@ pub fn builtin_palette_items() -> Vec<PaletteItem> {
             "Ctrl+Shift+M",
             "keymap yazi bindings",
             PaletteAction::OpenKeymapBrowser,
+        ),
+        item(
+            "Yazi config panel",
+            "Ctrl+Shift+,",
+            "config yazi.toml theme show_hidden",
+            PaletteAction::OpenConfigPanel,
+        ),
+        item(
+            "Toggle show hidden",
+            "",
+            "show_hidden dotfiles",
+            PaletteAction::ToggleShowHidden,
         ),
     ]);
     items

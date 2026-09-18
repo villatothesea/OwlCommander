@@ -3,6 +3,7 @@ mod preview;
 mod search;
 mod keymap;
 mod palette;
+mod config;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
@@ -22,6 +23,7 @@ use operations::{ClipboardPayload, location_file_name, unique_child_path};
 use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, read_pdf_summary, read_text_preview, read_video_summary, MAX_TEXT_BYTES};
 use search::{SearchHit, search_names};
 use keymap::{KeymapEntry, SingleKey, WiredCommand, build_single_key_map, load_mgr_keymap, lookup_binding, user_keymap_path};
+use config::{YaziConfigSummary, entry_is_dotfile, format_summary, load_yazi_config};
 use palette::{PaletteAction, PaletteItem, builtin_palette_items, filter_palette_items};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
@@ -67,6 +69,7 @@ gpui_kit::actions!(
         RetryLastOperation,
         ToggleCommandPalette,
         ToggleKeymapBrowser,
+        ToggleConfigPanel,
         PaletteMoveUp,
         PaletteMoveDown,
         CloseOverlay
@@ -118,6 +121,8 @@ struct DesktopShell {
     keymap_entries: Vec<KeymapEntry>,
     keymap_filter: String,
     keymap_bindings: std::collections::HashMap<SingleKey, WiredCommand>,
+    config_open: bool,
+    yazi_config: YaziConfigSummary,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
@@ -1101,6 +1106,41 @@ impl DesktopShell {
 
 
 
+
+    fn reload_yazi_config(&mut self) {
+        self.yazi_config = load_yazi_config();
+        let warn = if self.yazi_config.warnings.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", self.yazi_config.warnings.join("; "))
+        };
+        self.message = format!(
+            "配置：show_hidden={} · sort={}{}{}",
+            self.yazi_config.show_hidden,
+            self.yazi_config.sort_by,
+            if self.yazi_config.sort_reverse { " desc" } else { "" },
+            warn
+        );
+    }
+
+    fn open_config_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        self.keymap_open = false;
+        self.config_open = true;
+        self.reload_yazi_config();
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn toggle_show_hidden(&mut self, cx: &mut Context<Self>) {
+        self.yazi_config.show_hidden = !self.yazi_config.show_hidden;
+        self.message = format!(
+            "show_hidden = {}（仅本会话；写回 yazi.toml 后置）",
+            self.yazi_config.show_hidden
+        );
+        cx.notify();
+    }
+
     fn reload_keymap_bindings(&mut self) {
         self.keymap_entries = load_mgr_keymap();
         self.keymap_bindings = build_single_key_map(&self.keymap_entries);
@@ -1134,10 +1174,14 @@ impl DesktopShell {
     fn visible_entry_keys(&self) -> Vec<String> {
         self.active_snapshot()
             .map(|snapshot| {
-                viewport_entries(snapshot, &self.state.active_tab().filter)
-                    .into_iter()
-                    .map(|entry| entry.stable_key.clone())
-                    .collect()
+                viewport_entries(
+                    snapshot,
+                    &self.state.active_tab().filter,
+                    self.yazi_config.show_hidden,
+                )
+                .into_iter()
+                .map(|entry| entry.stable_key.clone())
+                .collect()
             })
             .unwrap_or_default()
     }
@@ -1224,12 +1268,14 @@ impl DesktopShell {
     fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = false;
         self.keymap_open = false;
+        self.config_open = false;
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
     fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keymap_open = false;
+        self.config_open = false;
         self.palette_open = true;
         self.palette_index = 0;
         self.palette_input.update(cx, |input, cx| {
@@ -1242,6 +1288,7 @@ impl DesktopShell {
 
     fn open_keymap_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = false;
+        self.config_open = false;
         self.keymap_open = true;
         self.keymap_filter.clear();
         self.reload_keymap_bindings();
@@ -1335,6 +1382,13 @@ impl DesktopShell {
             PaletteAction::OpenKeymapBrowser => {
                 self.open_keymap_browser(window, cx);
                 return;
+            }
+            PaletteAction::OpenConfigPanel => {
+                self.open_config_panel(window, cx);
+                return;
+            }
+            PaletteAction::ToggleShowHidden => {
+                self.toggle_show_hidden(cx);
             }
         }
         self.close_overlays(window, cx);
@@ -1435,7 +1489,13 @@ impl Render for DesktopShell {
             .collect::<Vec<_>>();
         let entries = self
             .active_snapshot()
-            .map(|snapshot| viewport_entries(snapshot, &self.state.active_tab().filter))
+            .map(|snapshot| {
+                viewport_entries(
+                    snapshot,
+                    &self.state.active_tab().filter,
+                    self.yazi_config.show_hidden,
+                )
+            })
             .unwrap_or_default();
         let directory_entry_count = self
             .active_snapshot()
@@ -1722,7 +1782,7 @@ impl Render for DesktopShell {
                 this.select_all_visible(&visible_keys, cx);
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
-                if this.palette_open || this.keymap_open {
+                if this.palette_open || this.keymap_open || this.config_open {
                     this.close_overlays(window, cx);
                     return;
                 }
@@ -1798,6 +1858,13 @@ impl Render for DesktopShell {
                     this.open_keymap_browser(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ToggleConfigPanel, window, cx| {
+                if this.config_open {
+                    this.close_overlays(window, cx);
+                } else {
+                    this.open_config_panel(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &PaletteMoveUp, _, cx| {
                 if this.palette_open {
                     this.move_palette_selection(-1, cx);
@@ -1809,7 +1876,7 @@ impl Render for DesktopShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
-                if this.palette_open || this.keymap_open {
+                if this.palette_open || this.keymap_open || this.config_open {
                     this.close_overlays(window, cx);
                 }
             }))
@@ -2185,7 +2252,73 @@ impl Render for DesktopShell {
                 )
             })
 
-            .child(
+            
+            .when(self.config_open, |element| {
+                let body = format_summary(&self.yazi_config);
+                element.child(
+                    div()
+                        .id("config-panel")
+                        .border_1()
+                        .border_color(rgb(0x34d399))
+                        .bg(rgb(0x0f172a))
+                        .p_2()
+                        .gap_1()
+                        .child(div().child("Yazi 配置（Ctrl+Shift+,）"))
+                        .child(
+                            div()
+                                .id("config-scroll")
+                                .h(px(160.))
+                                .overflow_y_scrollbar()
+                                .child(div().text_sm().child(body)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("config-toggle-hidden")
+                                        .label(if self.yazi_config.show_hidden {
+                                            "隐藏 . 项"
+                                        } else {
+                                            "显示 . 项"
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_show_hidden(cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("config-reload")
+                                        .label("重新加载")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.reload_yazi_config();
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("config-theme")
+                                        .label("切换深浅色")
+                                        .on_click(cx.listener(|_, _, window, cx| {
+                                            let next = if cx.theme().mode.is_dark() {
+                                                ThemeMode::Light
+                                            } else {
+                                                ThemeMode::Dark
+                                            };
+                                            Theme::change(next, Some(window), cx);
+                                            cx.refresh_windows();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("config-close")
+                                        .label("关闭")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.close_overlays(window, cx)
+                                        })),
+                                ),
+                        ),
+                )
+            })
+
+.child(
                 div()
                     .flex_1()
                     .min_h_0()
@@ -2399,11 +2532,14 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             keymap_entries: Vec::new(),
             keymap_filter: String::new(),
             keymap_bindings: std::collections::HashMap::new(),
+            config_open: false,
+            yazi_config: YaziConfigSummary::default(),
             _subscriptions: vec![subscription, palette_subscription],
             layout_store,
             _watcher_tick: None,
         };
         shell.reload_keymap_bindings();
+        shell.reload_yazi_config();
         shell.ensure_active_session();
         // Prefer the shell over the first autofocused Input so Ctrl+A selects
         // directory entries immediately after launch, not an empty text field.
@@ -2446,10 +2582,11 @@ fn virtual_list_metrics(
 /// Same entry projection `DesktopShell::render` feeds into `.children(rows)`.
 /// Keep this helper as the single collection path so render-path tests cannot
 /// drift from the live FileViewport.
-fn viewport_entries(snapshot: &FolderSnapshot, filter: &str) -> Vec<Entry> {
+fn viewport_entries(snapshot: &FolderSnapshot, filter: &str, show_hidden: bool) -> Vec<Entry> {
     snapshot
         .filtered_entries(filter)
         .into_iter()
+        .filter(|entry| show_hidden || !entry_is_dotfile(&entry.display_name))
         .cloned()
         .collect()
 }
@@ -2541,6 +2678,7 @@ fn main() {
                     KeyBinding::new("ctrl-y", RetryLastOperation, None),
         KeyBinding::new("ctrl-shift-k", ToggleCommandPalette, None),
         KeyBinding::new("ctrl-shift-m", ToggleKeymapBrowser, None),
+        KeyBinding::new("ctrl-shift-,", ToggleConfigPanel, None),
                 ]);
                 open_desktop_window(cx);
             });
@@ -2596,7 +2734,7 @@ mod viewport_render_path_tests {
         assert!(snapshot.apply(ListEvent::Finished { request }));
 
         // This is the exact collection `DesktopShell::render` turns into rows.
-        let rows = viewport_entries(&snapshot, "");
+        let rows = viewport_entries(&snapshot, "", true);
         assert_eq!(snapshot.entry_count(), 4);
         assert_eq!(rows.len(), 4, "render path must keep every fixture entry");
         assert_eq!(
