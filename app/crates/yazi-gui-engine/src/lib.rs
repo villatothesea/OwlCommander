@@ -26,15 +26,24 @@ impl Location {
         if scheme.is_empty() || remainder.is_empty() {
             return Err(LocationError::Malformed(value));
         }
+        if scheme.eq_ignore_ascii_case("file") {
+            return Self::file(remainder);
+        }
         Ok(Self(value))
     }
 
     pub fn file(path: impl AsRef<str>) -> Result<Self, LocationError> {
-        let path = path.as_ref().replace('\\', "/");
+        let mut path = path.as_ref().replace('\\', "/");
         if !path.starts_with('/') && !path.get(1..2).is_some_and(|value| value == ":") {
             return Err(LocationError::NotAbsolute(path));
         }
-        Self::parse(format!("file://{path}"))
+        // `D:` means the process-relative directory on drive D in Windows;
+        // it is not the root. Normalize both direct paths and file URIs to
+        // `D:/` so directory navigation cannot silently target the wrong path.
+        if path.len() == 2 && path.get(1..2) == Some(":") {
+            path.push('/');
+        }
+        Ok(Self(format!("file://{path}")))
     }
 
     pub fn as_str(&self) -> &str {
@@ -435,6 +444,23 @@ mod tests {
         let remote = Location::parse("remote://server/home/user").expect("valid remote location");
         assert_eq!(remote.as_str(), "remote://server/home/user");
         assert!(Location::parse("C:/folder").is_err());
+    }
+
+    #[test]
+    fn drive_root_keeps_its_trailing_separator_for_paths_and_file_uris() {
+        for value in ["D:\\", "D:/", "file://D:\\", "file://D:/"] {
+            let location = if value.contains("://") {
+                Location::parse(value)
+            } else {
+                Location::file(value)
+            }
+            .expect("drive root");
+            assert_eq!(location.as_str(), "file://D:/");
+            assert_eq!(
+                location.file_path().expect("local path"),
+                PathBuf::from("D:\\")
+            );
+        }
     }
 
     #[test]
