@@ -12,8 +12,9 @@ use yazi_gui_engine::{
     RequestId,
 };
 use yazi_gui_platform::{
-    DeleteCapability, LocalShellCapability, LocationCapabilities, OperationCapabilities,
-    PlatformOperation, PlatformOperationExecutor, PlatformWatchEvent, PlatformWatchKind,
+    DeleteCapability, DirectoryWatchFactory, DirectoryWatcher, LocalShellCapability,
+    LocationCapabilities, OperationCapabilities, PlatformOperation, PlatformOperationExecutor,
+    PlatformWatchEvent, PlatformWatchKind,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1300,6 +1301,74 @@ impl FolderSession {
     }
 }
 
+/// Application/tab-owned folder state. It manages watcher replacement on
+/// navigation but exposes only snapshots and DTO dispositions to a future
+/// desktop shell; platform handles remain hidden behind `DirectoryWatcher`.
+#[derive(Default)]
+pub struct WatchedFolderSession {
+    folder: FolderSession,
+    watcher: Option<Box<dyn DirectoryWatcher>>,
+}
+
+impl WatchedFolderSession {
+    pub fn navigate(
+        &mut self,
+        bridge: &mut Bridge,
+        factory: &dyn DirectoryWatchFactory,
+        location: Location,
+    ) -> Result<&FolderSnapshot, DispatchError> {
+        self.stop_watcher()?;
+        let watcher = factory
+            .watch(location.clone())
+            .map_err(|error| DispatchError::InvalidOperation(error.0))?;
+        self.watcher = Some(watcher);
+        self.folder.begin(bridge, location);
+        let _ = self.folder.load(bridge);
+        self.folder
+            .snapshot()
+            .ok_or_else(|| DispatchError::InvalidOperation("folder session did not start".into()))
+    }
+
+    /// Drains notifications already available without blocking the caller.
+    pub fn pump(
+        &mut self,
+        bridge: &mut Bridge,
+        reconciler: &mut WatchReconciler,
+    ) -> Vec<WatchDisposition> {
+        let mut dispositions = Vec::new();
+        while let Some(Ok(event)) = self
+            .watcher
+            .as_ref()
+            .map(|watcher| watcher.events().try_recv())
+        {
+            if let Some(disposition) = self
+                .folder
+                .observe_platform_watch(bridge, reconciler, event)
+            {
+                dispositions.push(disposition);
+            }
+        }
+        dispositions
+    }
+
+    pub fn snapshot(&self) -> Option<&FolderSnapshot> {
+        self.folder.snapshot()
+    }
+
+    pub fn stop(&mut self) -> Result<(), DispatchError> {
+        self.stop_watcher()
+    }
+
+    fn stop_watcher(&mut self) -> Result<(), DispatchError> {
+        if let Some(watcher) = self.watcher.take() {
+            watcher
+                .stop()
+                .map_err(|error| DispatchError::InvalidOperation(error.0))?;
+        }
+        Ok(())
+    }
+}
+
 /// UI-free, per-folder selection state. Keys intentionally outlive a sort or
 /// filter; each range operation receives the viewport's current visible order
 /// and rebuilds the interval from the stable anchor key.
@@ -1424,6 +1493,48 @@ mod tests {
                 restore: true,
                 empty: true,
             }
+        }
+    }
+
+    struct FakeWatcher {
+        events: std::sync::mpsc::Receiver<PlatformWatchEvent>,
+        stopped: Arc<std::sync::atomic::AtomicBool>,
+    }
+    impl DirectoryWatcher for FakeWatcher {
+        fn events(&self) -> &std::sync::mpsc::Receiver<PlatformWatchEvent> {
+            &self.events
+        }
+        fn stop(self: Box<Self>) -> Result<(), yazi_gui_platform::PlatformExecutionError> {
+            self.stopped
+                .store(true, std::sync::atomic::Ordering::Release);
+            Ok(())
+        }
+    }
+
+    struct FakeWatchFactory {
+        senders: std::sync::Mutex<Vec<std::sync::mpsc::Sender<PlatformWatchEvent>>>,
+        stops: std::sync::Mutex<Vec<Arc<std::sync::atomic::AtomicBool>>>,
+    }
+    impl FakeWatchFactory {
+        fn send(&self, index: usize, event: PlatformWatchEvent) {
+            self.senders.lock().expect("watch senders")[index]
+                .send(event)
+                .expect("send watcher event");
+        }
+    }
+    impl DirectoryWatchFactory for FakeWatchFactory {
+        fn watch(
+            &self,
+            _: Location,
+        ) -> Result<Box<dyn DirectoryWatcher>, yazi_gui_platform::PlatformExecutionError> {
+            let (sender, events) = std::sync::mpsc::channel();
+            let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            self.senders.lock().expect("watch senders").push(sender);
+            self.stops
+                .lock()
+                .expect("watch stops")
+                .push(stopped.clone());
+            Ok(Box::new(FakeWatcher { events, stopped }))
         }
     }
 
@@ -2539,6 +2650,61 @@ mod tests {
                 .map(|entry| entry.stable_key.as_str())
                 .collect::<Vec<_>>(),
             ["item"]
+        );
+    }
+
+    #[test]
+    fn watched_folder_session_replaces_watchers_and_pumps_external_events() {
+        let first = Location::file("C:/first").expect("first");
+        let second = Location::file("C:/second").expect("second");
+        let engine: SharedEngine = Arc::new(
+            MemoryEngine::default()
+                .with_folder(first.clone(), vec![entry("one", "one.txt", false)])
+                .with_folder(second.clone(), vec![entry("two", "two.txt", false)]),
+        );
+        let mut bridge = Bridge::new(engine, Arc::new(FakeCapabilities));
+        let factory = FakeWatchFactory {
+            senders: std::sync::Mutex::new(Vec::new()),
+            stops: std::sync::Mutex::new(Vec::new()),
+        };
+        let mut session = WatchedFolderSession::default();
+        let mut reconciler = WatchReconciler::default();
+        session
+            .navigate(&mut bridge, &factory, first)
+            .expect("navigate first");
+        session
+            .navigate(&mut bridge, &factory, second.clone())
+            .expect("navigate second");
+        assert!(
+            factory.stops.lock().expect("watch stops")[0]
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
+        factory.send(
+            1,
+            PlatformWatchEvent::Changed {
+                location: Location::file("C:/second/external.txt").expect("external"),
+                kind: PlatformWatchKind::Created,
+                revision: 1,
+            },
+        );
+        assert_eq!(
+            session.pump(&mut bridge, &mut reconciler),
+            vec![WatchDisposition::RefreshExternal]
+        );
+        assert_eq!(
+            session
+                .snapshot()
+                .expect("snapshot")
+                .entries()
+                .into_iter()
+                .map(|entry| entry.stable_key.as_str())
+                .collect::<Vec<_>>(),
+            ["two"]
+        );
+        session.stop().expect("stop watcher");
+        assert!(
+            factory.stops.lock().expect("watch stops")[1]
+                .load(std::sync::atomic::Ordering::Acquire)
         );
     }
 

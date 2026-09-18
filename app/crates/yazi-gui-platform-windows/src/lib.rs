@@ -45,9 +45,9 @@ use windows::{
 };
 use yazi_gui_engine::Location;
 use yazi_gui_platform::{
-    DeleteCapability, LocalShellCapability, LocationCapabilities, OperationCapabilities,
-    PlatformExecutionError, PlatformOperation, PlatformOperationExecutor, PlatformWatchEvent,
-    PlatformWatchKind,
+    DeleteCapability, DirectoryWatchFactory, DirectoryWatcher, LocalShellCapability,
+    LocationCapabilities, OperationCapabilities, PlatformExecutionError, PlatformOperation,
+    PlatformOperationExecutor, PlatformWatchEvent, PlatformWatchKind,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -61,10 +61,11 @@ const FILE_NOTIFY_HEADER_BYTES: usize = 12;
 pub struct WindowsDirectoryWatcher {
     stop: Sender<()>,
     worker: Option<JoinHandle<()>>,
+    events: Receiver<PlatformWatchEvent>,
 }
 
 impl WindowsDirectoryWatcher {
-    pub fn start(directory: Location) -> Result<(Self, Receiver<PlatformWatchEvent>)> {
+    pub fn start(directory: Location) -> Result<Self> {
         let directory = directory.file_path()?;
         let (stop, stop_rx) = mpsc::channel();
         let (events, event_rx) = mpsc::channel();
@@ -75,13 +76,11 @@ impl WindowsDirectoryWatcher {
         ready_rx
             .recv_timeout(REQUEST_TIMEOUT)
             .context("Windows directory watcher did not become ready")??;
-        Ok((
-            Self {
-                stop,
-                worker: Some(worker),
-            },
-            event_rx,
-        ))
+        Ok(Self {
+            stop,
+            worker: Some(worker),
+            events: event_rx,
+        })
     }
 
     pub fn stop(mut self) -> Result<()> {
@@ -96,6 +95,32 @@ impl WindowsDirectoryWatcher {
                 .map_err(|_| anyhow::anyhow!("Windows directory watcher panicked"))?;
         }
         Ok(())
+    }
+}
+
+impl DirectoryWatcher for WindowsDirectoryWatcher {
+    fn events(&self) -> &Receiver<PlatformWatchEvent> {
+        &self.events
+    }
+
+    fn stop(self: Box<Self>) -> Result<(), PlatformExecutionError> {
+        (*self)
+            .stop()
+            .map_err(|error| PlatformExecutionError(error.to_string()))
+    }
+}
+
+#[derive(Default)]
+pub struct WindowsDirectoryWatchFactory;
+
+impl DirectoryWatchFactory for WindowsDirectoryWatchFactory {
+    fn watch(
+        &self,
+        directory: Location,
+    ) -> Result<Box<dyn DirectoryWatcher>, PlatformExecutionError> {
+        WindowsDirectoryWatcher::start(directory)
+            .map(|watcher| Box::new(watcher) as Box<dyn DirectoryWatcher>)
+            .map_err(|error| PlatformExecutionError(error.to_string()))
     }
 }
 
@@ -635,7 +660,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("yazi-directory-watcher-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("watch fixture");
-        let (watcher, _events) = WindowsDirectoryWatcher::start(
+        let watcher = WindowsDirectoryWatcher::start(
             Location::file(root.to_string_lossy()).expect("watch location"),
         )
         .expect("start watcher");
@@ -648,14 +673,14 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("yazi-directory-events-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("watch fixture");
-        let (watcher, events) = WindowsDirectoryWatcher::start(
+        let watcher = WindowsDirectoryWatcher::start(
             Location::file(root.to_string_lossy()).expect("watch location"),
         )
         .expect("start watcher");
         let child = root.join("created.txt");
         std::fs::write(&child, "fixture").expect("create watched file");
         let expected = Location::file(child.to_string_lossy()).expect("child location");
-        let found = (0..4).filter_map(|_| events.recv_timeout(Duration::from_secs(1)).ok()).any(|event| {
+        let found = (0..4).filter_map(|_| watcher.events().recv_timeout(Duration::from_secs(1)).ok()).any(|event| {
             matches!(event, PlatformWatchEvent::Changed { location, kind: PlatformWatchKind::Created, .. } if location == expected)
         });
         watcher.stop().expect("stop watcher");

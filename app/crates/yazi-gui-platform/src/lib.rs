@@ -1,5 +1,6 @@
 //! Pure platform interfaces. Windows COM types never cross this boundary.
 
+use std::sync::mpsc::Receiver;
 use yazi_gui_engine::Location;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,4 +77,18 @@ pub enum PlatformWatchKind {
     Created,
     Modified,
     Removed,
+}
+
+/// Platform lifecycle owner for one local directory notification stream. A
+/// desktop tab keeps only this data boundary and never a native watcher handle.
+pub trait DirectoryWatcher: Send {
+    fn events(&self) -> &Receiver<PlatformWatchEvent>;
+    fn stop(self: Box<Self>) -> Result<(), PlatformExecutionError>;
+}
+
+pub trait DirectoryWatchFactory: Send + Sync {
+    fn watch(
+        &self,
+        directory: Location,
+    ) -> Result<Box<dyn DirectoryWatcher>, PlatformExecutionError>;
 }
