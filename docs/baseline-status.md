@@ -17,6 +17,10 @@ Captured: 2026-09-18, Asia/Shanghai.
 * The second platform POC queues local `IFileOperation` copy, rename and
   recycle work exclusively through that broker. Its Windows test verifies the
   filesystem effects and the broker's normalized completion result.
+* The third platform POC wires the frozen GPUI Windows backend's inbound
+  `CF_HDROP` handling to `ExternalPaths` and its outbound `FileDragPaths`
+  support to an Explorer-targeted drag tile. Its real Explorer round-trip is a
+  documented manual gate, not an inferred automated result.
 * `scripts/bootstrap.ps1 -VerifyOnly` has completed successfully.
 
 ## Integrity values
