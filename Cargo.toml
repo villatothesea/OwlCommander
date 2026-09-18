@@ -18,7 +18,7 @@ anyhow = "=1.0.104"
 # vendor/ for audit/patch work; this exact published crate is locked and then
 # copied into `.cargo/vendor` by scripts/bootstrap.ps1 for actual builds.
 gpui-kit = "=0.6.1"
-windows = { version = "=0.61.3", features = ["Win32_System_Com", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [workspace.lints.rust]
 unsafe_code = "warn"

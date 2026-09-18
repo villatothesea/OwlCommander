@@ -14,6 +14,9 @@ Captured: 2026-09-18, Asia/Shanghai.
   request/reply round trip while the broker pumps messages, and joins it
   deterministically. `cargo +1.98.0 test --locked --offline -p yazi-gui-poc`
   and Clippy pass.
+* The second platform POC queues local `IFileOperation` copy, rename and
+  recycle work exclusively through that broker. Its Windows test verifies the
+  filesystem effects and the broker's normalized completion result.
 * `scripts/bootstrap.ps1 -VerifyOnly` has completed successfully.
 
 ## Integrity values
