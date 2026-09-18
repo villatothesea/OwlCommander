@@ -1,5 +1,6 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
+use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -617,6 +618,9 @@ impl Render for DesktopShell {
             div()
                 .flex_1()
                 .min_h_0()
+                .relative()
+                .flex()
+                .flex_col()
                 .border_1()
                 .border_color(rgb(0x64748b))
                 .on_mouse_down(
@@ -632,7 +636,8 @@ impl Render for DesktopShell {
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.end_rubber_band(cx)),
                 )
-                .child(list)
+                .child(list.flex_1().min_h_0())
+                .scrollbar(&self.virtual_scroll, ScrollbarAxis::Vertical)
                 .into_any_element()
         } else {
             let virtual_entries = entries.clone();
@@ -660,6 +665,9 @@ impl Render for DesktopShell {
             div()
                 .flex_1()
                 .min_h_0()
+                .relative()
+                .flex()
+                .flex_col()
                 .border_1()
                 .border_color(rgb(0x64748b))
                 .on_mouse_down(
@@ -691,7 +699,8 @@ impl Render for DesktopShell {
                         )
                     },
                 )
-                .child(list)
+                .child(list.flex_1().min_h_0())
+                .scrollbar(&self.virtual_scroll, ScrollbarAxis::Vertical)
                 .into_any_element()
         };
         let location = self.state.active_tab().location.as_str().to_owned();
