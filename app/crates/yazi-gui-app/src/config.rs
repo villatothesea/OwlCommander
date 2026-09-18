@@ -176,18 +176,16 @@ fn apply_theme_text(summary: &mut YaziConfigSummary, text: &str, dark: bool) {
             continue;
         };
         if section.as_str() == "[flavor]" {
-            if key == "dark" {
-                if let Some(v) = parse_string(value) {
-                    if dark {
-                        summary.theme_flavor_dark = v;
-                    }
-                }
-            } else if key == "light" {
-                if let Some(v) = parse_string(value) {
-                    if !dark {
-                        summary.theme_flavor_light = v;
-                    }
-                }
+            if key == "dark"
+                && dark
+                && let Some(v) = parse_string(value)
+            {
+                summary.theme_flavor_dark = v;
+            } else if key == "light"
+                && !dark
+                && let Some(v) = parse_string(value)
+            {
+                summary.theme_flavor_light = v;
             }
         }
     }
