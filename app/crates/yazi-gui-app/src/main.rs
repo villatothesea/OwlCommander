@@ -469,9 +469,13 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
                 }
             },
         );
-        let address_subscription = cx.subscribe(
+        // Input submission is a window-scoped event. Keeping this subscription
+        // in the window context is required for the focused address control to
+        // deliver Enter reliably after a desktop window is recreated.
+        let address_subscription = cx.subscribe_in(
             &address_input,
-            |this: &mut DesktopShell, input, event, cx| {
+            window,
+            |this: &mut DesktopShell, input, event, _, cx| {
                 if !matches!(event, InputEvent::PressEnter { .. }) {
                     return;
                 }
