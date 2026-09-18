@@ -193,6 +193,72 @@ fn plan_key(plan: &OperationPlan) -> String {
     )
 }
 
+/// Filesystem change observed by a provider watcher. The monotonically
+/// increasing revision is provider-owned; it replaces wall-clock comparisons
+/// so reconciliation is deterministic in tests and across machines.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WatchKind {
+    Created,
+    Modified,
+    Removed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WatchEvent {
+    pub location: Location,
+    pub kind: WatchKind,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WatchDisposition {
+    ConsumedExpected { task: TaskId },
+    RefreshExternal,
+}
+
+#[derive(Clone, Debug)]
+struct ExpectedEffect {
+    task: TaskId,
+    locations: BTreeSet<Location>,
+    expires_after_revision: u64,
+}
+
+/// Matches only the specific locations expected from a dispatched plan, for a
+/// bounded watcher-revision window. Anything else forces a refresh: this avoids
+/// hiding unrelated Explorer edits or partial operation failures.
+#[derive(Default)]
+pub struct WatchReconciler {
+    expected: Vec<ExpectedEffect>,
+}
+
+impl WatchReconciler {
+    pub fn expect(&mut self, task: TaskId, plan: &OperationPlan, current_revision: u64) {
+        let mut locations = plan.sources.iter().cloned().collect::<BTreeSet<_>>();
+        if let Some(destination) = &plan.destination {
+            locations.insert(destination.clone());
+        }
+        self.expected.push(ExpectedEffect {
+            task,
+            locations,
+            expires_after_revision: current_revision.saturating_add(8),
+        });
+    }
+
+    pub fn observe(&mut self, event: WatchEvent) -> WatchDisposition {
+        self.expected
+            .retain(|effect| effect.expires_after_revision >= event.revision);
+        let Some(index) = self.expected.iter().position(|effect| {
+            effect.locations.contains(&event.location)
+                && effect.expires_after_revision >= event.revision
+        }) else {
+            return WatchDisposition::RefreshExternal;
+        };
+        let task = self.expected[index].task;
+        self.expected.remove(index);
+        WatchDisposition::ConsumedExpected { task }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct TaskId(pub u64);
 
@@ -818,6 +884,74 @@ mod tests {
         });
         assert!(
             matches!(events.last(), Some(NormalizedTaskEvent::Failed { message, .. }) if message == "remote connection lost")
+        );
+    }
+
+    #[test]
+    fn watcher_consumes_only_matching_effects_inside_the_revision_window() {
+        let mut reconciler = WatchReconciler::default();
+        let source = Location::file("C:/source.txt").expect("source");
+        let destination = Location::file("C:/destination").expect("destination");
+        let plan = OperationPlan {
+            kind: OperationKind::Copy,
+            sources: vec![source.clone()],
+            destination: Some(destination.clone()),
+            executor: ExecutorKind::WindowsShell,
+            delete_capability: None,
+        };
+        reconciler.expect(TaskId(7), &plan, 10);
+        assert_eq!(
+            reconciler.observe(WatchEvent {
+                location: destination,
+                kind: WatchKind::Modified,
+                revision: 12,
+            }),
+            WatchDisposition::ConsumedExpected { task: TaskId(7) }
+        );
+        assert_eq!(
+            reconciler.observe(WatchEvent {
+                location: source,
+                kind: WatchKind::Removed,
+                revision: 12,
+            }),
+            WatchDisposition::RefreshExternal,
+            "one expected event does not silence later unrelated/partial changes"
+        );
+    }
+
+    #[test]
+    fn watcher_refreshes_unmatched_and_expired_events() {
+        let mut reconciler = WatchReconciler::default();
+        let source = Location::file("C:/source.txt").expect("source");
+        reconciler.expect(
+            TaskId(8),
+            &OperationPlan {
+                kind: OperationKind::Delete,
+                sources: vec![source.clone()],
+                destination: None,
+                executor: ExecutorKind::WindowsShell,
+                delete_capability: Some(DeleteCapability::Recycle {
+                    restore: true,
+                    empty: true,
+                }),
+            },
+            1,
+        );
+        assert_eq!(
+            reconciler.observe(WatchEvent {
+                location: Location::file("C:/other.txt").expect("other"),
+                kind: WatchKind::Created,
+                revision: 2,
+            }),
+            WatchDisposition::RefreshExternal
+        );
+        assert_eq!(
+            reconciler.observe(WatchEvent {
+                location: source,
+                kind: WatchKind::Removed,
+                revision: 10,
+            }),
+            WatchDisposition::RefreshExternal
         );
     }
 }
