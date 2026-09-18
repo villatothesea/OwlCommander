@@ -723,6 +723,92 @@ impl FolderSession {
     }
 }
 
+/// UI-free, per-folder selection state. Keys intentionally outlive a sort or
+/// filter; each range operation receives the viewport's current visible order
+/// and rebuilds the interval from the stable anchor key.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SelectionModel {
+    selected: BTreeSet<String>,
+    anchor: Option<String>,
+}
+
+impl SelectionModel {
+    pub fn selected(&self) -> &BTreeSet<String> {
+        &self.selected
+    }
+
+    pub fn anchor(&self) -> Option<&str> {
+        self.anchor.as_deref()
+    }
+
+    pub fn is_selected(&self, stable_key: &str) -> bool {
+        self.selected.contains(stable_key)
+    }
+
+    pub fn clear(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+    }
+
+    /// Replaces the selection with one visible item and establishes the range
+    /// anchor. Returns false when a hit-test result is no longer visible.
+    pub fn select_only(&mut self, stable_key: &str, visible_keys: &[String]) -> bool {
+        if !visible_keys.iter().any(|key| key == stable_key) {
+            return false;
+        }
+        self.selected.clear();
+        self.selected.insert(stable_key.into());
+        self.anchor = Some(stable_key.into());
+        true
+    }
+
+    /// Ctrl-click toggles one visible item without affecting the other keys.
+    /// The clicked item becomes the next Shift range anchor, including when it
+    /// was removed, matching Windows file-view focus behavior.
+    pub fn toggle(&mut self, stable_key: &str, visible_keys: &[String]) -> bool {
+        if !visible_keys.iter().any(|key| key == stable_key) {
+            return false;
+        }
+        if !self.selected.remove(stable_key) {
+            self.selected.insert(stable_key.into());
+        }
+        self.anchor = Some(stable_key.into());
+        true
+    }
+
+    /// Replaces selection with the inclusive interval from the stable anchor
+    /// to `stable_key` in the current sort/filter order. If that anchor was
+    /// filtered out, the target safely becomes the new single selection.
+    pub fn select_range(&mut self, stable_key: &str, visible_keys: &[String]) -> bool {
+        let Some(target_index) = visible_keys.iter().position(|key| key == stable_key) else {
+            return false;
+        };
+        let anchor_index = self
+            .anchor
+            .as_ref()
+            .and_then(|anchor| visible_keys.iter().position(|key| key == anchor));
+        let Some(anchor_index) = anchor_index else {
+            return self.select_only(stable_key, visible_keys);
+        };
+        let (start, end) = if anchor_index <= target_index {
+            (anchor_index, target_index)
+        } else {
+            (target_index, anchor_index)
+        };
+        self.selected = visible_keys[start..=end].iter().cloned().collect();
+        true
+    }
+
+    /// Right-clicking an unselected row selects just that row before a context
+    /// menu is built; right-clicking an existing selection preserves it.
+    pub fn select_context_target(&mut self, stable_key: &str, visible_keys: &[String]) -> bool {
+        if self.is_selected(stable_key) {
+            return visible_keys.iter().any(|key| key == stable_key);
+        }
+        self.select_only(stable_key, visible_keys)
+    }
+}
+
 fn event_request(event: &ListEvent) -> &ListRequest {
     match event {
         ListEvent::Started { request }
@@ -1248,5 +1334,63 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["second"]
         );
+    }
+
+    fn keys(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).into()).collect()
+    }
+
+    #[test]
+    fn selection_model_supports_single_toggle_and_context_selection() {
+        let visible = keys(&["a", "b", "c"]);
+        let mut selection = SelectionModel::default();
+        assert!(selection.select_only("b", &visible));
+        assert_eq!(selection.selected(), &BTreeSet::from(["b".into()]));
+        assert!(selection.toggle("c", &visible));
+        assert_eq!(
+            selection.selected(),
+            &BTreeSet::from(["b".into(), "c".into()])
+        );
+        assert!(selection.select_context_target("c", &visible));
+        assert_eq!(
+            selection.selected(),
+            &BTreeSet::from(["b".into(), "c".into()])
+        );
+        assert!(selection.select_context_target("a", &visible));
+        assert_eq!(selection.selected(), &BTreeSet::from(["a".into()]));
+        assert_eq!(selection.anchor(), Some("a"));
+    }
+
+    #[test]
+    fn selection_model_rebuilds_ranges_from_stable_anchor_after_resort() {
+        let initial = keys(&["a", "b", "c", "d"]);
+        let sorted_and_filtered = keys(&["d", "b", "a"]);
+        let mut selection = SelectionModel::default();
+        assert!(selection.select_only("b", &initial));
+        assert!(selection.select_range("d", &initial));
+        assert_eq!(
+            selection.selected(),
+            &BTreeSet::from(["b".into(), "c".into(), "d".into()])
+        );
+
+        assert!(selection.select_range("a", &sorted_and_filtered));
+        assert_eq!(
+            selection.selected(),
+            &BTreeSet::from(["a".into(), "b".into()])
+        );
+        assert_eq!(selection.anchor(), Some("b"));
+    }
+
+    #[test]
+    fn selection_model_uses_target_when_its_anchor_is_filtered_out() {
+        let initial = keys(&["a", "b", "c"]);
+        let filtered = keys(&["a", "c"]);
+        let mut selection = SelectionModel::default();
+        assert!(selection.select_only("b", &initial));
+        assert!(selection.select_range("c", &filtered));
+        assert_eq!(selection.selected(), &BTreeSet::from(["c".into()]));
+        assert_eq!(selection.anchor(), Some("c"));
+        assert!(!selection.toggle("missing", &filtered));
+        assert_eq!(selection.selected(), &BTreeSet::from(["c".into()]));
     }
 }
