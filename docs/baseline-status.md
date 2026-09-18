@@ -7,7 +7,8 @@ Captured: 2026-09-18, Asia/Shanghai.
 * The repository is initialized at `D:\MyWords\VibeCoding\YaziGPUI`.
 * `vendor/yazi`, `vendor/gpui-component`, and sparse audit-only `vendor/zed` are detached at the commits recorded in `UPSTREAM_LOCK.json`.
 * Rust `1.98.0-x86_64-pc-windows-msvc` is installed and selected by `rust-toolchain.toml`.
-* Root Cargo workspace and `app/crates/yazi-gui-poc` exist. The POC is purposely a compile-only window shell; it contains no product logic.
+* Root Cargo workspace and `app/crates/yazi-gui-poc` exist. The POC is a
+  phase-A probe only; it contains no product filesystem workflow.
 * Cargo dependency resolution is locked in the root `Cargo.lock`; 852 resolved crates are copied into `.cargo/vendor`; `.cargo/config.toml` replaces crates.io with that directory.
 * `cargo +1.98.0 build --locked --offline -p yazi-gui-poc` has completed successfully.
 * The first platform POC now starts a dedicated STA COM broker, verifies a
@@ -26,6 +27,12 @@ Captured: 2026-09-18, Asia/Shanghai.
 * The fifth platform POC renders 100,000 deterministic rows through the
   frozen component library's range-based virtual list. Real filesystem and
   frame-budget measurements remain benchmark gates.
+* The sixth platform POC supplies a bounded 5,000-image thumbnail residency
+  model and deterministic `flat-100k`/`images-5k` fixture generators. Live
+  decoder/GPU measurements remain benchmark gates.
+* Frozen built-in Lua plugins are enumerated by a network-free generator into
+  `docs/compatibility/builtin-plugin-inventory.md`; no compatibility is
+  claimed until each row has a runtime contract result.
 * `scripts/bootstrap.ps1 -VerifyOnly` has completed successfully.
 
 ## Integrity values
@@ -39,4 +46,8 @@ The same values are stored in `UPSTREAM_LOCK.json`; rerun bootstrap only when in
 
 ## Still deliberately blocked
 
-The baseline proves source resolution and a GPUI Component compile, not a GUI runtime or filesystem product. Before phase B begins, phase-A POCs from `platform-operation-contract.md` must produce their decision logs and the benchmark generator/recording setup in `benchmarks/README.md` must exist.
+The automated baseline now proves source resolution, the broker/Shell probes,
+native input/drag wiring, virtual-list wiring, thumbnail budget policy and
+fixture/inventory generators. It does not prove a GUI runtime or filesystem
+product. Before phase B begins, every row in `docs/phase-a-acceptance.md` must
+have a recorded device/runtime result.

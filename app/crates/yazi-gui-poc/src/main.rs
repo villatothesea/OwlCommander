@@ -1,4 +1,5 @@
 mod broker;
+mod thumbnail_cache;
 
 use broker::WindowsComBroker;
 use gpui_kit::component::input::{Input, InputState};
