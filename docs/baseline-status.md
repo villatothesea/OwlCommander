@@ -1,0 +1,30 @@
+# Executable baseline status
+
+Captured: 2026-09-18, Asia/Shanghai.
+
+## Completed
+
+* The repository is initialized at `D:\MyWords\VibeCoding\YaziGPUI`.
+* `vendor/yazi`, `vendor/gpui-component`, and sparse audit-only `vendor/zed` are detached at the commits recorded in `UPSTREAM_LOCK.json`.
+* Rust `1.98.0-x86_64-pc-windows-msvc` is installed and selected by `rust-toolchain.toml`.
+* Root Cargo workspace and `app/crates/yazi-gui-poc` exist. The POC is purposely a compile-only window shell; it contains no product logic.
+* Cargo dependency resolution is locked in the root `Cargo.lock`; 852 resolved crates are copied into `.cargo/vendor`; `.cargo/config.toml` replaces crates.io with that directory.
+* `cargo +1.98.0 build --locked --offline -p yazi-gui-poc` has completed successfully.
+* The first platform POC now starts a dedicated STA COM broker, verifies a
+  request/reply round trip while the broker pumps messages, and joins it
+  deterministically. `cargo +1.98.0 test --locked --offline -p yazi-gui-poc`
+  and Clippy pass.
+* `scripts/bootstrap.ps1 -VerifyOnly` has completed successfully.
+
+## Integrity values
+
+| Artifact | SHA-256 |
+|---|---|
+| `Cargo.lock` | `087c7cd83c015504b35beb58217532f705806cd2e9af37e39ad37cf2f4243bd9` |
+| normalized `.cargo/vendor` file manifest | `89f85d89b23d7550919b4f8b6f943c4fead08516df7f440cd0867754ed73a38c` |
+
+The same values are stored in `UPSTREAM_LOCK.json`; rerun bootstrap only when intentionally creating a new baseline. Normal verification is network-free.
+
+## Still deliberately blocked
+
+The baseline proves source resolution and a GPUI Component compile, not a GUI runtime or filesystem product. Before phase B begins, phase-A POCs from `platform-operation-contract.md` must produce their decision logs and the benchmark generator/recording setup in `benchmarks/README.md` must exist.

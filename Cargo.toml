@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["app/crates/yazi-gui-poc"]
+default-members = ["app/crates/yazi-gui-poc"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.98.0"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+authors = ["YaziGPUI contributors"]
+
+[workspace.dependencies]
+anyhow = "=1.0.104"
+# Do not use `vendor/gpui-component/crates/kit` as a path dependency here.
+# Cargo would make this root the workspace of that nested project and break its
+# `workspace.dependencies`. The reviewed source snapshot is retained under
+# vendor/ for audit/patch work; this exact published crate is locked and then
+# copied into `.cargo/vendor` by scripts/bootstrap.ps1 for actual builds.
+gpui-kit = "=0.6.1"
+windows = { version = "=0.61.3", features = ["Win32_System_Com", "Win32_UI_WindowsAndMessaging"] }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
