@@ -30,7 +30,9 @@ gpui_kit::actions!(
         ToggleTheme,
         DetailsView,
         ListView,
-        GridView
+        GridView,
+        SelectAll,
+        ClearSelection
     ]
 );
 
@@ -153,6 +155,18 @@ impl DesktopShell {
         } else {
             cx.notify();
         }
+    }
+
+    fn select_all_visible(&mut self, visible_keys: &[String], cx: &mut Context<Self>) {
+        self.active_selection().select_all_visible(visible_keys);
+        self.message = format!("已选择 {} 项", visible_keys.len());
+        cx.notify();
+    }
+
+    fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.active_selection().clear();
+        self.message = "已清除选择".into();
+        cx.notify();
     }
 
     fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -298,7 +312,12 @@ impl Render for DesktopShell {
         } else if !error.is_empty() {
             error
         } else {
-            self.message.clone()
+            let selection_count = selected_keys.len();
+            if selection_count > 0 {
+                format!("已选择 {selection_count} 项 · {}", self.message)
+            } else {
+                self.message.clone()
+            }
         };
         div()
             .on_action(cx.listener(|_, _: &NewWindow, _, cx| {
@@ -364,6 +383,20 @@ impl Render for DesktopShell {
                     cx,
                 )
             }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                let visible_keys = this
+                    .active_snapshot()
+                    .map(|snapshot| {
+                        snapshot
+                            .filtered_entries(&this.state.active_tab().filter)
+                            .into_iter()
+                            .map(|entry| entry.stable_key.clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                this.select_all_visible(&visible_keys, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
             .size_full()
             .flex_col()
             .p_3()
@@ -693,6 +726,8 @@ fn main() {
             KeyBinding::new("ctrl-1", DetailsView, None),
             KeyBinding::new("ctrl-2", ListView, None),
             KeyBinding::new("ctrl-3", GridView, None),
+            KeyBinding::new("ctrl-a", SelectAll, None),
+            KeyBinding::new("escape", ClearSelection, None),
         ]);
         open_desktop_window(cx);
     });

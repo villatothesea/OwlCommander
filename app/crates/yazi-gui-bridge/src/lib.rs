@@ -1416,6 +1416,13 @@ impl SelectionModel {
         self.anchor = None;
     }
 
+    /// Selects all currently visible entries. Filtered-out entries are not
+    /// included; callers pass the viewport's ordered keys explicitly.
+    pub fn select_all_visible(&mut self, visible_keys: &[String]) {
+        self.selected = visible_keys.iter().cloned().collect();
+        self.anchor = visible_keys.first().cloned();
+    }
+
     /// Reconciles selection after a completed directory snapshot, not after a
     /// temporary filter. Entries which no longer exist are removed; filtered
     /// but still-present entries remain selected. The anchor is cleared only
@@ -2791,6 +2798,21 @@ mod tests {
         );
         assert!(selection.select_context_target("a", &visible));
         assert_eq!(selection.selected(), &BTreeSet::from(["a".into()]));
+        assert_eq!(selection.anchor(), Some("a"));
+    }
+
+    #[test]
+    fn selection_model_selects_only_the_currently_visible_entries() {
+        let visible = keys(&["a", "c"]);
+        let mut selection = SelectionModel::default();
+        assert!(selection.select_only("b", &keys(&["a", "b", "c"])));
+
+        selection.select_all_visible(&visible);
+
+        assert_eq!(
+            selection.selected(),
+            &BTreeSet::from(["a".into(), "c".into()])
+        );
         assert_eq!(selection.anchor(), Some("a"));
     }
 
