@@ -8,6 +8,7 @@ members = [
   "app/crates/yazi-gui-platform-windows",
   "app/crates/yazi-gui-bridge",
   "app/crates/yazi-gui-application",
+  "app/crates/yazi-gui-storage",
   "app/crates/yazi-gui-testkit",
 ]
 default-members = [
@@ -18,6 +19,7 @@ default-members = [
   "app/crates/yazi-gui-platform-windows",
   "app/crates/yazi-gui-bridge",
   "app/crates/yazi-gui-application",
+  "app/crates/yazi-gui-storage",
   "app/crates/yazi-gui-testkit",
 ]
 

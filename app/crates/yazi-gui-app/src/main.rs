@@ -9,6 +9,7 @@ use yazi_gui_application::{AppAction, TabId, WindowSession};
 use yazi_gui_bridge::{Bridge, FolderSnapshot, WatchReconciler, WatchedFolderSession};
 use yazi_gui_engine::{LocalFileEngine, Location};
 use yazi_gui_platform_windows::{WindowsDirectoryWatchFactory, WindowsShellExecutor};
+use yazi_gui_storage::LayoutStore;
 
 gpui_kit::actions!(
     shell,
@@ -41,14 +42,25 @@ struct DesktopShell {
     filter_input: Entity<InputState>,
     address_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
+    layout_store: LayoutStore,
 }
 
 impl DesktopShell {
     fn dispatch(&mut self, action: AppAction, cx: &mut Context<Self>) {
+        let layout_changed = matches!(
+            action,
+            AppAction::ToggleSidebar
+                | AppAction::TogglePreview
+                | AppAction::ToggleTaskDock
+                | AppAction::ResetLayout
+        );
         let changed = self.state.reduce(action);
         if changed {
             self.ensure_active_session();
             self.refresh_active();
+        }
+        if layout_changed && let Err(error) = self.layout_store.save(&self.state.layout) {
+            self.message = format!("无法保存布局：{error}");
         }
         cx.notify();
     }
@@ -382,6 +394,8 @@ fn main() {
                     InputState::new(window, cx)
                         .placeholder("输入绝对路径或 provider URI，按 Enter 导航")
                 });
+                let layout_store = LayoutStore::user_default();
+                let layout = layout_store.load();
                 let capabilities =
                     Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
                 let view = cx.new(|cx| {
@@ -418,7 +432,7 @@ fn main() {
                         },
                     );
                     let mut shell = DesktopShell {
-                        state: WindowSession::new(initial),
+                        state: WindowSession::with_layout(initial, layout),
                         bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
                         watches: BTreeMap::new(),
                         watcher_factory: WindowsDirectoryWatchFactory,
@@ -427,6 +441,7 @@ fn main() {
                         filter_input,
                         address_input,
                         _subscriptions: vec![subscription, address_subscription],
+                        layout_store,
                     };
                     shell.ensure_active_session();
                     shell

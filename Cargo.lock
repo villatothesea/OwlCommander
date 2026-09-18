@@ -8550,6 +8550,7 @@ dependencies = [
  "yazi-gui-bridge",
  "yazi-gui-engine",
  "yazi-gui-platform-windows",
+ "yazi-gui-storage",
 ]
 
 [[package]]
@@ -8598,6 +8599,13 @@ dependencies = [
  "log",
  "windows 0.61.3",
  "windows-core 0.61.2",
+]
+
+[[package]]
+name = "yazi-gui-storage"
+version = "0.1.0"
+dependencies = [
+ "yazi-gui-application",
 ]
 
 [[package]]

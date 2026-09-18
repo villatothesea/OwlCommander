@@ -11,6 +11,7 @@ yazi-gui-application = { path = "../yazi-gui-application" }
 yazi-gui-bridge = { path = "../yazi-gui-bridge" }
 yazi-gui-engine = { path = "../yazi-gui-engine" }
 yazi-gui-platform-windows = { path = "../yazi-gui-platform-windows" }
+yazi-gui-storage = { path = "../yazi-gui-storage" }
 
 [lints]
 workspace = true

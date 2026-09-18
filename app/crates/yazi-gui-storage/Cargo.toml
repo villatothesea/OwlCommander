@@ -1,0 +1,12 @@
+[package]
+name = "yazi-gui-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+yazi-gui-application = { path = "../yazi-gui-application" }
+
+[lints]
+workspace = true

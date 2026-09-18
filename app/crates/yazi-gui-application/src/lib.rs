@@ -195,12 +195,15 @@ pub struct WindowSession {
 
 impl WindowSession {
     pub fn new(initial: Location) -> Self {
+        Self::with_layout(initial, LayoutState::default())
+    }
+    pub fn with_layout(initial: Location, layout: LayoutState) -> Self {
         let active = TabId(1);
         Self {
             tabs: BTreeMap::from([(active, TabState::new(active, initial))]),
             active,
             next_tab: 2,
-            layout: LayoutState::default(),
+            layout,
         }
     }
     pub fn active_tab(&self) -> &TabState {
