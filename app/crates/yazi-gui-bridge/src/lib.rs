@@ -75,7 +75,7 @@ impl DispatchRouter {
         destination: Option<Location>,
     ) -> Result<OperationPlan, DispatchError> {
         let source = sources.first().ok_or(DispatchError::EmptySources)?;
-        let is_local = source.as_str().starts_with("file://");
+        let is_local = is_file_location(source);
         let executor = if is_local
             && self.capabilities.local_shell_capability(source) == LocalShellCapability::Available
         {
@@ -106,6 +106,16 @@ impl DispatchRouter {
         if kind == OperationKind::Rename && sources.len() != 1 {
             return Err(DispatchError::InvalidOperation(
                 "rename requires exactly one source".into(),
+            ));
+        }
+        if executor == ExecutorKind::WindowsShell
+            && (!sources.iter().all(is_file_location)
+                || destination
+                    .as_ref()
+                    .is_some_and(|location| !is_file_location(location)))
+        {
+            return Err(DispatchError::InvalidOperation(
+                "Windows Shell operations require file:// sources and destination".into(),
             ));
         }
         Ok(OperationPlan {
@@ -155,6 +165,10 @@ impl DispatchRouter {
         }
         Ok((task, events))
     }
+}
+
+fn is_file_location(location: &Location) -> bool {
+    location.as_str().starts_with("file://")
 }
 
 fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, DispatchError> {
@@ -1020,6 +1034,18 @@ mod tests {
                 Some(Location::file("C:/renamed").expect("target")),
             ),
             Err(DispatchError::InvalidOperation(message)) if message == "rename requires exactly one source"
+        ));
+        assert!(matches!(
+            router.plan(
+                OperationKind::Copy,
+                vec![
+                    Location::file("C:/local").expect("local"),
+                    Location::parse("remote://server/item").expect("remote"),
+                ],
+                Some(Location::file("C:/destination").expect("destination")),
+            ),
+            Err(DispatchError::InvalidOperation(message))
+                if message == "Windows Shell operations require file:// sources and destination"
         ));
     }
 
