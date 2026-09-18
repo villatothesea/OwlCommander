@@ -17,7 +17,7 @@ use std::{
 };
 use yazi_gui_application::{AppAction, TabId, WindowSession};
 use operations::{ClipboardPayload, location_file_name, unique_child_path};
-use preview::{PreviewClass, PreviewState, classify_name, read_text_preview, MAX_TEXT_BYTES};
+use preview::{PreviewClass, PreviewState, classify_name, read_pdf_summary, read_text_preview, MAX_TEXT_BYTES};
 use search::{SearchHit, search_names};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
@@ -474,6 +474,32 @@ impl DesktopShell {
                                         body,
                                         truncated,
                                     },
+                                    Err(message) => PreviewState::Error { label, message },
+                                };
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
+                    PreviewClass::Pdf => {
+                        self.preview_generation = self.preview_generation.wrapping_add(1);
+                        let generation = self.preview_generation;
+                        self.preview = PreviewState::Loading {
+                            label: label.clone(),
+                        };
+                        let read_path = path.clone();
+                        cx.spawn(async move |this, cx| {
+                            let loaded = cx
+                                .background_executor()
+                                .spawn(async move { read_pdf_summary(&read_path) })
+                                .await;
+                            this.update(cx, |shell, cx| {
+                                if shell.preview_generation != generation {
+                                    return;
+                                }
+                                shell.preview = match loaded {
+                                    Ok(summary) => PreviewState::Pdf { label, summary },
                                     Err(message) => PreviewState::Error { label, message },
                                 };
                                 cx.notify();
@@ -1716,6 +1742,9 @@ impl Render for DesktopShell {
                                 }
                                 div().text_sm().child(text)
                             }
+                            PreviewState::Pdf { label, summary } => div()
+                                .text_sm()
+                                .child(format!("PDF · {label}\n\n{summary}")),
                             PreviewState::Image { label, path } => div()
                                 .gap_2()
                                 .child(div().text_sm().child(format!("图片 · {label}")))
