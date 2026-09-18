@@ -56,11 +56,19 @@ struct DesktopShell {
     external_drop_summary: String,
     filter_input: Entity<InputState>,
     address_input: Entity<InputState>,
+    viewport_scroll: ScrollHandle,
+    rubber_band: Option<RubberBand>,
     thumbnail_cache: Entity<ThumbnailCache>,
     thumbnail_location: String,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
+}
+
+#[derive(Clone, Copy)]
+struct RubberBand {
+    start: Point<Pixels>,
+    additive: bool,
 }
 
 /// A deliberately small, window-local cache for grid thumbnails. Dropping an
@@ -393,6 +401,47 @@ impl DesktopShell {
             )
     }
 
+
+    fn begin_rubber_band(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.rubber_band = Some(RubberBand {
+            start: event.position,
+            additive: event.modifiers.control,
+        });
+        self.message = "正在框选…".into();
+        cx.notify();
+    }
+
+    fn update_rubber_band(
+        &mut self,
+        point: Point<Pixels>,
+        visible_keys: &[String],
+        view_mode: yazi_gui_application::ViewMode,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(band) = self.rubber_band else {
+            return;
+        };
+        let hit_keys = rubber_band_hit_keys(
+            visible_keys,
+            view_mode,
+            band.start,
+            point,
+            self.viewport_scroll.bounds(),
+            self.viewport_scroll.offset(),
+        );
+        self.active_selection()
+            .select_hit_keys(&hit_keys, band.additive);
+        self.message = format!("正在框选 {} 项", hit_keys.len());
+        cx.notify();
+    }
+
+    fn end_rubber_band(&mut self, cx: &mut Context<Self>) {
+        if self.rubber_band.take().is_some() {
+            self.message = "框选完成".into();
+            cx.notify();
+        }
+    }
+
     fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.address_input
             .update(cx, |input, cx| input.focus(window, cx));
@@ -504,40 +553,68 @@ impl Render for DesktopShell {
             .enumerate()
             .map(|(index, entry)| self.entry_row(index, entry, &visible_keys, view_mode, cx))
             .collect::<Vec<_>>();
-        // Match the pre-virtualization layout that passed selection acceptance
-        // (0815bf8). Do not reintroduce min_h_0 here until a virtual list has
-        // proven row sizing under a real GPUI height budget - min_h_0 plus a
-        // collapsed flex parent paints an empty file pane even when rows exist.
+        let rubber_keys = std::rc::Rc::new(visible_keys.clone());
+        let details_header = matches!(view_mode, yazi_gui_application::ViewMode::Details).then(|| {
+            div()
+                .flex()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(rgb(0x64748b))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(format!("名称（已接收 {directory_entry_count} 项）")),
+                )
+                .child(div().w(px(80.)).child("类型"))
+        });
+        // Keep overflow_hidden on the flex item so the pane still shrinks without
+        // min_h_0 (the regression that emptied the file list). ScrollHandle tracks
+        // the inner area for rubber-band hit testing after scroll.
         let viewport = div()
+            .id("file-viewport")
             .flex_1()
-            .overflow_y_scrollbar()
+            .overflow_hidden()
             .border_1()
             .border_color(rgb(0x64748b))
-            .when(
-                matches!(view_mode, yazi_gui_application::ViewMode::Details),
-                |viewport| {
-                    viewport.child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .px_2()
-                            .py_1()
-                            .border_b_1()
-                            .border_color(rgb(0x64748b))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(format!("名称（已接收 {directory_entry_count} 项）")),
-                            )
-                            .child(div().w(px(80.)).child("类型")),
+            .flex()
+            .flex_col()
+            .children(details_header)
+            .child(
+                div()
+                    .id("file-viewport-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.viewport_scroll)
+                    .vertical_scrollbar(&self.viewport_scroll)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            this.begin_rubber_band(event, cx)
+                        }),
                     )
-                },
+                    .on_mouse_move(cx.listener({
+                        let rubber_keys = rubber_keys.clone();
+                        move |this, event: &MouseMoveEvent, _, cx| {
+                            this.update_rubber_band(
+                                event.position,
+                                rubber_keys.as_ref(),
+                                view_mode,
+                                cx,
+                            )
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.end_rubber_band(cx)),
+                    )
+                    .when(
+                        matches!(view_mode, yazi_gui_application::ViewMode::Grid),
+                        |viewport| viewport.flex().flex_wrap().content_start().gap_2().p_2(),
+                    )
+                    .children(rows),
             )
-            .when(
-                matches!(view_mode, yazi_gui_application::ViewMode::Grid),
-                |viewport| viewport.flex().flex_wrap().content_start().gap_2().p_2(),
-            )
-            .children(rows)
             .into_any_element();
         let location = self.state.active_tab().location.as_str().to_owned();
         let loading = self.active_snapshot().is_some_and(FolderSnapshot::loading);
@@ -909,6 +986,8 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             external_drop_summary: "未收到外部拖入".into(),
             filter_input,
             address_input,
+            viewport_scroll: ScrollHandle::new(),
+            rubber_band: None,
             thumbnail_cache: cx.new(|cx| ThumbnailCache::new(THUMBNAIL_CACHE_CAPACITY, cx)),
             thumbnail_location: String::new(),
             _subscriptions: vec![subscription],
@@ -948,6 +1027,44 @@ fn viewport_entries(snapshot: &FolderSnapshot, filter: &str) -> Vec<Entry> {
         .into_iter()
         .cloned()
         .collect()
+}
+
+/// Maps a rubber-band rectangle onto visible entry keys using the same row
+/// geometry the non-virtual FileViewport paints (32px rows, 112px grid rows of 4).
+fn rubber_band_hit_keys(
+    visible_keys: &[String],
+    view_mode: yazi_gui_application::ViewMode,
+    start: Point<Pixels>,
+    end: Point<Pixels>,
+    bounds: Bounds<Pixels>,
+    offset: Point<Pixels>,
+) -> Vec<String> {
+    let row_height = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+        px(112.)
+    } else {
+        px(32.)
+    };
+    let to_row = |position: Point<Pixels>| {
+        ((position.y - bounds.top() - offset.y) / row_height)
+            .floor()
+            .max(0.) as usize
+    };
+    let first = to_row(start);
+    let last = to_row(end);
+    let (first, last) = if first <= last {
+        (first, last)
+    } else {
+        (last, first)
+    };
+    let hit = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+        let start = first.saturating_mul(4);
+        let end = ((last + 1).saturating_mul(4)).min(visible_keys.len());
+        visible_keys.get(start..end).unwrap_or_default()
+    } else {
+        let end = (last + 1).min(visible_keys.len());
+        visible_keys.get(first..end).unwrap_or_default()
+    };
+    hit.to_vec()
 }
 
 fn open_desktop_window(cx: &mut App) {
@@ -1041,5 +1158,34 @@ mod viewport_render_path_tests {
                 .collect::<Vec<_>>(),
             ["alpha.txt", "bravo.txt", "charlie.txt", "delta.txt"]
         );
+    }
+
+    #[test]
+    fn rubber_band_hit_keys_selects_list_rows_by_geometry() {
+        use super::rubber_band_hit_keys;
+        use gpui_kit::{Bounds, Point, Size, px};
+        use yazi_gui_application::ViewMode;
+
+        let keys = ["a", "b", "c", "d"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let bounds = Bounds {
+            origin: Point { x: px(0.), y: px(100.) },
+            size: Size {
+                width: px(200.),
+                height: px(200.),
+            },
+        };
+        let offset = Point { x: px(0.), y: px(0.) };
+        let hit = rubber_band_hit_keys(
+            &keys,
+            ViewMode::List,
+            Point { x: px(10.), y: px(100.) },
+            Point { x: px(10.), y: px(150.) },
+            bounds,
+            offset,
+        );
+        assert_eq!(hit, vec!["a".to_owned(), "b".to_owned()]);
     }
 }
