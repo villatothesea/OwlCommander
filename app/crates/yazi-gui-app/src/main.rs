@@ -1174,10 +1174,9 @@ impl Render for DesktopShell {
                 virtual_item_count
             ]);
         }
-        // v_virtual_list defaults to ListSizingBehavior::Auto + size_full; percentage
-        // height only resolves when an ancestor has a definite pixel height (POC uses
-        // .h(px(220.))). Flex-only size_full chains still collapse to ~one row here.
-        let list_height = (window.bounds().size.height - px(300.)).max(px(160.));
+        // Height comes from the flex chain (root v_flex → middle flex_1/min_h_0 →
+        // viewport flex_1/min_h_0 → frame flex_1/min_h_0). A fixed window-300px
+        // height overflowed after Phase E/F toolbars and clipped scroll.
         let entries = Rc::new(entries);
         let rubber_keys = Rc::new(visible_keys.clone());
         let render_keys = rubber_keys.clone();
@@ -1245,6 +1244,7 @@ impl Render for DesktopShell {
         let viewport = div()
             .id("file-viewport")
             .flex_1()
+            .min_h_0()
             .min_w_0()
             .overflow_hidden()
             .border_1()
@@ -1258,7 +1258,8 @@ impl Render for DesktopShell {
                 div()
                     .id("file-viewport-frame")
                     .w_full()
-                    .h(list_height)
+                    .flex_1()
+                    .min_h_0()
                     .relative()
                     .on_mouse_down(
                         MouseButton::Left,
