@@ -4,6 +4,7 @@ mod search;
 mod keymap;
 mod palette;
 mod config;
+mod chooser;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
@@ -24,6 +25,7 @@ use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, r
 use search::{SearchHit, search_names};
 use keymap::{KeymapEntry, SingleKey, WiredCommand, build_single_key_map, load_mgr_keymap, lookup_binding, user_keymap_path};
 use config::{YaziConfigSummary, entry_is_dotfile, format_summary, load_yazi_config};
+use chooser::ChooserMode;
 use palette::{PaletteAction, PaletteItem, builtin_palette_items, filter_palette_items};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
@@ -70,6 +72,8 @@ gpui_kit::actions!(
         ToggleCommandPalette,
         ToggleKeymapBrowser,
         ToggleConfigPanel,
+        ConfirmChooser,
+        CancelChooser,
         PaletteMoveUp,
         PaletteMoveDown,
         CloseOverlay
@@ -123,6 +127,7 @@ struct DesktopShell {
     keymap_bindings: std::collections::HashMap<SingleKey, WiredCommand>,
     config_open: bool,
     yazi_config: YaziConfigSummary,
+    chooser: ChooserMode,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
@@ -1107,6 +1112,44 @@ impl DesktopShell {
 
 
 
+
+    fn confirm_chooser(&mut self, cx: &mut Context<Self>) {
+        if !self.chooser.enabled() {
+            return;
+        }
+        let paths: Vec<std::path::PathBuf> = self
+            .selected_entries()
+            .into_iter()
+            .filter_map(|entry| entry.location.file_path().ok())
+            .collect();
+        if paths.is_empty() && self.chooser.file.is_some() {
+            self.message = "Chooser: select at least one local item first".into();
+            cx.notify();
+            return;
+        }
+        let cwd = self.state.active_tab().location.file_path().ok();
+        match self.chooser.write_selection(&paths, cwd.as_deref()) {
+            Ok(()) => {
+                self.message = format!("Chooser: wrote {} path(s), quitting", paths.len());
+                cx.notify();
+                cx.quit();
+            }
+            Err(error) => {
+                self.message = error;
+                cx.notify();
+            }
+        }
+    }
+
+    fn cancel_chooser(&mut self, cx: &mut Context<Self>) {
+        if !self.chooser.enabled() {
+            return;
+        }
+        self.message = "Chooser: cancelled".into();
+        cx.notify();
+        cx.quit();
+    }
+
     fn reload_yazi_config(&mut self) {
         self.yazi_config = load_yazi_config();
         let warn = if self.yazi_config.warnings.is_empty() {
@@ -1409,6 +1452,14 @@ impl DesktopShell {
             }
             PaletteAction::ToggleShowHidden => {
                 self.toggle_show_hidden(cx);
+            }
+            PaletteAction::ConfirmChooser => {
+                self.confirm_chooser(cx);
+                return;
+            }
+            PaletteAction::CancelChooser => {
+                self.cancel_chooser(cx);
+                return;
             }
         }
         self.close_overlays(window, cx);
@@ -1887,6 +1938,12 @@ impl Render for DesktopShell {
                     this.open_config_panel(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ConfirmChooser, _, cx| {
+                this.confirm_chooser(cx)
+            }))
+            .on_action(cx.listener(|this, _: &CancelChooser, _, cx| {
+                this.cancel_chooser(cx)
+            }))
             .on_action(cx.listener(|this, _: &PaletteMoveUp, _, cx| {
                 if this.palette_open {
                     this.move_palette_selection(-1, cx);
@@ -1917,6 +1974,37 @@ impl Render for DesktopShell {
             .p_3()
             .gap_2()
             .child(div().text_size(px(18.)).child("YaziGPUI — Desktop Shell"))
+            .when(self.chooser.enabled(), |element| {
+                element.child(
+                    div()
+                        .id("chooser-banner")
+                        .border_1()
+                        .border_color(rgb(0xfbbf24))
+                        .bg(rgb(0x422006))
+                        .p_2()
+                        .gap_1()
+                        .child(div().child("Chooser: select items, then Confirm to write paths and quit"))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("chooser-confirm")
+                                        .label("Confirm selection")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_chooser(cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("chooser-cancel")
+                                        .label("Cancel")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cancel_chooser(cx)
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -2578,6 +2666,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             keymap_bindings: std::collections::HashMap::new(),
             config_open: false,
             yazi_config: YaziConfigSummary::default(),
+            chooser: ChooserMode::parse_args(std::env::args()),
             _subscriptions: vec![subscription, palette_subscription],
             layout_store,
             _watcher_tick: None,
@@ -2585,6 +2674,13 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         shell.reload_keymap_bindings();
         shell.reload_yazi_config();
         shell.ensure_active_session();
+        if shell.chooser.enabled() {
+            shell.message = format!(
+                "Chooser mode on (file={:?} cwd={:?})",
+                shell.chooser.file,
+                shell.chooser.cwd
+            );
+        }
         // Prefer the shell over the first autofocused Input so Ctrl+A selects
         // directory entries immediately after launch, not an empty text field.
         window.focus(&shell.focus_handle, cx);
@@ -2748,6 +2844,8 @@ fn main() {
         KeyBinding::new("ctrl-shift-k", ToggleCommandPalette, None),
         KeyBinding::new("ctrl-shift-m", ToggleKeymapBrowser, None),
         KeyBinding::new("ctrl-shift-,", ToggleConfigPanel, None),
+        KeyBinding::new("ctrl-enter", ConfirmChooser, None),
+        KeyBinding::new("ctrl-shift-escape", CancelChooser, None),
                 ]);
                 open_desktop_window(cx);
             });

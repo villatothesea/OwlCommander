@@ -34,6 +34,8 @@ pub enum PaletteAction {
     OpenKeymapBrowser,
     OpenConfigPanel,
     ToggleShowHidden,
+    ConfirmChooser,
+    CancelChooser,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +123,18 @@ pub fn builtin_palette_items() -> Vec<PaletteItem> {
             "",
             "show_hidden dotfiles",
             PaletteAction::ToggleShowHidden,
+        ),
+        item(
+            "Chooser confirm",
+            "Ctrl+Enter",
+            "chooser confirm write",
+            PaletteAction::ConfirmChooser,
+        ),
+        item(
+            "Chooser cancel",
+            "Ctrl+Shift+Esc",
+            "chooser cancel quit",
+            PaletteAction::CancelChooser,
         ),
     ]);
     items
