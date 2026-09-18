@@ -564,6 +564,10 @@ impl Render for DesktopShell {
                 virtual_item_count
             ]);
         }
+        // v_virtual_list defaults to ListSizingBehavior::Auto + size_full; percentage
+        // height only resolves when an ancestor has a definite pixel height (POC uses
+        // .h(px(220.))). Flex-only size_full chains still collapse to ~one row here.
+        let list_height = (window.bounds().size.height - px(300.)).max(px(160.));
         let entries = Rc::new(entries);
         let rubber_keys = Rc::new(visible_keys.clone());
         let render_keys = rubber_keys.clone();
@@ -628,8 +632,6 @@ impl Render for DesktopShell {
                 )
                 .child(div().w(px(80.)).child("类型"))
         });
-        // Proven by yazi-gui-poc 100k probe: size_full frame + v_flex + scrollbar,
-        // never a flex child that only has min_h_0 / nested overflow_y_scroll.
         let viewport = div()
             .id("file-viewport")
             .flex_1()
@@ -641,11 +643,13 @@ impl Render for DesktopShell {
             .flex_col()
             .children(details_header)
             .child(
-                v_flex()
+                // Same contract as yazi-gui-poc: definite height wrapper, then
+                // v_flex().size_full() + virtual list + scrollbar.
+                div()
                     .id("file-viewport-frame")
-                    .flex_1()
-                    .size_full()
-                    .overflow_hidden()
+                    .w_full()
+                    .h(list_height)
+                    .relative()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -668,8 +672,12 @@ impl Render for DesktopShell {
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| this.end_rubber_band(cx)),
                     )
-                    .child(list)
-                    .scrollbar(&self.virtual_scroll, ScrollbarAxis::Vertical),
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .child(list)
+                            .scrollbar(&self.virtual_scroll, ScrollbarAxis::Vertical),
+                    ),
             )
             .into_any_element();
         let location = self.state.active_tab().location.as_str().to_owned();
