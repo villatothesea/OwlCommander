@@ -1141,6 +1141,24 @@ impl DesktopShell {
         cx.notify();
     }
 
+    fn toggle_sort_reverse(&mut self, cx: &mut Context<Self>) {
+        self.yazi_config.sort_reverse = !self.yazi_config.sort_reverse;
+        self.message = format!(
+            "sort_reverse = {}（仅本会话）",
+            self.yazi_config.sort_reverse
+        );
+        cx.notify();
+    }
+
+    fn toggle_sort_dir_first(&mut self, cx: &mut Context<Self>) {
+        self.yazi_config.sort_dir_first = !self.yazi_config.sort_dir_first;
+        self.message = format!(
+            "sort_dir_first = {}（仅本会话）",
+            self.yazi_config.sort_dir_first
+        );
+        cx.notify();
+    }
+
     fn reload_keymap_bindings(&mut self) {
         self.keymap_entries = load_mgr_keymap();
         self.keymap_bindings = build_single_key_map(&self.keymap_entries);
@@ -1178,6 +1196,8 @@ impl DesktopShell {
                     snapshot,
                     &self.state.active_tab().filter,
                     self.yazi_config.show_hidden,
+                    self.yazi_config.sort_dir_first,
+                    self.yazi_config.sort_reverse,
                 )
                 .into_iter()
                 .map(|entry| entry.stable_key.clone())
@@ -1494,6 +1514,8 @@ impl Render for DesktopShell {
                     snapshot,
                     &self.state.active_tab().filter,
                     self.yazi_config.show_hidden,
+                    self.yazi_config.sort_dir_first,
+                    self.yazi_config.sort_reverse,
                 )
             })
             .unwrap_or_default();
@@ -2287,6 +2309,28 @@ impl Render for DesktopShell {
                                         })),
                                 )
                                 .child(
+                                    Button::new("config-toggle-reverse")
+                                        .label(if self.yazi_config.sort_reverse {
+                                            "正序"
+                                        } else {
+                                            "逆序"
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_sort_reverse(cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("config-toggle-dir-first")
+                                        .label(if self.yazi_config.sort_dir_first {
+                                            "目录不置顶"
+                                        } else {
+                                            "目录优先"
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toggle_sort_dir_first(cx)
+                                        })),
+                                )
+                                .child(
                                     Button::new("config-reload")
                                         .label("重新加载")
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -2582,13 +2626,38 @@ fn virtual_list_metrics(
 /// Same entry projection `DesktopShell::render` feeds into `.children(rows)`.
 /// Keep this helper as the single collection path so render-path tests cannot
 /// drift from the live FileViewport.
-fn viewport_entries(snapshot: &FolderSnapshot, filter: &str, show_hidden: bool) -> Vec<Entry> {
-    snapshot
+fn viewport_entries(
+    snapshot: &FolderSnapshot,
+    filter: &str,
+    show_hidden: bool,
+    sort_dir_first: bool,
+    sort_reverse: bool,
+) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = snapshot
         .filtered_entries(filter)
         .into_iter()
         .filter(|entry| show_hidden || !entry_is_dotfile(&entry.display_name))
         .cloned()
-        .collect()
+        .collect();
+    entries.sort_by(|left, right| {
+        let by_dir = if sort_dir_first {
+            right.is_directory.cmp(&left.is_directory)
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        let by_name = left
+            .display_name
+            .to_lowercase()
+            .cmp(&right.display_name.to_lowercase())
+            .then_with(|| left.stable_key.cmp(&right.stable_key));
+        let by_name = if sort_reverse {
+            by_name.reverse()
+        } else {
+            by_name
+        };
+        by_dir.then(by_name)
+    });
+    entries
 }
 
 /// Maps a rubber-band rectangle onto visible entry keys using the same row
@@ -2734,7 +2803,7 @@ mod viewport_render_path_tests {
         assert!(snapshot.apply(ListEvent::Finished { request }));
 
         // This is the exact collection `DesktopShell::render` turns into rows.
-        let rows = viewport_entries(&snapshot, "", true);
+        let rows = viewport_entries(&snapshot, "", true, true, false);
         assert_eq!(snapshot.entry_count(), 4);
         assert_eq!(rows.len(), 4, "render path must keep every fixture entry");
         assert_eq!(

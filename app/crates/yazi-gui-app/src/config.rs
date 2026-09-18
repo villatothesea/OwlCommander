@@ -72,28 +72,32 @@ pub fn load_yazi_config() -> YaziConfigSummary {
 
     let mut sources = vec!["embedded default".to_string()];
     if let Some(path) = user_yazi_path() {
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                apply_yazi_text(&mut summary, &text, "user");
-                sources.push(format!("user {}", path.display()));
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    apply_yazi_text(&mut summary, &text, "user");
+                    sources.push(format!("user {}", path.display()));
+                }
+                Err(error) => summary
+                    .warnings
+                    .push(format!("无法读取 {}: {error}", path.display())),
             }
-            Err(error) => summary
-                .warnings
-                .push(format!("无法读取 {}: {error}", path.display())),
         }
     }
     if let Some(path) = user_theme_path() {
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                // User theme.toml overrides flavor strings for both; dark/light
-                // specific files are not resolved in G2.
-                apply_theme_text(&mut summary, &text, true);
-                apply_theme_text(&mut summary, &text, false);
-                sources.push(format!("theme {}", path.display()));
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    // User theme.toml overrides flavor strings for both; dark/light
+                    // specific files are not resolved in G2.
+                    apply_theme_text(&mut summary, &text, true);
+                    apply_theme_text(&mut summary, &text, false);
+                    sources.push(format!("theme {}", path.display()));
+                }
+                Err(error) => summary
+                    .warnings
+                    .push(format!("无法读取 {}: {error}", path.display())),
             }
-            Err(error) => summary
-                .warnings
-                .push(format!("无法读取 {}: {error}", path.display())),
         }
     }
     summary.source_label = sources.join(" + ");
