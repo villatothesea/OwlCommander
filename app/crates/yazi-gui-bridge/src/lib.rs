@@ -234,6 +234,83 @@ pub enum NormalizedTaskEvent {
     },
 }
 
+/// Serializable projection of the frozen Yazi scheduler task lifecycle.
+/// This avoids importing the scheduler's independent workspace into the GUI
+/// workspace while preserving its observable state semantics.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum YaziTaskStatus {
+    Pending,
+    Started,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct YaziTaskSnapshot {
+    pub scheduler_task_id: u64,
+    pub status: YaziTaskStatus,
+    pub completed: Option<u64>,
+    pub total: Option<u64>,
+    pub message: Option<String>,
+}
+
+/// Maintains the one-to-one relation between an external Yazi task and the
+/// bridge task identity. An unknown terminal snapshot is still introduced with
+/// `Queued` first, keeping TaskCenter's transition rules intact.
+#[derive(Default)]
+pub struct YaziSchedulerAdapter {
+    tasks: BTreeMap<u64, TaskId>,
+    announced: BTreeSet<u64>,
+    next_task: u64,
+}
+
+impl YaziSchedulerAdapter {
+    pub fn apply(&mut self, snapshot: YaziTaskSnapshot) -> Vec<NormalizedTaskEvent> {
+        let task = *self
+            .tasks
+            .entry(snapshot.scheduler_task_id)
+            .or_insert_with(|| {
+                let task = TaskId(self.next_task);
+                self.next_task += 1;
+                task
+            });
+        let first_snapshot = self.announced.insert(snapshot.scheduler_task_id);
+        let mut events = if first_snapshot {
+            vec![NormalizedTaskEvent::Queued { task }]
+        } else {
+            Vec::new()
+        };
+        if matches!(snapshot.status, YaziTaskStatus::Pending) {
+            return events;
+        }
+        if first_snapshot {
+            events.push(NormalizedTaskEvent::Running { task });
+        }
+        if let Some(completed) = snapshot.completed {
+            events.push(NormalizedTaskEvent::Progress {
+                task,
+                completed,
+                total: snapshot.total,
+            });
+        }
+        events.push(match snapshot.status {
+            YaziTaskStatus::Pending => unreachable!("pending returns above"),
+            YaziTaskStatus::Started if first_snapshot => return events,
+            YaziTaskStatus::Started => NormalizedTaskEvent::Running { task },
+            YaziTaskStatus::Succeeded => NormalizedTaskEvent::Succeeded { task },
+            YaziTaskStatus::Cancelled => NormalizedTaskEvent::Cancelled { task },
+            YaziTaskStatus::Failed => NormalizedTaskEvent::Failed {
+                task,
+                message: snapshot
+                    .message
+                    .unwrap_or_else(|| "Yazi scheduler task failed".into()),
+            },
+        });
+        events
+    }
+}
+
 impl NormalizedTaskEvent {
     fn task(&self) -> TaskId {
         match self {
@@ -694,6 +771,53 @@ mod tests {
             .expect("dispatch succeeds");
         assert!(
             matches!(events.last(), Some(NormalizedTaskEvent::Failed { message, .. }) if message == "access denied")
+        );
+    }
+
+    #[test]
+    fn yazi_scheduler_snapshots_map_to_one_normalized_task() {
+        let mut adapter = YaziSchedulerAdapter::default();
+        let started = adapter.apply(YaziTaskSnapshot {
+            scheduler_task_id: 42,
+            status: YaziTaskStatus::Started,
+            completed: Some(5),
+            total: Some(10),
+            message: None,
+        });
+        let completed = adapter.apply(YaziTaskSnapshot {
+            scheduler_task_id: 42,
+            status: YaziTaskStatus::Succeeded,
+            completed: Some(10),
+            total: Some(10),
+            message: None,
+        });
+        let started_task = match started.first() {
+            Some(NormalizedTaskEvent::Queued { task }) => *task,
+            _ => panic!("starts queued"),
+        };
+        let completed_task = match completed.last() {
+            Some(NormalizedTaskEvent::Succeeded { task }) => *task,
+            _ => panic!("completes succeeded"),
+        };
+        assert_eq!(started_task, completed_task);
+        assert!(matches!(
+            completed.last(),
+            Some(NormalizedTaskEvent::Succeeded { .. })
+        ));
+    }
+
+    #[test]
+    fn yazi_scheduler_failure_preserves_its_message() {
+        let mut adapter = YaziSchedulerAdapter::default();
+        let events = adapter.apply(YaziTaskSnapshot {
+            scheduler_task_id: 5,
+            status: YaziTaskStatus::Failed,
+            completed: None,
+            total: None,
+            message: Some("remote connection lost".into()),
+        });
+        assert!(
+            matches!(events.last(), Some(NormalizedTaskEvent::Failed { message, .. }) if message == "remote connection lost")
         );
     }
 }
