@@ -52,7 +52,9 @@ use yazi_gui_platform::{
 };
 
 mod explorer_drag;
+mod clipboard_os;
 pub use explorer_drag::drag_location_to_explorer;
+pub use clipboard_os::{clipboard_get_hdrop, clipboard_set_hdrop, locations_to_paths, paths_to_locations};
 
 /// Opens a local `file://` location with the Windows shell default handler.
 pub fn shell_open_location(location: &Location) -> anyhow::Result<()> {

@@ -79,3 +79,22 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+
+/// Pattern tokens: `{name}` full name, `{stem}` stem, `{ext}` extension (no dot), `{i}` 1-based index.
+pub fn apply_bulk_rename_pattern(original: &str, pattern: &str, index: usize) -> String {
+    let path = std::path::Path::new(original);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(original);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    pattern
+        .replace("{name}", original)
+        .replace("{stem}", stem)
+        .replace("{ext}", ext)
+        .replace("{i}", &index.to_string())
+}

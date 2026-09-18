@@ -45,6 +45,7 @@ pub enum PreviewClass {
     Pdf,
     Video,
     Archive,
+    Font,
     Other,
 }
 
@@ -62,6 +63,7 @@ pub fn classify_name(name: &str) -> PreviewClass {
         | "ogg" | "m4a" => PreviewClass::Video,
         "zip" | "jar" | "apk" | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "7z" | "rar"
         | "tar" | "gz" | "tgz" | "bz2" | "xz" => PreviewClass::Archive,
+        "ttf" | "otf" | "ttc" | "woff" | "woff2" => PreviewClass::Font,
         "txt" | "md" | "markdown" | "rs" | "toml" | "json" | "jsonc" | "csv" | "log" | "xml"
         | "html" | "htm" | "css" | "js" | "jsx" | "ts" | "tsx" | "py" | "ps1" | "bat" | "cmd"
         | "yml" | "yaml" | "ini" | "cfg" | "conf" | "c" | "h" | "cpp" | "hpp" | "cs" | "go"
@@ -330,6 +332,20 @@ fn find_pdf_info_string(latin: &str, key: &str) -> Option<String> {
     } else {
         Some(out.chars().take(120).collect())
     }
+}
+
+
+pub fn read_font_summary(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("?")
+        .to_ascii_lowercase();
+    Ok(format!(
+        "字体 · .{ext} · {} bytes\n（字形光栅化后置；可用「打开」交给系统预览）",
+        meta.len()
+    ))
 }
 
 #[cfg(test)]

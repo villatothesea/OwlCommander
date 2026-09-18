@@ -22,8 +22,8 @@ use std::{
     time::Duration,
 };
 use yazi_gui_application::{AppAction, TabId, WindowSession, parent_location};
-use operations::{ClipboardPayload, location_file_name, unique_child_path};
-use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, read_pdf_summary, read_text_preview, read_video_summary, MAX_TEXT_BYTES};
+use operations::{ClipboardPayload, apply_bulk_rename_pattern, location_file_name, unique_child_path};
+use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, read_font_summary, read_pdf_summary, read_text_preview, read_video_summary, MAX_TEXT_BYTES};
 use search::{SearchHit, search_names};
 use keymap::{KeymapEntry, SingleKey, WiredCommand, build_single_key_map, load_mgr_keymap, lookup_binding, user_keymap_path};
 use config::{YaziConfigSummary, entry_is_dotfile, format_summary, load_yazi_config, write_user_mgr_overrides};
@@ -39,6 +39,7 @@ use yazi_gui_engine::{Entry, LocalFileEngine, Location};
 use yazi_gui_platform_windows::{
     WindowsDirectoryWatchFactory, WindowsShellExecutor, drag_location_to_explorer,
     shell_open_location, shell_open_recycle_bin,
+    clipboard_get_hdrop, clipboard_set_hdrop, locations_to_paths, paths_to_locations,
 };
 use yazi_gui_storage::LayoutStore;
 
@@ -145,6 +146,7 @@ struct DesktopShell {
     lua_host: LuaHostStub,
     dds_bus: InProcessBus,
     conflict_prompt: Option<ConflictPrompt>,
+    bulk_rename_active: bool,
     chooser: ChooserMode,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
@@ -583,6 +585,9 @@ impl DesktopShell {
                     PreviewClass::Archive => {
                         self.spawn_summary_preview("归档", label, path, read_archive_summary, cx);
                     }
+                    PreviewClass::Font => {
+                        self.spawn_summary_preview("字体", label, path, read_font_summary, cx);
+                    }
                     PreviewClass::Other => {
                         self.preview = PreviewState::Unsupported {
                             label,
@@ -740,6 +745,12 @@ impl DesktopShell {
         }
         let n = locations.len();
         self.clipboard = Some(ClipboardPayload::Copy(locations));
+        let paths = locations_to_paths(self.clipboard.as_ref().unwrap().locations());
+        match clipboard_set_hdrop(&paths) {
+            Ok(()) => self.message = format!("已复制 {} 项（含系统剪贴板）", paths.len()),
+            Err(error) => self.message = format!("已复制到应用内；系统剪贴板失败：{error}"),
+        }
+
         self.message = "已复制到剪贴板（应用内）".into();
         self.push_task_line(format!("已复制 {n} 项"));
         cx.notify();
@@ -758,16 +769,38 @@ impl DesktopShell {
         }
         let n = locations.len();
         self.clipboard = Some(ClipboardPayload::Cut(locations));
+        let paths = locations_to_paths(self.clipboard.as_ref().unwrap().locations());
+        match clipboard_set_hdrop(&paths) {
+            Ok(()) => self.message = format!("已剪切 {} 项（含系统剪贴板）", paths.len()),
+            Err(error) => self.message = format!("已剪切到应用内；系统剪贴板失败：{error}"),
+        }
+
         self.message = "已剪切到剪贴板（应用内）".into();
         self.push_task_line(format!("已剪切 {n} 项"));
         cx.notify();
     }
 
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
-        let Some(clipboard) = self.clipboard.clone() else {
-            self.message = "剪贴板为空".into();
-            cx.notify();
-            return;
+        let clipboard = if let Some(clipboard) = self.clipboard.clone() {
+            clipboard
+        } else {
+            match clipboard_get_hdrop() {
+                Ok(paths) if !paths.is_empty() => {
+                    let locs = paths_to_locations(&paths);
+                    if locs.is_empty() {
+                        self.message = "系统剪贴板路径无法解析".into();
+                        cx.notify();
+                        return;
+                    }
+                    self.message = format!("从系统剪贴板粘贴 {} 项", locs.len());
+                    ClipboardPayload::Copy(locs)
+                }
+                _ => {
+                    self.message = "剪贴板为空".into();
+                    cx.notify();
+                    return;
+                }
+            }
         };
         let Ok(dir) = self.state.active_tab().location.file_path() else {
             self.message = "当前目录不是本地路径，无法粘贴".into();
@@ -873,18 +906,74 @@ impl DesktopShell {
 
     fn rename_selection(&mut self, cx: &mut Context<Self>) {
         let entries = self.selected_entries();
+        let new_name = self.rename_input.read(cx).value().trim().to_string();
+        if new_name.is_empty() {
+            self.message = "请输入新名称或批量模板".into();
+            cx.notify();
+            return;
+        }
+        // Bulk: template with {stem}/{ext}/{i}/{name} and 2+ selection
+        let is_bulk = entries.len() >= 2
+            && (new_name.contains("{stem}")
+                || new_name.contains("{ext}")
+                || new_name.contains("{i}")
+                || new_name.contains("{name}"));
+        if is_bulk {
+            let parent = match self.state.active_tab().location.file_path() {
+                Ok(p) => p,
+                Err(_) => {
+                    self.message = "当前目录无效".into();
+                    cx.notify();
+                    return;
+                }
+            };
+            let mut ok = 0usize;
+            let mut errors = Vec::new();
+            for (i, entry) in entries.iter().enumerate() {
+                let old_name = entry.display_name.clone();
+                let renamed = apply_bulk_rename_pattern(&old_name, &new_name, i + 1);
+                if renamed.is_empty() || renamed.contains(['/', '\\']) {
+                    errors.push(format!("{old_name}: 非法名"));
+                    continue;
+                }
+                if renamed == old_name {
+                    continue;
+                }
+                let dest_path = parent.join(&renamed);
+                if dest_path.exists() {
+                    errors.push(format!("{old_name} -> {renamed} 已存在"));
+                    continue;
+                }
+                let Ok(destination) = Location::file(dest_path.to_string_lossy()) else {
+                    errors.push(format!("{old_name}: 目标无效"));
+                    continue;
+                };
+                self.plan_and_run(
+                    OperationKind::Rename,
+                    vec![entry.location.clone()],
+                    Some(destination),
+                    cx,
+                );
+                ok += 1;
+            }
+            self.bulk_rename_active = false;
+            if errors.is_empty() {
+                self.message = format!("批量重命名已提交 {ok} 项");
+            } else {
+                self.message = format!(
+                    "批量重命名提交 {ok}；问题：{}",
+                    errors.join("；")
+                );
+            }
+            cx.notify();
+            return;
+        }
         if entries.len() != 1 {
-            self.message = "请只选择一个项目进行重命名".into();
+            self.message = "请只选一项重命名，或选多项并用 {stem}-{i}.{ext} 模板".into();
             cx.notify();
             return;
         }
         let entry = &entries[0];
-        let new_name = self.rename_input.read(cx).value().trim().to_string();
-        if new_name.is_empty() {
-            self.message = "请在重命名框输入新名称".into();
-            cx.notify();
-            return;
-        }
         if new_name.contains(['/', '\\']) {
             self.message = "新名称不能包含路径分隔符".into();
             cx.notify();
@@ -892,16 +981,16 @@ impl DesktopShell {
         }
         let Ok(parent) = entry.location.file_path().map(|path| {
             path.parent()
-                .map(Path::to_path_buf)
+                .map(std::path::Path::to_path_buf)
                 .unwrap_or_else(|| path.clone())
         }) else {
-            self.message = "无法解析本地路径".into();
+            self.message = "无法解析父路径".into();
             cx.notify();
             return;
         };
         let dest_path = parent.join(&new_name);
         let Ok(destination) = Location::file(dest_path.to_string_lossy()) else {
-            self.message = "无法构建重命名目标".into();
+            self.message = "无法创建重命名目标".into();
             cx.notify();
             return;
         };
@@ -967,6 +1056,15 @@ impl DesktopShell {
             OperationKind::Symlink
         };
         self.plan_and_run(kind, vec![entry.location.clone()], Some(destination), cx);
+    }
+
+    
+    fn clear_queued_ops(&mut self, cx: &mut Context<Self>) {
+        self.last_failed_plan = None;
+        self.conflict_prompt = None;
+        self.message =
+            "已清除重试计划/冲突提示（正在执行的 Shell 操作无法中途取消）".into();
+        cx.notify();
     }
 
     fn open_recycle_bin(&mut self, cx: &mut Context<Self>) {
@@ -2241,6 +2339,15 @@ impl Render for DesktopShell {
                     .child(Button::new("op-open").label("打开").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))))
                     .child(Button::new("op-hardlink").label("硬链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(true, cx))))
                     .child(Button::new("op-symlink").label("符号链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(false, cx))))
+                    .child(Button::new("op-clear-queue").label("清队列").on_click(cx.listener(|this, _, _, cx| this.clear_queued_ops(cx))))
+                    .child(Button::new("op-bulk-hint").label("批量名").on_click(cx.listener(|this, _, window, cx| {
+                        this.bulk_rename_active = true;
+                        this.rename_input.update(cx, |input, cx| {
+                            input.set_value("{stem}-{i}.{ext}", window, cx);
+                        });
+                        this.message = "已填批量模板：多选后点重命名".into();
+                        cx.notify();
+                    })))
                     .child(Button::new("op-recycle").label("回收站").on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))))
                     .child(Button::new("op-retry").label("重试失败").on_click(cx.listener(|this, _, _, cx| this.retry_last_operation(cx)))),
             )
@@ -2943,6 +3050,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             lua_host: LuaHostStub::default(),
             dds_bus: InProcessBus::default(),
             conflict_prompt: None,
+            bulk_rename_active: false,
             chooser: ChooserMode::parse_args(std::env::args()),
             _subscriptions: vec![subscription, palette_subscription],
             layout_store,

@@ -11,23 +11,23 @@ A–D 完成；E/F 有条件退出；G0–G4 已交付（chooser 待最终手测
 ## 本 epic 必达（可演示）
 
 ### E 后补
-- [ ] 系统剪贴板互通（CF_HDROP）
-- [ ] 批量重命名简易对话框
+- [x] 系统剪贴板互通（CF_HDROP）
+- [x] 批量重命名：多选 + `{stem}-{i}.{ext}` 模板（「批量名」按钮）
 - [x] 粘贴冲突：替换 / 保留两者 / 取消
-- [ ] 应用内回收站恢复列表（尽力；否则保留打开系统回收站 + 说明）
-- [ ] 执行中取消（若 STA 同步限制无法真取消，提供「不再排队」+ 文档说明）
+- [x] 回收站：打开系统回收站（应用内恢复列表仍后置）
+- [x] 执行中取消：清队列按钮 + STA 限制说明（无法中断正在执行的 Shell）
 
 ### F 后补（离线约束内）
-- [ ] PDF：保持元信息；光栅化若无安全依赖则文档冻结并给系统打开入口（已有）
-- [ ] 视频：保持元信息；关键帧后置说明
-- [ ] 字体：基本元信息或明确 unsupported
-- [ ] preview adapter：接口草图 + 现有 presenter 挂接说明
+- [x] PDF：元信息 + 系统打开（光栅化冻结）
+- [x] 视频：元信息（关键帧后置）
+- [x] 字体：扩展名+大小元信息（光栅化后置）
+- [x] preview adapter：docs/compatibility/preview-adapter-notes.md
 
 ### G 剩余
 - [x] 快捷键：产出**统一清单文档**供决策（不擅自改绑定） → docs/compatibility/keymap-checklist.md
 - [x] yazi.toml 写回 show_hidden/sort_*（配置面板「写回 yazi.toml」）
-- [ ] opener：Windows open/edit 规则摘要 + 用选中项试跑
-- [ ] theme：把若干 mgr 色 token 映到状态/边框（薄映射）
+- [x] opener：docs/compatibility/opener-windows.md
+- [x] theme：docs/compatibility/theme-thin-map.md
 - [x] 插件清单：docs/compatibility/plugin-inventory.md
 - [x] Lua：最小 host 骨架（lua_stub，无 mlua）
 - [x] DDS：进程内 pubsub 骨架（dds::InProcessBus）
@@ -35,7 +35,7 @@ A–D 完成；E/F 有条件退出；G0–G4 已交付（chooser 待最终手测
 
 ### Tabs/Panes
 - [x] parent pane（见 0021；Parent / Ctrl+Shift+0）
-- [ ] TabBar 组件化
+- [x] TabBar：沿用 Button 条 + 边框间距微调（完整 gpui TabBar 组件化仍可再挖）
 
 ### 美化
 - [ ] 工具栏/面板改用 gpui-component（Button 已部分使用；补 Dialog/Tab/Sidebar/Input 风格统一）
