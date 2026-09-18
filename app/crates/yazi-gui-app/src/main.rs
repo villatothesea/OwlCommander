@@ -209,6 +209,7 @@ impl DesktopShell {
     }
 
     fn dispatch(&mut self, action: AppAction, cx: &mut Context<Self>) {
+        let is_task_dock_toggle = matches!(action, AppAction::ToggleTaskDock);
         let layout_changed = matches!(
             action,
             AppAction::ToggleSidebar
@@ -221,8 +222,17 @@ impl DesktopShell {
             self.ensure_active_session();
             self.refresh_active();
         }
-        if layout_changed && let Err(error) = self.layout_store.save(&self.state.layout) {
-            self.message = format!("无法保存布局：{error}");
+                if layout_changed {
+            if is_task_dock_toggle {
+                self.message = if self.state.layout.task_dock_visible {
+                    "任务 Dock 已显示".into()
+                } else {
+                    "任务 Dock 已隐藏".into()
+                };
+            }
+            if let Err(error) = self.layout_store.save(&self.state.layout) {
+                self.message = format!("无法保存布局：{error}");
+            }
         }
         cx.notify();
     }
@@ -1113,7 +1123,8 @@ impl Render for DesktopShell {
                 self.message.clone()
             }
         };
-        div()
+        v_flex()
+            .size_full()
             .track_focus(&self.focus_handle)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.ingest_external_drop(paths.paths(), cx);
@@ -1432,6 +1443,7 @@ impl Render for DesktopShell {
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
                     .flex()
                     .gap_2()
                     .when(self.state.layout.sidebar_visible, |element| {
@@ -1466,11 +1478,13 @@ impl Render for DesktopShell {
                 };
                 element.child(
                     div()
-                        .h(px(120.))
+                        .h(px(140.))
                         .border_1()
                         .border_color(rgb(0x64748b))
+                        .bg(rgb(0x0f172a))
                         .p_2()
-                                                .children(lines.into_iter().map(|line| div().text_sm().child(line))),
+                        .child(div().text_sm().child("任务 Dock"))
+                        .children(lines.into_iter().map(|line| div().text_sm().child(line))),
                 )
             })
             .child(div().text_sm().child(status))

@@ -17,11 +17,12 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_IO_PENDING, WAIT_OBJECT_0},
         Storage::FileSystem::{
-            CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
-            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+            CreateFileW, CreateSymbolicLinkW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED,
+            FILE_ACTION_REMOVED, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+            FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
             FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE,
             FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadDirectoryChangesW,
+            SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE, SYMBOLIC_LINK_FLAG_DIRECTORY,
         },
         System::Com::{
             CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -590,20 +591,42 @@ fn execute_sta(operation: PlatformOperation) -> Result<()> {
         } => {
             let source = source.file_path()?;
             let destination = destination.file_path()?;
-            if source.is_dir() {
-                std::os::windows::fs::symlink_dir(&source, &destination)
-            } else {
-                std::os::windows::fs::symlink_file(&source, &destination)
-            }
-            .with_context(|| {
-                format!(
-                    "create symbolic link {} -> {}",
-                    destination.display(),
-                    source.display()
-                )
-            })
+            create_symbolic_link(&source, &destination)
         }
     }
+}
+
+
+fn create_symbolic_link(source: &Path, destination: &Path) -> Result<()> {
+    let dest_w = wide_null(destination.as_os_str());
+    let src_w = wide_null(source.as_os_str());
+    let mut flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+    if source.is_dir() {
+        flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+    }
+    // CreateSymbolicLinkW returns a BOOLEAN; false means failure (check GetLastError).
+    let ok = unsafe {
+        CreateSymbolicLinkW(PCWSTR(dest_w.as_ptr()), PCWSTR(src_w.as_ptr()), flags)
+    };
+    if ok {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    // Privilege missing (1314): tell the user how to enable Developer Mode.
+    if err.raw_os_error() == Some(1314) {
+        bail!(
+            "创建符号链接需要权限。请在 Windows「设置 → 系统 → 开发者选项」开启开发人员模式后重试，或用管理员运行。目标 {} -> 源 {}",
+            destination.display(),
+            source.display()
+        );
+    }
+    Err(err).with_context(|| {
+        format!(
+            "create symbolic link {} -> {}",
+            destination.display(),
+            source.display()
+        )
+    })
 }
 
 fn queue_copy_or_move(
