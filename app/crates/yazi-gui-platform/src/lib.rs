@@ -52,3 +52,25 @@ pub struct PlatformExecutionError(pub String);
 pub trait PlatformOperationExecutor: Send + Sync {
     fn execute(&self, operation: PlatformOperation) -> Result<(), PlatformExecutionError>;
 }
+
+/// Data-only directory notification boundary. Platform watchers never expose
+/// native handles or callbacks to the bridge/UI.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PlatformWatchEvent {
+    Changed {
+        location: Location,
+        kind: PlatformWatchKind,
+        revision: u64,
+    },
+    RefreshRequired {
+        revision: u64,
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PlatformWatchKind {
+    Created,
+    Modified,
+    Removed,
+}

@@ -11,7 +11,7 @@ use yazi_gui_engine::{
 };
 use yazi_gui_platform::{
     DeleteCapability, LocalShellCapability, LocationCapabilities, OperationCapabilities,
-    PlatformOperation, PlatformOperationExecutor,
+    PlatformOperation, PlatformOperationExecutor, PlatformWatchEvent, PlatformWatchKind,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -252,6 +252,31 @@ pub struct WatchEvent {
 pub enum WatchDisposition {
     ConsumedExpected { task: TaskId },
     RefreshExternal,
+}
+
+/// Maps a platform notification into bridge reconciliation input. A platform
+/// overflow/error never gets mistaken for an expected write: it requires a
+/// complete folder refresh instead.
+pub fn platform_watch_disposition(
+    reconciler: &mut WatchReconciler,
+    event: PlatformWatchEvent,
+) -> WatchDisposition {
+    match event {
+        PlatformWatchEvent::Changed {
+            location,
+            kind,
+            revision,
+        } => reconciler.observe(WatchEvent {
+            location,
+            kind: match kind {
+                PlatformWatchKind::Created => WatchKind::Created,
+                PlatformWatchKind::Modified => WatchKind::Modified,
+                PlatformWatchKind::Removed => WatchKind::Removed,
+            },
+            revision,
+        }),
+        PlatformWatchEvent::RefreshRequired { .. } => WatchDisposition::RefreshExternal,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1355,6 +1380,53 @@ mod tests {
                 revision: 6,
             }),
             WatchDisposition::RefreshExternal
+        );
+    }
+
+    #[test]
+    fn platform_watcher_overflow_always_requires_a_refresh() {
+        let mut reconciler = WatchReconciler::default();
+        assert_eq!(
+            platform_watch_disposition(
+                &mut reconciler,
+                PlatformWatchEvent::RefreshRequired {
+                    revision: 7,
+                    reason: "notification buffer overflow".into(),
+                },
+            ),
+            WatchDisposition::RefreshExternal
+        );
+    }
+
+    #[test]
+    fn platform_watcher_events_enter_the_same_reconciliation_path() {
+        let mut reconciler = WatchReconciler::default();
+        let source = Location::file("C:/source.txt").expect("source");
+        reconciler.expect(
+            TaskId(12),
+            &OperationPlan {
+                id: PlanId(12),
+                kind: OperationKind::Delete,
+                sources: vec![source.clone()],
+                destination: None,
+                executor: ExecutorKind::WindowsShell,
+                delete_capability: Some(DeleteCapability::Recycle {
+                    restore: true,
+                    empty: true,
+                }),
+            },
+            3,
+        );
+        assert_eq!(
+            platform_watch_disposition(
+                &mut reconciler,
+                PlatformWatchEvent::Changed {
+                    location: source,
+                    kind: PlatformWatchKind::Removed,
+                    revision: 4,
+                },
+            ),
+            WatchDisposition::ConsumedExpected { task: TaskId(12) }
         );
     }
 
