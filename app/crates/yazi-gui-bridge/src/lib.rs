@@ -103,6 +103,11 @@ impl DispatchRouter {
                 "operation requires a destination".into(),
             ));
         }
+        if kind == OperationKind::Rename && sources.len() != 1 {
+            return Err(DispatchError::InvalidOperation(
+                "rename requires exactly one source".into(),
+            ));
+        }
         Ok(OperationPlan {
             kind,
             sources,
@@ -153,11 +158,12 @@ impl DispatchRouter {
 }
 
 fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, DispatchError> {
-    let source = plan
-        .sources
-        .first()
-        .cloned()
-        .ok_or(DispatchError::EmptySources)?;
+    let source = || {
+        plan.sources
+            .first()
+            .cloned()
+            .ok_or(DispatchError::EmptySources)
+    };
     let destination = || {
         plan.destination.clone().ok_or_else(|| {
             DispatchError::InvalidOperation("Windows Shell operation requires a destination".into())
@@ -165,18 +171,20 @@ fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, Dispatc
     };
     match plan.kind {
         OperationKind::Copy => Ok(PlatformOperation::Copy {
-            source,
+            sources: plan.sources.clone(),
             destination: destination()?,
         }),
         OperationKind::Move => Ok(PlatformOperation::Move {
-            source,
+            sources: plan.sources.clone(),
             destination: destination()?,
         }),
         OperationKind::Rename => Ok(PlatformOperation::Rename {
-            source,
+            source: source()?,
             destination: destination()?,
         }),
-        OperationKind::Delete => Ok(PlatformOperation::Recycle { source }),
+        OperationKind::Delete => Ok(PlatformOperation::Recycle {
+            sources: plan.sources.clone(),
+        }),
     }
 }
 
@@ -1002,6 +1010,17 @@ mod tests {
                 "read-only provider".into()
             ))
         );
+        assert!(matches!(
+            router.plan(
+                OperationKind::Rename,
+                vec![
+                    Location::file("C:/one").expect("one"),
+                    Location::file("C:/two").expect("two"),
+                ],
+                Some(Location::file("C:/renamed").expect("target")),
+            ),
+            Err(DispatchError::InvalidOperation(message)) if message == "rename requires exactly one source"
+        ));
     }
 
     struct RecordingExecutor {
@@ -1054,6 +1073,36 @@ mod tests {
                 .expect("recording executor lock")
                 .as_slice(),
             [PlatformOperation::Copy { .. }]
+        ));
+    }
+
+    #[test]
+    fn shell_copy_forwards_every_source_to_one_platform_operation() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let plan = router
+            .plan(
+                OperationKind::Copy,
+                vec![
+                    Location::file("C:/source-one").expect("first"),
+                    Location::file("C:/source-two").expect("second"),
+                ],
+                Some(Location::file("C:/destination").expect("destination")),
+            )
+            .expect("Shell plan");
+        let executor = RecordingExecutor {
+            outcome: Ok(()),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        router
+            .execute_windows_plan(plan, &executor)
+            .expect("execute batch");
+        assert!(matches!(
+            executor
+                .received
+                .lock()
+                .expect("recording executor lock")
+                .as_slice(),
+            [PlatformOperation::Copy { sources, .. }] if sources.len() == 2
         ));
     }
 

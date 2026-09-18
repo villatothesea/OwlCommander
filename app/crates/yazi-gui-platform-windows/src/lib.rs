@@ -153,23 +153,33 @@ fn sta_main(requests: Receiver<Request>, ready: mpsc::SyncSender<Result<()>>) {
 fn validate_operation(operation: &PlatformOperation) -> Result<()> {
     let locations: Vec<&Location> = match operation {
         PlatformOperation::Copy {
-            source,
+            sources,
             destination,
         }
         | PlatformOperation::Move {
-            source,
+            sources,
             destination,
-        } => vec![source, destination],
+        } => sources.iter().chain(std::iter::once(destination)).collect(),
         PlatformOperation::Rename {
             source,
             destination,
         } => vec![source, destination],
-        PlatformOperation::Recycle { source } => vec![source],
+        PlatformOperation::Recycle { sources } => sources.iter().collect(),
     };
     for location in locations {
         location
             .file_path()
             .map_err(|error| anyhow::anyhow!(error))?;
+    }
+    match operation {
+        PlatformOperation::Copy { sources, .. }
+        | PlatformOperation::Move { sources, .. }
+        | PlatformOperation::Recycle { sources }
+            if sources.is_empty() =>
+        {
+            bail!("Windows Shell operation requires at least one source");
+        }
+        _ => {}
     }
     if let PlatformOperation::Rename { destination, .. } = operation {
         let name = destination
@@ -187,13 +197,13 @@ fn validate_operation(operation: &PlatformOperation) -> Result<()> {
 fn execute_sta(operation: PlatformOperation) -> Result<()> {
     match operation {
         PlatformOperation::Copy {
-            source,
+            sources,
             destination,
-        } => queue_copy_or_move(source, destination, false),
+        } => queue_copy_or_move(sources, destination, false),
         PlatformOperation::Move {
-            source,
+            sources,
             destination,
-        } => queue_copy_or_move(source, destination, true),
+        } => queue_copy_or_move(sources, destination, true),
         PlatformOperation::Rename {
             source,
             destination,
@@ -205,25 +215,30 @@ fn execute_sta(operation: PlatformOperation) -> Result<()> {
                 .context("rename destination has no file name")?
                 .to_os_string();
             let name = wide_null(name);
-            perform(FOF_NOCONFIRMATION | FOF_NOERRORUI, |operation| unsafe {
-                operation.RenameItem(&source, PCWSTR(name.as_ptr()), None)
+            perform(FOF_NOCONFIRMATION | FOF_NOERRORUI, |operation| {
+                unsafe { operation.RenameItem(&source, PCWSTR(name.as_ptr()), None) }
+                    .context("queue IFileOperation rename")
             })
         }
-        PlatformOperation::Recycle { source } => {
-            let source = shell_item(&source.file_path()?)?;
-            perform(
-                FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOFX_RECYCLEONDELETE,
-                |operation| unsafe { operation.DeleteItem(&source, None) },
-            )
-        }
+        PlatformOperation::Recycle { sources } => perform(
+            FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOFX_RECYCLEONDELETE,
+            |operation| {
+                for source in sources {
+                    let source = shell_item(&source.file_path()?)?;
+                    unsafe { operation.DeleteItem(&source, None)? };
+                }
+                Ok(())
+            },
+        ),
     }
 }
 
-fn queue_copy_or_move(source: Location, destination: Location, move_item: bool) -> Result<()> {
-    let source_path = source.file_path()?;
+fn queue_copy_or_move(
+    sources: Vec<Location>,
+    destination: Location,
+    move_item: bool,
+) -> Result<()> {
     let destination_path = destination.file_path()?;
-    let source = shell_item(&source_path)
-        .with_context(|| format!("create source Shell item {}", source_path.display()))?;
     let destination = shell_item(&destination_path).with_context(|| {
         format!(
             "create destination Shell item {}",
@@ -232,19 +247,27 @@ fn queue_copy_or_move(source: Location, destination: Location, move_item: bool) 
     })?;
     perform(
         FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI,
-        |operation| unsafe {
-            if move_item {
-                operation.MoveItem(&source, &destination, None, None)
-            } else {
-                operation.CopyItem(&source, &destination, None, None)
+        |operation| {
+            for source in sources {
+                let source_path = source.file_path()?;
+                let source = shell_item(&source_path).with_context(|| {
+                    format!("create source Shell item {}", source_path.display())
+                })?;
+                unsafe {
+                    if move_item {
+                        operation.MoveItem(&source, &destination, None, None)?;
+                    } else {
+                        operation.CopyItem(&source, &destination, None, None)?;
+                    }
+                }
             }
+            Ok(())
         },
     )
     .with_context(|| {
         format!(
-            "queue {} from {} to {}",
+            "queue {} items to {}",
             if move_item { "move" } else { "copy" },
-            source_path.display(),
             destination_path.display()
         )
     })
@@ -252,7 +275,7 @@ fn queue_copy_or_move(source: Location, destination: Location, move_item: bool) 
 
 fn perform(
     flags: windows::Win32::UI::Shell::FILEOPERATION_FLAGS,
-    queue: impl FnOnce(&IFileOperation) -> windows::core::Result<()>,
+    queue: impl FnOnce(&IFileOperation) -> Result<()>,
 ) -> Result<()> {
     unsafe {
         let operation: IFileOperation =
@@ -260,7 +283,7 @@ fn perform(
         operation
             .SetOperationFlags(flags)
             .context("set IFileOperation flags")?;
-        queue(&operation).context("queue IFileOperation item")?;
+        queue(&operation)?;
         operation
             .PerformOperations()
             .context("perform IFileOperation queue")?;
@@ -308,16 +331,22 @@ mod tests {
         std::fs::create_dir_all(&source_dir).expect("source fixture");
         std::fs::create_dir_all(&destination_dir).expect("destination fixture");
         let source = source_dir.join("source.txt");
+        let second_source = source_dir.join("second.txt");
         std::fs::write(&source, "fixture").expect("write fixture");
+        std::fs::write(&second_source, "second fixture").expect("write second fixture");
         let executor = WindowsShellExecutor::start().expect("start STA");
         executor
             .execute_inner(PlatformOperation::Copy {
-                source: Location::file(source.to_string_lossy()).expect("source"),
+                sources: vec![
+                    Location::file(source.to_string_lossy()).expect("source"),
+                    Location::file(second_source.to_string_lossy()).expect("second source"),
+                ],
                 destination: Location::file(destination_dir.to_string_lossy())
                     .expect("destination"),
             })
             .expect("copy");
         let copied = destination_dir.join("source.txt");
+        assert!(destination_dir.join("second.txt").exists());
         executor
             .execute_inner(PlatformOperation::Rename {
                 source: Location::file(copied.to_string_lossy()).expect("copy"),
@@ -328,7 +357,7 @@ mod tests {
         let renamed = destination_dir.join("renamed.txt");
         executor
             .execute_inner(PlatformOperation::Move {
-                source: Location::file(renamed.to_string_lossy()).expect("rename"),
+                sources: vec![Location::file(renamed.to_string_lossy()).expect("rename")],
                 destination: Location::file(source_dir.to_string_lossy()).expect("source dir"),
             })
             .expect("move");
@@ -341,8 +370,16 @@ mod tests {
     fn executor_rejects_non_file_locations_before_the_sta_request() {
         let executor = WindowsShellExecutor::start().expect("start STA");
         let result = executor.execute_inner(PlatformOperation::Recycle {
-            source: Location::parse("remote://host/item").expect("remote"),
+            sources: vec![Location::parse("remote://host/item").expect("remote")],
         });
+        assert!(result.is_err());
+        executor.shutdown().expect("shutdown STA");
+    }
+
+    #[test]
+    fn executor_rejects_empty_batch_before_the_sta_request() {
+        let executor = WindowsShellExecutor::start().expect("start STA");
+        let result = executor.execute_inner(PlatformOperation::Recycle { sources: vec![] });
         assert!(result.is_err());
         executor.shutdown().expect("shutdown STA");
     }

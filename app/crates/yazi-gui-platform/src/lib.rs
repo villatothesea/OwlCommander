@@ -30,11 +30,11 @@ pub trait OperationCapabilities: LocationCapabilities {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlatformOperation {
     Copy {
-        source: Location,
+        sources: Vec<Location>,
         destination: Location,
     },
     Move {
-        source: Location,
+        sources: Vec<Location>,
         destination: Location,
     },
     Rename {
@@ -42,7 +42,7 @@ pub enum PlatformOperation {
         destination: Location,
     },
     Recycle {
-        source: Location,
+        sources: Vec<Location>,
     },
 }
 
