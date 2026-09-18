@@ -44,6 +44,9 @@ pub enum PlatformOperation {
     Recycle {
         sources: Vec<Location>,
     },
+    DeletePermanently {
+        sources: Vec<Location>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

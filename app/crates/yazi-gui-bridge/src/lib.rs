@@ -21,6 +21,7 @@ pub enum OperationKind {
     Copy,
     Move,
     Delete,
+    PermanentDelete,
     Rename,
 }
 
@@ -42,6 +43,13 @@ pub enum ConflictResolution {
     Cancel,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Confirmation {
+    NotRequired,
+    Required,
+    Confirmed,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExecutorKind {
     WindowsShell,
@@ -58,6 +66,7 @@ pub struct OperationPlan {
     pub executor: ExecutorKind,
     pub delete_capability: Option<DeleteCapability>,
     pub cancellation: CancellationPolicy,
+    pub confirmation: Confirmation,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -133,13 +142,18 @@ impl DispatchRouter {
         } else {
             ExecutorKind::YaziVfs
         };
-        let delete_capability = if kind == OperationKind::Delete {
-            let capability = self.capabilities.delete_capability(source);
-            require_recycle_delete(&capability)?;
-            Some(capability)
-        } else {
-            None
-        };
+        let delete_capability =
+            if matches!(kind, OperationKind::Delete | OperationKind::PermanentDelete) {
+                let capability = self.capabilities.delete_capability(source);
+                if kind == OperationKind::Delete {
+                    require_recycle_delete(&capability)?;
+                } else {
+                    require_permanent_delete(&capability)?;
+                }
+                Some(capability)
+            } else {
+                None
+            };
         if matches!(
             kind,
             OperationKind::Copy | OperationKind::Move | OperationKind::Rename
@@ -168,6 +182,11 @@ impl DispatchRouter {
             ExecutorKind::WindowsShell => CancellationPolicy::AfterCurrentItem,
             ExecutorKind::YaziVfs | ExecutorKind::Plugin => CancellationPolicy::Immediate,
         };
+        let confirmation = if kind == OperationKind::PermanentDelete {
+            Confirmation::Required
+        } else {
+            Confirmation::NotRequired
+        };
         Ok(OperationPlan {
             id: self.allocate_plan_id(),
             kind,
@@ -176,10 +195,16 @@ impl DispatchRouter {
             executor,
             delete_capability,
             cancellation,
+            confirmation,
         })
     }
 
     pub fn dispatch(&mut self, plan: OperationPlan) -> Result<TaskId, DispatchError> {
+        if plan.confirmation == Confirmation::Required {
+            return Err(DispatchError::InvalidOperation(
+                "operation requires explicit confirmation".into(),
+            ));
+        }
         if !self.dispatched.insert(plan.id) {
             return Err(DispatchError::DuplicatePlan);
         }
@@ -192,6 +217,16 @@ impl DispatchRouter {
         let id = PlanId(self.next_plan);
         self.next_plan += 1;
         id
+    }
+
+    pub fn confirm(&self, mut plan: OperationPlan) -> Result<OperationPlan, DispatchError> {
+        if plan.kind != OperationKind::PermanentDelete {
+            return Err(DispatchError::InvalidOperation(
+                "only permanent delete requires this confirmation".into(),
+            ));
+        }
+        plan.confirmation = Confirmation::Confirmed;
+        Ok(plan)
     }
 
     /// Dispatches a plan that this router has already accepted. The adapter
@@ -351,6 +386,20 @@ fn require_recycle_delete(capability: &DeleteCapability) -> Result<(), DispatchE
     }
 }
 
+fn require_permanent_delete(capability: &DeleteCapability) -> Result<(), DispatchError> {
+    match capability {
+        DeleteCapability::Recycle { .. } | DeleteCapability::Permanent { supported: true } => {
+            Ok(())
+        }
+        DeleteCapability::Permanent { supported: false } => Err(DispatchError::UnsupportedDelete(
+            "provider does not support permanent deletion".into(),
+        )),
+        DeleteCapability::Unsupported { reason } => {
+            Err(DispatchError::UnsupportedDelete(reason.clone()))
+        }
+    }
+}
+
 fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, DispatchError> {
     let source = || {
         plan.sources
@@ -377,6 +426,9 @@ fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, Dispatc
             destination: destination()?,
         }),
         OperationKind::Delete => Ok(PlatformOperation::Recycle {
+            sources: plan.sources.clone(),
+        }),
+        OperationKind::PermanentDelete => Ok(PlatformOperation::DeletePermanently {
             sources: plan.sources.clone(),
         }),
     }
@@ -491,7 +543,7 @@ fn expected_watch_events(plan: &OperationPlan) -> BTreeSet<(Location, WatchKind)
                 }
             }
         }
-        OperationKind::Delete => {
+        OperationKind::Delete | OperationKind::PermanentDelete => {
             for source in &plan.sources {
                 events.insert((source.clone(), WatchKind::Removed));
             }
@@ -1048,6 +1100,7 @@ impl Bridge {
             executor: ExecutorKind::YaziVfs,
             delete_capability: Some(capability),
             cancellation: CancellationPolicy::Immediate,
+            confirmation: Confirmation::NotRequired,
         })
     }
 
@@ -1489,6 +1542,29 @@ mod tests {
             .expect("remote plan");
         assert_eq!(shell.cancellation, CancellationPolicy::AfterCurrentItem);
         assert_eq!(remote.cancellation, CancellationPolicy::Immediate);
+    }
+
+    #[test]
+    fn permanent_delete_requires_confirmation_and_never_maps_to_recycle() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let plan = router
+            .plan(
+                OperationKind::PermanentDelete,
+                vec![Location::file("C:/source").expect("source")],
+                None,
+            )
+            .expect("permanent delete plan");
+        assert_eq!(plan.confirmation, Confirmation::Required);
+        assert!(matches!(
+            router.dispatch(plan.clone()),
+            Err(DispatchError::InvalidOperation(message)) if message == "operation requires explicit confirmation"
+        ));
+        let confirmed = router.confirm(plan).expect("confirm permanent deletion");
+        assert_eq!(confirmed.confirmation, Confirmation::Confirmed);
+        assert!(matches!(
+            platform_operation(&confirmed),
+            Ok(PlatformOperation::DeletePermanently { .. })
+        ));
     }
 
     struct RoutingCapabilities;
@@ -2079,6 +2155,7 @@ mod tests {
             executor: ExecutorKind::WindowsShell,
             delete_capability: None,
             cancellation: CancellationPolicy::AfterCurrentItem,
+            confirmation: Confirmation::NotRequired,
         };
         reconciler.expect(TaskId(7), &plan, 10);
         assert_eq!(
@@ -2115,6 +2192,7 @@ mod tests {
                 executor: ExecutorKind::WindowsShell,
                 delete_capability: None,
                 cancellation: CancellationPolicy::AfterCurrentItem,
+                confirmation: Confirmation::NotRequired,
             },
             5,
         );
@@ -2160,6 +2238,7 @@ mod tests {
                     empty: true,
                 }),
                 cancellation: CancellationPolicy::AfterCurrentItem,
+                confirmation: Confirmation::NotRequired,
             },
             3,
         );
@@ -2193,6 +2272,7 @@ mod tests {
                     empty: true,
                 }),
                 cancellation: CancellationPolicy::AfterCurrentItem,
+                confirmation: Confirmation::NotRequired,
             },
             1,
         );
@@ -2381,6 +2461,7 @@ mod tests {
                     empty: true,
                 }),
                 cancellation: CancellationPolicy::AfterCurrentItem,
+                confirmation: Confirmation::NotRequired,
             },
             1,
         );

@@ -426,7 +426,8 @@ fn validate_operation(operation: &PlatformOperation) -> Result<()> {
             source,
             destination,
         } => vec![source, destination],
-        PlatformOperation::Recycle { sources } => sources.iter().collect(),
+        PlatformOperation::Recycle { sources }
+        | PlatformOperation::DeletePermanently { sources } => sources.iter().collect(),
     };
     for location in locations {
         location
@@ -437,6 +438,7 @@ fn validate_operation(operation: &PlatformOperation) -> Result<()> {
         PlatformOperation::Copy { sources, .. }
         | PlatformOperation::Move { sources, .. }
         | PlatformOperation::Recycle { sources }
+        | PlatformOperation::DeletePermanently { sources }
             if sources.is_empty() =>
         {
             bail!("Windows Shell operation requires at least one source");
@@ -484,6 +486,16 @@ fn execute_sta(operation: PlatformOperation) -> Result<()> {
         }
         PlatformOperation::Recycle { sources } => perform(
             FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOFX_RECYCLEONDELETE,
+            |operation| {
+                for source in sources {
+                    let source = shell_item(&source.file_path()?)?;
+                    unsafe { operation.DeleteItem(&source, None)? };
+                }
+                Ok(())
+            },
+        ),
+        PlatformOperation::DeletePermanently { sources } => perform(
+            FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
             |operation| {
                 for source in sources {
                     let source = shell_item(&source.file_path()?)?;
