@@ -611,6 +611,21 @@ impl YaziSchedulerAdapter {
         });
         events
     }
+
+    /// Applies one scheduler DTO and immediately projects every emitted event
+    /// into the shared task state machine. The frozen scheduler remains an
+    /// external source; its snapshots cannot bypass TaskCenter invariants.
+    pub fn apply_into_task_center(
+        &mut self,
+        snapshot: YaziTaskSnapshot,
+        tasks: &mut TaskCenter,
+    ) -> Result<Option<ExecutedTask>, DispatchError> {
+        let events = self.apply(snapshot);
+        let Some(task) = events.first().map(NormalizedTaskEvent::task) else {
+            return Ok(None);
+        };
+        task_center_result(tasks, task, events).map(Some)
+    }
 }
 
 impl NormalizedTaskEvent {
@@ -1727,6 +1742,43 @@ mod tests {
         assert!(
             matches!(events.last(), Some(NormalizedTaskEvent::Failed { message, .. }) if message == "remote connection lost")
         );
+    }
+
+    #[test]
+    fn scheduler_snapshots_project_into_the_shared_task_center() {
+        let mut adapter = YaziSchedulerAdapter::default();
+        let mut tasks = TaskCenter::default();
+        let running = adapter
+            .apply_into_task_center(
+                YaziTaskSnapshot {
+                    scheduler_task_id: 90,
+                    status: YaziTaskStatus::Started,
+                    completed: Some(1),
+                    total: Some(2),
+                    message: None,
+                },
+                &mut tasks,
+            )
+            .expect("project start")
+            .expect("events");
+        assert_eq!(running.snapshot.state, TaskState::Running);
+        assert_eq!(running.snapshot.completed, 1);
+        let complete = adapter
+            .apply_into_task_center(
+                YaziTaskSnapshot {
+                    scheduler_task_id: 90,
+                    status: YaziTaskStatus::Succeeded,
+                    completed: Some(2),
+                    total: Some(2),
+                    message: None,
+                },
+                &mut tasks,
+            )
+            .expect("project completion")
+            .expect("events");
+        assert_eq!(complete.task, running.task);
+        assert_eq!(complete.snapshot.state, TaskState::Succeeded);
+        assert_eq!(complete.snapshot.completed, 2);
     }
 
     #[test]
