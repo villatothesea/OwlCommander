@@ -40,7 +40,7 @@ Captured: 2026-09-18, Asia/Shanghai.
 
 | Artifact | SHA-256 |
 |---|---|
-| `Cargo.lock` | `087c7cd83c015504b35beb58217532f705806cd2e9af37e39ad37cf2f4243bd9` |
+| `Cargo.lock` | `8d9d19c543b75668525f2fe6deba26e1f8201d74fafae6ea8fdc4e6d75e0778b` |
 | normalized `.cargo/vendor` file manifest | `89f85d89b23d7550919b4f8b6f943c4fead08516df7f440cd0867754ed73a38c` |
 
 The same values are stored in `UPSTREAM_LOCK.json`; rerun bootstrap only when intentionally creating a new baseline. Normal verification is network-free.
