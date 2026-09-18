@@ -21,7 +21,7 @@ use yazi_gui_application::{AppAction, TabId, WindowSession};
 use operations::{ClipboardPayload, location_file_name, unique_child_path};
 use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, read_pdf_summary, read_text_preview, read_video_summary, MAX_TEXT_BYTES};
 use search::{SearchHit, search_names};
-use keymap::{KeymapEntry, load_mgr_keymap, user_keymap_path};
+use keymap::{KeymapEntry, SingleKey, WiredCommand, build_single_key_map, load_mgr_keymap, lookup_binding, user_keymap_path};
 use palette::{PaletteAction, PaletteItem, builtin_palette_items, filter_palette_items};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
@@ -117,6 +117,7 @@ struct DesktopShell {
     palette_index: usize,
     keymap_entries: Vec<KeymapEntry>,
     keymap_filter: String,
+    keymap_bindings: std::collections::HashMap<SingleKey, WiredCommand>,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
@@ -1099,6 +1100,127 @@ impl DesktopShell {
     }
 
 
+
+    fn reload_keymap_bindings(&mut self) {
+        self.keymap_entries = load_mgr_keymap();
+        self.keymap_bindings = build_single_key_map(&self.keymap_entries);
+        let user = user_keymap_path()
+            .map(|p| format!(" · user {}", p.display()))
+            .unwrap_or_default();
+        self.message = format!(
+            "Keymap：{} 条条目 · {} 个单键已接线{}",
+            self.keymap_entries.len(),
+            self.keymap_bindings.len(),
+            user
+        );
+    }
+
+    fn input_captures_keys(&self, window: &Window, cx: &App) -> bool {
+        let focused = |input: &Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
+        focused(&self.address_input)
+            || focused(&self.filter_input)
+            || focused(&self.rename_input)
+            || focused(&self.search_input)
+            || focused(&self.palette_input)
+    }
+
+    fn should_handle_yazi_keys(&self, window: &Window, cx: &App) -> bool {
+        if self.palette_open || self.input_captures_keys(window, cx) {
+            return false;
+        }
+        self.focus_handle.is_focused(window)
+    }
+
+    fn visible_entry_keys(&self) -> Vec<String> {
+        self.active_snapshot()
+            .map(|snapshot| {
+                viewport_entries(snapshot, &self.state.active_tab().filter)
+                    .into_iter()
+                    .map(|entry| entry.stable_key.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let keys = self.visible_entry_keys();
+        if keys.is_empty() {
+            return;
+        }
+        let selected = self.active_selection().selected().clone();
+        let current = selected
+            .iter()
+            .next()
+            .and_then(|key| keys.iter().position(|k| k == key))
+            .unwrap_or(0);
+        let next = if delta < 0 {
+            current.saturating_sub((-delta) as usize)
+        } else {
+            (current + delta as usize).min(keys.len() - 1)
+        };
+        let key = keys[next].clone();
+        self.active_selection().select_only(&key, &keys);
+        self.refresh_preview(cx);
+        cx.notify();
+    }
+
+    fn select_edge(&mut self, top: bool, cx: &mut Context<Self>) {
+        let keys = self.visible_entry_keys();
+        let Some(key) = (if top { keys.first() } else { keys.last() }).cloned() else {
+            return;
+        };
+        self.active_selection().select_only(&key, &keys);
+        self.refresh_preview(cx);
+        cx.notify();
+    }
+
+    fn run_wired_command(
+        &mut self,
+        command: WiredCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            WiredCommand::Escape => {
+                if self.keymap_open {
+                    self.close_overlays(window, cx);
+                } else {
+                    self.clear_selection(cx);
+                }
+            }
+            WiredCommand::QuitHint => {
+                self.message = "GUI 请用窗口关闭退出（q 不强制杀进程）".into();
+                cx.notify();
+            }
+            WiredCommand::CloseTab => {
+                let tab = self.state.active_id();
+                self.dispatch(AppAction::CloseTab { tab }, cx);
+            }
+            WiredCommand::Leave => self.dispatch(AppAction::Up, cx),
+            WiredCommand::EnterOrOpen | WiredCommand::Open => self.open_selection(cx),
+            WiredCommand::Yank => self.copy_selection(cx),
+            WiredCommand::YankCut => self.cut_selection(cx),
+            WiredCommand::Paste => self.paste_clipboard(cx),
+            WiredCommand::Remove => self.delete_selection(cx),
+            WiredCommand::RemovePermanent => self.permanent_delete_selection(cx),
+            WiredCommand::Rename => self.rename_selection(cx),
+            WiredCommand::Refresh => {
+                self.refresh_active();
+                cx.notify();
+            }
+            WiredCommand::Back => self.dispatch(AppAction::Back, cx),
+            WiredCommand::Forward => self.dispatch(AppAction::Forward, cx),
+            WiredCommand::ArrowPrev => self.move_selection(-1, cx),
+            WiredCommand::ArrowNext => self.move_selection(1, cx),
+            WiredCommand::ArrowTop => self.select_edge(true, cx),
+            WiredCommand::ArrowBot => self.select_edge(false, cx),
+            WiredCommand::NewTab => {
+                let location = self.state.active_tab().location.clone();
+                self.dispatch(AppAction::NewTab { location }, cx);
+            }
+        }
+    }
+
     fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = false;
         self.keymap_open = false;
@@ -1122,16 +1244,7 @@ impl DesktopShell {
         self.palette_open = false;
         self.keymap_open = true;
         self.keymap_filter.clear();
-        // Reload in case the user dropped a keymap.toml while the app is open.
-        self.keymap_entries = load_mgr_keymap();
-        let user = user_keymap_path()
-            .map(|p| format!("；用户: {}", p.display()))
-            .unwrap_or_default();
-        self.message = format!(
-            "Keymap 浏览：{} 条（default 已嵌入{}）；Esc 关闭",
-            self.keymap_entries.len(),
-            user
-        );
+        self.reload_keymap_bindings();
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -1508,6 +1621,24 @@ impl Render for DesktopShell {
         v_flex()
             .size_full()
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if !this.should_handle_yazi_keys(window, cx) {
+                    return;
+                }
+                let keystroke = &event.keystroke;
+                let Some(command) = lookup_binding(
+                    &this.keymap_bindings,
+                    keystroke.key.as_str(),
+                    keystroke.modifiers.shift,
+                    keystroke.modifiers.control,
+                    keystroke.modifiers.alt,
+                    keystroke.modifiers.platform,
+                ) else {
+                    return;
+                };
+                this.run_wired_command(command, window, cx);
+                cx.stop_propagation();
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.ingest_external_drop(paths.paths(), cx);
             }))
@@ -2032,11 +2163,24 @@ impl Render for DesktopShell {
                                 .children(rows),
                         )
                         .child(
-                            Button::new("keymap-close")
-                                .label("关闭")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.close_overlays(window, cx)
-                                })),
+                            div()
+                                .flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("keymap-reload")
+                                        .label("重新加载")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.reload_keymap_bindings();
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("keymap-close")
+                                        .label("关闭")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.close_overlays(window, cx)
+                                        })),
+                                ),
                         ),
                 )
             })
@@ -2252,12 +2396,14 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             palette_input,
             palette_items: builtin_palette_items(),
             palette_index: 0,
-            keymap_entries: load_mgr_keymap(),
+            keymap_entries: Vec::new(),
             keymap_filter: String::new(),
+            keymap_bindings: std::collections::HashMap::new(),
             _subscriptions: vec![subscription, palette_subscription],
             layout_store,
             _watcher_tick: None,
         };
+        shell.reload_keymap_bindings();
         shell.ensure_active_session();
         // Prefer the shell over the first autofocused Input so Ctrl+A selects
         // directory entries immediately after launch, not an empty text field.

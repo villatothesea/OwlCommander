@@ -38,3 +38,7 @@
 2. `Ctrl+Shift+K` → `copy` / 复制 → 对选中项 yank
 3. Esc 关闭面板
 4. `Ctrl+Shift+M` → 能看到默认 keymap 列表与接线标记；有用户文件时标明 `user`
+
+## G0 手测
+
+Villa 确认（2026-09-18）：命令面板与 keymap 浏览均可打开。用途说明后议；续 [0017](0017-phase-g1-keymap-wiring.md)。

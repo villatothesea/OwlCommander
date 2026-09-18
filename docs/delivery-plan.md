@@ -14,7 +14,7 @@
 | D. FileViewport | details/list/grid、虚拟化、列、selection、框选、D&D、Windows external drop | 实现已完成：details/list/grid、稳定 selection、框选、可见行虚拟化、128 项有界异步缩略图缓存和 Explorer 双向传输均已接线；已完成设备退出（2026-09-18）：见 [0011](decisions/0011-file-viewport-phase-d-acceptance.md)。(decisions/0011-file-viewport-phase-d-acceptance.md) 的目标设备与数据规模验收。 |
 | E. 全文件操作 | 操作计划、clipboard/yank、冲突、任务 Dock、回收站、link、rename/bulk、shell | **有条件退出（2026-09-18）**：见 [0013](decisions/0013-phase-e-operations-acceptance.md)。copy/cut/paste、回收站删除、永久删除二次确认、重命名、硬链、打开、Explorer 拖入、Task Dock 已手测通过；后补：系统剪贴板、批量重命名、执行中取消、应用内回收站恢复、冲突对话框。 |
 | F. 预览与搜索 | Yazi preview adapter、image/PDF/video/archive/font/text presenters、search provider | **有条件退出（2026-09-18）**：文本/图片、递归搜索、PDF/媒体/归档元信息已验收；页面/视频光栅化与字体、Yazi preview adapter 后置。见 [0015](decisions/0015-phase-f-preview-acceptance.md)。 |
-| G. Yazi 扩展完整性 | config/keymap/theme import、Lua host、GuiView IR、DDS/chooser、插件清单 | **G0 进行中**：命令面板 + keymap 只读浏览。见 [0016](decisions/0016-phase-g-extensions-kickoff.md)。整阶段退出仍要求 actor/action diff 与 plugin contract tests。 |
+| G. Yazi 扩展完整性 | config/keymap/theme import、Lua host、GuiView IR、DDS/chooser、插件清单 | **G1 进行中**：G0 面板已手测；单键 keymap 接线见 [0017](decisions/0017-phase-g1-keymap-wiring.md)。整阶段退出仍要求 actor/action diff 与 plugin contract tests。 |
 | H. 发布硬化 | settings、accessibility、Windows installer/signing、crash/log、migration、性能回归 | 全矩阵、offline release、升级/降级、长路径/UNC/权限/回收站手测通过。 |
 
 ## 3. 强制 POC（阶段 A 前完成）
