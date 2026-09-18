@@ -28,3 +28,31 @@ Unit tests cover DTO normalization and path rejection. A manual Windows
 exercise remains required before claiming Explorer/external-change delivery:
 create, rename, modify, and delete files in a watched directory; then confirm
 the emitted events and overflow refresh behavior on the target Windows build.
+
+## Automated evidence
+
+`yazi-gui-platform-windows` now runs a real temporary-directory test which
+starts `ReadDirectoryChangesW`, writes a child file, receives its `Created`
+DTO, and stops the worker without waiting for another filesystem change. The
+bridge has an additional lifecycle test proving navigation stops the previous
+watcher, the new watcher pumps external changes, and tab/session shutdown
+stops the active watcher.
+
+## Manual Explorer acceptance (after desktop shell wiring)
+
+This is deliberately pending, because no desktop FileViewport/tab owns a
+`WatchedFolderSession` yet. Once phase C wires one in, test on the target
+Windows machine:
+
+1. Open one local directory in the GUI, then create, rename, edit, and delete
+   a child from Explorer.
+2. Confirm each operation produces a relisted current snapshot without stale
+   selection; then switch to a second directory and repeat an Explorer edit in
+   the first, which must no longer affect the second tab.
+3. Close the tab/window and confirm no watcher error or late update arrives.
+4. Record Windows version, filesystem type, exact operations, and outcome
+   below before changing the status to manually accepted.
+
+| Date | Windows / filesystem | Tester | Result | Notes |
+|---|---|---|---|---|
+| pending | pending | pending | pending | requires phase C shell wiring |
