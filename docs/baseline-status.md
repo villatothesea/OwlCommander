@@ -21,6 +21,8 @@ Captured: 2026-09-18, Asia/Shanghai.
   `CF_HDROP` handling to `ExternalPaths` and its outbound `FileDragPaths`
   support to an Explorer-targeted drag tile. Its real Explorer round-trip is a
   documented manual gate, not an inferred automated result.
+* The fourth platform POC exposes native component inputs for address, search,
+  and bulk rename; the manual Windows IME composition matrix remains a gate.
 * `scripts/bootstrap.ps1 -VerifyOnly` has completed successfully.
 
 ## Integrity values

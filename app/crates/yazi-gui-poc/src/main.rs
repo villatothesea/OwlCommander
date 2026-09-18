@@ -1,6 +1,7 @@
 mod broker;
 
 use broker::WindowsComBroker;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::*;
 use gpui_kit::*;
 use std::path::PathBuf;
@@ -8,6 +9,9 @@ use std::path::PathBuf;
 struct Poc {
     outbound_path: PathBuf,
     drop_summary: String,
+    address: Entity<InputState>,
+    search: Entity<InputState>,
+    bulk_rename: Entity<InputState>,
 }
 
 impl Render for Poc {
@@ -20,6 +24,12 @@ impl Render for Poc {
             .gap_2()
             .child("YaziGPUI phase-A drag/drop POC")
             .child(format!("External drop: {}", self.drop_summary))
+            .child("IME probe: address bar")
+            .child(Input::new(&self.address).id("ime-address"))
+            .child("IME probe: search")
+            .child(Input::new(&self.search).id("ime-search"))
+            .child("IME probe: bulk rename pattern")
+            .child(Input::new(&self.bulk_rename).id("ime-bulk-rename"))
             .child(
                 div()
                     .id("outbound-file-drag")
@@ -62,9 +72,19 @@ fn main() {
             cx.open_window(WindowOptions::default(), |window, cx| {
                 let outbound_path = std::env::current_exe()
                     .expect("resolve POC executable for outbound drag payload");
-                let view = cx.new(|_| Poc {
+                let view = cx.new(|cx| Poc {
                     outbound_path,
                     drop_summary: "waiting for Explorer drop".into(),
+                    address: cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .placeholder("Paste or compose a path: 文件夹/Emoji/العربية")
+                    }),
+                    search: cx.new(|cx| {
+                        InputState::new(window, cx).placeholder("Compose a search query")
+                    }),
+                    bulk_rename: cx.new(|cx| {
+                        InputState::new(window, cx).placeholder("Compose a rename pattern")
+                    }),
                 });
                 cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
             })
