@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "app/crates/yazi-gui-app",
   "app/crates/yazi-gui-poc",
   "app/crates/yazi-gui-engine",
   "app/crates/yazi-gui-platform",
@@ -10,6 +11,7 @@ members = [
   "app/crates/yazi-gui-testkit",
 ]
 default-members = [
+  "app/crates/yazi-gui-app",
   "app/crates/yazi-gui-poc",
   "app/crates/yazi-gui-engine",
   "app/crates/yazi-gui-platform",

@@ -1,0 +1,16 @@
+[package]
+name = "yazi-gui-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+yazi-gui-application = { path = "../yazi-gui-application" }
+yazi-gui-bridge = { path = "../yazi-gui-bridge" }
+yazi-gui-engine = { path = "../yazi-gui-engine" }
+yazi-gui-platform-windows = { path = "../yazi-gui-platform-windows" }
+
+[lints]
+workspace = true

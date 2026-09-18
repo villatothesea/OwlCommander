@@ -1,317 +1,158 @@
-#[cfg(test)]
 mod broker;
-#[cfg(test)]
 mod shell_drag;
-#[cfg(test)]
 mod thumbnail_cache;
 
+use broker::WindowsComBroker;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
 use gpui_kit::component::*;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::{collections::BTreeMap, sync::Arc};
-use yazi_gui_application::{AppAction, TabId, WindowSession};
-use yazi_gui_bridge::{Bridge, FolderSnapshot, WatchReconciler, WatchedFolderSession};
-use yazi_gui_engine::{LocalFileEngine, Location};
-use yazi_gui_platform_windows::{WindowsDirectoryWatchFactory, WindowsShellExecutor};
+use std::{fs, path::PathBuf, rc::Rc};
 
-/// Phase-C desktop shell. It intentionally has no filesystem APIs: listings
-/// and directory notifications are requested only through bridge sessions.
-struct DesktopShell {
-    state: WindowSession,
-    bridge: Bridge,
-    watches: BTreeMap<TabId, WatchedFolderSession>,
-    watcher_factory: WindowsDirectoryWatchFactory,
-    reconciler: WatchReconciler,
-    message: String,
-    filter_input: Entity<InputState>,
-    _subscriptions: Vec<Subscription>,
+struct Poc {
+    drag_fixture: PathBuf,
+    drop_summary: String,
+    address: Entity<InputState>,
+    search: Entity<InputState>,
+    bulk_rename: Entity<InputState>,
+    large_list_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
+    large_list_scroll: VirtualListScrollHandle,
 }
 
-impl DesktopShell {
-    fn dispatch(&mut self, action: AppAction, cx: &mut Context<Self>) {
-        let changed = self.state.reduce(action);
-        if changed {
-            self.ensure_active_session();
-            self.refresh_active();
-        }
-        cx.notify();
-    }
-
-    fn ensure_active_session(&mut self) {
-        let id = self.state.active_id();
-        if self.watches.contains_key(&id) {
-            return;
-        }
-        let location = self.state.active_tab().location.clone();
-        let mut session = WatchedFolderSession::default();
-        match session.navigate(&mut self.bridge, &self.watcher_factory, location) {
-            Ok(_) => {
-                self.watches.insert(id, session);
-            }
-            Err(error) => self.message = format!("{error:?}"),
-        }
-    }
-
-    fn refresh_active(&mut self) {
-        let id = self.state.active_id();
-        let location = self.state.active_tab().location.clone();
-        if let Some(session) = self.watches.get_mut(&id)
-            && let Err(error) = session.navigate(&mut self.bridge, &self.watcher_factory, location)
-        {
-            self.message = format!("{error:?}");
-        }
-    }
-
-    fn pump_watchers(&mut self) {
-        for session in self.watches.values_mut() {
-            let changes = session.pump(&mut self.bridge, &mut self.reconciler);
-            if !changes.is_empty() {
-                self.message = "目录内容已自动刷新".into();
-            }
-        }
-    }
-
-    fn active_snapshot(&self) -> Option<&FolderSnapshot> {
-        self.watches
-            .get(&self.state.active_id())
-            .and_then(WatchedFolderSession::snapshot)
-    }
-}
-
-impl Render for DesktopShell {
+impl Render for Poc {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.pump_watchers();
-        let tabs = self
-            .state
-            .tabs()
-            .map(|tab| {
-                let id = tab.id;
-                let active = id == self.state.active_id();
-                Button::new(("tab", tab.id.0))
-                    .label(tab.location.as_str())
-                    .selected(active)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dispatch(AppAction::SelectTab { tab: id }, cx);
-                    }))
-            })
-            .collect::<Vec<_>>();
-        let entries = self
-            .active_snapshot()
-            .map(|snapshot| {
-                snapshot
-                    .filtered_entries(&self.state.active_tab().filter)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, entry)| {
-                        let location = entry.location.clone();
-                        let is_directory = entry.is_directory;
-                        let label = if is_directory {
-                            format!("📁 {}", entry.display_name)
-                        } else {
-                            format!("📄 {}", entry.display_name)
-                        };
-                        div()
-                            .id(("entry", index))
-                            .p_2()
-                            .cursor_pointer()
-                            .child(label)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    if is_directory {
-                                        this.dispatch(
-                                            AppAction::Navigate {
-                                                location: location.clone(),
-                                            },
-                                            cx,
-                                        );
-                                    }
-                                }),
-                            )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let location = self.state.active_tab().location.as_str().to_owned();
-        let loading = self.active_snapshot().is_some_and(FolderSnapshot::loading);
-        let error = self
-            .active_snapshot()
-            .and_then(FolderSnapshot::error)
-            .unwrap_or("")
-            .to_owned();
-        let status = if loading {
-            "正在加载…".to_owned()
-        } else if !error.is_empty() {
-            error
-        } else {
-            self.message.clone()
-        };
         div()
             .size_full()
+            .p_4()
             .flex_col()
-            .p_3()
             .gap_2()
-            .child(div().text_size(px(18.)).child("YaziGPUI — Desktop Shell"))
+            .child("YaziGPUI phase-A drag/drop POC")
+            .child(format!("External drop: {}", self.drop_summary))
+            .child("IME probe: address bar")
+            .child(Input::new(&self.address).id("ime-address"))
+            .child("IME probe: search")
+            .child(Input::new(&self.search).id("ime-search"))
+            .child("IME probe: bulk rename pattern")
+            .child(Input::new(&self.bulk_rename).id("ime-bulk-rename"))
             .child(
                 div()
-                    .flex()
-                    .gap_1()
-                    .child(
-                        Button::new("back")
-                            .label("← 后退")
-                            .disabled(!self.state.active_tab().can_go_back())
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.dispatch(AppAction::Back, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("forward")
-                            .label("前进 →")
-                            .disabled(!self.state.active_tab().can_go_forward())
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.dispatch(AppAction::Forward, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("up").label("↑ 上级").on_click(
-                            cx.listener(|this, _, _, cx| this.dispatch(AppAction::Up, cx)),
-                        ),
-                    )
-                    .child(Button::new("refresh").label("刷新").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.refresh_active();
-                            cx.notify();
-                        },
-                    )))
-                    .child(
-                        Button::new("new-tab")
-                            .label("+ 新标签")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let location = this.state.active_tab().location.clone();
-                                this.dispatch(AppAction::NewTab { location }, cx);
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(Button::new("toggle-sidebar").label("侧栏").on_click(
-                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleSidebar, cx)),
-                    ))
-                    .child(Button::new("toggle-preview").label("预览").on_click(
-                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::TogglePreview, cx)),
-                    ))
-                    .child(Button::new("toggle-tasks").label("任务").on_click(
-                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleTaskDock, cx)),
-                    )),
-            )
-            .child(
-                div()
-                    .p_2()
+                    .id("outbound-file-drag")
+                    .p_4()
+                    .w(px(640.))
                     .border_1()
-                    .border_color(rgb(0x64748b))
-                    .child(format!("地址：{location}")),
+                    .border_color(rgb(0x2563eb))
+                    .bg(rgb(0xdbeafe))
+                    .text_color(rgb(0x1d4ed8))
+                    .cursor_pointer()
+                    .child("外拖 drag-fixture.txt：按住此卡片，移到 Explorer 后松开。Esc 取消；Ctrl/Shift/Alt 分别请求复制/移动/链接。")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| {
+                        if let Err(error) = shell_drag::drag_file(this.drag_fixture.as_path()) {
+                            log::error!("outbound Explorer drag failed: {error:#}");
+                        }
+                    })),
             )
-            .child(div().flex().gap_1().children(tabs))
-            .child(Input::new(&self.filter_input).id("folder-filter"))
             .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .gap_2()
-                    .when(self.state.layout.sidebar_visible, |element| {
-                        element.child(
-                            div()
-                                .w(px(self.state.layout.sidebar_width as f32))
-                                .border_1()
-                                .border_color(rgb(0x64748b))
-                                .p_2()
-                                .child("导航")
-                                .child("当前目录 / 标签历史"),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_y_scrollbar()
-                            .border_1()
-                            .border_color(rgb(0x64748b))
-                            .children(entries),
-                    )
-                    .when(self.state.layout.preview_visible, |element| {
-                        element.child(
-                            div()
-                                .w(px(self.state.layout.preview_width as f32))
-                                .border_1()
-                                .border_color(rgb(0x64748b))
-                                .p_2()
-                                .child("预览")
-                                .child("阶段 F 接入真实预览"),
-                        )
-                    }),
+                Button::new("jump-to-last-virtual-row")
+                    .label("跳到虚拟列表第 99999 行")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.large_list_scroll
+                            .scroll_to_item(99_999, ScrollStrategy::Top);
+                        cx.notify();
+                    })),
             )
-            .when(self.state.layout.task_dock_visible, |element| {
-                element.child(
-                    div()
-                        .h(px(96.))
-                        .border_1()
-                        .border_color(rgb(0x64748b))
-                        .p_2()
-                        .child("任务 Dock：阶段 E 接入操作任务"),
-                )
-            })
-            .child(div().text_sm().child(status))
+            .child("100,000 row virtualization probe（鼠标放在框内滚动）")
+            .child(
+                div().w(px(640.)).h(px(220.)).relative().child(
+                    v_flex()
+                        .id("large-file-viewport-frame")
+                        .size_full()
+                        .child(
+                            gpui_kit::base::v_virtual_list(
+                                cx.entity(),
+                                "large-file-viewport",
+                                self.large_list_sizes.clone(),
+                                |_, range, _, _| {
+                                    range
+                                        .map(|index| {
+                                            div()
+                                                .id(("virtual-file-row", index))
+                                                .h(px(20.))
+                                                .child(format!("Fixture file {index:06}"))
+                                        })
+                                        .collect()
+                                },
+                            )
+                            .track_scroll(&self.large_list_scroll)
+                            .border_1()
+                            .border_color(rgb(0x64748b)),
+                        )
+                        .scrollbar(&self.large_list_scroll, ScrollbarAxis::Vertical),
+                ),
+            )
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.drop_summary = paths
+                    .0
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if this.drop_summary.is_empty() {
+                    this.drop_summary = "empty payload".into();
+                }
+                cx.notify();
+            }))
     }
 }
 
 fn main() {
+    let broker = WindowsComBroker::start().expect("start Windows COM broker");
+    broker
+        .ping()
+        .expect("verify Windows COM broker responsiveness");
+
     gpui_kit::application().run(|cx| {
         gpui_kit::init(cx);
+
         cx.spawn(async move |cx| {
             cx.open_window(WindowOptions::default(), |window, cx| {
-                let initial = Location::file(
-                    std::env::current_dir()
-                        .expect("current directory")
-                        .to_string_lossy(),
-                )
-                .expect("current directory location");
-                let filter_input =
-                    cx.new(|cx| InputState::new(window, cx).placeholder("筛选当前目录（实时）"));
-                let capabilities =
-                    Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
-                let view = cx.new(|cx| {
-                    let subscription = cx.subscribe(
-                        &filter_input,
-                        |this: &mut DesktopShell, input, event, cx| {
-                            if matches!(event, InputEvent::Change) {
-                                this.dispatch(
-                                    AppAction::SetFilter(input.read(cx).value().to_string()),
-                                    cx,
-                                );
-                            }
-                        },
-                    );
-                    let mut shell = DesktopShell {
-                        state: WindowSession::new(initial),
-                        bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
-                        watches: BTreeMap::new(),
-                        watcher_factory: WindowsDirectoryWatchFactory,
-                        reconciler: WatchReconciler::default(),
-                        message: "就绪".into(),
-                        filter_input,
-                        _subscriptions: vec![subscription],
-                    };
-                    shell.ensure_active_session();
-                    shell
+                let drag_fixture = create_drag_fixture()
+                    .expect("create ordinary file fixture for outbound Explorer drag");
+                let view = cx.new(|cx| Poc {
+                    drag_fixture,
+                    drop_summary: "waiting for Explorer drop".into(),
+                    address: cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .placeholder("Paste or compose a path: 文件夹/Emoji/العربية")
+                    }),
+                    search: cx.new(|cx| {
+                        InputState::new(window, cx).placeholder("Compose a search query")
+                    }),
+                    bulk_rename: cx.new(|cx| {
+                        InputState::new(window, cx).placeholder("Compose a rename pattern")
+                    }),
+                    large_list_sizes: Rc::new(vec![size(px(640.), px(20.)); 100_000]),
+                    large_list_scroll: VirtualListScrollHandle::new(),
                 });
                 cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
             })
-            .expect("open desktop shell window");
+            .expect("open YaziGPUI POC window");
         })
         .detach();
     });
+
+    // `run` returns after the final GPUI window closes, so the broker receives a
+    // deterministic shutdown instead of surviving the UI process.
+    broker.shutdown().expect("stop Windows COM broker");
+}
+
+fn create_drag_fixture() -> std::io::Result<PathBuf> {
+    let directory = std::env::temp_dir().join("YaziGPUI-phase-a");
+    fs::create_dir_all(&directory)?;
+    let fixture = directory.join("drag-fixture.txt");
+    fs::write(
+        &fixture,
+        "YaziGPUI Phase-A Explorer drag-and-drop fixture. Safe to copy, move, link, or delete.",
+    )?;
+    Ok(fixture)
 }
