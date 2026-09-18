@@ -1,12 +1,13 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     path::Path,
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -60,7 +61,8 @@ struct DesktopShell {
     /// for text selection while focused, so the file list must reclaim focus
     /// on startup and when interacting with the viewport.
     focus_handle: FocusHandle,
-    viewport_scroll: ScrollHandle,
+    virtual_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
+    virtual_scroll: VirtualListScrollHandle,
     rubber_band: Option<RubberBand>,
     thumbnail_cache: Entity<ThumbnailCache>,
     thumbnail_location: String,
@@ -431,8 +433,8 @@ impl DesktopShell {
             view_mode,
             band.start,
             point,
-            self.viewport_scroll.bounds(),
-            self.viewport_scroll.offset(),
+            self.virtual_scroll.bounds(),
+            self.virtual_scroll.offset(),
         );
         self.active_selection()
             .select_hit_keys(&hit_keys, band.additive);
@@ -553,12 +555,64 @@ impl Render for DesktopShell {
             .reconcile_directory_keys(&directory_keys);
         let selected_keys = self.active_selection().selected().clone();
         let view_mode = self.state.active_tab().view_mode;
-        let rows = entries
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| self.entry_row(index, entry, &visible_keys, view_mode, cx))
-            .collect::<Vec<_>>();
-        let rubber_keys = std::rc::Rc::new(visible_keys.clone());
+        let (virtual_item_count, virtual_item_height) =
+            virtual_list_metrics(entries.len(), view_mode);
+        // Match the phase-A 100k POC: real width + fixed row height, not a 1px stub.
+        if self.virtual_sizes.len() != virtual_item_count {
+            self.virtual_sizes = Rc::new(vec![
+                size(px(800.), px(virtual_item_height));
+                virtual_item_count
+            ]);
+        }
+        let entries = Rc::new(entries);
+        let rubber_keys = Rc::new(visible_keys.clone());
+        let render_keys = rubber_keys.clone();
+        let virtual_entries = entries.clone();
+        let list = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+            gpui_kit::base::v_virtual_list(
+                cx.entity(),
+                "file-viewport-grid",
+                self.virtual_sizes.clone(),
+                move |this, range, _, cx| {
+                    range
+                        .map(|row_index| {
+                            let start = row_index * 4;
+                            let end = (start + 4).min(virtual_entries.len());
+                            div().h(px(112.)).flex().gap_2().children((start..end).map(|index| {
+                                this.entry_row(
+                                    index,
+                                    &virtual_entries[index],
+                                    render_keys.as_ref(),
+                                    view_mode,
+                                    cx,
+                                )
+                            }))
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .track_scroll(&self.virtual_scroll)
+        } else {
+            gpui_kit::base::v_virtual_list(
+                cx.entity(),
+                "file-viewport-rows",
+                self.virtual_sizes.clone(),
+                move |this, range, _, cx| {
+                    range
+                        .map(|index| {
+                            this.entry_row(
+                                index,
+                                &virtual_entries[index],
+                                render_keys.as_ref(),
+                                view_mode,
+                                cx,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .track_scroll(&self.virtual_scroll)
+        };
         let details_header = matches!(view_mode, yazi_gui_application::ViewMode::Details).then(|| {
             div()
                 .flex()
@@ -574,12 +628,12 @@ impl Render for DesktopShell {
                 )
                 .child(div().w(px(80.)).child("类型"))
         });
-        // Keep overflow_hidden on the flex item so the pane still shrinks without
-        // min_h_0 (the regression that emptied the file list). ScrollHandle tracks
-        // the inner area for rubber-band hit testing after scroll.
+        // Proven by yazi-gui-poc 100k probe: size_full frame + v_flex + scrollbar,
+        // never a flex child that only has min_h_0 / nested overflow_y_scroll.
         let viewport = div()
             .id("file-viewport")
             .flex_1()
+            .min_w_0()
             .overflow_hidden()
             .border_1()
             .border_color(rgb(0x64748b))
@@ -587,12 +641,11 @@ impl Render for DesktopShell {
             .flex_col()
             .children(details_header)
             .child(
-                div()
-                    .id("file-viewport-scroll")
+                v_flex()
+                    .id("file-viewport-frame")
                     .flex_1()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.viewport_scroll)
-                    .vertical_scrollbar(&self.viewport_scroll)
+                    .size_full()
+                    .overflow_hidden()
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -615,11 +668,8 @@ impl Render for DesktopShell {
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| this.end_rubber_band(cx)),
                     )
-                    .when(
-                        matches!(view_mode, yazi_gui_application::ViewMode::Grid),
-                        |viewport| viewport.flex().flex_wrap().content_start().gap_2().p_2(),
-                    )
-                    .children(rows),
+                    .child(list)
+                    .scrollbar(&self.virtual_scroll, ScrollbarAxis::Vertical),
             )
             .into_any_element();
         let location = self.state.active_tab().location.as_str().to_owned();
@@ -996,7 +1046,8 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             filter_input,
             address_input,
             focus_handle: focus_handle.clone(),
-            viewport_scroll: ScrollHandle::new(),
+            virtual_sizes: Rc::new(Vec::new()),
+            virtual_scroll: VirtualListScrollHandle::new(),
             rubber_band: None,
             thumbnail_cache: cx.new(|cx| ThumbnailCache::new(THUMBNAIL_CACHE_CAPACITY, cx)),
             thumbnail_location: String::new(),
@@ -1030,6 +1081,18 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
 }
 
+
+/// Row count and row height for the FileViewport virtual list.
+fn virtual_list_metrics(
+    entry_count: usize,
+    view_mode: yazi_gui_application::ViewMode,
+) -> (usize, f32) {
+    if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+        (entry_count.div_ceil(4), 112.)
+    } else {
+        (entry_count, 32.)
+    }
+}
 
 /// Same entry projection `DesktopShell::render` feeds into `.children(rows)`.
 /// Keep this helper as the single collection path so render-path tests cannot
@@ -1200,5 +1263,14 @@ mod viewport_render_path_tests {
             offset,
         );
         assert_eq!(hit, vec!["a".to_owned(), "b".to_owned()]);
+    }
+
+    #[test]
+    fn virtual_list_metrics_covers_every_entry() {
+        use super::virtual_list_metrics;
+        use yazi_gui_application::ViewMode;
+
+        assert_eq!(virtual_list_metrics(11, ViewMode::Details), (11, 32.));
+        assert_eq!(virtual_list_metrics(5000, ViewMode::Grid), (1250, 112.));
     }
 }
