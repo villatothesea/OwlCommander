@@ -14,6 +14,7 @@ use yazi_gui_storage::LayoutStore;
 gpui_kit::actions!(
     shell,
     [
+        NewWindow,
         NewTab,
         CloseTab,
         Back,
@@ -24,6 +25,7 @@ gpui_kit::actions!(
         ToggleSidebar,
         TogglePreview,
         ToggleTasks,
+        ToggleTheme,
         DetailsView,
         ListView,
         GridView
@@ -180,6 +182,9 @@ impl Render for DesktopShell {
             self.message.clone()
         };
         div()
+            .on_action(cx.listener(|_, _: &NewWindow, _, cx| {
+                open_desktop_window(cx);
+            }))
             .on_action(cx.listener(|this, _: &NewTab, _, cx| {
                 let location = this.state.active_tab().location.clone();
                 this.dispatch(AppAction::NewTab { location }, cx);
@@ -212,6 +217,15 @@ impl Render for DesktopShell {
             }))
             .on_action(cx.listener(|this, _: &ToggleTasks, _, cx| {
                 this.dispatch(AppAction::ToggleTaskDock, cx)
+            }))
+            .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| {
+                let next = if cx.theme().mode.is_dark() {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
+                };
+                Theme::change(next, Some(window), cx);
+                cx.refresh_windows();
             }))
             .on_action(cx.listener(|this, _: &DetailsView, _, cx| {
                 this.dispatch(
@@ -276,6 +290,11 @@ impl Render for DesktopShell {
                             })),
                     )
                     .child(
+                        Button::new("new-window")
+                            .label("新窗口")
+                            .on_click(cx.listener(|_, _, _, cx| open_desktop_window(cx))),
+                    )
+                    .child(
                         Button::new("close-tab")
                             .label("关闭标签")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -300,7 +319,20 @@ impl Render for DesktopShell {
                     ))
                     .child(Button::new("toggle-tasks").label("任务").on_click(
                         cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleTaskDock, cx)),
-                    )),
+                    ))
+                    .child(
+                        Button::new("toggle-theme")
+                            .label("主题")
+                            .on_click(cx.listener(|_, _, window, cx| {
+                                let next = if cx.theme().mode.is_dark() {
+                                    ThemeMode::Light
+                                } else {
+                                    ThemeMode::Dark
+                                };
+                                Theme::change(next, Some(window), cx);
+                                cx.refresh_windows();
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -362,10 +394,83 @@ impl Render for DesktopShell {
     }
 }
 
+fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
+    let initial = Location::file(
+        std::env::current_dir()
+            .expect("current directory")
+            .to_string_lossy(),
+    )
+    .expect("current directory location");
+    let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("筛选当前目录（实时）"));
+    let address_input = cx.new(|cx| {
+        InputState::new(window, cx).placeholder("输入绝对路径或 provider URI，按 Enter 导航")
+    });
+    let layout_store = LayoutStore::user_default();
+    let layout = layout_store.load();
+    let capabilities = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
+    let view = cx.new(|cx| {
+        let subscription = cx.subscribe(
+            &filter_input,
+            |this: &mut DesktopShell, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.dispatch(AppAction::SetFilter(input.read(cx).value().to_string()), cx);
+                }
+            },
+        );
+        let address_subscription = cx.subscribe(
+            &address_input,
+            |this: &mut DesktopShell, input, event, cx| {
+                if !matches!(event, InputEvent::PressEnter { .. }) {
+                    return;
+                }
+                let value = input.read(cx).value().to_string();
+                let location = if value.contains("://") {
+                    Location::parse(value)
+                } else {
+                    Location::file(value)
+                };
+                match location {
+                    Ok(location) => this.dispatch(AppAction::Navigate { location }, cx),
+                    Err(error) => {
+                        this.message = format!("地址无效：{error}");
+                        cx.notify();
+                    }
+                }
+            },
+        );
+        let mut shell = DesktopShell {
+            state: WindowSession::with_layout(initial, layout),
+            bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
+            watches: BTreeMap::new(),
+            watcher_factory: WindowsDirectoryWatchFactory,
+            reconciler: WatchReconciler::default(),
+            message: "就绪".into(),
+            filter_input,
+            address_input,
+            _subscriptions: vec![subscription, address_subscription],
+            layout_store,
+        };
+        shell.ensure_active_session();
+        shell
+    });
+    cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
+}
+
+fn open_desktop_window(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.open_window(WindowOptions::default(), |window, cx| {
+            build_desktop_shell(window, cx)
+        })
+        .expect("open desktop shell window");
+    })
+    .detach();
+}
+
 fn main() {
     gpui_kit::application().run(|cx| {
         gpui_kit::init(cx);
         cx.bind_keys([
+            KeyBinding::new("ctrl-n", NewWindow, None),
             KeyBinding::new("ctrl-t", NewTab, None),
             KeyBinding::new("ctrl-w", CloseTab, None),
             KeyBinding::new("alt-left", Back, None),
@@ -376,80 +481,11 @@ fn main() {
             KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
             KeyBinding::new("ctrl-shift-p", TogglePreview, None),
             KeyBinding::new("ctrl-j", ToggleTasks, None),
+            KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
             KeyBinding::new("ctrl-1", DetailsView, None),
             KeyBinding::new("ctrl-2", ListView, None),
             KeyBinding::new("ctrl-3", GridView, None),
         ]);
-        cx.spawn(async move |cx| {
-            cx.open_window(WindowOptions::default(), |window, cx| {
-                let initial = Location::file(
-                    std::env::current_dir()
-                        .expect("current directory")
-                        .to_string_lossy(),
-                )
-                .expect("current directory location");
-                let filter_input =
-                    cx.new(|cx| InputState::new(window, cx).placeholder("筛选当前目录（实时）"));
-                let address_input = cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .placeholder("输入绝对路径或 provider URI，按 Enter 导航")
-                });
-                let layout_store = LayoutStore::user_default();
-                let layout = layout_store.load();
-                let capabilities =
-                    Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
-                let view = cx.new(|cx| {
-                    let subscription = cx.subscribe(
-                        &filter_input,
-                        |this: &mut DesktopShell, input, event, cx| {
-                            if matches!(event, InputEvent::Change) {
-                                this.dispatch(
-                                    AppAction::SetFilter(input.read(cx).value().to_string()),
-                                    cx,
-                                );
-                            }
-                        },
-                    );
-                    let address_subscription = cx.subscribe(
-                        &address_input,
-                        |this: &mut DesktopShell, input, event, cx| {
-                            if !matches!(event, InputEvent::PressEnter { .. }) {
-                                return;
-                            }
-                            let value = input.read(cx).value().to_string();
-                            let location = if value.contains("://") {
-                                Location::parse(value)
-                            } else {
-                                Location::file(value)
-                            };
-                            match location {
-                                Ok(location) => this.dispatch(AppAction::Navigate { location }, cx),
-                                Err(error) => {
-                                    this.message = format!("地址无效：{error}");
-                                    cx.notify();
-                                }
-                            }
-                        },
-                    );
-                    let mut shell = DesktopShell {
-                        state: WindowSession::with_layout(initial, layout),
-                        bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
-                        watches: BTreeMap::new(),
-                        watcher_factory: WindowsDirectoryWatchFactory,
-                        reconciler: WatchReconciler::default(),
-                        message: "就绪".into(),
-                        filter_input,
-                        address_input,
-                        _subscriptions: vec![subscription, address_subscription],
-                        layout_store,
-                    };
-                    shell.ensure_active_session();
-                    shell
-                });
-                cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
-            })
-            .expect("open desktop shell window");
-        })
-        .detach();
+        open_desktop_window(cx);
     });
 }
