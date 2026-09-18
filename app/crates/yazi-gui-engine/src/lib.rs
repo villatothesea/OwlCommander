@@ -168,6 +168,8 @@ pub type SharedEngine = Arc<dyn FileEngine>;
 #[derive(Default)]
 pub struct LocalFileEngine;
 
+const LOCAL_LIST_BATCH_SIZE: usize = 128;
+
 impl FileEngine for LocalFileEngine {
     fn list(&self, request: ListRequest) -> Vec<ListEvent> {
         let path = match request.location.file_path() {
@@ -197,16 +199,19 @@ impl FileEngine for LocalFileEngine {
                 })
                 .then_with(|| left.stable_key.cmp(&right.stable_key))
         });
-        vec![
-            ListEvent::Started {
-                request: request.clone(),
-            },
-            ListEvent::Entries {
-                request: request.clone(),
-                entries,
-            },
-            ListEvent::Finished { request },
-        ]
+        let mut events = vec![ListEvent::Started {
+            request: request.clone(),
+        }];
+        events.extend(
+            entries
+                .chunks(LOCAL_LIST_BATCH_SIZE)
+                .map(|entries| ListEvent::Entries {
+                    request: request.clone(),
+                    entries: entries.to_vec(),
+                }),
+        );
+        events.push(ListEvent::Finished { request });
+        events
     }
 }
 
@@ -316,5 +321,28 @@ mod tests {
             LocalFileEngine.list(request).as_slice(),
             [ListEvent::Failed { .. }]
         ));
+    }
+
+    #[test]
+    fn local_engine_emits_bounded_entry_batches() {
+        let fixture = std::env::temp_dir().join(format!("yazi-gui-batches-{}", std::process::id()));
+        fs::create_dir_all(&fixture).expect("create fixture");
+        for index in 0..(LOCAL_LIST_BATCH_SIZE + 1) {
+            fs::write(fixture.join(format!("{index:03}.txt")), "fixture").expect("write fixture");
+        }
+        let events = LocalFileEngine.list(ListRequest {
+            id: RequestId(3),
+            location: file_location_from_path(&fixture).expect("fixture location"),
+            revision: LocationRevision(1),
+        });
+        let batches = events
+            .iter()
+            .filter_map(|event| match event {
+                ListEvent::Entries { entries, .. } => Some(entries.len()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(batches, [LOCAL_LIST_BATCH_SIZE, 1]);
+        fs::remove_dir_all(fixture).expect("remove fixture");
     }
 }

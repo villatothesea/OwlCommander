@@ -1,7 +1,10 @@
 //! Application-facing DTO bridge. It owns request generations and rejects
 //! stale/cancelled provider events before any UI reducer can observe them.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use yazi_gui_engine::{
     Entry, FileEngine, ListEvent, ListRequest, Location, LocationRevision, RequestId,
 };
@@ -40,6 +43,151 @@ pub enum DispatchError {
     EmptySources,
     DeleteCapabilityRequired,
     UnsupportedDelete(String),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct TaskId(pub u64);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TaskState {
+    Queued,
+    Running,
+    WaitingForConflict,
+    Cancelled,
+    Succeeded,
+    Failed { message: String },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NormalizedTaskEvent {
+    Queued {
+        task: TaskId,
+    },
+    Running {
+        task: TaskId,
+    },
+    Progress {
+        task: TaskId,
+        completed: u64,
+        total: Option<u64>,
+    },
+    WaitingForConflict {
+        task: TaskId,
+    },
+    Cancelled {
+        task: TaskId,
+    },
+    Succeeded {
+        task: TaskId,
+    },
+    Failed {
+        task: TaskId,
+        message: String,
+    },
+}
+
+impl NormalizedTaskEvent {
+    fn task(&self) -> TaskId {
+        match self {
+            Self::Queued { task }
+            | Self::Running { task }
+            | Self::Progress { task, .. }
+            | Self::WaitingForConflict { task }
+            | Self::Cancelled { task }
+            | Self::Succeeded { task }
+            | Self::Failed { task, .. } => *task,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskSnapshot {
+    pub state: TaskState,
+    pub completed: u64,
+    pub total: Option<u64>,
+}
+
+#[derive(Default)]
+pub struct TaskCenter {
+    tasks: BTreeMap<TaskId, TaskSnapshot>,
+}
+
+impl TaskCenter {
+    /// Applies one normalized event. Invalid or late events are ignored rather
+    /// than resurrecting a task after it has reached a terminal state.
+    pub fn apply(&mut self, event: NormalizedTaskEvent) -> bool {
+        let task = event.task();
+        let current = self.tasks.get(&task).map(|snapshot| &snapshot.state);
+        let accepted = matches!(
+            (current, &event),
+            (None, NormalizedTaskEvent::Queued { .. })
+                | (Some(TaskState::Queued), NormalizedTaskEvent::Running { .. })
+                | (
+                    Some(TaskState::Queued),
+                    NormalizedTaskEvent::Cancelled { .. }
+                )
+                | (
+                    Some(TaskState::Running),
+                    NormalizedTaskEvent::Progress { .. }
+                )
+                | (
+                    Some(TaskState::Running),
+                    NormalizedTaskEvent::WaitingForConflict { .. }
+                )
+                | (
+                    Some(TaskState::Running),
+                    NormalizedTaskEvent::Cancelled { .. }
+                )
+                | (
+                    Some(TaskState::Running),
+                    NormalizedTaskEvent::Succeeded { .. }
+                )
+                | (Some(TaskState::Running), NormalizedTaskEvent::Failed { .. })
+                | (
+                    Some(TaskState::WaitingForConflict),
+                    NormalizedTaskEvent::Running { .. }
+                )
+                | (
+                    Some(TaskState::WaitingForConflict),
+                    NormalizedTaskEvent::Cancelled { .. }
+                )
+                | (
+                    Some(TaskState::WaitingForConflict),
+                    NormalizedTaskEvent::Failed { .. }
+                )
+        );
+        if !accepted {
+            return false;
+        }
+        let snapshot = self.tasks.entry(task).or_insert(TaskSnapshot {
+            state: TaskState::Queued,
+            completed: 0,
+            total: None,
+        });
+        match event {
+            NormalizedTaskEvent::Queued { .. } => {}
+            NormalizedTaskEvent::Running { .. } => snapshot.state = TaskState::Running,
+            NormalizedTaskEvent::Progress {
+                completed, total, ..
+            } => {
+                snapshot.completed = completed;
+                snapshot.total = total;
+            }
+            NormalizedTaskEvent::WaitingForConflict { .. } => {
+                snapshot.state = TaskState::WaitingForConflict
+            }
+            NormalizedTaskEvent::Cancelled { .. } => snapshot.state = TaskState::Cancelled,
+            NormalizedTaskEvent::Succeeded { .. } => snapshot.state = TaskState::Succeeded,
+            NormalizedTaskEvent::Failed { message, .. } => {
+                snapshot.state = TaskState::Failed { message }
+            }
+        }
+        true
+    }
+
+    pub fn snapshot(&self, task: TaskId) -> Option<&TaskSnapshot> {
+        self.tasks.get(&task)
+    }
 }
 
 pub struct Bridge {
@@ -193,5 +341,47 @@ mod tests {
             Arc::new(MemoryEngine::default().with_folder(location.clone(), Vec::new()));
         let mut bridge = Bridge::new(engine, Arc::new(FakeCapabilities));
         assert!(!bridge.list_current(location).is_empty());
+    }
+
+    #[test]
+    fn task_center_rejects_late_events_after_a_terminal_state() {
+        let task = TaskId(9);
+        let mut center = TaskCenter::default();
+        assert!(center.apply(NormalizedTaskEvent::Queued { task }));
+        assert!(center.apply(NormalizedTaskEvent::Running { task }));
+        assert!(center.apply(NormalizedTaskEvent::Progress {
+            task,
+            completed: 4,
+            total: Some(10)
+        }));
+        assert!(center.apply(NormalizedTaskEvent::Succeeded { task }));
+        assert!(!center.apply(NormalizedTaskEvent::Progress {
+            task,
+            completed: 10,
+            total: Some(10)
+        }));
+        assert_eq!(
+            center.snapshot(task).expect("task snapshot").state,
+            TaskState::Succeeded
+        );
+    }
+
+    #[test]
+    fn task_center_allows_conflict_resolution_to_resume_the_same_task() {
+        let task = TaskId(10);
+        let mut center = TaskCenter::default();
+        for event in [
+            NormalizedTaskEvent::Queued { task },
+            NormalizedTaskEvent::Running { task },
+            NormalizedTaskEvent::WaitingForConflict { task },
+            NormalizedTaskEvent::Running { task },
+            NormalizedTaskEvent::Cancelled { task },
+        ] {
+            assert!(center.apply(event));
+        }
+        assert_eq!(
+            center.snapshot(task).expect("task snapshot").state,
+            TaskState::Cancelled
+        );
     }
 }
