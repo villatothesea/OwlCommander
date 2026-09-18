@@ -6,8 +6,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use yazi_gui_application::{AppAction, TabId, WindowSession};
-use yazi_gui_bridge::{Bridge, FolderSnapshot, WatchReconciler, WatchedFolderSession};
-use yazi_gui_engine::{LocalFileEngine, Location};
+use yazi_gui_bridge::{
+    Bridge, FolderSnapshot, SelectionModel, WatchReconciler, WatchedFolderSession,
+};
+use yazi_gui_engine::{Entry, LocalFileEngine, Location};
 use yazi_gui_platform_windows::{WindowsDirectoryWatchFactory, WindowsShellExecutor};
 use yazi_gui_storage::LayoutStore;
 
@@ -38,6 +40,7 @@ struct DesktopShell {
     state: WindowSession,
     bridge: Bridge,
     watches: BTreeMap<TabId, WatchedFolderSession>,
+    selections: BTreeMap<TabId, SelectionModel>,
     watcher_factory: WindowsDirectoryWatchFactory,
     reconciler: WatchReconciler,
     message: String,
@@ -119,6 +122,39 @@ impl DesktopShell {
             .and_then(WatchedFolderSession::snapshot)
     }
 
+    fn active_selection(&mut self) -> &mut SelectionModel {
+        self.selections.entry(self.state.active_id()).or_default()
+    }
+
+    fn select_entry(
+        &mut self,
+        entry: &Entry,
+        visible_keys: &[String],
+        modifiers: Modifiers,
+        click_count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = self.active_selection();
+        if modifiers.shift {
+            selection.select_range(&entry.stable_key, visible_keys);
+        } else if modifiers.control {
+            selection.toggle(&entry.stable_key, visible_keys);
+        } else {
+            selection.select_only(&entry.stable_key, visible_keys);
+        }
+
+        if click_count >= 2 && entry.is_directory {
+            self.dispatch(
+                AppAction::Navigate {
+                    location: entry.location.clone(),
+                },
+                cx,
+            );
+        } else {
+            cx.notify();
+        }
+    }
+
     fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.address_input
             .update(cx, |input, cx| input.focus(window, cx));
@@ -175,37 +211,56 @@ impl Render for DesktopShell {
                 snapshot
                     .filtered_entries(&self.state.active_tab().filter)
                     .into_iter()
-                    .enumerate()
-                    .map(|(index, entry)| {
-                        let location = entry.location.clone();
-                        let is_directory = entry.is_directory;
-                        let label = if is_directory {
-                            format!("📁 {}", entry.display_name)
-                        } else {
-                            format!("📄 {}", entry.display_name)
-                        };
-                        div()
-                            .id(("entry", index))
-                            .p_2()
-                            .cursor_pointer()
-                            .child(label)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    if is_directory {
-                                        this.dispatch(
-                                            AppAction::Navigate {
-                                                location: location.clone(),
-                                            },
-                                            cx,
-                                        );
-                                    }
-                                }),
-                            )
-                    })
+                    .cloned()
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let visible_keys = entries
+            .iter()
+            .map(|entry| entry.stable_key.clone())
+            .collect::<Vec<_>>();
+        let directory_keys = self
+            .active_snapshot()
+            .map(FolderSnapshot::entries)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| entry.stable_key.clone())
+            .collect::<Vec<_>>();
+        self.active_selection()
+            .reconcile_directory_keys(&directory_keys);
+        let selected_keys = self.active_selection().selected().clone();
+        let entries = entries
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let selected = selected_keys.contains(&entry.stable_key);
+                let label = if entry.is_directory {
+                    format!("📁 {}", entry.display_name)
+                } else {
+                    format!("📄 {}", entry.display_name)
+                };
+                let click_entry = entry.clone();
+                let click_keys = visible_keys.clone();
+                div()
+                    .id(("entry", index))
+                    .p_2()
+                    .cursor_pointer()
+                    .when(selected, |row| row.bg(rgb(0x1d4ed8)))
+                    .child(label)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.select_entry(
+                                &click_entry,
+                                &click_keys,
+                                event.modifiers,
+                                event.click_count,
+                                cx,
+                            );
+                        }),
+                    )
+            })
+            .collect::<Vec<_>>();
         let location = self.state.active_tab().location.as_str().to_owned();
         let loading = self.active_snapshot().is_some_and(FolderSnapshot::loading);
         let error = self
@@ -496,6 +551,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             state: WindowSession::with_layout(initial, layout),
             bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
             watches: BTreeMap::new(),
+            selections: BTreeMap::new(),
             watcher_factory: WindowsDirectoryWatchFactory,
             reconciler: WatchReconciler::default(),
             message: "就绪".into(),
