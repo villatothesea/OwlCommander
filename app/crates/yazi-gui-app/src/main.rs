@@ -123,6 +123,34 @@ impl DesktopShell {
         self.address_input
             .update(cx, |input, cx| input.focus(window, cx));
     }
+
+    /// Submit the address bar through one path so keyboard and pointer input
+    /// cannot drift apart. This deliberately accepts both ordinary Windows
+    /// paths (for example `D:\\`) and provider URIs.
+    fn navigate_address(&mut self, value: String, cx: &mut Context<Self>) {
+        let value = value.trim();
+        if value.is_empty() {
+            self.message = "请输入地址".into();
+            cx.notify();
+            return;
+        }
+
+        let location = if value.contains("://") {
+            Location::parse(value)
+        } else {
+            Location::file(value)
+        };
+        match location {
+            Ok(location) => {
+                self.message = format!("正在导航至：{}", location.as_str());
+                self.dispatch(AppAction::Navigate { location }, cx);
+            }
+            Err(error) => {
+                self.message = format!("地址无效：{error}");
+                cx.notify();
+            }
+        }
+    }
 }
 
 impl Render for DesktopShell {
@@ -353,7 +381,20 @@ impl Render for DesktopShell {
                     .child(format!("地址：{location}")),
             )
             .child(div().flex().gap_1().children(tabs))
-            .child(Input::new(&self.address_input).id("address-input"))
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(Input::new(&self.address_input).id("address-input").flex_1())
+                    .child(
+                        Button::new("go-address")
+                            .label("转到")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let value = this.address_input.read(cx).value().to_string();
+                                this.navigate_address(value, cx);
+                            })),
+                    ),
+            )
             .child(Input::new(&self.filter_input).id("folder-filter"))
             .child(
                 div()
@@ -435,18 +476,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
                     return;
                 }
                 let value = input.read(cx).value().to_string();
-                let location = if value.contains("://") {
-                    Location::parse(value)
-                } else {
-                    Location::file(value)
-                };
-                match location {
-                    Ok(location) => this.dispatch(AppAction::Navigate { location }, cx),
-                    Err(error) => {
-                        this.message = format!("地址无效：{error}");
-                        cx.notify();
-                    }
-                }
+                this.navigate_address(value, cx);
             },
         );
         let mut shell = DesktopShell {
