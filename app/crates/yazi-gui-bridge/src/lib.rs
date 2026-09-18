@@ -47,6 +47,7 @@ pub enum DispatchError {
     EmptySources,
     DeleteCapabilityRequired,
     UnsupportedDelete(String),
+    PermanentDeleteRequiresConfirmation,
     DuplicatePlan,
     InvalidOperation(String),
 }
@@ -87,9 +88,7 @@ impl DispatchRouter {
         };
         let delete_capability = if kind == OperationKind::Delete {
             let capability = self.capabilities.delete_capability(source);
-            if let DeleteCapability::Unsupported { reason } = &capability {
-                return Err(DispatchError::UnsupportedDelete(reason.clone()));
-            }
+            require_recycle_delete(&capability)?;
             Some(capability)
         } else {
             None
@@ -169,6 +168,24 @@ impl DispatchRouter {
 
 fn is_file_location(location: &Location) -> bool {
     location.as_str().starts_with("file://")
+}
+
+/// Default Delete is recycle-only. A provider which exposes only permanent
+/// deletion must use a future explicitly-confirmed plan, never the recycle
+/// executor by implication.
+fn require_recycle_delete(capability: &DeleteCapability) -> Result<(), DispatchError> {
+    match capability {
+        DeleteCapability::Recycle { .. } => Ok(()),
+        DeleteCapability::Permanent { supported: true } => {
+            Err(DispatchError::PermanentDeleteRequiresConfirmation)
+        }
+        DeleteCapability::Permanent { supported: false } => Err(DispatchError::UnsupportedDelete(
+            "provider does not support permanent deletion".into(),
+        )),
+        DeleteCapability::Unsupported { reason } => {
+            Err(DispatchError::UnsupportedDelete(reason.clone()))
+        }
+    }
 }
 
 fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, DispatchError> {
@@ -566,9 +583,7 @@ impl Bridge {
     ) -> Result<OperationPlan, DispatchError> {
         let source = sources.first().ok_or(DispatchError::EmptySources)?;
         let capability = self.capabilities.delete_capability(source);
-        if let DeleteCapability::Unsupported { reason } = &capability {
-            return Err(DispatchError::UnsupportedDelete(reason.clone()));
-        }
+        require_recycle_delete(&capability)?;
         Ok(OperationPlan {
             kind: OperationKind::Delete,
             sources,
@@ -954,6 +969,8 @@ mod tests {
                 DeleteCapability::Unsupported {
                     reason: "read-only provider".into(),
                 }
+            } else if location.as_str().starts_with("permanent://") {
+                DeleteCapability::Permanent { supported: true }
             } else {
                 DeleteCapability::Recycle {
                     restore: true,
@@ -1023,6 +1040,14 @@ mod tests {
             Err(DispatchError::UnsupportedDelete(
                 "read-only provider".into()
             ))
+        );
+        assert_eq!(
+            router.plan(
+                OperationKind::Delete,
+                vec![Location::parse("permanent://provider/item").expect("location")],
+                None,
+            ),
+            Err(DispatchError::PermanentDeleteRequiresConfirmation)
         );
         assert!(matches!(
             router.plan(
