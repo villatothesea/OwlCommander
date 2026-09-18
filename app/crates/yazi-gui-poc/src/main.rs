@@ -1,8 +1,11 @@
 mod broker;
+mod shell_drag;
 mod thumbnail_cache;
 
 use broker::WindowsComBroker;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
 use gpui_kit::component::*;
 use gpui_kit::*;
 use std::{path::PathBuf, rc::Rc};
@@ -14,14 +17,14 @@ struct Poc {
     search: Entity<InputState>,
     bulk_rename: Entity<InputState>,
     large_list_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
+    large_list_scroll: VirtualListScrollHandle,
 }
 
 impl Render for Poc {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .items_center()
-            .justify_center()
+            .p_4()
             .flex_col()
             .gap_2()
             .child("YaziGPUI phase-A drag/drop POC")
@@ -35,35 +38,57 @@ impl Render for Poc {
             .child(
                 div()
                     .id("outbound-file-drag")
-                    .p_3()
+                    .p_4()
+                    .w(px(640.))
                     .border_1()
-                    .child("Drag this tile into Explorer")
-                    .on_drag(self.outbound_path.clone(), |_, _, _, cx| cx.new(|_| Empty))
-                    .external_drag_payload(|path: &PathBuf, _, _| {
-                        Some(ExternalDragPayload::Files(FileDragPaths::new([(
-                            path.clone(),
-                            false,
-                        )])))
-                    }),
+                    .border_color(rgb(0x2563eb))
+                    .bg(rgb(0xdbeafe))
+                    .text_color(rgb(0x1d4ed8))
+                    .cursor_pointer()
+                    .child("外拖文件：按住此卡片，移到 Explorer 后松开。Esc 取消；Ctrl/Shift/Alt 分别请求复制/移动/链接。")
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| {
+                        if let Err(error) = shell_drag::drag_files(&[this.outbound_path.as_path()]) {
+                            log::error!("outbound Explorer drag failed: {error:#}");
+                        }
+                    })),
             )
-            .child("100,000 row virtualization probe")
             .child(
-                gpui_kit::base::v_virtual_list(
-                    cx.entity(),
-                    "large-file-viewport",
-                    self.large_list_sizes.clone(),
-                    |_, range, _, _| {
-                        range
-                            .map(|index| {
-                                div()
-                                    .id(("virtual-file-row", index))
-                                    .h(px(20.))
-                                    .child(format!("Fixture file {index:06}"))
-                            })
-                            .collect()
-                    },
-                )
-                .h(px(180.)),
+                Button::new("jump-to-last-virtual-row")
+                    .label("跳到虚拟列表第 99999 行")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.large_list_scroll
+                            .scroll_to_item(99_999, ScrollStrategy::Top);
+                        cx.notify();
+                    })),
+            )
+            .child("100,000 row virtualization probe（鼠标放在框内滚动）")
+            .child(
+                div().w(px(640.)).h(px(220.)).relative().child(
+                    v_flex()
+                        .id("large-file-viewport-frame")
+                        .size_full()
+                        .child(
+                            gpui_kit::base::v_virtual_list(
+                                cx.entity(),
+                                "large-file-viewport",
+                                self.large_list_sizes.clone(),
+                                |_, range, _, _| {
+                                    range
+                                        .map(|index| {
+                                            div()
+                                                .id(("virtual-file-row", index))
+                                                .h(px(20.))
+                                                .child(format!("Fixture file {index:06}"))
+                                        })
+                                        .collect()
+                                },
+                            )
+                            .track_scroll(&self.large_list_scroll)
+                            .border_1()
+                            .border_color(rgb(0x64748b)),
+                        )
+                        .scrollbar(&self.large_list_scroll, ScrollbarAxis::Vertical),
+                ),
             )
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.drop_summary = paths
@@ -107,6 +132,7 @@ fn main() {
                         InputState::new(window, cx).placeholder("Compose a rename pattern")
                     }),
                     large_list_sizes: Rc::new(vec![size(px(640.), px(20.)); 100_000]),
+                    large_list_scroll: VirtualListScrollHandle::new(),
                 });
                 cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
             })

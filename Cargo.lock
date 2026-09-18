@@ -8547,7 +8547,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
+ "log",
  "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]

@@ -12,13 +12,15 @@ authors = ["YaziGPUI contributors"]
 
 [workspace.dependencies]
 anyhow = "=1.0.104"
+log = "=0.4.34"
 # Do not use `vendor/gpui-component/crates/kit` as a path dependency here.
 # Cargo would make this root the workspace of that nested project and break its
 # `workspace.dependencies`. The reviewed source snapshot is retained under
 # vendor/ for audit/patch work; this exact published crate is locked and then
 # copied into `.cargo/vendor` by scripts/bootstrap.ps1 for actual builds.
 gpui-kit = "=0.6.1"
-windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "=0.61.2"
 
 [workspace.lints.rust]
 unsafe_code = "warn"

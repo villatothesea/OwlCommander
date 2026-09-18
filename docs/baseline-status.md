@@ -19,9 +19,10 @@ Captured: 2026-09-18, Asia/Shanghai.
   recycle work exclusively through that broker. Its Windows test verifies the
   filesystem effects and the broker's normalized completion result.
 * The third platform POC wires the frozen GPUI Windows backend's inbound
-  `CF_HDROP` handling to `ExternalPaths` and its outbound `FileDragPaths`
-  support to an Explorer-targeted drag tile. Its real Explorer round-trip is a
-  documented manual gate, not an inferred automated result.
+  `CF_HDROP` handling to `ExternalPaths` and uses a project-owned Shell
+  adapter for outbound POC-to-Explorer drag. The frozen backend's missing
+  outbound hooks are bypassed with `SHCreateDataObject`/`SHDoDragDrop`; the
+  actual Explorer round-trip remains a documented manual gate.
 * The fourth platform POC exposes native component inputs for address, search,
   and bulk rename; the manual Windows IME composition matrix remains a gate.
 * The fifth platform POC renders 100,000 deterministic rows through the
