@@ -32,9 +32,9 @@ for ($i = 0; $i -lt $FlatDirectories; $i++) {
 	New-Item -ItemType Directory -Path (Join-Path $flat ("folder-{0:D5}" -f $i)) | Out-Null
 }
 
-# These fixtures are deliberately valid 1×1 PNGs with deterministic names.
+# These fixtures are deliberately valid 1脳1 PNGs with deterministic names.
 # They exercise grid enumeration/cache cancellation without downloading media.
-$png = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL2WQAAAABJRU5ErkJggg==")
+$png = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 for ($i = 0; $i -lt $ImageFixtures; $i++) {
 	[IO.File]::WriteAllBytes((Join-Path $images ("image-{0:D5}.png" -f $i)), $png)
 }
