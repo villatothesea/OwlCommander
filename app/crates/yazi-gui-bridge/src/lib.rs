@@ -8,7 +8,9 @@ use std::{
 use yazi_gui_engine::{
     Entry, FileEngine, ListEvent, ListRequest, Location, LocationRevision, RequestId,
 };
-use yazi_gui_platform::{DeleteCapability, LocationCapabilities};
+use yazi_gui_platform::{
+    DeleteCapability, LocalShellCapability, LocationCapabilities, OperationCapabilities,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OperationKind {
@@ -43,6 +45,93 @@ pub enum DispatchError {
     EmptySources,
     DeleteCapabilityRequired,
     UnsupportedDelete(String),
+    DuplicatePlan,
+    InvalidOperation(String),
+}
+
+/// Resolves an immutable plan exactly once. Executors receive no UI state and
+/// return only the task identity used by the normalized event stream.
+pub struct DispatchRouter {
+    capabilities: Arc<dyn OperationCapabilities>,
+    dispatched: BTreeSet<String>,
+    next_task: u64,
+}
+
+impl DispatchRouter {
+    pub fn new(capabilities: Arc<dyn OperationCapabilities>) -> Self {
+        Self {
+            capabilities,
+            dispatched: BTreeSet::new(),
+            next_task: 1,
+        }
+    }
+
+    pub fn plan(
+        &self,
+        kind: OperationKind,
+        sources: Vec<Location>,
+        destination: Option<Location>,
+    ) -> Result<OperationPlan, DispatchError> {
+        let source = sources.first().ok_or(DispatchError::EmptySources)?;
+        let is_local = source.as_str().starts_with("file://");
+        let executor = if is_local
+            && self.capabilities.local_shell_capability(source) == LocalShellCapability::Available
+        {
+            ExecutorKind::WindowsShell
+        } else if source.as_str().starts_with("plugin://") {
+            ExecutorKind::Plugin
+        } else {
+            ExecutorKind::YaziVfs
+        };
+        let delete_capability = if kind == OperationKind::Delete {
+            let capability = self.capabilities.delete_capability(source);
+            if let DeleteCapability::Unsupported { reason } = &capability {
+                return Err(DispatchError::UnsupportedDelete(reason.clone()));
+            }
+            Some(capability)
+        } else {
+            None
+        };
+        if matches!(
+            kind,
+            OperationKind::Copy | OperationKind::Move | OperationKind::Rename
+        ) && destination.is_none()
+        {
+            return Err(DispatchError::InvalidOperation(
+                "operation requires a destination".into(),
+            ));
+        }
+        Ok(OperationPlan {
+            kind,
+            sources,
+            destination,
+            executor,
+            delete_capability,
+        })
+    }
+
+    pub fn dispatch(&mut self, plan: OperationPlan) -> Result<TaskId, DispatchError> {
+        let key = plan_key(&plan);
+        if !self.dispatched.insert(key) {
+            return Err(DispatchError::DuplicatePlan);
+        }
+        let task = TaskId(self.next_task);
+        self.next_task += 1;
+        Ok(task)
+    }
+}
+
+fn plan_key(plan: &OperationPlan) -> String {
+    format!(
+        "{:?}|{}|{}",
+        plan.kind,
+        plan.sources
+            .iter()
+            .map(Location::as_str)
+            .collect::<Vec<_>>()
+            .join("\u{1f}"),
+        plan.destination.as_ref().map_or("", Location::as_str)
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -382,6 +471,85 @@ mod tests {
         assert_eq!(
             center.snapshot(task).expect("task snapshot").state,
             TaskState::Cancelled
+        );
+    }
+
+    struct RoutingCapabilities;
+    impl LocationCapabilities for RoutingCapabilities {
+        fn delete_capability(&self, location: &Location) -> DeleteCapability {
+            if location.as_str().starts_with("readonly://") {
+                DeleteCapability::Unsupported {
+                    reason: "read-only provider".into(),
+                }
+            } else {
+                DeleteCapability::Recycle {
+                    restore: true,
+                    empty: true,
+                }
+            }
+        }
+    }
+    impl OperationCapabilities for RoutingCapabilities {
+        fn local_shell_capability(&self, location: &Location) -> LocalShellCapability {
+            if location.as_str().contains("no-shell") {
+                LocalShellCapability::Unavailable
+            } else {
+                LocalShellCapability::Available
+            }
+        }
+    }
+
+    #[test]
+    fn dispatcher_routes_local_remote_and_plugin_plans_once() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let local = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/source").expect("location")],
+                Some(Location::file("C:/destination").expect("location")),
+            )
+            .expect("local plan");
+        assert_eq!(local.executor, ExecutorKind::WindowsShell);
+        let remote = router
+            .plan(
+                OperationKind::Move,
+                vec![Location::parse("remote://server/source").expect("location")],
+                Some(Location::parse("remote://server/destination").expect("location")),
+            )
+            .expect("remote plan");
+        assert_eq!(remote.executor, ExecutorKind::YaziVfs);
+        let plugin = router
+            .plan(
+                OperationKind::Rename,
+                vec![Location::parse("plugin://provider/source").expect("location")],
+                Some(Location::parse("plugin://provider/destination").expect("location")),
+            )
+            .expect("plugin plan");
+        assert_eq!(plugin.executor, ExecutorKind::Plugin);
+        assert!(router.dispatch(local.clone()).is_ok());
+        assert_eq!(router.dispatch(local), Err(DispatchError::DuplicatePlan));
+    }
+
+    #[test]
+    fn dispatcher_requires_destination_and_delete_capability() {
+        let router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        assert!(matches!(
+            router.plan(
+                OperationKind::Move,
+                vec![Location::file("C:/source").expect("location")],
+                None,
+            ),
+            Err(DispatchError::InvalidOperation(_))
+        ));
+        assert_eq!(
+            router.plan(
+                OperationKind::Delete,
+                vec![Location::parse("readonly://provider/item").expect("location")],
+                None,
+            ),
+            Err(DispatchError::UnsupportedDelete(
+                "read-only provider".into()
+            ))
         );
     }
 }
