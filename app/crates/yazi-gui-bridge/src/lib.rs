@@ -24,6 +24,24 @@ pub enum OperationKind {
     Rename,
 }
 
+/// What the executor can actually guarantee after a cancel request. UI uses
+/// this to describe cancellation honestly instead of always claiming an
+/// immediate stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CancellationPolicy {
+    Immediate,
+    AfterCurrentItem,
+    NotSupported,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConflictResolution {
+    Replace,
+    Skip,
+    RenameNew,
+    Cancel,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExecutorKind {
     WindowsShell,
@@ -39,6 +57,7 @@ pub struct OperationPlan {
     pub destination: Option<Location>,
     pub executor: ExecutorKind,
     pub delete_capability: Option<DeleteCapability>,
+    pub cancellation: CancellationPolicy,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -145,6 +164,10 @@ impl DispatchRouter {
                 "Windows Shell operations require file:// sources and destination".into(),
             ));
         }
+        let cancellation = match executor {
+            ExecutorKind::WindowsShell => CancellationPolicy::AfterCurrentItem,
+            ExecutorKind::YaziVfs | ExecutorKind::Plugin => CancellationPolicy::Immediate,
+        };
         Ok(OperationPlan {
             id: self.allocate_plan_id(),
             kind,
@@ -152,6 +175,7 @@ impl DispatchRouter {
             destination,
             executor,
             delete_capability,
+            cancellation,
         })
     }
 
@@ -536,6 +560,46 @@ pub enum NormalizedTaskEvent {
         task: TaskId,
         message: String,
     },
+}
+
+/// Per-task continuation state for executor conflicts. The resolver does not
+/// execute writes; it only validates and normalizes the user's decision so
+/// the owning executor can resume the same task.
+#[derive(Default)]
+pub struct ConflictCenter {
+    waiting: BTreeSet<TaskId>,
+}
+
+impl ConflictCenter {
+    pub fn apply(&mut self, event: &NormalizedTaskEvent) {
+        match event {
+            NormalizedTaskEvent::WaitingForConflict { task } => {
+                self.waiting.insert(*task);
+            }
+            NormalizedTaskEvent::Cancelled { task }
+            | NormalizedTaskEvent::Succeeded { task }
+            | NormalizedTaskEvent::Failed { task, .. } => {
+                self.waiting.remove(task);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn resolve(
+        &mut self,
+        task: TaskId,
+        resolution: ConflictResolution,
+    ) -> Option<NormalizedTaskEvent> {
+        if !self.waiting.remove(&task) {
+            return None;
+        }
+        Some(match resolution {
+            ConflictResolution::Cancel => NormalizedTaskEvent::Cancelled { task },
+            ConflictResolution::Replace
+            | ConflictResolution::Skip
+            | ConflictResolution::RenameNew => NormalizedTaskEvent::Running { task },
+        })
+    }
 }
 
 /// Serializable projection of the frozen Yazi scheduler task lifecycle.
@@ -983,6 +1047,7 @@ impl Bridge {
             destination: None,
             executor: ExecutorKind::YaziVfs,
             delete_capability: Some(capability),
+            cancellation: CancellationPolicy::Immediate,
         })
     }
 
@@ -1386,6 +1451,44 @@ mod tests {
             center.snapshot(task).expect("task snapshot").state,
             TaskState::Cancelled
         );
+    }
+
+    #[test]
+    fn conflict_center_resolves_or_cancels_only_waiting_tasks() {
+        let task = TaskId(14);
+        let mut conflicts = ConflictCenter::default();
+        conflicts.apply(&NormalizedTaskEvent::WaitingForConflict { task });
+        assert_eq!(
+            conflicts.resolve(task, ConflictResolution::RenameNew),
+            Some(NormalizedTaskEvent::Running { task })
+        );
+        assert_eq!(conflicts.resolve(task, ConflictResolution::Skip), None);
+        conflicts.apply(&NormalizedTaskEvent::WaitingForConflict { task });
+        assert_eq!(
+            conflicts.resolve(task, ConflictResolution::Cancel),
+            Some(NormalizedTaskEvent::Cancelled { task })
+        );
+    }
+
+    #[test]
+    fn plans_expose_executor_cancellation_guarantees() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let shell = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/source").expect("source")],
+                Some(Location::file("C:/destination").expect("destination")),
+            )
+            .expect("shell plan");
+        let remote = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::parse("remote://server/source").expect("source")],
+                Some(Location::parse("remote://server/destination").expect("destination")),
+            )
+            .expect("remote plan");
+        assert_eq!(shell.cancellation, CancellationPolicy::AfterCurrentItem);
+        assert_eq!(remote.cancellation, CancellationPolicy::Immediate);
     }
 
     struct RoutingCapabilities;
@@ -1975,6 +2078,7 @@ mod tests {
             destination: Some(destination.clone()),
             executor: ExecutorKind::WindowsShell,
             delete_capability: None,
+            cancellation: CancellationPolicy::AfterCurrentItem,
         };
         reconciler.expect(TaskId(7), &plan, 10);
         assert_eq!(
@@ -2010,6 +2114,7 @@ mod tests {
                 destination: Some(destination.clone()),
                 executor: ExecutorKind::WindowsShell,
                 delete_capability: None,
+                cancellation: CancellationPolicy::AfterCurrentItem,
             },
             5,
         );
@@ -2054,6 +2159,7 @@ mod tests {
                     restore: true,
                     empty: true,
                 }),
+                cancellation: CancellationPolicy::AfterCurrentItem,
             },
             3,
         );
@@ -2086,6 +2192,7 @@ mod tests {
                     restore: true,
                     empty: true,
                 }),
+                cancellation: CancellationPolicy::AfterCurrentItem,
             },
             1,
         );
@@ -2273,6 +2380,7 @@ mod tests {
                     restore: true,
                     empty: true,
                 }),
+                cancellation: CancellationPolicy::AfterCurrentItem,
             },
             1,
         );
