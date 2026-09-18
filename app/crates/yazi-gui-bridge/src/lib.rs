@@ -1423,6 +1423,19 @@ impl SelectionModel {
         self.anchor = visible_keys.first().cloned();
     }
 
+    /// Applies a geometric viewport hit-test result. Without Ctrl it replaces
+    /// the selection; with Ctrl it merges the hit entries with the existing
+    /// selection. Only caller-supplied visible keys may enter the model.
+    pub fn select_hit_keys(&mut self, hit_keys: &[String], additive: bool) {
+        let hits = hit_keys.iter().cloned().collect::<BTreeSet<_>>();
+        if additive {
+            self.selected.extend(hits);
+        } else {
+            self.selected = hits;
+        }
+        self.anchor = hit_keys.first().cloned();
+    }
+
     /// Reconciles selection after a completed directory snapshot, not after a
     /// temporary filter. Entries which no longer exist are removed; filtered
     /// but still-present entries remain selected. The anchor is cleared only
@@ -2812,6 +2825,26 @@ mod tests {
         assert_eq!(
             selection.selected(),
             &BTreeSet::from(["a".into(), "c".into()])
+        );
+        assert_eq!(selection.anchor(), Some("a"));
+    }
+
+    #[test]
+    fn selection_model_replaces_or_merges_geometric_hit_results() {
+        let mut selection = SelectionModel::default();
+        selection.select_only("a", &keys(&["a", "b", "c", "d"]));
+
+        selection.select_hit_keys(&keys(&["b", "c"]), false);
+        assert_eq!(
+            selection.selected(),
+            &BTreeSet::from(["b".into(), "c".into()])
+        );
+        assert_eq!(selection.anchor(), Some("b"));
+
+        selection.select_hit_keys(&keys(&["a", "d"]), true);
+        assert_eq!(
+            selection.selected(),
+            &BTreeSet::from(["a".into(), "b".into(), "c".into(), "d".into()])
         );
         assert_eq!(selection.anchor(), Some("a"));
     }

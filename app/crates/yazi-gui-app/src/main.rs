@@ -9,7 +9,9 @@ use yazi_gui_bridge::{
     Bridge, FolderSnapshot, SelectionModel, WatchReconciler, WatchedFolderSession,
 };
 use yazi_gui_engine::{Entry, LocalFileEngine, Location};
-use yazi_gui_platform_windows::{WindowsDirectoryWatchFactory, WindowsShellExecutor};
+use yazi_gui_platform_windows::{
+    WindowsDirectoryWatchFactory, WindowsShellExecutor, drag_location_to_explorer,
+};
 use yazi_gui_storage::LayoutStore;
 
 gpui_kit::actions!(
@@ -168,6 +170,25 @@ impl DesktopShell {
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.active_selection().clear();
         self.message = "已清除选择".into();
+        cx.notify();
+    }
+
+    fn drag_selection_to_explorer(&mut self, cx: &mut Context<Self>) {
+        let selected = self.active_selection().selected().clone();
+        let Some(entry) = self.active_snapshot().and_then(|snapshot| {
+            snapshot
+                .entries()
+                .into_iter()
+                .find(|entry| selected.contains(&entry.stable_key))
+        }) else {
+            self.message = "请先选择一个本地文件或文件夹".into();
+            cx.notify();
+            return;
+        };
+        self.message = match drag_location_to_explorer(&entry.location) {
+            Ok(()) => "Explorer 拖出已结束".into(),
+            Err(error) => format!("无法拖到 Explorer：{error:#}"),
+        };
         cx.notify();
     }
 
@@ -593,6 +614,13 @@ impl Render for DesktopShell {
                         Button::new("clear-selection")
                             .label("清除选择")
                             .on_click(cx.listener(|this, _, _, cx| this.clear_selection(cx))),
+                    )
+                    .child(
+                        Button::new("drag-selection-to-explorer")
+                            .label("拖到 Explorer")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.drag_selection_to_explorer(cx)),
+                            ),
                     ),
             )
             .child(
