@@ -24,6 +24,8 @@ pub enum OperationKind {
     Delete,
     PermanentDelete,
     Rename,
+    HardLink,
+    Symlink,
 }
 
 /// What the executor can actually guarantee after a cancel request. UI uses
@@ -157,7 +159,11 @@ impl DispatchRouter {
             };
         if matches!(
             kind,
-            OperationKind::Copy | OperationKind::Move | OperationKind::Rename
+            OperationKind::Copy
+                | OperationKind::Move
+                | OperationKind::Rename
+                | OperationKind::HardLink
+                | OperationKind::Symlink
         ) && destination.is_none()
         {
             return Err(DispatchError::InvalidOperation(
@@ -444,6 +450,14 @@ fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, Dispatc
         OperationKind::PermanentDelete => Ok(PlatformOperation::DeletePermanently {
             sources: plan.sources.clone(),
         }),
+        OperationKind::HardLink => Ok(PlatformOperation::HardLink {
+            source: source()?,
+            destination: destination()?,
+        }),
+        OperationKind::Symlink => Ok(PlatformOperation::Symlink {
+            source: source()?,
+            destination: destination()?,
+        }),
     }
 }
 
@@ -561,8 +575,12 @@ fn expected_watch_events(plan: &OperationPlan) -> BTreeSet<(Location, WatchKind)
                 events.insert((source.clone(), WatchKind::Removed));
             }
         }
-        OperationKind::Rename => {
-            if let Some(source) = plan.sources.first() {
+        OperationKind::Rename
+        | OperationKind::HardLink
+        | OperationKind::Symlink => {
+            if matches!(plan.kind, OperationKind::Rename)
+                && let Some(source) = plan.sources.first()
+            {
                 events.insert((source.clone(), WatchKind::Removed));
             }
             if let Some(destination) = plan.destination.as_ref() {

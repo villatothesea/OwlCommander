@@ -53,6 +53,36 @@ use yazi_gui_platform::{
 mod explorer_drag;
 pub use explorer_drag::drag_location_to_explorer;
 
+/// Opens a local `file://` location with the Windows shell default handler.
+pub fn shell_open_location(location: &Location) -> anyhow::Result<()> {
+    let path = location.file_path()?;
+    let status = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("start")
+        .arg("")
+        .arg(path.as_os_str())
+        .status()
+        .context("spawn shell open")?;
+    if status.success() {
+        Ok(())
+    } else {
+        anyhow::bail!("shell open exited with {status}");
+    }
+}
+
+/// Opens the Windows Recycle Bin folder in Explorer (restore UI lives there).
+pub fn shell_open_recycle_bin() -> anyhow::Result<()> {
+    let status = std::process::Command::new("explorer")
+        .arg("shell:RecycleBinFolder")
+        .status()
+        .context("open Recycle Bin")?;
+    if status.success() {
+        Ok(())
+    } else {
+        anyhow::bail!("explorer Recycle Bin exited with {status}");
+    }
+}
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
 const WATCH_BUFFER_BYTES: usize = 64 * 1024;
@@ -453,6 +483,14 @@ fn validate_operation(operation: &PlatformOperation) -> Result<()> {
         PlatformOperation::Rename {
             source,
             destination,
+        }
+        | PlatformOperation::HardLink {
+            source,
+            destination,
+        }
+        | PlatformOperation::Symlink {
+            source,
+            destination,
         } => vec![source, destination],
         PlatformOperation::Recycle { sources }
         | PlatformOperation::DeletePermanently { sources } => sources.iter().collect(),
@@ -532,6 +570,39 @@ fn execute_sta(operation: PlatformOperation) -> Result<()> {
                 Ok(())
             },
         ),
+        PlatformOperation::HardLink {
+            source,
+            destination,
+        } => {
+            let source = source.file_path()?;
+            let destination = destination.file_path()?;
+            std::fs::hard_link(&source, &destination).with_context(|| {
+                format!(
+                    "create hard link {} -> {}",
+                    destination.display(),
+                    source.display()
+                )
+            })
+        }
+        PlatformOperation::Symlink {
+            source,
+            destination,
+        } => {
+            let source = source.file_path()?;
+            let destination = destination.file_path()?;
+            if source.is_dir() {
+                std::os::windows::fs::symlink_dir(&source, &destination)
+            } else {
+                std::os::windows::fs::symlink_file(&source, &destination)
+            }
+            .with_context(|| {
+                format!(
+                    "create symbolic link {} -> {}",
+                    destination.display(),
+                    source.display()
+                )
+            })
+        }
     }
 }
 

@@ -48,6 +48,14 @@ pub enum PlatformOperation {
     DeletePermanently {
         sources: Vec<Location>,
     },
+    HardLink {
+        source: Location,
+        destination: Location,
+    },
+    Symlink {
+        source: Location,
+        destination: Location,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

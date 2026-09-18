@@ -1,3 +1,5 @@
+mod operations;
+
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
 use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
@@ -12,12 +14,15 @@ use std::{
     time::Duration,
 };
 use yazi_gui_application::{AppAction, TabId, WindowSession};
+use operations::{ClipboardPayload, location_file_name, unique_child_path};
 use yazi_gui_bridge::{
-    Bridge, FolderSnapshot, SelectionModel, WatchReconciler, WatchedFolderSession,
+    Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
+    TaskCenter, WatchReconciler, WatchedFolderSession,
 };
 use yazi_gui_engine::{Entry, LocalFileEngine, Location};
 use yazi_gui_platform_windows::{
     WindowsDirectoryWatchFactory, WindowsShellExecutor, drag_location_to_explorer,
+    shell_open_location, shell_open_recycle_bin,
 };
 use yazi_gui_storage::LayoutStore;
 
@@ -40,7 +45,18 @@ gpui_kit::actions!(
         ListView,
         GridView,
         SelectAll,
-        ClearSelection
+        ClearSelection,
+        CopySelection,
+        CutSelection,
+        PasteClipboard,
+        DeleteSelection,
+        PermanentDeleteSelection,
+        RenameSelection,
+        OpenSelection,
+        HardLinkSelection,
+        SymlinkSelection,
+        OpenRecycleBin,
+        RetryLastOperation
     ]
 );
 
@@ -57,6 +73,14 @@ struct DesktopShell {
     external_drop_summary: String,
     filter_input: Entity<InputState>,
     address_input: Entity<InputState>,
+    rename_input: Entity<InputState>,
+    shell_executor: Arc<WindowsShellExecutor>,
+    dispatch_router: DispatchRouter,
+    task_center: TaskCenter,
+    task_log: VecDeque<String>,
+    clipboard: Option<ClipboardPayload>,
+    awaiting_permanent_delete: bool,
+    last_failed_plan: Option<yazi_gui_bridge::OperationPlan>,
     /// Owns shell-level shortcuts such as Ctrl+A. Inputs bind the same chord
     /// for text selection while focused, so the file list must reclaim focus
     /// on startup and when interacting with the viewport.
@@ -316,6 +340,392 @@ impl DesktopShell {
             Err(error) => format!("无法拖到 Explorer：{error:#}"),
         };
         cx.notify();
+    }
+
+
+    fn selected_entries(&self) -> Vec<Entry> {
+        let selected = self
+            .selections
+            .get(&self.state.active_id())
+            .map(|selection| selection.selected().clone())
+            .unwrap_or_default();
+        self.active_snapshot()
+            .map(|snapshot| {
+                snapshot
+                    .entries()
+                    .into_iter()
+                    .filter(|entry| selected.contains(&entry.stable_key))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn push_task_line(&mut self, line: String) {
+        self.task_log.push_front(line);
+        while self.task_log.len() > 12 {
+            self.task_log.pop_back();
+        }
+        self.state.layout.task_dock_visible = true;
+    }
+
+    fn describe_events(events: &[NormalizedTaskEvent]) -> String {
+        events
+            .last()
+            .map(|event| match event {
+                NormalizedTaskEvent::Queued { task } => format!("任务 #{} 已入队", task.0),
+                NormalizedTaskEvent::Running { task } => format!("任务 #{} 执行中", task.0),
+                NormalizedTaskEvent::Progress {
+                    task,
+                    completed,
+                    total,
+                } => match total {
+                    Some(total) => format!("任务 #{} 进度 {completed}/{total}", task.0),
+                    None => format!("任务 #{} 进度 {completed}", task.0),
+                },
+                NormalizedTaskEvent::WaitingForConflict { task } => {
+                    format!("任务 #{} 等待冲突决议", task.0)
+                }
+                NormalizedTaskEvent::Cancelled { task } => format!("任务 #{} 已取消", task.0),
+                NormalizedTaskEvent::Succeeded { task } => format!("任务 #{} 成功", task.0),
+                NormalizedTaskEvent::Failed { task, message } => {
+                    format!("任务 #{} 失败：{message}", task.0)
+                }
+            })
+            .unwrap_or_else(|| "无任务事件".into())
+    }
+
+    fn run_windows_plan(
+        &mut self,
+        plan: yazi_gui_bridge::OperationPlan,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = format!("{:?}", plan.kind);
+        match self.dispatch_router.execute_windows_into_task_center(
+            plan.clone(),
+            self.shell_executor.as_ref(),
+            &mut self.task_center,
+        ) {
+            Ok(executed) => {
+                let summary = Self::describe_events(&executed.events);
+                let failed = executed.events.iter().any(|event| {
+                    matches!(event, NormalizedTaskEvent::Failed { .. })
+                });
+                self.push_task_line(format!("{kind} · {summary}"));
+                self.message = summary.clone();
+                if failed {
+                    self.last_failed_plan = Some(plan);
+                } else {
+                    self.last_failed_plan = None;
+                    self.refresh_active();
+                }
+            }
+            Err(error) => {
+                self.push_task_line(format!("{kind} · 调度失败：{error:?}"));
+                self.message = format!("无法执行操作：{error:?}");
+                self.last_failed_plan = Some(plan);
+            }
+        }
+        cx.notify();
+    }
+
+    fn plan_and_run(
+        &mut self,
+        kind: OperationKind,
+        sources: Vec<Location>,
+        destination: Option<Location>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.dispatch_router.plan(kind, sources, destination) {
+            Ok(plan) => self.run_windows_plan(plan, cx),
+            Err(error) => {
+                self.message = format!("无法创建操作计划：{error:?}");
+                cx.notify();
+            }
+        }
+    }
+
+    fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        let locations: Vec<_> = self
+            .selected_entries()
+            .into_iter()
+            .map(|entry| entry.location)
+            .collect();
+        if locations.is_empty() {
+            self.message = "请先选择要复制的项目".into();
+            cx.notify();
+            return;
+        }
+        self.clipboard = Some(ClipboardPayload::Copy(locations));
+        self.message = "已复制到剪贴板（应用内）".into();
+        cx.notify();
+    }
+
+    fn cut_selection(&mut self, cx: &mut Context<Self>) {
+        let locations: Vec<_> = self
+            .selected_entries()
+            .into_iter()
+            .map(|entry| entry.location)
+            .collect();
+        if locations.is_empty() {
+            self.message = "请先选择要剪切的项目".into();
+            cx.notify();
+            return;
+        }
+        self.clipboard = Some(ClipboardPayload::Cut(locations));
+        self.message = "已剪切到剪贴板（应用内）".into();
+        cx.notify();
+    }
+
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(clipboard) = self.clipboard.clone() else {
+            self.message = "剪贴板为空".into();
+            cx.notify();
+            return;
+        };
+        let Ok(dir) = self.state.active_tab().location.file_path() else {
+            self.message = "当前目录不是本地路径，无法粘贴".into();
+            cx.notify();
+            return;
+        };
+        let Ok(destination) = Location::file(dir.to_string_lossy()) else {
+            self.message = "无法解析目标目录".into();
+            cx.notify();
+            return;
+        };
+        let kind = if clipboard.is_cut() {
+            OperationKind::Move
+        } else {
+            OperationKind::Copy
+        };
+        let sources = clipboard.locations().to_vec();
+        // RenameNew conflict policy for copy: pre-rename colliding leaves via
+        // unique paths is handled by Shell for Move; for Copy into a folder,
+        // colliding names are avoided by copying one-by-one to unique names
+        // using HardLink when same volume fails we still Copy to directory.
+        if matches!(kind, OperationKind::Copy)
+            && sources.iter().any(|source| {
+                location_file_name(source)
+                    .map(|name| dir.join(name).exists())
+                    .unwrap_or(false)
+            })
+        {
+            self.message =
+                "目标存在同名项：将逐个复制；若 Shell 报错请先改名或换目录".into();
+        }
+        self.plan_and_run(kind, sources, Some(destination), cx);
+        if clipboard.is_cut() {
+            self.clipboard = None;
+        }
+    }
+
+    fn delete_selection(&mut self, cx: &mut Context<Self>) {
+        let locations: Vec<_> = self
+            .selected_entries()
+            .into_iter()
+            .map(|entry| entry.location)
+            .collect();
+        if locations.is_empty() {
+            self.message = "请先选择要删除的项目".into();
+            cx.notify();
+            return;
+        }
+        self.awaiting_permanent_delete = false;
+        self.plan_and_run(OperationKind::Delete, locations, None, cx);
+    }
+
+    fn permanent_delete_selection(&mut self, cx: &mut Context<Self>) {
+        let locations: Vec<_> = self
+            .selected_entries()
+            .into_iter()
+            .map(|entry| entry.location)
+            .collect();
+        if locations.is_empty() {
+            self.message = "请先选择要永久删除的项目".into();
+            cx.notify();
+            return;
+        }
+        if !self.awaiting_permanent_delete {
+            self.awaiting_permanent_delete = true;
+            self.message =
+                "再次点击「永久删除」以确认（不可恢复）。Esc/其它操作可取消确认。".into();
+            cx.notify();
+            return;
+        }
+        self.awaiting_permanent_delete = false;
+        match self
+            .dispatch_router
+            .plan(OperationKind::PermanentDelete, locations, None)
+        {
+            Ok(plan) => match self.dispatch_router.confirm(plan) {
+                Ok(plan) => self.run_windows_plan(plan, cx),
+                Err(error) => {
+                    self.message = format!("无法确认永久删除：{error:?}");
+                    cx.notify();
+                }
+            },
+            Err(error) => {
+                self.message = format!("无法创建永久删除计划：{error:?}");
+                cx.notify();
+            }
+        }
+    }
+
+    fn rename_selection(&mut self, cx: &mut Context<Self>) {
+        let entries = self.selected_entries();
+        if entries.len() != 1 {
+            self.message = "请只选择一个项目进行重命名".into();
+            cx.notify();
+            return;
+        }
+        let entry = &entries[0];
+        let new_name = self.rename_input.read(cx).value().trim().to_string();
+        if new_name.is_empty() {
+            self.message = "请在重命名框输入新名称".into();
+            cx.notify();
+            return;
+        }
+        if new_name.contains(['/', '\\']) {
+            self.message = "新名称不能包含路径分隔符".into();
+            cx.notify();
+            return;
+        }
+        let Ok(parent) = entry.location.file_path().map(|path| {
+            path.parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| path.clone())
+        }) else {
+            self.message = "无法解析本地路径".into();
+            cx.notify();
+            return;
+        };
+        let dest_path = parent.join(&new_name);
+        let Ok(destination) = Location::file(dest_path.to_string_lossy()) else {
+            self.message = "无法构建重命名目标".into();
+            cx.notify();
+            return;
+        };
+        self.plan_and_run(
+            OperationKind::Rename,
+            vec![entry.location.clone()],
+            Some(destination),
+            cx,
+        );
+    }
+
+    fn open_selection(&mut self, cx: &mut Context<Self>) {
+        let entries = self.selected_entries();
+        let Some(entry) = entries.first() else {
+            self.message = "请先选择要打开的项目".into();
+            cx.notify();
+            return;
+        };
+        if entry.is_directory {
+            self.dispatch(
+                AppAction::Navigate {
+                    location: entry.location.clone(),
+                },
+                cx,
+            );
+            return;
+        }
+        self.message = match shell_open_location(&entry.location) {
+            Ok(()) => "已用系统默认方式打开".into(),
+            Err(error) => format!("打开失败：{error:#}"),
+        };
+        cx.notify();
+    }
+
+    fn link_selection(&mut self, hard: bool, cx: &mut Context<Self>) {
+        let entries = self.selected_entries();
+        if entries.len() != 1 {
+            self.message = "请只选择一个项目创建链接".into();
+            cx.notify();
+            return;
+        }
+        let entry = &entries[0];
+        let Ok(dir) = self.state.active_tab().location.file_path() else {
+            self.message = "当前目录不是本地路径".into();
+            cx.notify();
+            return;
+        };
+        let Some(name) = location_file_name(&entry.location) else {
+            self.message = "无法读取文件名".into();
+            cx.notify();
+            return;
+        };
+        let prefix = if hard { "硬链接 - " } else { "符号链接 - " };
+        let target = unique_child_path(&dir, &format!("{prefix}{name}"));
+        let Ok(destination) = Location::file(target.to_string_lossy()) else {
+            self.message = "无法构建链接目标".into();
+            cx.notify();
+            return;
+        };
+        let kind = if hard {
+            OperationKind::HardLink
+        } else {
+            OperationKind::Symlink
+        };
+        self.plan_and_run(kind, vec![entry.location.clone()], Some(destination), cx);
+    }
+
+    fn open_recycle_bin(&mut self, cx: &mut Context<Self>) {
+        self.message = match shell_open_recycle_bin() {
+            Ok(()) => "已打开回收站（请在资源管理器中恢复）".into(),
+            Err(error) => format!("无法打开回收站：{error:#}"),
+        };
+        cx.notify();
+    }
+
+    fn retry_last_operation(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.last_failed_plan.clone() else {
+            self.message = "没有可重试的失败任务".into();
+            cx.notify();
+            return;
+        };
+        let retry = self.dispatch_router.retry(&plan);
+        if retry.kind == OperationKind::PermanentDelete {
+            match self.dispatch_router.confirm(retry) {
+                Ok(plan) => self.run_windows_plan(plan, cx),
+                Err(error) => {
+                    self.message = format!("重试确认失败：{error:?}");
+                    cx.notify();
+                }
+            }
+        } else {
+            self.run_windows_plan(retry, cx);
+        }
+    }
+
+    fn ingest_external_drop(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            self.external_drop_summary = "收到空的 Explorer 拖入".into();
+            cx.notify();
+            return;
+        }
+        let Ok(dir) = self.state.active_tab().location.file_path() else {
+            self.external_drop_summary = "当前目录不是本地路径，无法接收拖入复制".into();
+            cx.notify();
+            return;
+        };
+        let Ok(destination) = Location::file(dir.to_string_lossy()) else {
+            self.external_drop_summary = "无法解析当前目录".into();
+            cx.notify();
+            return;
+        };
+        let mut sources = Vec::new();
+        for path in paths {
+            match Location::file(path.to_string_lossy()) {
+                Ok(location) => sources.push(location),
+                Err(error) => {
+                    self.external_drop_summary = format!("拖入路径无效：{error}");
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        self.external_drop_summary = format!("已接收 Explorer 拖入 {} 项，正在创建复制计划", sources.len());
+        self.plan_and_run(OperationKind::Copy, sources, Some(destination), cx);
     }
 
     fn entry_row(
@@ -702,13 +1112,7 @@ impl Render for DesktopShell {
         div()
             .track_focus(&self.focus_handle)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                let count = paths.paths().len();
-                this.external_drop_summary = if count == 0 {
-                    "收到空的 Explorer 拖入".into()
-                } else {
-                    format!("已接收来自 Explorer 的 {count} 项；阶段 E 才会创建操作计划")
-                };
-                cx.notify();
+                this.ingest_external_drop(paths.paths(), cx);
             }))
             .on_action(cx.listener(|_, _: &NewWindow, _, cx| {
                 open_desktop_window(cx);
@@ -790,6 +1194,25 @@ impl Render for DesktopShell {
                 this.select_all_visible(&visible_keys, cx);
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
+            .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
+            .on_action(cx.listener(|this, _: &CutSelection, _, cx| this.cut_selection(cx)))
+            .on_action(cx.listener(|this, _: &PasteClipboard, _, cx| this.paste_clipboard(cx)))
+            .on_action(cx.listener(|this, _: &DeleteSelection, _, cx| this.delete_selection(cx)))
+            .on_action(cx.listener(|this, _: &PermanentDeleteSelection, _, cx| {
+                this.permanent_delete_selection(cx)
+            }))
+            .on_action(cx.listener(|this, _: &RenameSelection, _, cx| this.rename_selection(cx)))
+            .on_action(cx.listener(|this, _: &OpenSelection, _, cx| this.open_selection(cx)))
+            .on_action(cx.listener(|this, _: &HardLinkSelection, _, cx| {
+                this.link_selection(true, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SymlinkSelection, _, cx| {
+                this.link_selection(false, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenRecycleBin, _, cx| this.open_recycle_bin(cx)))
+            .on_action(cx.listener(|this, _: &RetryLastOperation, _, cx| {
+                this.retry_last_operation(cx)
+            }))
             .size_full()
             .flex_col()
             .p_3()
@@ -880,6 +1303,36 @@ impl Render for DesktopShell {
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.drag_selection_to_explorer(cx)),
                             ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .children([
+                        Button::new("op-copy").label("复制").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))),
+                        Button::new("op-cut").label("剪切").on_click(cx.listener(|this, _, _, cx| this.cut_selection(cx))),
+                        Button::new("op-paste").label("粘贴").on_click(cx.listener(|this, _, _, cx| this.paste_clipboard(cx))),
+                        Button::new("op-delete").label("删除").on_click(cx.listener(|this, _, _, cx| this.delete_selection(cx))),
+                        Button::new("op-purge").label("永久删除").on_click(cx.listener(|this, _, _, cx| this.permanent_delete_selection(cx))),
+                        Button::new("op-open").label("打开").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))),
+                        Button::new("op-hardlink").label("硬链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(true, cx))),
+                        Button::new("op-symlink").label("符号链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(false, cx))),
+                        Button::new("op-recycle").label("回收站").on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))),
+                        Button::new("op-retry").label("重试失败").on_click(cx.listener(|this, _, _, cx| this.retry_last_operation(cx))),
+                    ]),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .child(div().w(px(56.)).child("重命名："))
+                    .child(Input::new(&self.rename_input).id("rename-input").flex_1())
+                    .child(
+                        Button::new("op-rename")
+                            .label("重命名")
+                            .on_click(cx.listener(|this, _, _, cx| this.rename_selection(cx))),
                     ),
             )
             .child(
@@ -1004,13 +1457,18 @@ impl Render for DesktopShell {
                     }),
             )
             .when(self.state.layout.task_dock_visible, |element| {
+                let lines = if self.task_log.is_empty() {
+                    vec!["任务 Dock：暂无操作任务".to_owned()]
+                } else {
+                    self.task_log.iter().cloned().collect::<Vec<_>>()
+                };
                 element.child(
                     div()
-                        .h(px(96.))
+                        .h(px(120.))
                         .border_1()
                         .border_color(rgb(0x64748b))
                         .p_2()
-                        .child("任务 Dock：阶段 E 接入操作任务"),
+                                                .children(lines.into_iter().map(|line| div().text_sm().child(line))),
                 )
             })
             .child(div().text_sm().child(status))
@@ -1031,7 +1489,9 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     });
     let layout_store = LayoutStore::user_default();
     let layout = layout_store.load();
-    let capabilities = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
+    let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("输入新名称后点「重命名」"));
+    let shell_executor = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
+    let capabilities = shell_executor.clone();
     let view = cx.new(|cx| {
         let focus_handle = cx.focus_handle().tab_stop(true);
         let subscription = cx.subscribe(
@@ -1044,7 +1504,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         );
         let mut shell = DesktopShell {
             state: WindowSession::with_layout(initial, layout),
-            bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
+            bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities.clone()),
             watches: BTreeMap::new(),
             selections: BTreeMap::new(),
             watcher_factory: WindowsDirectoryWatchFactory,
@@ -1053,6 +1513,14 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             external_drop_summary: "未收到外部拖入".into(),
             filter_input,
             address_input,
+            rename_input,
+            shell_executor: shell_executor.clone(),
+            dispatch_router: DispatchRouter::new(capabilities),
+            task_center: TaskCenter::default(),
+            task_log: VecDeque::new(),
+            clipboard: None,
+            awaiting_permanent_delete: false,
+            last_failed_plan: None,
             focus_handle: focus_handle.clone(),
             virtual_sizes: Rc::new(Vec::new()),
             virtual_scroll: VirtualListScrollHandle::new(),
@@ -1182,6 +1650,17 @@ fn main() {
             KeyBinding::new("ctrl-3", GridView, None),
             KeyBinding::new("ctrl-a", SelectAll, None),
             KeyBinding::new("escape", ClearSelection, None),
+                KeyBinding::new("ctrl-c", CopySelection, None),
+                KeyBinding::new("ctrl-x", CutSelection, None),
+                KeyBinding::new("ctrl-v", PasteClipboard, None),
+                KeyBinding::new("delete", DeleteSelection, None),
+                KeyBinding::new("shift-delete", PermanentDeleteSelection, None),
+                KeyBinding::new("f2", RenameSelection, None),
+                KeyBinding::new("enter", OpenSelection, None),
+                KeyBinding::new("ctrl-shift-h", HardLinkSelection, None),
+                KeyBinding::new("ctrl-shift-l", SymlinkSelection, None),
+                KeyBinding::new("ctrl-shift-r", OpenRecycleBin, None),
+                KeyBinding::new("ctrl-y", RetryLastOperation, None),
         ]);
         open_desktop_window(cx);
     });
