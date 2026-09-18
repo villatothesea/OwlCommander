@@ -229,6 +229,7 @@ impl Render for DesktopShell {
         self.active_selection()
             .reconcile_directory_keys(&directory_keys);
         let selected_keys = self.active_selection().selected().clone();
+        let view_mode = self.state.active_tab().view_mode;
         let entries = entries
             .into_iter()
             .enumerate()
@@ -239,14 +240,38 @@ impl Render for DesktopShell {
                 } else {
                     format!("📄 {}", entry.display_name)
                 };
+                let metadata = if entry.is_directory {
+                    "文件夹"
+                } else {
+                    "文件"
+                };
                 let click_entry = entry.clone();
                 let click_keys = visible_keys.clone();
                 div()
                     .id(("entry", index))
-                    .p_2()
+                    .px_2()
+                    .py_1()
                     .cursor_pointer()
                     .when(selected, |row| row.bg(rgb(0x1d4ed8)))
-                    .child(label)
+                    .when(
+                        matches!(view_mode, yazi_gui_application::ViewMode::Grid),
+                        |row| {
+                            row.w(px(176.))
+                                .h(px(104.))
+                                .p_2()
+                                .border_1()
+                                .border_color(rgb(0x64748b))
+                        },
+                    )
+                    .when(
+                        matches!(view_mode, yazi_gui_application::ViewMode::Details),
+                        |row| row.flex().gap_2().items_center(),
+                    )
+                    .child(div().flex_1().child(label))
+                    .when(
+                        matches!(view_mode, yazi_gui_application::ViewMode::Details),
+                        |row| row.child(div().w(px(80.)).text_sm().child(metadata)),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -426,6 +451,39 @@ impl Render for DesktopShell {
                                 Theme::change(next, Some(window), cx);
                                 cx.refresh_windows();
                             })),
+                    )
+                    .child(
+                        Button::new("details-view")
+                            .label("详情")
+                            .selected(matches!(view_mode, yazi_gui_application::ViewMode::Details))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(
+                                    AppAction::SetViewMode(yazi_gui_application::ViewMode::Details),
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        Button::new("list-view")
+                            .label("列表")
+                            .selected(matches!(view_mode, yazi_gui_application::ViewMode::List))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(
+                                    AppAction::SetViewMode(yazi_gui_application::ViewMode::List),
+                                    cx,
+                                )
+                            })),
+                    )
+                    .child(
+                        Button::new("grid-view")
+                            .label("网格")
+                            .selected(matches!(view_mode, yazi_gui_application::ViewMode::Grid))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(
+                                    AppAction::SetViewMode(yazi_gui_application::ViewMode::Grid),
+                                    cx,
+                                )
+                            })),
                     ),
             )
             .child(
@@ -482,6 +540,28 @@ impl Render for DesktopShell {
                             .overflow_y_scrollbar()
                             .border_1()
                             .border_color(rgb(0x64748b))
+                            .when(
+                                matches!(view_mode, yazi_gui_application::ViewMode::Details),
+                                |viewport| {
+                                    viewport.child(
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .px_2()
+                                            .py_1()
+                                            .border_b_1()
+                                            .border_color(rgb(0x64748b))
+                                            .child(div().flex_1().child("名称"))
+                                            .child(div().w(px(80.)).child("类型")),
+                                    )
+                                },
+                            )
+                            .when(
+                                matches!(view_mode, yazi_gui_application::ViewMode::Grid),
+                                |viewport| {
+                                    viewport.flex().flex_wrap().content_start().gap_2().p_2()
+                                },
+                            )
                             .children(entries),
                     )
                     .when(self.state.layout.preview_visible, |element| {
