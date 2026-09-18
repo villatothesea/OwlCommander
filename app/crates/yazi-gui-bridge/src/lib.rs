@@ -578,6 +578,103 @@ pub fn entries(events: &[ListEvent]) -> Vec<Entry> {
         .collect()
 }
 
+/// UI-independent folder reducer. It owns the current request identity and
+/// stable entry keys, so a viewport can render snapshots without having to
+/// interpret provider event ordering or duplicate pages.
+#[derive(Clone, Debug)]
+pub struct FolderSnapshot {
+    request: ListRequest,
+    entries: BTreeMap<String, Entry>,
+    loading: bool,
+    error: Option<String>,
+}
+
+impl FolderSnapshot {
+    pub fn new(request: ListRequest) -> Self {
+        Self {
+            request,
+            entries: BTreeMap::new(),
+            loading: false,
+            error: None,
+        }
+    }
+
+    /// Returns false for an event from another request/revision. A cancelled
+    /// request never receives rows after its terminal state.
+    pub fn apply(&mut self, event: ListEvent) -> bool {
+        let request = event_request(&event);
+        if request.id != self.request.id || request.revision != self.request.revision {
+            return false;
+        }
+        match event {
+            ListEvent::Started { .. } => self.loading = true,
+            ListEvent::Entries { entries, .. } if self.loading => {
+                for entry in entries {
+                    self.entries.insert(entry.stable_key.clone(), entry);
+                }
+            }
+            ListEvent::Entries { .. } => return false,
+            ListEvent::Finished { .. } => self.loading = false,
+            ListEvent::Cancelled { .. } => self.loading = false,
+            ListEvent::Failed { message, .. } => {
+                self.loading = false;
+                self.error = Some(message);
+            }
+        }
+        true
+    }
+
+    pub fn loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Snapshot values remain sorted by directory-first, then a Unicode
+    /// case-insensitive display name, with the stable key as a tie breaker.
+    pub fn entries(&self) -> Vec<&Entry> {
+        self.filtered_entries("")
+    }
+
+    /// A deliberately simple case-insensitive name filter. Regex/smart-case
+    /// Yazi semantics stay provider-owned and will replace this UI reducer
+    /// filter when the frozen runtime integration decision is made.
+    pub fn filtered_entries(&self, needle: &str) -> Vec<&Entry> {
+        let needle = needle.to_lowercase();
+        let mut values = self
+            .entries
+            .values()
+            .filter(|entry| {
+                needle.is_empty() || entry.display_name.to_lowercase().contains(&needle)
+            })
+            .collect::<Vec<_>>();
+        values.sort_by(|left, right| {
+            right
+                .is_directory
+                .cmp(&left.is_directory)
+                .then_with(|| {
+                    left.display_name
+                        .to_lowercase()
+                        .cmp(&right.display_name.to_lowercase())
+                })
+                .then_with(|| left.stable_key.cmp(&right.stable_key))
+        });
+        values
+    }
+}
+
+fn event_request(event: &ListEvent) -> &ListRequest {
+    match event {
+        ListEvent::Started { request }
+        | ListEvent::Entries { request, .. }
+        | ListEvent::Finished { request }
+        | ListEvent::Cancelled { request }
+        | ListEvent::Failed { request, .. } => request,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -952,6 +1049,90 @@ mod tests {
                 revision: 10,
             }),
             WatchDisposition::RefreshExternal
+        );
+    }
+
+    fn request(id: u64, revision: u64) -> ListRequest {
+        ListRequest {
+            id: RequestId(id),
+            location: Location::file("C:/folder").expect("location"),
+            revision: LocationRevision(revision),
+            cancellation: CancellationToken::default(),
+        }
+    }
+
+    fn entry(key: &str, name: &str, is_directory: bool) -> Entry {
+        Entry {
+            stable_key: key.into(),
+            location: Location::file(format!("C:/folder/{name}")).expect("entry location"),
+            display_name: name.into(),
+            is_directory,
+        }
+    }
+
+    #[test]
+    fn folder_snapshot_merges_pages_by_stable_key_and_sorts_directories_first() {
+        let request = request(1, 1);
+        let mut snapshot = FolderSnapshot::new(request.clone());
+        assert!(snapshot.apply(ListEvent::Started {
+            request: request.clone()
+        }));
+        assert!(snapshot.apply(ListEvent::Entries {
+            request: request.clone(),
+            entries: vec![
+                entry("file-a", "alpha.txt", false),
+                entry("dir-z", "Zoo", true)
+            ],
+        }));
+        assert!(snapshot.apply(ListEvent::Entries {
+            request: request.clone(),
+            entries: vec![
+                entry("file-a", "ALPHA.txt", false),
+                entry("dir-a", "apps", true)
+            ],
+        }));
+        assert!(snapshot.apply(ListEvent::Finished { request }));
+        assert!(!snapshot.loading());
+        assert_eq!(
+            snapshot
+                .entries()
+                .into_iter()
+                .map(|entry| entry.display_name.as_str())
+                .collect::<Vec<_>>(),
+            ["apps", "Zoo", "ALPHA.txt"]
+        );
+    }
+
+    #[test]
+    fn folder_snapshot_rejects_stale_and_post_cancel_rows_and_filters_names() {
+        let current = request(2, 2);
+        let stale = request(1, 1);
+        let mut snapshot = FolderSnapshot::new(current.clone());
+        assert!(!snapshot.apply(ListEvent::Started { request: stale }));
+        assert!(snapshot.apply(ListEvent::Started {
+            request: current.clone()
+        }));
+        assert!(snapshot.apply(ListEvent::Entries {
+            request: current.clone(),
+            entries: vec![
+                entry("a", "alpha.txt", false),
+                entry("b", "beta.txt", false)
+            ],
+        }));
+        assert!(snapshot.apply(ListEvent::Cancelled {
+            request: current.clone()
+        }));
+        assert!(!snapshot.apply(ListEvent::Entries {
+            request: current,
+            entries: vec![entry("c", "gamma.txt", false)]
+        }));
+        assert_eq!(
+            snapshot
+                .filtered_entries("ph")
+                .into_iter()
+                .map(|entry| entry.display_name.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha.txt"]
         );
     }
 }
