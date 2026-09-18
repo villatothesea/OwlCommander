@@ -689,6 +689,35 @@ mod tests {
     }
 
     #[test]
+    fn watcher_emits_a_removed_child_without_a_multi_second_delay() {
+        let root =
+            std::env::temp_dir().join(format!("yazi-directory-removals-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("watch fixture");
+        let child = root.join("removed.txt");
+        std::fs::write(&child, "fixture").expect("create watched file");
+        let watcher = WindowsDirectoryWatcher::start(
+            Location::file(root.to_string_lossy()).expect("watch location"),
+        )
+        .expect("start watcher");
+        std::fs::remove_file(&child).expect("remove watched file");
+        let expected = Location::file(child.to_string_lossy()).expect("child location");
+        let started = std::time::Instant::now();
+        let found = watcher
+            .events()
+            .recv_timeout(Duration::from_secs(1))
+            .is_ok_and(|event| {
+                matches!(event, PlatformWatchEvent::Changed { location, kind: PlatformWatchKind::Removed, .. } if location == expected)
+            });
+        watcher.stop().expect("stop watcher");
+        std::fs::remove_dir_all(root).expect("remove fixture");
+        assert!(
+            found,
+            "watcher must report the removed child within one second"
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
     fn shell_executor_copy_move_and_rename_run_on_its_sta() {
         let root = std::env::temp_dir().join(format!("yazi-shell-executor-{}", std::process::id()));
         let source_dir = root.join("source");

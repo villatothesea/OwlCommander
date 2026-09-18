@@ -93,7 +93,9 @@ impl DesktopShell {
         }
     }
 
-    fn poll_watchers(&mut self) {
+    /// Returns true only after a watcher event produced a new folder snapshot.
+    /// The scheduler must not repaint an idle window just to poll its channels.
+    fn poll_watchers(&mut self) -> bool {
         let mut observed = false;
         for session in self.watches.values_mut() {
             let changes = session.poll(&mut self.reconciler);
@@ -106,7 +108,9 @@ impl DesktopShell {
                 let _ = session.refresh(&mut self.bridge);
             }
             self.message = "目录内容已自动刷新".into();
+            return true;
         }
+        false
     }
 
     fn active_snapshot(&self) -> Option<&FolderSnapshot> {
@@ -466,8 +470,9 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
                     .await;
                 if !cx.update(|cx| {
                     this.update(cx, |shell, cx| {
-                        shell.poll_watchers();
-                        cx.notify();
+                        if shell.poll_watchers() {
+                            cx.notify();
+                        }
                     })
                     .is_ok()
                 }) {
