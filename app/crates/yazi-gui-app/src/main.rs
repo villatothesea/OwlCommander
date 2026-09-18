@@ -10,6 +10,25 @@ use yazi_gui_bridge::{Bridge, FolderSnapshot, WatchReconciler, WatchedFolderSess
 use yazi_gui_engine::{LocalFileEngine, Location};
 use yazi_gui_platform_windows::{WindowsDirectoryWatchFactory, WindowsShellExecutor};
 
+gpui_kit::actions!(
+    shell,
+    [
+        NewTab,
+        CloseTab,
+        Back,
+        Forward,
+        Up,
+        Refresh,
+        FocusAddress,
+        ToggleSidebar,
+        TogglePreview,
+        ToggleTasks,
+        DetailsView,
+        ListView,
+        GridView
+    ]
+);
+
 /// Phase-C desktop shell. It intentionally has no filesystem APIs: listings
 /// and directory notifications are requested only through bridge sessions.
 struct DesktopShell {
@@ -72,6 +91,11 @@ impl DesktopShell {
         self.watches
             .get(&self.state.active_id())
             .and_then(WatchedFolderSession::snapshot)
+    }
+
+    fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.address_input
+            .update(cx, |input, cx| input.focus(window, cx));
     }
 }
 
@@ -144,6 +168,57 @@ impl Render for DesktopShell {
             self.message.clone()
         };
         div()
+            .on_action(cx.listener(|this, _: &NewTab, _, cx| {
+                let location = this.state.active_tab().location.clone();
+                this.dispatch(AppAction::NewTab { location }, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+                this.dispatch(
+                    AppAction::CloseTab {
+                        tab: this.state.active_id(),
+                    },
+                    cx,
+                );
+            }))
+            .on_action(cx.listener(|this, _: &Back, _, cx| this.dispatch(AppAction::Back, cx)))
+            .on_action(
+                cx.listener(|this, _: &Forward, _, cx| this.dispatch(AppAction::Forward, cx)),
+            )
+            .on_action(cx.listener(|this, _: &Up, _, cx| this.dispatch(AppAction::Up, cx)))
+            .on_action(cx.listener(|this, _: &Refresh, _, cx| {
+                this.refresh_active();
+                cx.notify();
+            }))
+            .on_action(
+                cx.listener(|this, _: &FocusAddress, window, cx| this.focus_address(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.dispatch(AppAction::ToggleSidebar, cx)
+            }))
+            .on_action(cx.listener(|this, _: &TogglePreview, _, cx| {
+                this.dispatch(AppAction::TogglePreview, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTasks, _, cx| {
+                this.dispatch(AppAction::ToggleTaskDock, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DetailsView, _, cx| {
+                this.dispatch(
+                    AppAction::SetViewMode(yazi_gui_application::ViewMode::Details),
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &ListView, _, cx| {
+                this.dispatch(
+                    AppAction::SetViewMode(yazi_gui_application::ViewMode::List),
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, _: &GridView, _, cx| {
+                this.dispatch(
+                    AppAction::SetViewMode(yazi_gui_application::ViewMode::Grid),
+                    cx,
+                )
+            }))
             .size_full()
             .flex_col()
             .p_3()
@@ -278,6 +353,21 @@ impl Render for DesktopShell {
 fn main() {
     gpui_kit::application().run(|cx| {
         gpui_kit::init(cx);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-t", NewTab, None),
+            KeyBinding::new("ctrl-w", CloseTab, None),
+            KeyBinding::new("alt-left", Back, None),
+            KeyBinding::new("alt-right", Forward, None),
+            KeyBinding::new("alt-up", Up, None),
+            KeyBinding::new("f5", Refresh, None),
+            KeyBinding::new("ctrl-l", FocusAddress, None),
+            KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
+            KeyBinding::new("ctrl-shift-p", TogglePreview, None),
+            KeyBinding::new("ctrl-j", ToggleTasks, None),
+            KeyBinding::new("ctrl-1", DetailsView, None),
+            KeyBinding::new("ctrl-2", ListView, None),
+            KeyBinding::new("ctrl-3", GridView, None),
+        ]);
         cx.spawn(async move |cx| {
             cx.open_window(WindowOptions::default(), |window, cx| {
                 let initial = Location::file(
