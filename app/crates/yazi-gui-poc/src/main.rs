@@ -8,10 +8,10 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
 use gpui_kit::component::*;
 use gpui_kit::*;
-use std::{path::PathBuf, rc::Rc};
+use std::{fs, path::PathBuf, rc::Rc};
 
 struct Poc {
-    outbound_path: PathBuf,
+    drag_fixture: PathBuf,
     drop_summary: String,
     address: Entity<InputState>,
     search: Entity<InputState>,
@@ -45,9 +45,9 @@ impl Render for Poc {
                     .bg(rgb(0xdbeafe))
                     .text_color(rgb(0x1d4ed8))
                     .cursor_pointer()
-                    .child("外拖文件：按住此卡片，移到 Explorer 后松开。Esc 取消；Ctrl/Shift/Alt 分别请求复制/移动/链接。")
+                    .child("外拖 drag-fixture.txt：按住此卡片，移到 Explorer 后松开。Esc 取消；Ctrl/Shift/Alt 分别请求复制/移动/链接。")
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| {
-                        if let Err(error) = shell_drag::drag_files(&[this.outbound_path.as_path()]) {
+                        if let Err(error) = shell_drag::drag_file(this.drag_fixture.as_path()) {
                             log::error!("outbound Explorer drag failed: {error:#}");
                         }
                     })),
@@ -116,10 +116,10 @@ fn main() {
 
         cx.spawn(async move |cx| {
             cx.open_window(WindowOptions::default(), |window, cx| {
-                let outbound_path = std::env::current_exe()
-                    .expect("resolve POC executable for outbound drag payload");
+                let drag_fixture = create_drag_fixture()
+                    .expect("create ordinary file fixture for outbound Explorer drag");
                 let view = cx.new(|cx| Poc {
-                    outbound_path,
+                    drag_fixture,
                     drop_summary: "waiting for Explorer drop".into(),
                     address: cx.new(|cx| {
                         InputState::new(window, cx)
@@ -144,4 +144,15 @@ fn main() {
     // `run` returns after the final GPUI window closes, so the broker receives a
     // deterministic shutdown instead of surviving the UI process.
     broker.shutdown().expect("stop Windows COM broker");
+}
+
+fn create_drag_fixture() -> std::io::Result<PathBuf> {
+    let directory = std::env::temp_dir().join("YaziGPUI-phase-a");
+    fs::create_dir_all(&directory)?;
+    let fixture = directory.join("drag-fixture.txt");
+    fs::write(
+        &fixture,
+        "YaziGPUI Phase-A Explorer drag-and-drop fixture. Safe to copy, move, link, or delete.",
+    )?;
+    Ok(fixture)
 }

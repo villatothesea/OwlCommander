@@ -26,9 +26,12 @@ separate inbound capability and must be recorded independently.
 The POC supplies a project-owned Windows adapter rather than waiting for a
 vendor change. On mouse-down it creates the Shell-standard `IDataObject` with
 `SHCreateDataObject`, then runs `SHDoDragDrop` with copy, move and link
-effects. The modal OLE drag loop runs on GPUI's UI STA; it returns after drop
-or Escape cancellation. This is transport only: the POC offers its executable
-as a fixture and does not itself mutate files.
+effects. The adapter supplies the parent folder PIDL and a child item PIDL,
+then asserts that the result advertises `CF_HDROP`; passing a full item PIDL as
+a child is invalid and Explorer rejects it. The modal OLE drag loop runs on
+GPUI's UI STA; it returns after drop or Escape cancellation. This is transport
+only: the POC offers an ordinary temporary text fixture and does not itself
+mutate files.
 
 Phase A cannot pass its Explorer round-trip gate until this implementation is
 manually validated for:

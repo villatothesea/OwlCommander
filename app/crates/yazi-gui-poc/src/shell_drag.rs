@@ -19,7 +19,7 @@ use windows::{
             },
             SystemServices::MK_LBUTTON,
         },
-        UI::Shell::{Common::ITEMIDLIST, ILCreateFromPathW, ILFree, SHDoDragDrop},
+        UI::Shell::{Common::ITEMIDLIST, ILCreateFromPathW, ILFindLastID, ILFree, SHDoDragDrop},
     },
     core::{HRESULT, PCWSTR},
 };
@@ -64,30 +64,31 @@ impl IDropSource_Impl for ShellDropSource_Impl {
 ///
 /// `SHDoDragDrop` owns the modal loop and returns only after the user drops or
 /// cancels. It does not mutate files itself; Explorer chooses the final effect.
-pub fn drag_files(paths: &[&Path]) -> Result<()> {
-    if paths.is_empty() {
-        bail!("cannot start a Shell drag without files");
+pub fn drag_file(path: &Path) -> Result<()> {
+    if !path.is_absolute() {
+        bail!("Shell drag path must be absolute: {}", path.display());
     }
+    let parent = path
+        .parent()
+        .context("Shell drag file must have a parent directory")?;
 
-    let mut pidls: Vec<*const ITEMIDLIST> = Vec::with_capacity(paths.len());
-    for path in paths {
-        if !path.is_absolute() {
-            bail!("Shell drag path must be absolute: {}", path.display());
+    let parent_pidl = pidl_for_path(parent)?;
+    let file_pidl = match pidl_for_path(path) {
+        Ok(pidl) => pidl,
+        Err(error) => {
+            unsafe { ILFree(Some(parent_pidl.cast_const())) };
+            return Err(error);
         }
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide.as_ptr())) };
-        if pidl.is_null() {
-            unsafe { free_pidls(&pidls) };
-            bail!(
-                "Shell could not create an item identifier: {}",
-                path.display()
-            );
-        }
-        pidls.push(pidl.cast_const());
-    }
+    };
 
     let result = (|| unsafe {
-        let data = shell_data_object(&pidls).context("create Explorer data object")?;
+        // SHCreateDataObject requires an absolute parent folder PIDL plus a
+        // child PIDL. Passing a full item PIDL as a child creates a malformed
+        // data object which Explorer correctly rejects with the forbidden icon.
+        let child = ILFindLastID(file_pidl.cast_const()).cast_const();
+        let data = shell_data_object(parent_pidl.cast_const(), &[child])
+            .context("create Explorer data object")?;
+        assert_hdrop(&data).context("validate Explorer CF_HDROP payload")?;
         let source: IDropSource = ShellDropSource.into();
         SHDoDragDrop(
             None,
@@ -99,17 +100,38 @@ pub fn drag_files(paths: &[&Path]) -> Result<()> {
         Ok(())
     })();
 
-    unsafe { free_pidls(&pidls) };
+    unsafe {
+        ILFree(Some(file_pidl.cast_const()));
+        ILFree(Some(parent_pidl.cast_const()));
+    }
     result
 }
 
-unsafe fn shell_data_object(pidls: &[*const ITEMIDLIST]) -> Result<IDataObject> {
+fn pidl_for_path(path: &Path) -> Result<*mut ITEMIDLIST> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide.as_ptr())) };
+    if pidl.is_null() {
+        bail!(
+            "Shell could not create an item identifier: {}",
+            path.display()
+        );
+    }
+    Ok(pidl)
+}
+
+unsafe fn shell_data_object(
+    folder: *const ITEMIDLIST,
+    children: &[*const ITEMIDLIST],
+) -> Result<IDataObject> {
     let mut raw = std::ptr::null_mut();
     unsafe {
         SHCreateDataObject(
-            std::ptr::null(),
-            pidls.len().try_into().context("too many dragged files")?,
-            pidls.as_ptr(),
+            folder,
+            children
+                .len()
+                .try_into()
+                .context("too many dragged files")?,
+            children.as_ptr(),
             std::ptr::null_mut(),
             &IDataObject::IID,
             &mut raw,
@@ -119,10 +141,23 @@ unsafe fn shell_data_object(pidls: &[*const ITEMIDLIST]) -> Result<IDataObject> 
     }
 }
 
-unsafe fn free_pidls(pidls: &[*const ITEMIDLIST]) {
-    for pidl in pidls {
-        unsafe { ILFree(Some(*pidl)) };
+unsafe fn assert_hdrop(data: &IDataObject) -> Result<()> {
+    use windows::Win32::{
+        System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL},
+        System::Ole::CF_HDROP,
+    };
+
+    let format = FORMATETC {
+        cfFormat: CF_HDROP.0,
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    };
+    if unsafe { data.QueryGetData(&format) } != S_OK {
+        bail!("Shell data object does not advertise CF_HDROP");
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -131,7 +166,7 @@ mod tests {
 
     #[test]
     fn rejects_relative_paths_before_entering_the_ole_drag_loop() {
-        let error = drag_files(&[Path::new("relative.txt")]).expect_err("relative path must fail");
+        let error = drag_file(Path::new("relative.txt")).expect_err("relative path must fail");
         assert!(error.to_string().contains("absolute"));
     }
 }
