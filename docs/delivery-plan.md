@@ -9,7 +9,7 @@
 | 阶段 | 产出 | 退出标准 |
 |---|---|---|
 | A. 冻结与可编译基线 | 根 workspace、vendor、Cargo.lock、`.cargo/config.toml`、离线 build、Yazi actor/action 清单、许可 NOTICE、`UPSTREAM_LOCK.json` | Windows CI `--locked --offline`；`scripts/bootstrap.ps1 -VerifyOnly` 通过；能证明使用的 GPUI ABI 是 `gpui-pre 0.3.5`。 |
-| B. 引擎边界 | `yazi-gui-engine`、bridge DTO、mock platform、Location/VFS、scheduler/task event bridge | 进行中：无 GPUI 依赖的 engine/bridge/platform/testkit 边界、本地分批列举、统一 task 状态机和 dispatcher 路由 contract 已建立；VFS 流与真实 scheduler/executor 仍待实现。 |
+| B. 引擎边界 | `yazi-gui-engine`、bridge DTO、mock platform、Location/VFS、scheduler/task event bridge | 进行中：无 GPUI 依赖的 engine/bridge/platform/testkit 边界、本地分批列举、统一 task 状态机、dispatcher contract 和 Windows Shell STA executor 已建立；VFS 流与真实 scheduler/event bridge 仍待实现。 |
 | C. 桌面 shell | 多窗口、tab、sidebar、地址栏、布局持久化、主题、命令 registry | 鼠标完成导航、back/forward、切 tab；中文 IME/路径/高 DPI 通过。 |
 | D. FileViewport | details/list/grid、虚拟化、列、selection、框选、D&D、Windows external drop | 10 万目录可滚动和选择；5000 图像 grid 切换不阻塞；Explorer 双向拖放通过。 |
 | E. 全文件操作 | 操作计划、clipboard/yank、冲突、任务 Dock、回收站、link、rename/bulk、shell | copy/move/delete/restore/rename/cancel/重试均有自动和人工验收；无 UI 线程 I/O。 |

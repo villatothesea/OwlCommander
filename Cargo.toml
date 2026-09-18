@@ -4,6 +4,7 @@ members = [
   "app/crates/yazi-gui-poc",
   "app/crates/yazi-gui-engine",
   "app/crates/yazi-gui-platform",
+  "app/crates/yazi-gui-platform-windows",
   "app/crates/yazi-gui-bridge",
   "app/crates/yazi-gui-testkit",
 ]
@@ -11,6 +12,7 @@ default-members = [
   "app/crates/yazi-gui-poc",
   "app/crates/yazi-gui-engine",
   "app/crates/yazi-gui-platform",
+  "app/crates/yazi-gui-platform-windows",
   "app/crates/yazi-gui-bridge",
   "app/crates/yazi-gui-testkit",
 ]

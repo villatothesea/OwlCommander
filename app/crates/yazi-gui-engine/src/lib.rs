@@ -44,7 +44,9 @@ impl Location {
         let Some(path) = self.0.strip_prefix("file://") else {
             return Err(LocationError::NotFileLocation(self.0.clone()));
         };
-        Ok(PathBuf::from(path))
+        // The public location remains slash-normalized; the local Windows
+        // provider converts it back to a native parsing-name form only here.
+        Ok(PathBuf::from(path.replace('/', "\\")))
     }
 }
 

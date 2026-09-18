@@ -8561,6 +8561,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "yazi-gui-platform-windows"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "windows 0.61.3",
+ "yazi-gui-engine",
+ "yazi-gui-platform",
+]
+
+[[package]]
 name = "yazi-gui-poc"
 version = "0.1.0"
 dependencies = [
