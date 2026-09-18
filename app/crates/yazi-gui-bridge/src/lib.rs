@@ -56,6 +56,16 @@ pub trait VfsOperationExecutor: Send + Sync {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VfsExecutionError(pub String);
 
+/// Plugin-provider write boundary. Plugin execution is deliberately separate
+/// from VFS execution so a provider cannot be silently treated as a generic
+/// remote filesystem while still sharing the normalized task lifecycle.
+pub trait PluginOperationExecutor: Send + Sync {
+    fn execute(&self, plan: &OperationPlan) -> Result<(), PluginExecutionError>;
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PluginExecutionError(pub String);
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DispatchError {
     EmptySources,
@@ -197,6 +207,34 @@ impl DispatchRouter {
         if plan.executor != ExecutorKind::YaziVfs {
             return Err(DispatchError::InvalidOperation(
                 "only a YaziVfs plan may enter a VFS executor".into(),
+            ));
+        }
+        let task = self.dispatch(plan.clone())?;
+        let mut events = vec![
+            NormalizedTaskEvent::Queued { task },
+            NormalizedTaskEvent::Running { task },
+        ];
+        match executor.execute(&plan) {
+            Ok(()) => events.push(NormalizedTaskEvent::Succeeded { task }),
+            Err(error) => events.push(NormalizedTaskEvent::Failed {
+                task,
+                message: error.0,
+            }),
+        }
+        Ok((task, events))
+    }
+
+    /// Executes one already-routed plugin plan. As with VFS, the plugin
+    /// receives only the immutable plan and cannot reroute or bypass the
+    /// dispatcher.
+    pub fn execute_plugin_plan(
+        &mut self,
+        plan: OperationPlan,
+        executor: &dyn PluginOperationExecutor,
+    ) -> Result<(TaskId, Vec<NormalizedTaskEvent>), DispatchError> {
+        if plan.executor != ExecutorKind::Plugin {
+            return Err(DispatchError::InvalidOperation(
+                "only a Plugin plan may enter a plugin executor".into(),
             ));
         }
         let task = self.dispatch(plan.clone())?;
@@ -1224,6 +1262,20 @@ mod tests {
             self.outcome.clone()
         }
     }
+
+    struct RecordingPluginExecutor {
+        outcome: Result<(), PluginExecutionError>,
+        received: std::sync::Mutex<Vec<OperationPlan>>,
+    }
+    impl PluginOperationExecutor for RecordingPluginExecutor {
+        fn execute(&self, plan: &OperationPlan) -> Result<(), PluginExecutionError> {
+            self.received
+                .lock()
+                .expect("recording plugin executor lock")
+                .push(plan.clone());
+            self.outcome.clone()
+        }
+    }
     impl PlatformOperationExecutor for RecordingExecutor {
         fn execute(
             &self,
@@ -1394,6 +1446,72 @@ mod tests {
             router.execute_vfs_plan(shell_plan, &executor),
             Err(DispatchError::InvalidOperation(message))
                 if message == "only a YaziVfs plan may enter a VFS executor"
+        ));
+    }
+
+    #[test]
+    fn plugin_plan_is_executed_once_and_normalized_to_events() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let plan = router
+            .plan(
+                OperationKind::Rename,
+                vec![Location::parse("plugin://provider/old").expect("source")],
+                Some(Location::parse("plugin://provider/new").expect("destination")),
+            )
+            .expect("plugin plan");
+        let executor = RecordingPluginExecutor {
+            outcome: Ok(()),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let (task, events) = router
+            .execute_plugin_plan(plan, &executor)
+            .expect("execute plugin plan");
+        assert_eq!(
+            events.last(),
+            Some(&NormalizedTaskEvent::Succeeded { task })
+        );
+        assert_eq!(
+            executor
+                .received
+                .lock()
+                .expect("recording plugin executor lock")
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn plugin_failure_is_normalized_and_vfs_plans_are_rejected() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let plugin_plan = router
+            .plan(
+                OperationKind::Move,
+                vec![Location::parse("plugin://provider/source").expect("source")],
+                Some(Location::parse("plugin://provider/destination").expect("destination")),
+            )
+            .expect("plugin plan");
+        let executor = RecordingPluginExecutor {
+            outcome: Err(PluginExecutionError("plugin permission denied".into())),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let (_, events) = router
+            .execute_plugin_plan(plugin_plan, &executor)
+            .expect("dispatch plugin plan");
+        assert!(
+            matches!(events.last(), Some(NormalizedTaskEvent::Failed { message, .. }) if message == "plugin permission denied")
+        );
+
+        let vfs_plan = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::parse("remote://server/source").expect("source")],
+                Some(Location::parse("remote://server/destination").expect("destination")),
+            )
+            .expect("VFS plan");
+        assert!(matches!(
+            router.execute_plugin_plan(vfs_plan, &executor),
+            Err(DispatchError::InvalidOperation(message))
+                if message == "only a Plugin plan may enter a plugin executor"
         ));
     }
 
