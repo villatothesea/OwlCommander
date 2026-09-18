@@ -1,0 +1,9 @@
+[submodule "vendor/yazi"]
+	path = vendor/yazi
+	url = https://github.com/sxyazi/yazi.git
+[submodule "vendor/gpui-component"]
+	path = vendor/gpui-component
+	url = https://github.com/longbridge/gpui-component.git
+[submodule "vendor/zed"]
+	path = vendor/zed
+	url = https://github.com/zed-industries/zed.git
