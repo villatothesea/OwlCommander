@@ -1,5 +1,5 @@
 use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -464,6 +464,22 @@ impl DesktopShell {
             .update(cx, |input, cx| input.focus(window, cx));
     }
 
+    /// The input component propagates its primary Enter action. Handle that
+    /// action at the shell boundary (rather than relying on a cross-entity
+    /// event subscription) so a focused address field always follows the
+    /// same path as the visible “转到” button.
+    fn submit_focused_address(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self
+            .address_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+        {
+            let value = self.address_input.read(cx).value().to_string();
+            self.navigate_address(value, cx);
+        }
+    }
+
     /// Submit the address bar through one path so keyboard and pointer input
     /// cannot drift apart. This deliberately accepts both ordinary Windows
     /// paths (for example `D:\\`) and provider URIs.
@@ -734,6 +750,9 @@ impl Render for DesktopShell {
             .on_action(
                 cx.listener(|this, _: &FocusAddress, window, cx| this.focus_address(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &Enter, window, cx| {
+                this.submit_focused_address(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.dispatch(AppAction::ToggleSidebar, cx)
             }))
@@ -1034,20 +1053,6 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
                 }
             },
         );
-        // Input submission is a window-scoped event. Keeping this subscription
-        // in the window context is required for the focused address control to
-        // deliver Enter reliably after a desktop window is recreated.
-        let address_subscription = cx.subscribe_in(
-            &address_input,
-            window,
-            |this: &mut DesktopShell, input, event, _, cx| {
-                if !matches!(event, InputEvent::PressEnter { .. }) {
-                    return;
-                }
-                let value = input.read(cx).value().to_string();
-                this.navigate_address(value, cx);
-            },
-        );
         let mut shell = DesktopShell {
             state: WindowSession::with_layout(initial, layout),
             bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
@@ -1064,7 +1069,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             rubber_band: None,
             thumbnail_cache: cx.new(|cx| ThumbnailCache::new(THUMBNAIL_CACHE_CAPACITY, cx)),
             thumbnail_location: String::new(),
-            _subscriptions: vec![subscription, address_subscription],
+            _subscriptions: vec![subscription],
             layout_store,
             _watcher_tick: None,
         };
