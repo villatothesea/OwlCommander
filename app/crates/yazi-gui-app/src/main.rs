@@ -20,6 +20,7 @@ struct DesktopShell {
     reconciler: WatchReconciler,
     message: String,
     filter_input: Entity<InputState>,
+    address_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -186,6 +187,18 @@ impl Render for DesktopShell {
                                 let location = this.state.active_tab().location.clone();
                                 this.dispatch(AppAction::NewTab { location }, cx);
                             })),
+                    )
+                    .child(
+                        Button::new("close-tab")
+                            .label("关闭标签")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(
+                                    AppAction::CloseTab {
+                                        tab: this.state.active_id(),
+                                    },
+                                    cx,
+                                );
+                            })),
                     ),
             )
             .child(
@@ -210,6 +223,7 @@ impl Render for DesktopShell {
                     .child(format!("地址：{location}")),
             )
             .child(div().flex().gap_1().children(tabs))
+            .child(Input::new(&self.address_input).id("address-input"))
             .child(Input::new(&self.filter_input).id("folder-filter"))
             .child(
                 div()
@@ -274,6 +288,10 @@ fn main() {
                 .expect("current directory location");
                 let filter_input =
                     cx.new(|cx| InputState::new(window, cx).placeholder("筛选当前目录（实时）"));
+                let address_input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder("输入绝对路径或 provider URI，按 Enter 导航")
+                });
                 let capabilities =
                     Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
                 let view = cx.new(|cx| {
@@ -288,6 +306,27 @@ fn main() {
                             }
                         },
                     );
+                    let address_subscription = cx.subscribe(
+                        &address_input,
+                        |this: &mut DesktopShell, input, event, cx| {
+                            if !matches!(event, InputEvent::PressEnter { .. }) {
+                                return;
+                            }
+                            let value = input.read(cx).value().to_string();
+                            let location = if value.contains("://") {
+                                Location::parse(value)
+                            } else {
+                                Location::file(value)
+                            };
+                            match location {
+                                Ok(location) => this.dispatch(AppAction::Navigate { location }, cx),
+                                Err(error) => {
+                                    this.message = format!("地址无效：{error}");
+                                    cx.notify();
+                                }
+                            }
+                        },
+                    );
                     let mut shell = DesktopShell {
                         state: WindowSession::new(initial),
                         bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities),
@@ -296,7 +335,8 @@ fn main() {
                         reconciler: WatchReconciler::default(),
                         message: "就绪".into(),
                         filter_input,
-                        _subscriptions: vec![subscription],
+                        address_input,
+                        _subscriptions: vec![subscription, address_subscription],
                     };
                     shell.ensure_active_session();
                     shell

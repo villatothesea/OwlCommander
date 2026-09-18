@@ -8598,10 +8598,6 @@ dependencies = [
  "log",
  "windows 0.61.3",
  "windows-core 0.61.2",
- "yazi-gui-application",
- "yazi-gui-bridge",
- "yazi-gui-engine",
- "yazi-gui-platform-windows",
 ]
 
 [[package]]
