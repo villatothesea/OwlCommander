@@ -197,6 +197,16 @@ impl DispatchRouter {
         Ok((task, events))
     }
 
+    pub fn execute_windows_into_task_center(
+        &mut self,
+        plan: OperationPlan,
+        executor: &dyn PlatformOperationExecutor,
+        tasks: &mut TaskCenter,
+    ) -> Result<ExecutedTask, DispatchError> {
+        let (task, events) = self.execute_windows_plan(plan, executor)?;
+        task_center_result(tasks, task, events)
+    }
+
     /// Executes one already-routed VFS plan and normalizes the provider result
     /// to the same task lifecycle used by Windows Shell operations.
     pub fn execute_vfs_plan(
@@ -222,6 +232,16 @@ impl DispatchRouter {
             }),
         }
         Ok((task, events))
+    }
+
+    pub fn execute_vfs_into_task_center(
+        &mut self,
+        plan: OperationPlan,
+        executor: &dyn VfsOperationExecutor,
+        tasks: &mut TaskCenter,
+    ) -> Result<ExecutedTask, DispatchError> {
+        let (task, events) = self.execute_vfs_plan(plan, executor)?;
+        task_center_result(tasks, task, events)
     }
 
     /// Executes one already-routed plugin plan. As with VFS, the plugin
@@ -251,6 +271,36 @@ impl DispatchRouter {
         }
         Ok((task, events))
     }
+
+    pub fn execute_plugin_into_task_center(
+        &mut self,
+        plan: OperationPlan,
+        executor: &dyn PluginOperationExecutor,
+        tasks: &mut TaskCenter,
+    ) -> Result<ExecutedTask, DispatchError> {
+        let (task, events) = self.execute_plugin_plan(plan, executor)?;
+        task_center_result(tasks, task, events)
+    }
+}
+
+fn task_center_result(
+    tasks: &mut TaskCenter,
+    task: TaskId,
+    events: Vec<NormalizedTaskEvent>,
+) -> Result<ExecutedTask, DispatchError> {
+    if !tasks.apply_all(&events) {
+        return Err(DispatchError::InvalidOperation(
+            "executor emitted an invalid task event sequence".into(),
+        ));
+    }
+    let snapshot = tasks.snapshot(task).cloned().ok_or_else(|| {
+        DispatchError::InvalidOperation("task center lost dispatched task".into())
+    })?;
+    Ok(ExecutedTask {
+        task,
+        events,
+        snapshot,
+    })
 }
 
 fn is_file_location(location: &Location) -> bool {
@@ -665,6 +715,21 @@ impl TaskCenter {
     pub fn snapshot(&self, task: TaskId) -> Option<&TaskSnapshot> {
         self.tasks.get(&task)
     }
+
+    /// Applies a complete executor emission in order. Returning false means a
+    /// malformed/late sequence was rejected; callers can surface that as a
+    /// bridge fault instead of showing an invented task state.
+    pub fn apply_all(&mut self, events: &[NormalizedTaskEvent]) -> bool {
+        events.iter().all(|event| self.apply(event.clone()))
+    }
+}
+
+/// One execution result plus its authoritative TaskCenter projection.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExecutedTask {
+    pub task: TaskId,
+    pub events: Vec<NormalizedTaskEvent>,
+    pub snapshot: TaskSnapshot,
 }
 
 pub struct Bridge {
@@ -1356,6 +1421,75 @@ mod tests {
                 .as_slice(),
             [PlatformOperation::Copy { .. }]
         ));
+    }
+
+    #[test]
+    fn execution_into_task_center_returns_the_authoritative_terminal_snapshot() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let plan = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/source").expect("source")],
+                Some(Location::file("C:/destination").expect("destination")),
+            )
+            .expect("Shell plan");
+        let executor = RecordingExecutor {
+            outcome: Ok(()),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let mut tasks = TaskCenter::default();
+        let executed = router
+            .execute_windows_into_task_center(plan, &executor, &mut tasks)
+            .expect("execute Shell plan");
+        assert_eq!(executed.snapshot.state, TaskState::Succeeded);
+        assert_eq!(tasks.snapshot(executed.task), Some(&executed.snapshot));
+        assert_eq!(executed.events.len(), 3);
+    }
+
+    #[test]
+    fn vfs_and_plugin_execution_write_failures_to_task_center() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let vfs = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::parse("remote://server/source").expect("source")],
+                Some(Location::parse("remote://server/destination").expect("destination")),
+            )
+            .expect("VFS plan");
+        let plugin = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::parse("plugin://provider/source").expect("source")],
+                Some(Location::parse("plugin://provider/destination").expect("destination")),
+            )
+            .expect("plugin plan");
+        let vfs_executor = RecordingVfsExecutor {
+            outcome: Err(VfsExecutionError("offline".into())),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let plugin_executor = RecordingPluginExecutor {
+            outcome: Err(PluginExecutionError("denied".into())),
+            received: std::sync::Mutex::new(Vec::new()),
+        };
+        let mut tasks = TaskCenter::default();
+        let vfs = router
+            .execute_vfs_into_task_center(vfs, &vfs_executor, &mut tasks)
+            .expect("execute VFS");
+        let plugin = router
+            .execute_plugin_into_task_center(plugin, &plugin_executor, &mut tasks)
+            .expect("execute plugin");
+        assert_eq!(
+            vfs.snapshot.state,
+            TaskState::Failed {
+                message: "offline".into()
+            }
+        );
+        assert_eq!(
+            plugin.snapshot.state,
+            TaskState::Failed {
+                message: "denied".into()
+            }
+        );
     }
 
     #[test]
