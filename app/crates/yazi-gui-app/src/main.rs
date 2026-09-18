@@ -3,7 +3,13 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::{collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    path::Path,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 use yazi_gui_application::{AppAction, TabId, WindowSession};
 use yazi_gui_bridge::{
     Bridge, FolderSnapshot, SelectionModel, WatchReconciler, WatchedFolderSession,
@@ -53,9 +59,89 @@ struct DesktopShell {
     virtual_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
     virtual_scroll: VirtualListScrollHandle,
     rubber_band: Option<RubberBand>,
+    thumbnail_cache: Entity<ThumbnailCache>,
+    thumbnail_location: String,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
+}
+
+/// A deliberately small, window-local cache for grid thumbnails. Dropping an
+/// `ImageCacheItem` cancels a pending asset load; dropping a completed image
+/// also releases its GPU texture through GPUI. Only rows materialized by the
+/// virtual list call `load`, so off-screen directory entries do no image I/O.
+const THUMBNAIL_CACHE_CAPACITY: usize = 128;
+
+struct ThumbnailCache {
+    capacity: usize,
+    entries: HashMap<u64, ImageCacheItem>,
+    least_recent: VecDeque<u64>,
+}
+
+impl ThumbnailCache {
+    fn new(capacity: usize, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|cache, cx| cache.release_all(None, cx))
+            .detach();
+        Self {
+            capacity,
+            entries: HashMap::with_capacity(capacity),
+            least_recent: VecDeque::with_capacity(capacity),
+        }
+    }
+
+    fn touch(&mut self, key: u64) {
+        self.least_recent.retain(|existing| *existing != key);
+        self.least_recent.push_back(key);
+    }
+
+    fn release_all(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        for (_, item) in std::mem::take(&mut self.entries) {
+            if let Some(Ok(image)) = item.get() {
+                cx.drop_image(image, window.as_deref_mut());
+            }
+        }
+        self.least_recent.clear();
+    }
+
+    fn clear(&mut self, window: &mut Window, cx: &mut App) {
+        self.release_all(Some(window), cx);
+    }
+}
+
+impl ImageCache for ThumbnailCache {
+    fn load(
+        &mut self,
+        resource: &Resource,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        let key = hash(resource);
+        if self.entries.contains_key(&key) {
+            self.touch(key);
+            return self
+                .entries
+                .get(&key)
+                .expect("cache membership was checked")
+                .use_image(window);
+        }
+
+        if self.entries.len() == self.capacity {
+            let oldest = self
+                .least_recent
+                .pop_front()
+                .expect("recency list matches cache entries");
+            if let Some(item) = self.entries.remove(&oldest)
+                && let Some(Ok(image)) = item.get()
+            {
+                cx.drop_image(image, Some(window));
+            }
+        }
+        let item = ImageCacheItem::new(resource, cx);
+        let result = item.use_image(window);
+        self.entries.insert(key, item);
+        self.least_recent.push_back(key);
+        result
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -65,6 +151,34 @@ struct RubberBand {
 }
 
 impl DesktopShell {
+    fn is_thumbnail_candidate(entry: &Entry) -> bool {
+        !entry.is_directory
+            && Path::new(&entry.display_name)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    matches!(
+                        extension.to_ascii_lowercase().as_str(),
+                        "avif"
+                            | "bmp"
+                            | "dds"
+                            | "exr"
+                            | "gif"
+                            | "hdr"
+                            | "ico"
+                            | "jpeg"
+                            | "jpg"
+                            | "png"
+                            | "qoi"
+                            | "svg"
+                            | "tga"
+                            | "tif"
+                            | "tiff"
+                            | "webp"
+                    )
+                })
+    }
+
     fn dispatch(&mut self, action: AppAction, cx: &mut Context<Self>) {
         let layout_changed = matches!(
             action,
@@ -220,6 +334,11 @@ impl DesktopShell {
         };
         let click_entry = entry.clone();
         let click_keys = visible_keys.to_vec();
+        let thumbnail_path = entry.location.file_path().ok();
+        let show_thumbnail = matches!(view_mode, yazi_gui_application::ViewMode::Grid)
+            && Self::is_thumbnail_candidate(entry)
+            && thumbnail_path.is_some();
+        let thumbnail_cache = self.thumbnail_cache.clone();
         div()
             .id(("entry", index))
             .px_2()
@@ -240,6 +359,29 @@ impl DesktopShell {
                 matches!(view_mode, yazi_gui_application::ViewMode::Details),
                 |row| row.flex().gap_2().items_center(),
             )
+            .when(show_thumbnail, |row| {
+                row.child(
+                    img(thumbnail_path.expect("thumbnail path was checked"))
+                        .image_cache(&thumbnail_cache)
+                        .id(("thumbnail", index))
+                        .w(px(72.))
+                        .h(px(72.))
+                        .with_loading(|| {
+                            div()
+                                .w(px(72.))
+                                .h(px(72.))
+                                .child("加载…")
+                                .into_any_element()
+                        })
+                        .with_fallback(|| {
+                            div()
+                                .w(px(72.))
+                                .h(px(72.))
+                                .child("图片不可用")
+                                .into_any_element()
+                        }),
+                )
+            })
             .child(div().flex_1().child(label))
             .when(
                 matches!(view_mode, yazi_gui_application::ViewMode::Details),
@@ -352,7 +494,7 @@ impl DesktopShell {
 }
 
 impl Render for DesktopShell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = self
             .state
             .tabs()
@@ -388,6 +530,12 @@ impl Render for DesktopShell {
             .into_iter()
             .map(|entry| entry.stable_key.clone())
             .collect::<Vec<_>>();
+        let active_location = self.state.active_tab().location.as_str().to_owned();
+        if self.thumbnail_location != active_location {
+            self.thumbnail_cache
+                .update(cx, |cache, cx| cache.clear(window, cx));
+            self.thumbnail_location.clone_from(&active_location);
+        }
         self.active_selection()
             .reconcile_directory_keys(&directory_keys);
         let selected_keys = self.active_selection().selected().clone();
@@ -903,6 +1051,8 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             virtual_sizes: Rc::new(Vec::new()),
             virtual_scroll: VirtualListScrollHandle::new(),
             rubber_band: None,
+            thumbnail_cache: cx.new(|cx| ThumbnailCache::new(THUMBNAIL_CACHE_CAPACITY, cx)),
+            thumbnail_location: String::new(),
             _subscriptions: vec![subscription, address_subscription],
             layout_store,
             _watcher_tick: None,
