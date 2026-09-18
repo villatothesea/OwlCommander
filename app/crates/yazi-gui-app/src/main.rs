@@ -1309,18 +1309,16 @@ impl Render for DesktopShell {
                 div()
                     .flex()
                     .gap_1()
-                    .children([
-                        Button::new("op-copy").label("复制").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))),
-                        Button::new("op-cut").label("剪切").on_click(cx.listener(|this, _, _, cx| this.cut_selection(cx))),
-                        Button::new("op-paste").label("粘贴").on_click(cx.listener(|this, _, _, cx| this.paste_clipboard(cx))),
-                        Button::new("op-delete").label("删除").on_click(cx.listener(|this, _, _, cx| this.delete_selection(cx))),
-                        Button::new("op-purge").label("永久删除").on_click(cx.listener(|this, _, _, cx| this.permanent_delete_selection(cx))),
-                        Button::new("op-open").label("打开").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))),
-                        Button::new("op-hardlink").label("硬链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(true, cx))),
-                        Button::new("op-symlink").label("符号链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(false, cx))),
-                        Button::new("op-recycle").label("回收站").on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))),
-                        Button::new("op-retry").label("重试失败").on_click(cx.listener(|this, _, _, cx| this.retry_last_operation(cx))),
-                    ]),
+                                        .child(Button::new("op-copy").label("复制").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
+                    .child(Button::new("op-cut").label("剪切").on_click(cx.listener(|this, _, _, cx| this.cut_selection(cx))))
+                    .child(Button::new("op-paste").label("粘贴").on_click(cx.listener(|this, _, _, cx| this.paste_clipboard(cx))))
+                    .child(Button::new("op-delete").label("删除").on_click(cx.listener(|this, _, _, cx| this.delete_selection(cx))))
+                    .child(Button::new("op-purge").label("永久删除").on_click(cx.listener(|this, _, _, cx| this.permanent_delete_selection(cx))))
+                    .child(Button::new("op-open").label("打开").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))))
+                    .child(Button::new("op-hardlink").label("硬链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(true, cx))))
+                    .child(Button::new("op-symlink").label("符号链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(false, cx))))
+                    .child(Button::new("op-recycle").label("回收站").on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))))
+                    .child(Button::new("op-retry").label("重试失败").on_click(cx.listener(|this, _, _, cx| this.retry_last_operation(cx)))),
             )
             .child(
                 div()
@@ -1630,40 +1628,49 @@ fn open_desktop_window(cx: &mut App) {
 }
 
 fn main() {
-    gpui_kit::application().run(|cx| {
-        gpui_kit::init(cx);
-        cx.bind_keys([
-            KeyBinding::new("ctrl-n", NewWindow, None),
-            KeyBinding::new("ctrl-t", NewTab, None),
-            KeyBinding::new("ctrl-w", CloseTab, None),
-            KeyBinding::new("alt-left", Back, None),
-            KeyBinding::new("alt-right", Forward, None),
-            KeyBinding::new("alt-up", Up, None),
-            KeyBinding::new("f5", Refresh, None),
-            KeyBinding::new("ctrl-l", FocusAddress, None),
-            KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
-            KeyBinding::new("ctrl-shift-p", TogglePreview, None),
-            KeyBinding::new("ctrl-j", ToggleTasks, None),
-            KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
-            KeyBinding::new("ctrl-1", DetailsView, None),
-            KeyBinding::new("ctrl-2", ListView, None),
-            KeyBinding::new("ctrl-3", GridView, None),
-            KeyBinding::new("ctrl-a", SelectAll, None),
-            KeyBinding::new("escape", ClearSelection, None),
-                KeyBinding::new("ctrl-c", CopySelection, None),
-                KeyBinding::new("ctrl-x", CutSelection, None),
-                KeyBinding::new("ctrl-v", PasteClipboard, None),
-                KeyBinding::new("delete", DeleteSelection, None),
-                KeyBinding::new("shift-delete", PermanentDeleteSelection, None),
-                KeyBinding::new("f2", RenameSelection, None),
-                KeyBinding::new("enter", OpenSelection, None),
-                KeyBinding::new("ctrl-shift-h", HardLinkSelection, None),
-                KeyBinding::new("ctrl-shift-l", SymlinkSelection, None),
-                KeyBinding::new("ctrl-shift-r", OpenRecycleBin, None),
-                KeyBinding::new("ctrl-y", RetryLastOperation, None),
-        ]);
-        open_desktop_window(cx);
-    });
+    // GPUI render with Phase E toolbar can exceed the default Windows main-thread stack.
+    std::thread::Builder::new()
+        .name("yazi-gui-main".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            gpui_kit::application().run(|cx| {
+                gpui_kit::init(cx);
+                cx.bind_keys([
+                    KeyBinding::new("ctrl-n", NewWindow, None),
+                    KeyBinding::new("ctrl-t", NewTab, None),
+                    KeyBinding::new("ctrl-w", CloseTab, None),
+                    KeyBinding::new("alt-left", Back, None),
+                    KeyBinding::new("alt-right", Forward, None),
+                    KeyBinding::new("alt-up", Up, None),
+                    KeyBinding::new("f5", Refresh, None),
+                    KeyBinding::new("ctrl-l", FocusAddress, None),
+                    KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
+                    KeyBinding::new("ctrl-shift-p", TogglePreview, None),
+                    KeyBinding::new("ctrl-j", ToggleTasks, None),
+                    KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
+                    KeyBinding::new("ctrl-1", DetailsView, None),
+                    KeyBinding::new("ctrl-2", ListView, None),
+                    KeyBinding::new("ctrl-3", GridView, None),
+                    KeyBinding::new("ctrl-a", SelectAll, None),
+                    KeyBinding::new("escape", ClearSelection, None),
+                    KeyBinding::new("ctrl-c", CopySelection, None),
+                    KeyBinding::new("ctrl-x", CutSelection, None),
+                    KeyBinding::new("ctrl-v", PasteClipboard, None),
+                    KeyBinding::new("delete", DeleteSelection, None),
+                    KeyBinding::new("shift-delete", PermanentDeleteSelection, None),
+                    KeyBinding::new("f2", RenameSelection, None),
+                    KeyBinding::new("enter", OpenSelection, None),
+                    KeyBinding::new("ctrl-shift-h", HardLinkSelection, None),
+                    KeyBinding::new("ctrl-shift-l", SymlinkSelection, None),
+                    KeyBinding::new("ctrl-shift-r", OpenRecycleBin, None),
+                    KeyBinding::new("ctrl-y", RetryLastOperation, None),
+                ]);
+                open_desktop_window(cx);
+            });
+        })
+        .expect("spawn main UI thread")
+        .join()
+        .expect("main UI thread panicked");
 }
 
 
