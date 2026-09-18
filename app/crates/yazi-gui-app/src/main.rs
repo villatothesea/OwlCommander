@@ -1780,13 +1780,25 @@ impl Render for DesktopShell {
                         };
                         element.child(
                             div()
+                                .id("preview-pane")
                                 .w(px(self.state.layout.preview_width as f32))
+                                .h_full()
                                 .min_h_0()
+                                .flex()
+                                .flex_col()
                                 .border_1()
                                 .border_color(rgb(0x64748b))
                                 .p_2()
+                                .gap_1()
                                 .child(div().child("预览"))
-                                .child(preview_body),
+                                .child(
+                                    div()
+                                        .id("preview-scroll")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scrollbar()
+                                        .child(preview_body),
+                                ),
                         )
                     }),
             )
