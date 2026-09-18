@@ -1531,7 +1531,7 @@ fn event_request(event: &ListEvent) -> &ListRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yazi_gui_engine::{MemoryEngine, SharedEngine};
+    use yazi_gui_engine::{LocalFileEngine, MemoryEngine, SharedEngine};
 
     struct FakeCapabilities;
     impl LocationCapabilities for FakeCapabilities {
@@ -2936,4 +2936,34 @@ mod tests {
         assert_eq!(selection.selected(), &BTreeSet::from(["c".into()]));
         assert_eq!(selection.anchor(), Some("c"));
     }
+
+    #[test]
+    fn folder_session_lists_all_four_local_fixture_entries() {
+        let fixture = std::env::temp_dir().join(format!(
+            "yazi-gui-bridge-four-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&fixture);
+        std::fs::create_dir_all(&fixture).expect("fixture dir");
+        for name in ["delta.txt", "alpha.txt", "charlie.txt", "bravo.txt"] {
+            std::fs::write(fixture.join(name), name).expect("fixture file");
+        }
+        let location = Location::file(fixture.to_string_lossy()).expect("location");
+        let mut bridge = Bridge::new(Arc::new(LocalFileEngine), Arc::new(FakeCapabilities));
+        let mut session = FolderSession::default();
+        session.begin(&mut bridge, location);
+        let snapshot = session.load(&bridge).expect("snapshot");
+        assert_eq!(snapshot.entry_count(), 4);
+        assert_eq!(
+            snapshot
+                .entries()
+                .into_iter()
+                .map(|entry| entry.display_name.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha.txt", "bravo.txt", "charlie.txt", "delta.txt"]
+        );
+        let _ = std::fs::remove_dir_all(&fixture);
+    }
+
+
 }

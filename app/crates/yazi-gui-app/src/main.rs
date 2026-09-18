@@ -472,13 +472,7 @@ impl Render for DesktopShell {
             .collect::<Vec<_>>();
         let entries = self
             .active_snapshot()
-            .map(|snapshot| {
-                snapshot
-                    .filtered_entries(&self.state.active_tab().filter)
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
+            .map(|snapshot| viewport_entries(snapshot, &self.state.active_tab().filter))
             .unwrap_or_default();
         let directory_entry_count = self
             .active_snapshot()
@@ -510,9 +504,12 @@ impl Render for DesktopShell {
             .enumerate()
             .map(|(index, entry)| self.entry_row(index, entry, &visible_keys, view_mode, cx))
             .collect::<Vec<_>>();
+        // Match the pre-virtualization layout that passed selection acceptance
+        // (0815bf8). Do not reintroduce min_h_0 here until a virtual list has
+        // proven row sizing under a real GPUI height budget - min_h_0 plus a
+        // collapsed flex parent paints an empty file pane even when rows exist.
         let viewport = div()
             .flex_1()
-            .min_h_0()
             .overflow_y_scrollbar()
             .border_1()
             .border_color(rgb(0x64748b))
@@ -941,6 +938,18 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
 }
 
+
+/// Same entry projection `DesktopShell::render` feeds into `.children(rows)`.
+/// Keep this helper as the single collection path so render-path tests cannot
+/// drift from the live FileViewport.
+fn viewport_entries(snapshot: &FolderSnapshot, filter: &str) -> Vec<Entry> {
+    snapshot
+        .filtered_entries(filter)
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
 fn open_desktop_window(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.open_window(WindowOptions::default(), |window, cx| {
@@ -975,4 +984,62 @@ fn main() {
         ]);
         open_desktop_window(cx);
     });
+}
+
+
+#[cfg(test)]
+mod viewport_render_path_tests {
+    use super::viewport_entries;
+    use yazi_gui_bridge::FolderSnapshot;
+    use yazi_gui_engine::{
+        CancellationToken, Entry, ListEvent, ListRequest, Location, LocationRevision, RequestId,
+    };
+
+    fn request() -> ListRequest {
+        ListRequest {
+            id: RequestId(1),
+            location: Location::file("C:/fixture").expect("location"),
+            revision: LocationRevision(1),
+            cancellation: CancellationToken::default(),
+        }
+    }
+
+    fn entry(key: &str, name: &str) -> Entry {
+        Entry {
+            stable_key: key.into(),
+            location: Location::file(format!("C:/fixture/{name}")).expect("entry location"),
+            display_name: name.into(),
+            is_directory: false,
+        }
+    }
+
+    #[test]
+    fn desktop_shell_viewport_projection_keeps_all_four_fixture_entries() {
+        let request = request();
+        let mut snapshot = FolderSnapshot::new(request.clone());
+        assert!(snapshot.apply(ListEvent::Started {
+            request: request.clone()
+        }));
+        assert!(snapshot.apply(ListEvent::Entries {
+            request: request.clone(),
+            entries: vec![
+                entry("d", "delta.txt"),
+                entry("a", "alpha.txt"),
+                entry("c", "charlie.txt"),
+                entry("b", "bravo.txt"),
+            ],
+        }));
+        assert!(snapshot.apply(ListEvent::Finished { request }));
+
+        // This is the exact collection `DesktopShell::render` turns into rows.
+        let rows = viewport_entries(&snapshot, "");
+        assert_eq!(snapshot.entry_count(), 4);
+        assert_eq!(rows.len(), 4, "render path must keep every fixture entry");
+        assert_eq!(
+            rows.iter()
+                .map(|entry| entry.display_name.as_str())
+                .collect::<Vec<_>>(),
+            ["alpha.txt", "bravo.txt", "charlie.txt", "delta.txt"]
+        );
+    }
 }
