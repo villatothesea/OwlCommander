@@ -52,9 +52,16 @@ struct DesktopShell {
     address_input: Entity<InputState>,
     virtual_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
     virtual_scroll: VirtualListScrollHandle,
+    rubber_band: Option<RubberBand>,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
+}
+
+#[derive(Clone, Copy)]
+struct RubberBand {
+    start: Point<Pixels>,
+    additive: bool,
 }
 
 impl DesktopShell {
@@ -248,8 +255,66 @@ impl DesktopShell {
                         event.click_count,
                         cx,
                     );
+                    cx.stop_propagation();
                 }),
             )
+    }
+
+    fn begin_rubber_band(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.rubber_band = Some(RubberBand {
+            start: event.position,
+            additive: event.modifiers.control,
+        });
+        self.message = "正在框选…".into();
+        cx.notify();
+    }
+
+    fn update_rubber_band(
+        &mut self,
+        point: Point<Pixels>,
+        visible_keys: &[String],
+        view_mode: yazi_gui_application::ViewMode,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(band) = self.rubber_band else { return };
+        let bounds = self.virtual_scroll.bounds();
+        let offset = self.virtual_scroll.offset();
+        let row_height = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+            px(112.)
+        } else {
+            px(32.)
+        };
+        let to_row = |position: Point<Pixels>| {
+            ((position.y - bounds.top() - offset.y) / row_height)
+                .floor()
+                .max(0.) as usize
+        };
+        let first = to_row(band.start);
+        let last = to_row(point);
+        let (first, last) = if first <= last {
+            (first, last)
+        } else {
+            (last, first)
+        };
+        let hit_keys = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+            let start = first.saturating_mul(4);
+            let end = ((last + 1).saturating_mul(4)).min(visible_keys.len());
+            visible_keys.get(start..end).unwrap_or_default()
+        } else {
+            let end = (last + 1).min(visible_keys.len());
+            visible_keys.get(first..end).unwrap_or_default()
+        };
+        self.active_selection()
+            .select_hit_keys(hit_keys, band.additive);
+        self.message = format!("正在框选 {} 项", hit_keys.len());
+        cx.notify();
+    }
+
+    fn end_rubber_band(&mut self, cx: &mut Context<Self>) {
+        if self.rubber_band.take().is_some() {
+            self.message = "框选完成".into();
+            cx.notify();
+        }
     }
 
     fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -347,6 +412,7 @@ impl Render for DesktopShell {
         let viewport = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
             let virtual_entries = entries.clone();
             let virtual_keys = Rc::new(visible_keys.clone());
+            let render_keys = virtual_keys.clone();
             let list =
                 gpui_kit::base::v_virtual_list(
                     cx.entity(),
@@ -362,7 +428,7 @@ impl Render for DesktopShell {
                                         this.entry_row(
                                             index,
                                             &virtual_entries[index],
-                                            virtual_keys.as_ref(),
+                                            render_keys.as_ref(),
                                             view_mode,
                                             cx,
                                         )
@@ -378,11 +444,25 @@ impl Render for DesktopShell {
                 .min_h_0()
                 .border_1()
                 .border_color(rgb(0x64748b))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.begin_rubber_band(event, cx)
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                    this.update_rubber_band(event.position, virtual_keys.as_ref(), view_mode, cx)
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.end_rubber_band(cx)),
+                )
                 .child(list)
                 .into_any_element()
         } else {
             let virtual_entries = entries.clone();
             let virtual_keys = Rc::new(visible_keys.clone());
+            let render_keys = virtual_keys.clone();
             let list = gpui_kit::base::v_virtual_list(
                 cx.entity(),
                 "file-viewport-rows",
@@ -393,7 +473,7 @@ impl Render for DesktopShell {
                             this.entry_row(
                                 index,
                                 &virtual_entries[index],
-                                virtual_keys.as_ref(),
+                                render_keys.as_ref(),
                                 view_mode,
                                 cx,
                             )
@@ -407,6 +487,19 @@ impl Render for DesktopShell {
                 .min_h_0()
                 .border_1()
                 .border_color(rgb(0x64748b))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.begin_rubber_band(event, cx)
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                    this.update_rubber_band(event.position, virtual_keys.as_ref(), view_mode, cx)
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.end_rubber_band(cx)),
+                )
                 .when(
                     matches!(view_mode, yazi_gui_application::ViewMode::Details),
                     |viewport| {
@@ -809,6 +902,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             address_input,
             virtual_sizes: Rc::new(Vec::new()),
             virtual_scroll: VirtualListScrollHandle::new(),
+            rubber_band: None,
             _subscriptions: vec![subscription, address_subscription],
             layout_store,
             _watcher_tick: None,
