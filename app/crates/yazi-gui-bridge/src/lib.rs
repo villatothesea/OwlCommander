@@ -3,6 +3,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::{BufRead, BufReader},
+    process::{Child, Command, Stdio},
     sync::Arc,
 };
 use yazi_gui_engine::{
@@ -555,6 +557,169 @@ pub struct YaziTaskSnapshot {
     pub completed: Option<u64>,
     pub total: Option<u64>,
     pub message: Option<String>,
+}
+
+/// Process boundary to a relay built against the frozen Yazi runtime. The
+/// relay writes one JSON object per line and never shares Rust/Yazi runtime
+/// types with this workspace.
+pub struct YaziRuntimeSidecar {
+    child: Child,
+    output: BufReader<std::process::ChildStdout>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct YaziRuntimeProtocolError(pub String);
+
+impl std::fmt::Display for YaziRuntimeProtocolError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for YaziRuntimeProtocolError {}
+
+impl YaziRuntimeSidecar {
+    /// Starts a frozen-runtime relay. Its stdout is reserved for JSONL task
+    /// snapshots; diagnostics must use stderr so they cannot corrupt the
+    /// bridge protocol.
+    pub fn start(
+        program: impl AsRef<std::ffi::OsStr>,
+        args: &[String],
+    ) -> Result<Self, YaziRuntimeProtocolError> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|error| {
+                YaziRuntimeProtocolError(format!("start Yazi runtime relay: {error}"))
+            })?;
+        let output = child.stdout.take().ok_or_else(|| {
+            YaziRuntimeProtocolError("Yazi runtime relay did not expose stdout".into())
+        })?;
+        Ok(Self {
+            child,
+            output: BufReader::new(output),
+        })
+    }
+
+    /// Blocks only the caller's worker thread until one relay line arrives.
+    /// UI code must consume this from its application/runtime worker.
+    pub fn next_snapshot(&mut self) -> Result<Option<YaziTaskSnapshot>, YaziRuntimeProtocolError> {
+        let mut line = String::new();
+        let read = self.output.read_line(&mut line).map_err(|error| {
+            YaziRuntimeProtocolError(format!("read Yazi runtime relay: {error}"))
+        })?;
+        if read == 0 {
+            let status = self.child.try_wait().map_err(|error| {
+                YaziRuntimeProtocolError(format!("query Yazi runtime relay: {error}"))
+            })?;
+            return match status {
+                Some(status) => Err(YaziRuntimeProtocolError(format!(
+                    "Yazi runtime relay exited with {status}"
+                ))),
+                None => Ok(None),
+            };
+        }
+        parse_yazi_runtime_snapshot(line.trim()).map(Some)
+    }
+
+    pub fn stop(mut self) -> Result<(), YaziRuntimeProtocolError> {
+        self.child.kill().map_err(|error| {
+            YaziRuntimeProtocolError(format!("stop Yazi runtime relay: {error}"))
+        })?;
+        self.child.wait().map_err(|error| {
+            YaziRuntimeProtocolError(format!("wait for Yazi runtime relay: {error}"))
+        })?;
+        Ok(())
+    }
+}
+
+fn parse_yazi_runtime_snapshot(line: &str) -> Result<YaziTaskSnapshot, YaziRuntimeProtocolError> {
+    let id = json_u64(line, "scheduler_task_id")?;
+    let status = match json_string(line, "status")?.as_str() {
+        "pending" => YaziTaskStatus::Pending,
+        "started" => YaziTaskStatus::Started,
+        "succeeded" => YaziTaskStatus::Succeeded,
+        "failed" => YaziTaskStatus::Failed,
+        "cancelled" => YaziTaskStatus::Cancelled,
+        value => {
+            return Err(YaziRuntimeProtocolError(format!(
+                "unknown Yazi task status: {value}"
+            )));
+        }
+    };
+    Ok(YaziTaskSnapshot {
+        scheduler_task_id: id,
+        status,
+        completed: json_optional_u64(line, "completed")?,
+        total: json_optional_u64(line, "total")?,
+        message: json_optional_string(line, "message")?,
+    })
+}
+
+fn json_u64(line: &str, field: &str) -> Result<u64, YaziRuntimeProtocolError> {
+    json_value(line, field)?
+        .parse()
+        .map_err(|_| YaziRuntimeProtocolError(format!("{field} must be an unsigned integer")))
+}
+
+fn json_optional_u64(line: &str, field: &str) -> Result<Option<u64>, YaziRuntimeProtocolError> {
+    let value = json_value(line, field)?;
+    if value == "null" {
+        Ok(None)
+    } else {
+        value.parse().map(Some).map_err(|_| {
+            YaziRuntimeProtocolError(format!("{field} must be an unsigned integer or null"))
+        })
+    }
+}
+
+fn json_string(line: &str, field: &str) -> Result<String, YaziRuntimeProtocolError> {
+    let value = json_value(line, field)?;
+    value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .map(|value| value.replace("\\\"", "\"").replace("\\\\", "\\"))
+        .ok_or_else(|| YaziRuntimeProtocolError(format!("{field} must be a JSON string")))
+}
+
+fn json_optional_string(
+    line: &str,
+    field: &str,
+) -> Result<Option<String>, YaziRuntimeProtocolError> {
+    let value = json_value(line, field)?;
+    if value == "null" {
+        Ok(None)
+    } else {
+        json_string(&format!("{{\"{field}\":{value}}}"), field).map(Some)
+    }
+}
+
+fn json_value<'a>(line: &'a str, field: &str) -> Result<&'a str, YaziRuntimeProtocolError> {
+    let needle = format!("\"{field}\":");
+    let start = line
+        .find(&needle)
+        .ok_or_else(|| YaziRuntimeProtocolError(format!("Yazi runtime relay omitted {field}")))?
+        + needle.len();
+    let value = &line[start..];
+    if value.starts_with('"') {
+        let mut escaped = false;
+        for (index, character) in value.char_indices().skip(1) {
+            if character == '"' && !escaped {
+                return Ok(&value[..=index]);
+            }
+            escaped = character == '\\' && !escaped;
+            if character != '\\' {
+                escaped = false;
+            }
+        }
+        return Err(YaziRuntimeProtocolError(format!(
+            "unterminated JSON string for {field}"
+        )));
+    }
+    Ok(value.split([',', '}']).next().unwrap_or(value).trim())
 }
 
 /// Maintains the one-to-one relation between an external Yazi task and the
@@ -1779,6 +1944,23 @@ mod tests {
         assert_eq!(complete.task, running.task);
         assert_eq!(complete.snapshot.state, TaskState::Succeeded);
         assert_eq!(complete.snapshot.completed, 2);
+    }
+
+    #[test]
+    fn frozen_runtime_jsonl_snapshots_preserve_scheduler_semantics() {
+        let snapshot = parse_yazi_runtime_snapshot(
+            r#"{"scheduler_task_id":7,"status":"failed","completed":3,"total":10,"message":"remote \"denied\""}"#,
+        )
+        .expect("valid relay snapshot");
+        assert_eq!(snapshot.scheduler_task_id, 7);
+        assert_eq!(snapshot.status, YaziTaskStatus::Failed);
+        assert_eq!(snapshot.completed, Some(3));
+        assert_eq!(snapshot.total, Some(10));
+        assert_eq!(snapshot.message.as_deref(), Some("remote \"denied\""));
+        assert!(parse_yazi_runtime_snapshot(
+            r#"{"scheduler_task_id":7,"status":"mystery","completed":null,"total":null,"message":null}"#
+        )
+        .is_err());
     }
 
     #[test]
