@@ -457,6 +457,28 @@ impl Render for DesktopShell {
                                     cx,
                                 );
                             })),
+                    )
+                    .child(
+                        Button::new("select-all")
+                            .label("全选")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let visible_keys = this
+                                    .active_snapshot()
+                                    .map(|snapshot| {
+                                        snapshot
+                                            .filtered_entries(&this.state.active_tab().filter)
+                                            .into_iter()
+                                            .map(|entry| entry.stable_key.clone())
+                                            .collect::<Vec<_>>()
+                                    })
+                                    .unwrap_or_default();
+                                this.select_all_visible(&visible_keys, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("clear-selection")
+                            .label("清除选择")
+                            .on_click(cx.listener(|this, _, _, cx| this.clear_selection(cx))),
                     ),
             )
             .child(
