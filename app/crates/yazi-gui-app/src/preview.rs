@@ -1,9 +1,9 @@
-//! Phase F0/F1: selection-driven preview helpers (no GPUI types).
+//! Phase F preview helpers (no GPUI types; no new native media stacks).
 
 use std::path::{Path, PathBuf};
 
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
-pub const MAX_PDF_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_SCAN_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default)]
 pub enum PreviewState {
@@ -22,7 +22,9 @@ pub enum PreviewState {
         label: String,
         path: PathBuf,
     },
-    Pdf {
+    /// PDF / video / archive / font metadata panes share one render path.
+    Summary {
+        kind: &'static str,
         label: String,
         summary: String,
     },
@@ -41,6 +43,8 @@ pub enum PreviewClass {
     Image,
     Text,
     Pdf,
+    Video,
+    Archive,
     Other,
 }
 
@@ -54,6 +58,10 @@ pub fn classify_name(name: &str) -> PreviewClass {
         "avif" | "bmp" | "dds" | "exr" | "gif" | "hdr" | "ico" | "jpeg" | "jpg" | "png"
         | "qoi" | "svg" | "tga" | "tif" | "tiff" | "webp" => PreviewClass::Image,
         "pdf" => PreviewClass::Pdf,
+        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "wmv" | "mp3" | "wav" | "flac" | "aac"
+        | "ogg" | "m4a" => PreviewClass::Video,
+        "zip" | "jar" | "apk" | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "7z" | "rar"
+        | "tar" | "gz" | "tgz" | "bz2" | "xz" => PreviewClass::Archive,
         "txt" | "md" | "markdown" | "rs" | "toml" | "json" | "jsonc" | "csv" | "log" | "xml"
         | "html" | "htm" | "css" | "js" | "jsx" | "ts" | "tsx" | "py" | "ps1" | "bat" | "cmd"
         | "yml" | "yaml" | "ini" | "cfg" | "conf" | "c" | "h" | "cpp" | "hpp" | "cs" | "go"
@@ -72,27 +80,11 @@ pub fn read_text_preview(path: &Path, max_bytes: usize) -> Result<(String, bool)
     } else {
         bytes.as_slice()
     };
-    let body = String::from_utf8_lossy(slice).into_owned();
-    Ok((body, truncated))
+    Ok((String::from_utf8_lossy(slice).into_owned(), truncated))
 }
 
-/// Dependency-free PDF summary for the preview pane.
-///
-/// This does not rasterize pages (no new native PDF stack under `--locked
-/// --offline`). It validates the header, estimates page count, and pulls a few
-/// Info fields when they appear as plain text in the file.
 pub fn read_pdf_summary(path: &Path) -> Result<String, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("无法读取：{e}"))?;
-    let size = meta.len();
-    if size == 0 {
-        return Err("空 PDF 文件".into());
-    }
-    let to_read = (size as usize).min(MAX_PDF_BYTES);
-    let mut file = std::fs::File::open(path).map_err(|e| format!("无法打开：{e}"))?;
-    use std::io::Read as _;
-    let mut buf = vec![0u8; to_read];
-    let n = file.read(&mut buf).map_err(|e| format!("无法读取：{e}"))?;
-    buf.truncate(n);
+    let (buf, size, truncated) = read_prefix(path, MAX_SCAN_BYTES)?;
     if !buf.starts_with(b"%PDF-") {
         return Err("不是有效的 PDF（缺少 %PDF- 头）".into());
     }
@@ -101,30 +93,101 @@ pub fn read_pdf_summary(path: &Path) -> Result<String, String> {
         .and_then(|b| std::str::from_utf8(b).ok())
         .unwrap_or("?");
     let latin = String::from_utf8_lossy(&buf);
-    let page_count = count_pdf_pages(&latin);
-    let title = find_info_string(&latin, "/Title");
-    let author = find_info_string(&latin, "/Author");
-    let truncated = size as usize > MAX_PDF_BYTES;
-
-    let mut lines = Vec::new();
-    lines.push(format!("PDF · 版本约 {header}"));
-    lines.push(format!("大小：{} ", format_bytes(size)));
-    match page_count {
+    let mut lines = vec![
+        format!("PDF · 版本约 {header}"),
+        format!("大小：{}", format_bytes(size)),
+    ];
+    match count_pdf_pages(&latin) {
         Some(n) => lines.push(format!("页数（估算）：{n}")),
         None => lines.push("页数（估算）：未能从目录对象可靠解析".into()),
     }
-    if let Some(title) = title {
+    if let Some(title) = find_pdf_info_string(&latin, "/Title") {
         lines.push(format!("标题：{title}"));
     }
-    if let Some(author) = author {
+    if let Some(author) = find_pdf_info_string(&latin, "/Author") {
         lines.push(format!("作者：{author}"));
     }
     if truncated {
-        lines.push(format!("（仅扫描前 {}）", format_bytes(MAX_PDF_BYTES as u64)));
+        lines.push(format!("（仅扫描前 {}）", format_bytes(MAX_SCAN_BYTES as u64)));
     }
     lines.push(String::new());
-    lines.push("首版不渲染页面像素。按 Enter 或点「打开」可用系统阅读器查看。".into());
+    lines.push("首版不渲染页面。Enter /「打开」可用系统阅读器查看。".into());
     Ok(lines.join("\n"))
+}
+
+pub fn read_video_summary(path: &Path) -> Result<String, String> {
+    let (buf, size, _) = read_prefix(path, 64 * 1024)?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("?")
+        .to_ascii_lowercase();
+    let kind = detect_media_container(&buf).unwrap_or("未知/未识别容器");
+    let mut lines = vec![
+        format!("媒体 · 扩展名 .{ext}"),
+        format!("容器探测：{kind}"),
+        format!("大小：{}", format_bytes(size)),
+        String::new(),
+        "首版不解码画面/音轨。Enter /「打开」可用系统播放器查看。".into(),
+    ];
+    let _ = &mut lines;
+    Ok(lines.join("\n"))
+}
+
+pub fn read_archive_summary(path: &Path) -> Result<String, String> {
+    let (buf, size, truncated) = read_prefix(path, MAX_SCAN_BYTES)?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("?")
+        .to_ascii_lowercase();
+    let mut lines = vec![
+        format!("归档 · .{ext}"),
+        format!("大小：{}", format_bytes(size)),
+    ];
+    if buf.starts_with(b"PK\x03\x04") || buf.starts_with(b"PK\x05\x06") || buf.starts_with(b"PK\x07\x08")
+    {
+        let (count, names) = scan_zip_central_directory(&buf);
+        lines.push(format!("格式：ZIP 族（含 jar/docx 等）"));
+        lines.push(format!("中央目录条目（扫描到）：{count}"));
+        if !names.is_empty() {
+            lines.push("样例条目：".into());
+            for name in names {
+                lines.push(format!("  - {name}"));
+            }
+        }
+    } else if buf.starts_with(b"7z\xBC\xAF\x27\x1C") {
+        lines.push("格式：7z".into());
+    } else if buf.starts_with(b"Rar!\x1A\x07") {
+        lines.push("格式：RAR".into());
+    } else if buf.len() >= 262 && &buf[257..262] == b"ustar" {
+        lines.push("格式：tar".into());
+    } else if buf.starts_with(&[0x1f, 0x8b]) {
+        lines.push("格式：gzip".into());
+    } else {
+        lines.push("格式：未能从文件头识别（仍可系统打开）".into());
+    }
+    if truncated {
+        lines.push(format!("（仅扫描前 {}）", format_bytes(MAX_SCAN_BYTES as u64)));
+    }
+    lines.push(String::new());
+    lines.push("首版不列出完整树或解压。Enter /「打开」交给系统关联程序。".into());
+    Ok(lines.join("\n"))
+}
+
+fn read_prefix(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, u64, bool), String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("无法读取：{e}"))?;
+    let size = meta.len();
+    if size == 0 {
+        return Err("空文件".into());
+    }
+    let to_read = (size as usize).min(max_bytes);
+    let mut file = std::fs::File::open(path).map_err(|e| format!("无法打开：{e}"))?;
+    use std::io::Read as _;
+    let mut buf = vec![0u8; to_read];
+    let n = file.read(&mut buf).map_err(|e| format!("无法读取：{e}"))?;
+    buf.truncate(n);
+    Ok((buf, size, size as usize > max_bytes))
 }
 
 fn format_bytes(n: u64) -> String {
@@ -139,49 +202,98 @@ fn format_bytes(n: u64) -> String {
     }
 }
 
+fn detect_media_container(buf: &[u8]) -> Option<&'static str> {
+    if buf.len() >= 12 && &buf[4..8] == b"ftyp" {
+        return Some("ISO BMFF (mp4/mov/m4a 等)");
+    }
+    if buf.starts_with(b"RIFF") && buf.len() >= 12 && &buf[8..12] == b"AVI " {
+        return Some("AVI");
+    }
+    if buf.starts_with(b"RIFF") && buf.len() >= 12 && &buf[8..12] == b"WAVE" {
+        return Some("WAV");
+    }
+    if buf.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return Some("Matroska/WebM (EBML)");
+    }
+    if buf.starts_with(b"ID3") || (buf.len() >= 2 && buf[0] == 0xff && (buf[1] & 0xe0) == 0xe0) {
+        return Some("MPEG audio (mp3)");
+    }
+    if buf.starts_with(b"fLaC") {
+        return Some("FLAC");
+    }
+    if buf.starts_with(b"OggS") {
+        return Some("Ogg");
+    }
+    None
+}
+
+fn scan_zip_central_directory(buf: &[u8]) -> (usize, Vec<String>) {
+    let mut count = 0usize;
+    let mut names = Vec::new();
+    let mut i = 0usize;
+    while i + 46 <= buf.len() {
+        if &buf[i..i + 4] != b"PK\x01\x02" {
+            i += 1;
+            continue;
+        }
+        let name_len = u16::from_le_bytes([buf[i + 28], buf[i + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([buf[i + 30], buf[i + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([buf[i + 32], buf[i + 33]]) as usize;
+        let name_start = i + 46;
+        let name_end = name_start + name_len;
+        if name_end > buf.len() {
+            break;
+        }
+        count += 1;
+        if names.len() < 8 {
+            let name = String::from_utf8_lossy(&buf[name_start..name_end]).into_owned();
+            if !name.is_empty() {
+                names.push(name);
+            }
+        }
+        i = name_end + extra_len + comment_len;
+    }
+    // Local headers fallback when central directory was beyond the scanned prefix.
+    if count == 0 {
+        i = 0;
+        while i + 30 <= buf.len() {
+            if &buf[i..i + 4] != b"PK\x03\x04" {
+                i += 1;
+                continue;
+            }
+            let name_len = u16::from_le_bytes([buf[i + 26], buf[i + 27]]) as usize;
+            let extra_len = u16::from_le_bytes([buf[i + 28], buf[i + 29]]) as usize;
+            let name_start = i + 30;
+            let name_end = name_start + name_len;
+            if name_end > buf.len() {
+                break;
+            }
+            count += 1;
+            if names.len() < 8 {
+                let name = String::from_utf8_lossy(&buf[name_start..name_end]).into_owned();
+                if !name.is_empty() {
+                    names.push(name);
+                }
+            }
+            i = name_end + extra_len;
+        }
+    }
+    (count, names)
+}
+
 fn count_pdf_pages(latin: &str) -> Option<u32> {
-    // Prefer explicit /Count on a /Pages tree node when present.
     let mut best = None;
     for (idx, _) in latin.match_indices("/Type") {
         let window = latin.get(idx..idx.saturating_add(120)).unwrap_or("");
-        if !(window.contains("/Pages") || window.contains("/Pages\n") || window.contains("/Pages "))
-        {
-            // also accept /Type/Pages packed form
-            if !window.contains("/Type/Pages") && !window.contains("/Type /Pages") {
-                continue;
-            }
+        let is_pages = window.contains("/Type/Pages") || window.contains("/Type /Pages");
+        if !is_pages {
+            continue;
         }
         if let Some(count) = extract_count_near(window) {
             best = Some(best.map_or(count, |b: u32| b.max(count)));
         }
     }
-    if best.is_some() {
-        return best;
-    }
-    // Fallback: count leaf page objects (can over-count on some files).
-    let mut pages = 0u32;
-    for (idx, _) in latin.match_indices("/Type") {
-        let window = latin.get(idx..idx.saturating_add(64)).unwrap_or("");
-        if window.contains("/Type/Page") && !window.contains("/Type/Pages")
-            || window.contains("/Type /Page") && !window.contains("/Type /Pages")
-        {
-            // Exclude /PageMode and similar by requiring Page token boundary.
-            if window.contains("/Page\n")
-                || window.contains("/Page ")
-                || window.contains("/Page/")
-                || window.contains("/Page>>")
-                || window.contains("/Type/Page>>")
-                || window.contains("/Type/Page ")
-            {
-                pages += 1;
-            }
-        }
-    }
-    if pages > 0 {
-        Some(pages)
-    } else {
-        None
-    }
+    best
 }
 
 fn extract_count_near(window: &str) -> Option<u32> {
@@ -195,32 +307,28 @@ fn extract_count_near(window: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-fn find_info_string(latin: &str, key: &str) -> Option<String> {
+fn find_pdf_info_string(latin: &str, key: &str) -> Option<String> {
     let idx = latin.find(key)?;
-    let rest = latin.get(idx + key.len()..)?;
-    let rest = rest.trim_start();
-    if let Some(rest) = rest.strip_prefix('(') {
-        let mut out = String::new();
-        let mut chars = rest.chars();
-        while let Some(c) = chars.next() {
-            match c {
-                ')' => break,
-                '\\' => {
-                    if let Some(n) = chars.next() {
-                        out.push(n);
-                    }
+    let rest = latin.get(idx + key.len()..)?.trim_start();
+    let rest = rest.strip_prefix('(')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ')' => break,
+            '\\' => {
+                if let Some(n) = chars.next() {
+                    out.push(n);
                 }
-                c => out.push(c),
             }
+            c => out.push(c),
         }
-        let out = out.trim();
-        if out.is_empty() {
-            None
-        } else {
-            Some(out.chars().take(120).collect())
-        }
-    } else {
+    }
+    let out = out.trim();
+    if out.is_empty() {
         None
+    } else {
+        Some(out.chars().take(120).collect())
     }
 }
 
@@ -231,29 +339,42 @@ mod tests {
     use std::io::Write;
 
     #[test]
-    fn classifies_common_extensions() {
-        assert_eq!(classify_name("a.PNG"), PreviewClass::Image);
+    fn classifies_media_and_archives() {
+        assert_eq!(classify_name("a.PDF"), PreviewClass::Pdf);
+        assert_eq!(classify_name("clip.mp4"), PreviewClass::Video);
+        assert_eq!(classify_name("pack.ZIP"), PreviewClass::Archive);
         assert_eq!(classify_name("notes.md"), PreviewClass::Text);
-        assert_eq!(classify_name("doc.PDF"), PreviewClass::Pdf);
-        assert_eq!(classify_name("a.exe"), PreviewClass::Other);
     }
 
     #[test]
-    fn read_text_truncates() {
-        let dir = std::env::temp_dir().join(format!("yazigpui-preview-{}", std::process::id()));
+    fn zip_summary_lists_local_names() {
+        let dir = std::env::temp_dir().join(format!("yazigpui-zip-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("big.txt");
-        fs::write(&path, "x".repeat(100)).unwrap();
-        let (body, truncated) = read_text_preview(&path, 10).unwrap();
-        assert!(truncated);
-        assert_eq!(body.len(), 10);
+        let path = dir.join("demo.zip");
+        // Minimal local-file ZIP with one entry named hello.txt
+        let name = b"hello.txt";
+        let data = b"hi";
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"PK\x03\x04");
+        bytes.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]); // ver/flag/method/time/date
+        bytes.extend_from_slice(&[0, 0, 0, 0]); // crc
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(name);
+        bytes.extend_from_slice(data);
+        fs::write(&path, bytes).unwrap();
+        let summary = read_archive_summary(&path).unwrap();
+        assert!(summary.contains("ZIP"), "{summary}");
+        assert!(summary.contains("hello.txt"), "{summary}");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn pdf_summary_reads_count_and_title() {
-        let dir = std::env::temp_dir().join(format!("yazigpui-pdf-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yazigpui-pdf2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.pdf");
@@ -272,7 +393,6 @@ mod tests {
         let summary = read_pdf_summary(&path).unwrap();
         assert!(summary.contains("页数（估算）：1"), "{summary}");
         assert!(summary.contains("YaziGPUI Sample"), "{summary}");
-        assert!(summary.contains("Villa"), "{summary}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -10,14 +10,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::Duration,
 };
 use yazi_gui_application::{AppAction, TabId, WindowSession};
 use operations::{ClipboardPayload, location_file_name, unique_child_path};
-use preview::{PreviewClass, PreviewState, classify_name, read_pdf_summary, read_text_preview, MAX_TEXT_BYTES};
+use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, read_pdf_summary, read_text_preview, read_video_summary, MAX_TEXT_BYTES};
 use search::{SearchHit, search_names};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
@@ -411,6 +411,46 @@ impl DesktopShell {
         cx.notify();
     }
 
+
+    fn spawn_summary_preview<F>(
+        &mut self,
+        kind: &'static str,
+        label: String,
+        path: PathBuf,
+        reader: F,
+        cx: &mut Context<Self>,
+    ) where
+        F: FnOnce(&Path) -> Result<String, String> + Send + 'static,
+    {
+        self.preview_generation = self.preview_generation.wrapping_add(1);
+        let generation = self.preview_generation;
+        self.preview = PreviewState::Loading {
+            label: label.clone(),
+        };
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move { reader(&path) })
+                .await;
+            this.update(cx, |shell, cx| {
+                if shell.preview_generation != generation {
+                    return;
+                }
+                shell.preview = match loaded {
+                    Ok(summary) => PreviewState::Summary {
+                        kind,
+                        label,
+                        summary,
+                    },
+                    Err(message) => PreviewState::Error { label, message },
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn refresh_preview(&mut self, cx: &mut Context<Self>) {
         if !self.state.layout.preview_visible {
             return;
@@ -483,30 +523,13 @@ impl DesktopShell {
                         .detach();
                     }
                     PreviewClass::Pdf => {
-                        self.preview_generation = self.preview_generation.wrapping_add(1);
-                        let generation = self.preview_generation;
-                        self.preview = PreviewState::Loading {
-                            label: label.clone(),
-                        };
-                        let read_path = path.clone();
-                        cx.spawn(async move |this, cx| {
-                            let loaded = cx
-                                .background_executor()
-                                .spawn(async move { read_pdf_summary(&read_path) })
-                                .await;
-                            this.update(cx, |shell, cx| {
-                                if shell.preview_generation != generation {
-                                    return;
-                                }
-                                shell.preview = match loaded {
-                                    Ok(summary) => PreviewState::Pdf { label, summary },
-                                    Err(message) => PreviewState::Error { label, message },
-                                };
-                                cx.notify();
-                            })
-                            .ok();
-                        })
-                        .detach();
+                        self.spawn_summary_preview("PDF", label, path, read_pdf_summary, cx);
+                    }
+                    PreviewClass::Video => {
+                        self.spawn_summary_preview("媒体", label, path, read_video_summary, cx);
+                    }
+                    PreviewClass::Archive => {
+                        self.spawn_summary_preview("归档", label, path, read_archive_summary, cx);
                     }
                     PreviewClass::Other => {
                         self.preview = PreviewState::Unsupported {
@@ -1743,9 +1766,11 @@ impl Render for DesktopShell {
                                 }
                                 div().text_sm().child(text)
                             }
-                            PreviewState::Pdf { label, summary } => div()
+                            PreviewState::Summary { kind, label, summary } => div()
                                 .text_sm()
-                                .child(format!("PDF · {label}\n\n{summary}")),
+                                .child(format!("{kind} · {label}
+
+{summary}")),
                             PreviewState::Image { label, path } => div()
                                 .gap_2()
                                 .child(div().text_sm().child(format!("图片 · {label}")))
