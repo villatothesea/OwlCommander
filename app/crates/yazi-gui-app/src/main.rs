@@ -45,6 +45,7 @@ struct DesktopShell {
     watcher_factory: WindowsDirectoryWatchFactory,
     reconciler: WatchReconciler,
     message: String,
+    external_drop_summary: String,
     filter_input: Entity<InputState>,
     address_input: Entity<InputState>,
     virtual_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
@@ -424,6 +425,15 @@ impl Render for DesktopShell {
             }
         };
         div()
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                let count = paths.paths().len();
+                this.external_drop_summary = if count == 0 {
+                    "收到空的 Explorer 拖入".into()
+                } else {
+                    format!("已接收来自 Explorer 的 {count} 项；阶段 E 才会创建操作计划")
+                };
+                cx.notify();
+            }))
             .on_action(cx.listener(|_, _: &NewWindow, _, cx| {
                 open_desktop_window(cx);
             }))
@@ -717,6 +727,7 @@ impl Render for DesktopShell {
                 )
             })
             .child(div().text_sm().child(status))
+            .child(div().text_sm().child(self.external_drop_summary.clone()))
     }
 }
 
@@ -765,6 +776,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             watcher_factory: WindowsDirectoryWatchFactory,
             reconciler: WatchReconciler::default(),
             message: "就绪".into(),
+            external_drop_summary: "未收到外部拖入".into(),
             filter_input,
             address_input,
             virtual_sizes: Rc::new(Vec::new()),
