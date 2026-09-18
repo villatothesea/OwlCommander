@@ -72,10 +72,6 @@ struct DesktopShell {
 /// also releases its GPU texture through GPUI. Only rows materialized by the
 /// virtual list call `load`, so off-screen directory entries do no image I/O.
 const THUMBNAIL_CACHE_CAPACITY: usize = 128;
-/// Ordinary folders are cheaper and more reliable to render directly. Keep
-/// virtual layout for genuinely large directories, where materializing every
-/// row would harm interactivity.
-const VIRTUAL_VIEWPORT_THRESHOLD: usize = 2_048;
 
 struct ThumbnailCache {
     capacity: usize,
@@ -589,69 +585,7 @@ impl Render for DesktopShell {
             ]);
         }
         let entries = Rc::new(entries);
-        let viewport = if entries.len() <= VIRTUAL_VIEWPORT_THRESHOLD {
-            let regular_entries = entries.clone();
-            let regular_keys = Rc::new(visible_keys.clone());
-            let regular_content = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
-                div()
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(regular_entries.iter().enumerate().map(|(index, entry)| {
-                        self.entry_row(index, entry, regular_keys.as_ref(), view_mode, cx)
-                    }))
-                    .into_any_element()
-            } else {
-                div()
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .flex()
-                    .flex_col()
-                    .when(
-                        matches!(view_mode, yazi_gui_application::ViewMode::Details),
-                        |content| {
-                            content.child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_1()
-                                    .border_b_1()
-                                    .border_color(rgb(0x64748b))
-                                    .child(div().flex_1().child("名称"))
-                                    .child(div().w(px(80.)).child("类型")),
-                            )
-                        },
-                    )
-                    .children(regular_entries.iter().enumerate().map(|(index, entry)| {
-                        self.entry_row(index, entry, regular_keys.as_ref(), view_mode, cx)
-                    }))
-                    .into_any_element()
-            };
-            div()
-                .flex_1()
-                .min_h_0()
-                .relative()
-                .border_1()
-                .border_color(rgb(0x64748b))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        this.begin_rubber_band(event, cx)
-                    }),
-                )
-                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    this.update_rubber_band(event.position, regular_keys.as_ref(), view_mode, cx)
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.end_rubber_band(cx)),
-                )
-                .child(regular_content)
-                .into_any_element()
-        } else if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+        let viewport = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
             let virtual_entries = entries.clone();
             let virtual_keys = Rc::new(visible_keys.clone());
             let render_keys = virtual_keys.clone();
