@@ -891,6 +891,23 @@ impl FolderSession {
             .is_some_and(|snapshot| snapshot.apply(event))
     }
 
+    /// Applies watcher reconciliation and then relists the session's current
+    /// directory for every notification outcome. Even an expected operation
+    /// must refresh: the watcher proves only one effect, not that a batched
+    /// copy/move completed without unrelated concurrent changes.
+    pub fn observe_platform_watch(
+        &mut self,
+        bridge: &mut Bridge,
+        reconciler: &mut WatchReconciler,
+        event: PlatformWatchEvent,
+    ) -> Option<WatchDisposition> {
+        let location = self.snapshot.as_ref()?.request.location.clone();
+        let disposition = platform_watch_disposition(reconciler, event);
+        self.begin(bridge, location);
+        let _ = self.load(bridge);
+        Some(disposition)
+    }
+
     /// Cancels the active request and immediately settles this session's
     /// loading state. The bridge deliberately filters the provider's later
     /// cancellation event, so the reducer receives this local terminal event.
@@ -1859,6 +1876,73 @@ mod tests {
                 .map(|entry| entry.stable_key.as_str())
                 .collect::<Vec<_>>(),
             ["second"]
+        );
+    }
+
+    #[test]
+    fn folder_session_relists_current_location_for_expected_and_external_watcher_events() {
+        let location = Location::file("C:/folder").expect("location");
+        let child = Location::file("C:/folder/item.txt").expect("child");
+        let engine: SharedEngine = Arc::new(
+            MemoryEngine::default()
+                .with_folder(location.clone(), vec![entry("item", "item.txt", false)]),
+        );
+        let mut bridge = Bridge::new(engine, Arc::new(FakeCapabilities));
+        let mut session = FolderSession::default();
+        let mut reconciler = WatchReconciler::default();
+        session.begin(&mut bridge, location.clone());
+        let _ = session.load(&bridge);
+        let first_request = session.snapshot().expect("first snapshot").request.id;
+        reconciler.expect(
+            TaskId(20),
+            &OperationPlan {
+                id: PlanId(20),
+                kind: OperationKind::Delete,
+                sources: vec![child.clone()],
+                destination: None,
+                executor: ExecutorKind::WindowsShell,
+                delete_capability: Some(DeleteCapability::Recycle {
+                    restore: true,
+                    empty: true,
+                }),
+            },
+            1,
+        );
+        assert_eq!(
+            session.observe_platform_watch(
+                &mut bridge,
+                &mut reconciler,
+                PlatformWatchEvent::Changed {
+                    location: child,
+                    kind: PlatformWatchKind::Removed,
+                    revision: 2,
+                },
+            ),
+            Some(WatchDisposition::ConsumedExpected { task: TaskId(20) })
+        );
+        let second_request = session.snapshot().expect("second snapshot").request.id;
+        assert!(second_request > first_request);
+        assert_eq!(
+            session.observe_platform_watch(
+                &mut bridge,
+                &mut reconciler,
+                PlatformWatchEvent::RefreshRequired {
+                    revision: 3,
+                    reason: "overflow".into(),
+                },
+            ),
+            Some(WatchDisposition::RefreshExternal)
+        );
+        assert!(session.snapshot().expect("third snapshot").request.id > second_request);
+        assert_eq!(
+            session
+                .snapshot()
+                .expect("settled snapshot")
+                .entries()
+                .into_iter()
+                .map(|entry| entry.stable_key.as_str())
+                .collect::<Vec<_>>(),
+            ["item"]
         );
     }
 
