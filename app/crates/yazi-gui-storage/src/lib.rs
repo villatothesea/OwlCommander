@@ -57,8 +57,16 @@ fn parse(text: &str) -> Option<LayoutState> {
         sidebar_visible: values.get("sidebar_visible")?.parse().ok()?,
         preview_visible: values.get("preview_visible")?.parse().ok()?,
         task_dock_visible: values.get("task_dock_visible")?.parse().ok()?,
+        parent_pane_visible: values
+            .get("parent_pane_visible")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(true),
         sidebar_width: values.get("sidebar_width")?.parse().ok()?,
         preview_width: values.get("preview_width")?.parse().ok()?,
+        parent_pane_width: values
+            .get("parent_pane_width")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(220),
     })
 }
 
@@ -71,10 +79,12 @@ mod tests {
         let store = LayoutStore::at(path.clone());
         let layout = LayoutState {
             sidebar_visible: false,
-            preview_visible: false,
+            preview_visible: true,
             task_dock_visible: true,
+            parent_pane_visible: false,
             sidebar_width: 180,
-            preview_width: 400,
+            preview_width: 360,
+            parent_pane_width: 200,
         };
         store.save(&layout).expect("save");
         assert_eq!(store.load(), layout);

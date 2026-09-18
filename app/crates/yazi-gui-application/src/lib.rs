@@ -19,8 +19,10 @@ pub struct LayoutState {
     pub sidebar_visible: bool,
     pub preview_visible: bool,
     pub task_dock_visible: bool,
+    pub parent_pane_visible: bool,
     pub sidebar_width: u16,
     pub preview_width: u16,
+    pub parent_pane_width: u16,
 }
 
 impl Default for LayoutState {
@@ -29,8 +31,10 @@ impl Default for LayoutState {
             sidebar_visible: true,
             preview_visible: true,
             task_dock_visible: false,
+            parent_pane_visible: true,
             sidebar_width: 240,
             preview_width: 320,
+            parent_pane_width: 220,
         }
     }
 }
@@ -85,6 +89,7 @@ pub enum AppAction {
     ToggleSidebar,
     TogglePreview,
     ToggleTaskDock,
+    ToggleParentPane,
     ResetLayout,
 }
 
@@ -305,6 +310,10 @@ impl WindowSession {
             AppAction::ToggleTaskDock => {
                 self.layout.task_dock_visible = !self.layout.task_dock_visible;
                 false
+            }
+            AppAction::ToggleParentPane => {
+                self.layout.parent_pane_visible = !self.layout.parent_pane_visible;
+                true
             }
             AppAction::ResetLayout => {
                 self.layout = LayoutState::default();

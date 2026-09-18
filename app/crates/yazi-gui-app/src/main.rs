@@ -5,6 +5,8 @@ mod keymap;
 mod palette;
 mod config;
 mod chooser;
+mod lua_stub;
+mod dds;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
@@ -19,13 +21,15 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use yazi_gui_application::{AppAction, TabId, WindowSession};
+use yazi_gui_application::{AppAction, TabId, WindowSession, parent_location};
 use operations::{ClipboardPayload, location_file_name, unique_child_path};
 use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, read_pdf_summary, read_text_preview, read_video_summary, MAX_TEXT_BYTES};
 use search::{SearchHit, search_names};
 use keymap::{KeymapEntry, SingleKey, WiredCommand, build_single_key_map, load_mgr_keymap, lookup_binding, user_keymap_path};
-use config::{YaziConfigSummary, entry_is_dotfile, format_summary, load_yazi_config};
+use config::{YaziConfigSummary, entry_is_dotfile, format_summary, load_yazi_config, write_user_mgr_overrides};
 use chooser::ChooserMode;
+use lua_stub::LuaHostStub;
+use dds::InProcessBus;
 use palette::{PaletteAction, PaletteItem, builtin_palette_items, filter_palette_items};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
@@ -72,6 +76,7 @@ gpui_kit::actions!(
         ToggleCommandPalette,
         ToggleKeymapBrowser,
         ToggleConfigPanel,
+        ToggleParentPane,
         ConfirmChooser,
         CancelChooser,
         PaletteMoveUp,
@@ -80,12 +85,22 @@ gpui_kit::actions!(
     ]
 );
 
+#[derive(Clone)]
+struct ConflictPrompt {
+    kind: yazi_gui_bridge::OperationKind,
+    sources: Vec<Location>,
+    destination: Location,
+    colliding: Vec<String>,
+}
+
 /// Phase-C desktop shell. It intentionally has no filesystem APIs: listings
 /// and directory notifications are requested only through bridge sessions.
 struct DesktopShell {
     state: WindowSession,
     bridge: Bridge,
     watches: BTreeMap<TabId, WatchedFolderSession>,
+    parent_watch: WatchedFolderSession,
+    parent_location: Option<Location>,
     selections: BTreeMap<TabId, SelectionModel>,
     watcher_factory: WindowsDirectoryWatchFactory,
     reconciler: WatchReconciler,
@@ -127,6 +142,9 @@ struct DesktopShell {
     keymap_bindings: std::collections::HashMap<SingleKey, WiredCommand>,
     config_open: bool,
     yazi_config: YaziConfigSummary,
+    lua_host: LuaHostStub,
+    dds_bus: InProcessBus,
+    conflict_prompt: Option<ConflictPrompt>,
     chooser: ChooserMode,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
@@ -253,12 +271,14 @@ impl DesktopShell {
             AppAction::ToggleSidebar
                 | AppAction::TogglePreview
                 | AppAction::ToggleTaskDock
+                | AppAction::ToggleParentPane
                 | AppAction::ResetLayout
         );
         let changed = self.state.reduce(action);
         if changed {
             self.ensure_active_session();
             self.refresh_active();
+            self.refresh_parent_pane();
         }
                 if layout_changed {
             if is_task_dock_toggle {
@@ -313,11 +333,16 @@ impl DesktopShell {
                 observed = true;
             }
         }
+        let parent_changes = self.parent_watch.poll(&mut self.reconciler);
+        if !parent_changes.is_empty() {
+            observed = true;
+        }
         if observed {
             for session in self.watches.values_mut() {
                 let _ = session.refresh(&mut self.bridge);
             }
-            self.message = "目录内容已自动刷新".into();
+            let _ = self.parent_watch.refresh(&mut self.bridge);
+            self.message = "目录已变更，自动刷新".into();
             return true;
         }
         false
@@ -760,9 +785,34 @@ impl DesktopShell {
             OperationKind::Copy
         };
         let sources = clipboard.locations().to_vec();
-        // Conflict policy RenameNew: Windows Shell copy/move uses
-        // FOF_RENAMEONCOLLISION so same-folder paste gets a free name
-        // instead of silently failing under FOF_NOERRORUI.
+        let dest_dir = match destination.file_path() {
+            Ok(p) => p,
+            Err(_) => {
+                self.message = "无法解析粘贴目标".into();
+                cx.notify();
+                return;
+            }
+        };
+        let mut colliding = Vec::new();
+        for loc in &sources {
+            let Some(name) = location_file_name(loc) else {
+                continue;
+            };
+            if dest_dir.join(&name).exists() {
+                colliding.push(name);
+            }
+        }
+        if !colliding.is_empty() {
+            self.conflict_prompt = Some(ConflictPrompt {
+                kind,
+                sources,
+                destination,
+                colliding,
+            });
+            self.message = "目标存在同名项：选择 替换 / 保留两者 / 取消".into();
+            cx.notify();
+            return;
+        }
         self.plan_and_run(kind, sources, Some(destination), cx);
         if clipboard.is_cut() {
             self.clipboard = None;
@@ -1150,6 +1200,28 @@ impl DesktopShell {
         cx.quit();
     }
 
+
+    fn refresh_parent_pane(&mut self) {
+        if !self.state.layout.parent_pane_visible {
+            self.parent_location = None;
+            return;
+        }
+        let Some(parent) = parent_location(&self.state.active_tab().location) else {
+            self.parent_location = None;
+            return;
+        };
+        match self
+            .parent_watch
+            .navigate(&mut self.bridge, &self.watcher_factory, parent.clone())
+        {
+            Ok(_) => self.parent_location = Some(parent),
+            Err(error) => {
+                self.parent_location = None;
+                self.message = format!("parent pane: {error:?}");
+            }
+        }
+    }
+
     fn reload_yazi_config(&mut self) {
         self.yazi_config = load_yazi_config();
         let warn = if self.yazi_config.warnings.is_empty() {
@@ -1166,11 +1238,72 @@ impl DesktopShell {
         );
     }
 
+
+    fn save_user_config(&mut self, cx: &mut Context<Self>) {
+        match write_user_mgr_overrides(&self.yazi_config) {
+            Ok(path) => {
+                self.message = format!("已写回 {}", path.display());
+                self.dds_bus.publish("config/written", path.display().to_string());
+            }
+            Err(error) => self.message = format!("写回失败：{error}"),
+        }
+        cx.notify();
+    }
+
+    fn resolve_conflict_keep_both(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.conflict_prompt.take() else {
+            return;
+        };
+        // Keep both: default Shell RenameNew / collision rename path.
+        self.plan_and_run(prompt.kind, prompt.sources, Some(prompt.destination), cx);
+    }
+
+    fn resolve_conflict_cancel(&mut self, cx: &mut Context<Self>) {
+        self.conflict_prompt = None;
+        self.message = "已取消粘贴（冲突）".into();
+        cx.notify();
+    }
+
+    fn resolve_conflict_replace(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.conflict_prompt.take() else {
+            return;
+        };
+        let dest_path = match prompt.destination.file_path() {
+            Ok(p) => p,
+            Err(_) => {
+                self.message = "无法解析目标目录".into();
+                cx.notify();
+                return;
+            }
+        };
+        for name in &prompt.colliding {
+            let child = dest_path.join(name);
+            let result = if child.is_dir() {
+                std::fs::remove_dir_all(&child)
+            } else {
+                std::fs::remove_file(&child)
+            };
+            if let Err(error) = result {
+                self.message = format!("替换前删除失败 {name}：{error}");
+                // put prompt back? continue best-effort
+            }
+        }
+        self.plan_and_run(prompt.kind, prompt.sources, Some(prompt.destination), cx);
+    }
+
     fn open_config_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = false;
         self.keymap_open = false;
         self.config_open = true;
         self.reload_yazi_config();
+        let _ = self.lua_host.eval_string("-- yazi gpui host probe");
+        self.dds_bus.subscribe("config/written", "config-panel");
+        self.message = format!(
+            "{} · {} · {}",
+            self.message,
+            self.lua_host.status_line(),
+            self.dds_bus.status_line()
+        );
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -1808,6 +1941,10 @@ impl Render for DesktopShell {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.dispatch(AppAction::ToggleSidebar, cx)
             }))
+            .on_action(cx.listener(|this, _: &ToggleParentPane, _, cx| {
+                this.dispatch(AppAction::ToggleParentPane, cx);
+                this.refresh_parent_pane();
+            }))
             .on_action(cx.listener(|this, _: &TogglePreview, _, cx| {
                 this.dispatch(AppAction::TogglePreview, cx)
             }))
@@ -2130,6 +2267,15 @@ impl Render for DesktopShell {
                     .child(Button::new("toggle-preview").label("预览").on_click(
                         cx.listener(|this, _, _, cx| this.dispatch(AppAction::TogglePreview, cx)),
                     ))
+                    .child(
+                        Button::new("toggle-parent-pane")
+                            .label("Parent")
+                            .selected(self.state.layout.parent_pane_visible)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(AppAction::ToggleParentPane, cx);
+                                this.refresh_parent_pane();
+                            })),
+                    )
                     .child(Button::new("toggle-tasks").label("任务").on_click(
                         cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleTaskDock, cx)),
                     ))
@@ -2363,7 +2509,61 @@ impl Render for DesktopShell {
             })
 
             
-            .when(self.config_open, |element| {
+            
+                    .when(self.conflict_prompt.is_some(), |element| {
+                        let names = self
+                            .conflict_prompt
+                            .as_ref()
+                            .map(|p| p.colliding.join(", "))
+                            .unwrap_or_default();
+                        element.child(
+                            div()
+                                .id("conflict-prompt")
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(gpui::rgba(0x00000080))
+                                .child(
+                                    div()
+                                        .w(px(420.))
+                                        .p_4()
+                                        .gap_2()
+                                        .border_1()
+                                        .border_color(rgb(0x64748b))
+                                        .bg(cx.theme().background)
+                                        .child(div().text_sm().child(format!("粘贴冲突：{names}")))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap_2()
+                                                .child(
+                                                    Button::new("conflict-replace")
+                                                        .label("替换")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.resolve_conflict_replace(cx)
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("conflict-keep")
+                                                        .label("保留两者")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.resolve_conflict_keep_both(cx)
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("conflict-cancel")
+                                                        .label("取消")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.resolve_conflict_cancel(cx)
+                                                        })),
+                                                ),
+                                        ),
+                                ),
+                        )
+                    })
+.when(self.config_open, |element| {
                 let body = format_summary(&self.yazi_config);
                 element.child(
                     div()
@@ -2427,6 +2627,13 @@ impl Render for DesktopShell {
                                         })),
                                 )
                                 .child(
+                                    Button::new("config-save")
+                                        .label("写回 yazi.toml")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.save_user_config(cx)
+                                        })),
+                                )
+                                .child(
                                     Button::new("config-theme")
                                         .label("切换深浅色")
                                         .on_click(cx.listener(|_, _, window, cx| {
@@ -2481,7 +2688,72 @@ impl Render for DesktopShell {
                                 })),
                         )
                     })
-                    .child(viewport)
+                    
+                    .when(self.state.layout.parent_pane_visible, |element| {
+                        let parent_loc = self.parent_location.clone();
+                        let current = self.state.active_tab().location.as_str().to_string();
+                        let entries = self
+                            .parent_watch
+                            .snapshot()
+                            .map(|snap| snap.entries().to_vec())
+                            .unwrap_or_default();
+                        let title = parent_loc
+                            .as_ref()
+                            .map(|l| format!("Parent · {}", l.as_str()))
+                            .unwrap_or_else(|| "Parent · (none)".into());
+                        element.child(
+                            div()
+                                .id("parent-pane")
+                                .w(px(self.state.layout.parent_pane_width as f32))
+                                .min_h_0()
+                                .h_full()
+                                .border_1()
+                                .border_color(rgb(0x64748b))
+                                .p_1()
+                                .gap_1()
+                                .child(div().text_sm().child(title))
+                                .child(
+                                    div()
+                                        .id("parent-pane-list")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scrollbar()
+                                        .children(entries.into_iter().enumerate().map(|(index, entry)| {
+                                            let loc = entry.location.clone();
+                                            let highlight = {
+                                                let norm = |s: &str| {
+                                                    s.replace('/', "\\")
+                                                        .trim_end_matches('\\')
+                                                        .to_ascii_lowercase()
+                                                };
+                                                let cur = norm(&current);
+                                                let loc_s = norm(loc.as_str());
+                                                cur == loc_s
+                                                    || std::path::Path::new(&current)
+                                                        .file_name()
+                                                        .and_then(|n| n.to_str())
+                                                        .is_some_and(|name| name.eq_ignore_ascii_case(&entry.display_name))
+                                            };
+                                            let label = if entry.is_directory {
+                                                format!("[D] {}", entry.display_name)
+                                            } else {
+                                                entry.display_name.clone()
+                                            };
+                                            Button::new(("parent-entry", index as u64))
+                                                .label(label)
+                                                .selected(highlight)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.dispatch(
+                                                        AppAction::Navigate { location: loc.clone() },
+                                                        cx,
+                                                    );
+                                                }))
+                                        })),
+                                ),
+                        )
+                    })
+
+.child(viewport)
                                         .when(self.state.layout.preview_visible, |element| {
                         let thumbnail_cache = self.thumbnail_cache.clone();
                         let preview_body = match &self.preview {
@@ -2628,6 +2900,8 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             state: WindowSession::with_layout(initial, layout),
             bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities.clone()),
             watches: BTreeMap::new(),
+            parent_watch: WatchedFolderSession::default(),
+            parent_location: None,
             selections: BTreeMap::new(),
             watcher_factory: WindowsDirectoryWatchFactory,
             reconciler: WatchReconciler::default(),
@@ -2666,6 +2940,9 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             keymap_bindings: std::collections::HashMap::new(),
             config_open: false,
             yazi_config: YaziConfigSummary::default(),
+            lua_host: LuaHostStub::default(),
+            dds_bus: InProcessBus::default(),
+            conflict_prompt: None,
             chooser: ChooserMode::parse_args(std::env::args()),
             _subscriptions: vec![subscription, palette_subscription],
             layout_store,
@@ -2674,6 +2951,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         shell.reload_keymap_bindings();
         shell.reload_yazi_config();
         shell.ensure_active_session();
+        shell.refresh_parent_pane();
         if shell.chooser.enabled() {
             shell.message = format!(
                 "Chooser mode on (file={:?} cwd={:?})",
@@ -2822,6 +3100,7 @@ fn main() {
                     KeyBinding::new("f5", Refresh, None),
                     KeyBinding::new("ctrl-l", FocusAddress, None),
                     KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
+        KeyBinding::new("ctrl-shift-0", ToggleParentPane, None),
                     KeyBinding::new("ctrl-shift-p", TogglePreview, None),
                     KeyBinding::new("ctrl-j", ToggleTasks, None),
                     KeyBinding::new("ctrl-shift-t", ToggleTheme, None),

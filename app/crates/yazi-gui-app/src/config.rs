@@ -282,3 +282,19 @@ mod tests {
         assert!(!entry_is_dotfile("readme.md"));
     }
 }
+
+/// Write a minimal user yazi.toml overlay for session mgr toggles.
+pub fn write_user_mgr_overrides(summary: &YaziConfigSummary) -> Result<PathBuf, String> {
+    let dir = config_dir().ok_or_else(|| "APPDATA missing".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir: {e}"))?;
+    let path = dir.join("yazi.toml");
+    let body = format!(
+        "# Written by YaziGPUI (session overrides)\n[mgr]\nshow_hidden = {}\nsort_by = \"{}\"\nsort_reverse = {}\nsort_dir_first = {}\n",
+        if summary.show_hidden { "true" } else { "false" },
+        summary.sort_by,
+        if summary.sort_reverse { "true" } else { "false" },
+        if summary.sort_dir_first { "true" } else { "false" },
+    );
+    std::fs::write(&path, body).map_err(|e| format!("write: {e}"))?;
+    Ok(path)
+}
