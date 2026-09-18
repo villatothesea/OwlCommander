@@ -456,8 +456,10 @@ impl DesktopShell {
             cx.notify();
             return;
         }
+        let n = locations.len();
         self.clipboard = Some(ClipboardPayload::Copy(locations));
         self.message = "已复制到剪贴板（应用内）".into();
+        self.push_task_line(format!("已复制 {n} 项"));
         cx.notify();
     }
 
@@ -472,8 +474,10 @@ impl DesktopShell {
             cx.notify();
             return;
         }
+        let n = locations.len();
         self.clipboard = Some(ClipboardPayload::Cut(locations));
         self.message = "已剪切到剪贴板（应用内）".into();
+        self.push_task_line(format!("已剪切 {n} 项"));
         cx.notify();
     }
 
@@ -499,20 +503,9 @@ impl DesktopShell {
             OperationKind::Copy
         };
         let sources = clipboard.locations().to_vec();
-        // RenameNew conflict policy for copy: pre-rename colliding leaves via
-        // unique paths is handled by Shell for Move; for Copy into a folder,
-        // colliding names are avoided by copying one-by-one to unique names
-        // using HardLink when same volume fails we still Copy to directory.
-        if matches!(kind, OperationKind::Copy)
-            && sources.iter().any(|source| {
-                location_file_name(source)
-                    .map(|name| dir.join(name).exists())
-                    .unwrap_or(false)
-            })
-        {
-            self.message =
-                "目标存在同名项：将逐个复制；若 Shell 报错请先改名或换目录".into();
-        }
+        // Conflict policy RenameNew: Windows Shell copy/move uses
+        // FOF_RENAMEONCOLLISION so same-folder paste gets a free name
+        // instead of silently failing under FOF_NOERRORUI.
         self.plan_and_run(kind, sources, Some(destination), cx);
         if clipboard.is_cut() {
             self.clipboard = None;
@@ -1103,8 +1096,19 @@ impl Render for DesktopShell {
             error
         } else {
             let selection_count = selected_keys.len();
-            if selection_count > 0 {
+            let selection = if selection_count > 0 {
                 format!("已选择 {selection_count} 项")
+            } else {
+                String::new()
+            };
+            if !self.message.is_empty() && self.message != "就绪" {
+                if selection.is_empty() {
+                    self.message.clone()
+                } else {
+                    format!("{selection} · {}", self.message)
+                }
+            } else if !selection.is_empty() {
+                selection
             } else {
                 self.message.clone()
             }

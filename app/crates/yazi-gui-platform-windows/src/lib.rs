@@ -32,7 +32,7 @@ use windows::{
         },
         UI::{
             Shell::{
-                FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_SILENT,
+                FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT,
                 FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IShellItem,
                 SHCreateItemFromParsingName,
             },
@@ -619,7 +619,7 @@ fn queue_copy_or_move(
         )
     })?;
     perform(
-        FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI,
+        FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI | FOF_RENAMEONCOLLISION,
         |operation| {
             for source in sources {
                 let source_path = source.file_path()?;
