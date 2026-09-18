@@ -1,6 +1,8 @@
 mod operations;
 mod preview;
 mod search;
+mod keymap;
+mod palette;
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
@@ -19,6 +21,8 @@ use yazi_gui_application::{AppAction, TabId, WindowSession};
 use operations::{ClipboardPayload, location_file_name, unique_child_path};
 use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, read_pdf_summary, read_text_preview, read_video_summary, MAX_TEXT_BYTES};
 use search::{SearchHit, search_names};
+use keymap::{KeymapEntry, load_mgr_keymap, user_keymap_path};
+use palette::{PaletteAction, PaletteItem, builtin_palette_items, filter_palette_items};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
     TaskCenter, WatchReconciler, WatchedFolderSession,
@@ -60,7 +64,12 @@ gpui_kit::actions!(
         HardLinkSelection,
         SymlinkSelection,
         OpenRecycleBin,
-        RetryLastOperation
+        RetryLastOperation,
+        ToggleCommandPalette,
+        ToggleKeymapBrowser,
+        PaletteMoveUp,
+        PaletteMoveDown,
+        CloseOverlay
     ]
 );
 
@@ -101,6 +110,13 @@ struct DesktopShell {
     search_generation: u64,
     search_status: String,
     search_hits: Vec<SearchHit>,
+    palette_open: bool,
+    keymap_open: bool,
+    palette_input: Entity<InputState>,
+    palette_items: Vec<PaletteItem>,
+    palette_index: usize,
+    keymap_entries: Vec<KeymapEntry>,
+    keymap_filter: String,
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
@@ -1082,6 +1098,151 @@ impl DesktopShell {
         }
     }
 
+
+    fn close_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        self.keymap_open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keymap_open = false;
+        self.palette_open = true;
+        self.palette_index = 0;
+        self.palette_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.message = "命令面板：输入过滤，Enter 执行，Esc 关闭".into();
+        cx.notify();
+    }
+
+    fn open_keymap_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = false;
+        self.keymap_open = true;
+        self.keymap_filter.clear();
+        // Reload in case the user dropped a keymap.toml while the app is open.
+        self.keymap_entries = load_mgr_keymap();
+        let user = user_keymap_path()
+            .map(|p| format!("；用户: {}", p.display()))
+            .unwrap_or_default();
+        self.message = format!(
+            "Keymap 浏览：{} 条（default 已嵌入{}）；Esc 关闭",
+            self.keymap_entries.len(),
+            user
+        );
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn filtered_palette<'a>(&'a self, cx: &App) -> Vec<&'a PaletteItem> {
+        let query = self.palette_input.read(cx).value().to_string();
+        filter_palette_items(&self.palette_items, &query)
+    }
+
+    fn move_palette_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let len = self.filtered_palette(cx).len();
+        if len == 0 {
+            self.palette_index = 0;
+            cx.notify();
+            return;
+        }
+        let cur = self.palette_index.min(len - 1) as isize;
+        let next = (cur + delta).rem_euclid(len as isize) as usize;
+        self.palette_index = next;
+        cx.notify();
+    }
+
+    fn run_palette_action(&mut self, action: PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            PaletteAction::NewTab => {
+                let location = self.state.active_tab().location.clone();
+                self.dispatch(AppAction::NewTab { location }, cx);
+            }
+            PaletteAction::CloseTab => {
+                let tab = self.state.active_id();
+                self.dispatch(AppAction::CloseTab { tab }, cx);
+            }
+            PaletteAction::Back => self.dispatch(AppAction::Back, cx),
+            PaletteAction::Forward => self.dispatch(AppAction::Forward, cx),
+            PaletteAction::Up => self.dispatch(AppAction::Up, cx),
+            PaletteAction::FocusAddress => self.focus_address(window, cx),
+            PaletteAction::Refresh => {
+                self.refresh_active();
+                cx.notify();
+            }
+            PaletteAction::ToggleSidebar => self.dispatch(AppAction::ToggleSidebar, cx),
+            PaletteAction::TogglePreview => self.dispatch(AppAction::TogglePreview, cx),
+            PaletteAction::ToggleTaskDock => self.dispatch(AppAction::ToggleTaskDock, cx),
+            PaletteAction::DetailsView => self.dispatch(
+                AppAction::SetViewMode(yazi_gui_application::ViewMode::Details),
+                cx,
+            ),
+            PaletteAction::ListView => {
+                self.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::List), cx)
+            }
+            PaletteAction::GridView => {
+                self.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::Grid), cx)
+            }
+            PaletteAction::SelectAll => {
+                let visible_keys = self
+                    .active_snapshot()
+                    .map(|snapshot| {
+                        snapshot
+                            .filtered_entries(&self.state.active_tab().filter)
+                            .into_iter()
+                            .map(|entry| entry.stable_key.clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                self.select_all_visible(&visible_keys, cx);
+            }
+            PaletteAction::ClearSelection => self.clear_selection(cx),
+            PaletteAction::CopySelection => self.copy_selection(cx),
+            PaletteAction::CutSelection => self.cut_selection(cx),
+            PaletteAction::PasteClipboard => self.paste_clipboard(cx),
+            PaletteAction::DeleteSelection => self.delete_selection(cx),
+            PaletteAction::PermanentDeleteSelection => self.permanent_delete_selection(cx),
+            PaletteAction::RenameSelection => self.rename_selection(cx),
+            PaletteAction::OpenSelection => self.open_selection(cx),
+            PaletteAction::HardLinkSelection => self.link_selection(true, cx),
+            PaletteAction::SymlinkSelection => self.link_selection(false, cx),
+            PaletteAction::OpenRecycleBin => self.open_recycle_bin(cx),
+            PaletteAction::RetryLastOperation => self.retry_last_operation(cx),
+            PaletteAction::ToggleTheme => {
+                let next = if cx.theme().mode.is_dark() {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
+                };
+                Theme::change(next, Some(window), cx);
+                cx.refresh_windows();
+            }
+            PaletteAction::OpenKeymapBrowser => {
+                self.open_keymap_browser(window, cx);
+                return;
+            }
+        }
+        self.close_overlays(window, cx);
+    }
+
+    fn confirm_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let items: Vec<PaletteAction> = self
+            .filtered_palette(cx)
+            .into_iter()
+            .map(|item| item.action)
+            .collect();
+        if items.is_empty() {
+            self.message = "命令面板：无匹配项".into();
+            cx.notify();
+            return;
+        }
+        let index = self.palette_index.min(items.len() - 1);
+        let action = items[index];
+        self.run_palette_action(action, window, cx);
+    }
+
     fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.address_input
             .update(cx, |input, cx| input.focus(window, cx));
@@ -1429,7 +1590,13 @@ impl Render for DesktopShell {
                     .unwrap_or_default();
                 this.select_all_visible(&visible_keys, cx);
             }))
-            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| this.clear_selection(cx)))
+            .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                if this.palette_open || this.keymap_open {
+                    this.close_overlays(window, cx);
+                    return;
+                }
+                this.clear_selection(cx);
+            }))
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)))
             .on_action(cx.listener(|this, _: &CutSelection, _, cx| this.cut_selection(cx)))
             .on_action(cx.listener(|this, _: &PasteClipboard, _, cx| this.paste_clipboard(cx)))
@@ -1441,8 +1608,12 @@ impl Render for DesktopShell {
             .on_action(cx.listener(|this, _: &OpenSelection, window, cx| {
                 // Global Enter is bound to OpenSelection. Inputs also use Enter,
                 // but the keymap action wins and would otherwise swallow commit.
-                // Route by focus: address bar navigates; other inputs ignore;
-                // shell focus opens the selection.
+                // Route by focus: palette confirms; address navigates; search runs;
+                // filter/rename ignore; shell focus opens the selection.
+                if this.palette_open {
+                    this.confirm_palette(window, cx);
+                    return;
+                }
                 if this
                     .address_input
                     .read(cx)
@@ -1472,10 +1643,44 @@ impl Render for DesktopShell {
                         .read(cx)
                         .focus_handle(cx)
                         .is_focused(window)
+                    || this
+                        .palette_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
                 {
                     return;
                 }
                 this.open_selection(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+                if this.palette_open {
+                    this.close_overlays(window, cx);
+                } else {
+                    this.open_command_palette(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleKeymapBrowser, window, cx| {
+                if this.keymap_open {
+                    this.close_overlays(window, cx);
+                } else {
+                    this.open_keymap_browser(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PaletteMoveUp, _, cx| {
+                if this.palette_open {
+                    this.move_palette_selection(-1, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PaletteMoveDown, _, cx| {
+                if this.palette_open {
+                    this.move_palette_selection(1, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
+                if this.palette_open || this.keymap_open {
+                    this.close_overlays(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &HardLinkSelection, _, cx| {
                 this.link_selection(true, cx)
@@ -1713,6 +1918,129 @@ impl Render for DesktopShell {
                     ),
             )
             .child(div().text_sm().child(self.search_status.clone()))
+
+            .when(self.palette_open, |element| {
+                let query = self.palette_input.read(cx).value().to_string();
+                let filtered = filter_palette_items(&self.palette_items, &query);
+                let selected = if filtered.is_empty() {
+                    0
+                } else {
+                    self.palette_index.min(filtered.len() - 1)
+                };
+                let rows = filtered
+                    .into_iter()
+                    .enumerate()
+                    .take(12)
+                    .map(|(index, item)| {
+                        let action = item.action;
+                        let label = format!("{}    {}", item.label, item.shortcut);
+                        Button::new(("palette-item", index as u64))
+                            .label(label)
+                            .selected(index == selected)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.run_palette_action(action, window, cx);
+                            }))
+                    })
+                    .collect::<Vec<_>>();
+                element.child(
+                    div()
+                        .id("command-palette")
+                        .border_1()
+                        .border_color(rgb(0x38bdf8))
+                        .bg(rgb(0x0f172a))
+                        .p_2()
+                        .gap_1()
+                        .child(div().child("命令面板（Ctrl+Shift+K）"))
+                        .child(Input::new(&self.palette_input).id("command-palette-input"))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("palette-up")
+                                        .label("上一项")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_palette_selection(-1, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("palette-down")
+                                        .label("下一项")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.move_palette_selection(1, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("palette-run")
+                                        .label("执行")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.confirm_palette(window, cx)
+                                        })),
+                                ),
+                        )
+                        .children(rows)
+                        .child(
+                            Button::new("palette-close")
+                                .label("关闭")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close_overlays(window, cx)
+                                })),
+                        ),
+                )
+            })
+            .when(self.keymap_open, |element| {
+                let wired = self.keymap_entries.iter().filter(|e| e.wired).count();
+                let total = self.keymap_entries.len();
+                let rows = self
+                    .keymap_entries
+                    .iter()
+                    .take(40)
+                    .enumerate()
+                    .map(|(index, entry)| {
+                        let mark = if entry.wired { "已接线" } else { "未接线" };
+                        div()
+                            .id(("keymap-row", index as u64))
+                            .text_sm()
+                            .child(format!(
+                                "[{}] {}  →  {}  ({})  {}",
+                                entry.source.label(),
+                                entry.on,
+                                entry.run,
+                                mark,
+                                entry.desc
+                            ))
+                    })
+                    .collect::<Vec<_>>();
+                element.child(
+                    div()
+                        .id("keymap-browser")
+                        .h(px(220.))
+                        .border_1()
+                        .border_color(rgb(0xa78bfa))
+                        .bg(rgb(0x0f172a))
+                        .p_2()
+                        .gap_1()
+                        .child(div().child(format!(
+                            "Yazi keymap（Ctrl+Shift+M）· 显示前 40 / 共 {total} · 已接线标记 {wired}"
+                        )))
+                        .child(
+                            div()
+                                .id("keymap-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scrollbar()
+                                .children(rows),
+                        )
+                        .child(
+                            Button::new("keymap-close")
+                                .label("关闭")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close_overlays(window, cx)
+                                })),
+                        ),
+                )
+            })
+
             .child(
                 div()
                     .flex_1()
@@ -1865,6 +2193,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     let layout = layout_store.load();
     let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("输入新名称后点「重命名」"));
     let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("递归搜索子目录中的名称，Enter 或点搜索"));
+    let palette_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter commands..."));
     let shell_executor = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
     let capabilities = shell_executor.clone();
     let view = cx.new(|cx| {
@@ -1874,6 +2203,15 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             |this: &mut DesktopShell, input, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.dispatch(AppAction::SetFilter(input.read(cx).value().to_string()), cx);
+                }
+            },
+        );
+        let palette_subscription = cx.subscribe(
+            &palette_input,
+            |this: &mut DesktopShell, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.palette_index = 0;
+                    cx.notify();
                 }
             },
         );
@@ -1909,7 +2247,14 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             search_generation: 0,
             search_status: "搜索：输入关键字后回车".into(),
             search_hits: Vec::new(),
-            _subscriptions: vec![subscription],
+            palette_open: false,
+            keymap_open: false,
+            palette_input,
+            palette_items: builtin_palette_items(),
+            palette_index: 0,
+            keymap_entries: load_mgr_keymap(),
+            keymap_filter: String::new(),
+            _subscriptions: vec![subscription, palette_subscription],
             layout_store,
             _watcher_tick: None,
         };
@@ -2048,6 +2393,8 @@ fn main() {
                     KeyBinding::new("ctrl-shift-l", SymlinkSelection, None),
                     KeyBinding::new("ctrl-shift-r", OpenRecycleBin, None),
                     KeyBinding::new("ctrl-y", RetryLastOperation, None),
+        KeyBinding::new("ctrl-shift-k", ToggleCommandPalette, None),
+        KeyBinding::new("ctrl-shift-m", ToggleKeymapBrowser, None),
                 ]);
                 open_desktop_window(cx);
             });

@@ -148,7 +148,7 @@ pub fn read_archive_summary(path: &Path) -> Result<String, String> {
     if buf.starts_with(b"PK\x03\x04") || buf.starts_with(b"PK\x05\x06") || buf.starts_with(b"PK\x07\x08")
     {
         let (count, names) = scan_zip_central_directory(&buf);
-        lines.push(format!("格式：ZIP 族（含 jar/docx 等）"));
+        lines.push("格式：ZIP 族（含 jar/docx 等）".to_string());
         lines.push(format!("中央目录条目（扫描到）：{count}"));
         if !names.is_empty() {
             lines.push("样例条目：".into());

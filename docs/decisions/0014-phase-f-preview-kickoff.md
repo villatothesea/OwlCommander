@@ -4,7 +4,7 @@
 
 ## 状态
 
-**F0 已通过（2026-09-18 Villa）。** 文本/图片侧栏预览与地址栏 Enter 分流已手测。
+**已收口到 [0015](0015-phase-f-preview-acceptance.md)。历史：F0 已通过（2026-09-18 Villa）。** 文本/图片侧栏预览与地址栏 Enter 分流已手测。
 
 阶段 E 见 [0013](0013-phase-e-operations-acceptance.md)。本文件继续跟踪 F1+。
 
