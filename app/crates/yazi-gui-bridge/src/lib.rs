@@ -31,12 +31,16 @@ pub enum ExecutorKind {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperationPlan {
+    pub id: PlanId,
     pub kind: OperationKind,
     pub sources: Vec<Location>,
     pub destination: Option<Location>,
     pub executor: ExecutorKind,
     pub delete_capability: Option<DeleteCapability>,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub struct PlanId(pub u64);
 
 pub trait OperationDispatcher: Send + Sync {
     fn dispatch(&self, plan: OperationPlan) -> Result<u64, DispatchError>;
@@ -56,7 +60,8 @@ pub enum DispatchError {
 /// return only the task identity used by the normalized event stream.
 pub struct DispatchRouter {
     capabilities: Arc<dyn OperationCapabilities>,
-    dispatched: BTreeSet<String>,
+    dispatched: BTreeSet<PlanId>,
+    next_plan: u64,
     next_task: u64,
 }
 
@@ -65,12 +70,13 @@ impl DispatchRouter {
         Self {
             capabilities,
             dispatched: BTreeSet::new(),
+            next_plan: 1,
             next_task: 1,
         }
     }
 
     pub fn plan(
-        &self,
+        &mut self,
         kind: OperationKind,
         sources: Vec<Location>,
         destination: Option<Location>,
@@ -118,6 +124,7 @@ impl DispatchRouter {
             ));
         }
         Ok(OperationPlan {
+            id: self.allocate_plan_id(),
             kind,
             sources,
             destination,
@@ -127,13 +134,18 @@ impl DispatchRouter {
     }
 
     pub fn dispatch(&mut self, plan: OperationPlan) -> Result<TaskId, DispatchError> {
-        let key = plan_key(&plan);
-        if !self.dispatched.insert(key) {
+        if !self.dispatched.insert(plan.id) {
             return Err(DispatchError::DuplicatePlan);
         }
         let task = TaskId(self.next_task);
         self.next_task += 1;
         Ok(task)
+    }
+
+    fn allocate_plan_id(&mut self) -> PlanId {
+        let id = PlanId(self.next_plan);
+        self.next_plan += 1;
+        id
     }
 
     /// Dispatches a plan that this router has already accepted. The adapter
@@ -217,19 +229,6 @@ fn platform_operation(plan: &OperationPlan) -> Result<PlatformOperation, Dispatc
             sources: plan.sources.clone(),
         }),
     }
-}
-
-fn plan_key(plan: &OperationPlan) -> String {
-    format!(
-        "{:?}|{}|{}",
-        plan.kind,
-        plan.sources
-            .iter()
-            .map(Location::as_str)
-            .collect::<Vec<_>>()
-            .join("\u{1f}"),
-        plan.destination.as_ref().map_or("", Location::as_str)
-    )
 }
 
 /// Filesystem change observed by a provider watcher. The monotonically
@@ -633,6 +632,7 @@ impl Bridge {
         let capability = self.capabilities.delete_capability(source);
         require_recycle_delete(&capability)?;
         Ok(OperationPlan {
+            id: PlanId(0),
             kind: OperationKind::Delete,
             sources,
             destination: None,
@@ -1069,8 +1069,30 @@ mod tests {
     }
 
     #[test]
+    fn dispatcher_allows_a_new_plan_with_the_same_operation_content() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let first = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/source").expect("source")],
+                Some(Location::file("C:/destination").expect("destination")),
+            )
+            .expect("first plan");
+        let second = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/source").expect("source")],
+                Some(Location::file("C:/destination").expect("destination")),
+            )
+            .expect("second plan");
+        assert_ne!(first.id, second.id);
+        assert!(router.dispatch(first).is_ok());
+        assert!(router.dispatch(second).is_ok());
+    }
+
+    #[test]
     fn dispatcher_requires_destination_and_delete_capability() {
-        let router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
         assert!(matches!(
             router.plan(
                 OperationKind::Move,
@@ -1282,6 +1304,7 @@ mod tests {
         let source = Location::file("C:/source.txt").expect("source");
         let destination = Location::file("C:/destination").expect("destination");
         let plan = OperationPlan {
+            id: PlanId(1),
             kind: OperationKind::Copy,
             sources: vec![source.clone()],
             destination: Some(destination.clone()),
@@ -1316,6 +1339,7 @@ mod tests {
         reconciler.expect(
             TaskId(11),
             &OperationPlan {
+                id: PlanId(2),
                 kind: OperationKind::Copy,
                 sources: vec![source],
                 destination: Some(destination.clone()),
@@ -1341,6 +1365,7 @@ mod tests {
         reconciler.expect(
             TaskId(8),
             &OperationPlan {
+                id: PlanId(3),
                 kind: OperationKind::Delete,
                 sources: vec![source.clone()],
                 destination: None,
