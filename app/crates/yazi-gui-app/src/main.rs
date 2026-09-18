@@ -546,6 +546,10 @@ impl Render for DesktopShell {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let directory_entry_count = self
+            .active_snapshot()
+            .map(FolderSnapshot::entry_count)
+            .unwrap_or_default();
         let visible_keys = entries
             .iter()
             .map(|entry| entry.stable_key.clone())
@@ -686,7 +690,11 @@ impl Render for DesktopShell {
                                 .py_1()
                                 .border_b_1()
                                 .border_color(rgb(0x64748b))
-                                .child(div().flex_1().child("名称"))
+                                .child(
+                                    div().flex_1().child(format!(
+                                        "名称（已接收 {directory_entry_count} 项）"
+                                    )),
+                                )
                                 .child(div().w(px(80.)).child("类型")),
                         )
                     },

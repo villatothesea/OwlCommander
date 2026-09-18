@@ -1193,6 +1193,13 @@ impl FolderSnapshot {
         self.error.as_deref()
     }
 
+    /// Total entries accepted for the current request, before a UI filter is
+    /// applied. This is a DTO-level diagnostic and test seam: a viewport must
+    /// never silently confuse a rendering limit with a provider listing limit.
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
     /// Snapshot values remain sorted by directory-first, then a Unicode
     /// case-insensitive display name, with the stable key as a tie breaker.
     pub fn entries(&self) -> Vec<&Entry> {
@@ -2533,6 +2540,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["apps", "Zoo", "ALPHA.txt"]
         );
+    }
+
+    #[test]
+    fn folder_snapshot_retains_every_entry_across_multiple_pages() {
+        let request = request(9, 1);
+        let mut snapshot = FolderSnapshot::new(request.clone());
+        assert!(snapshot.apply(ListEvent::Started {
+            request: request.clone()
+        }));
+        for page in 0..3 {
+            assert!(
+                snapshot.apply(ListEvent::Entries {
+                    request: request.clone(),
+                    entries: (0..128)
+                        .map(|index| entry(
+                            &format!("{page}-{index}"),
+                            &format!("{page}-{index}"),
+                            false
+                        ))
+                        .collect(),
+                })
+            );
+        }
+        assert!(snapshot.apply(ListEvent::Finished { request }));
+        assert_eq!(snapshot.entry_count(), 384);
+        assert_eq!(snapshot.entries().len(), 384);
     }
 
     #[test]
