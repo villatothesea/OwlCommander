@@ -54,6 +54,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
 const WATCH_BUFFER_BYTES: usize = 64 * 1024;
 const WATCH_POLL_INTERVAL: u32 = 50;
+const FILE_NOTIFY_HEADER_BYTES: usize = 12;
 
 /// A worker-owned, non-recursive local directory watcher. It sends only
 /// platform DTOs; no native handle can escape to bridge/UI code.
@@ -232,12 +233,19 @@ fn watch_directory(
 fn parse_notify_buffer(root: &Location, buffer: &[u8], revision: u64) -> Vec<PlatformWatchEvent> {
     let mut events = Vec::new();
     let mut offset = 0_usize;
-    while offset + std::mem::size_of::<FILE_NOTIFY_INFORMATION>() - 2 <= buffer.len() {
+    while offset < buffer.len() {
+        if buffer.len().saturating_sub(offset) < FILE_NOTIFY_HEADER_BYTES {
+            events.push(PlatformWatchEvent::RefreshRequired {
+                revision,
+                reason: "truncated directory notification header".into(),
+            });
+            break;
+        }
         let info = unsafe {
             std::ptr::read_unaligned(buffer[offset..].as_ptr().cast::<FILE_NOTIFY_INFORMATION>())
         };
         let name_length = info.FileNameLength as usize;
-        let name_start = offset + 12;
+        let name_start = offset + FILE_NOTIFY_HEADER_BYTES;
         let name_end = name_start.saturating_add(name_length);
         let kind = match info.Action {
             FILE_ACTION_ADDED => Some(PlatformWatchKind::Created),
@@ -282,7 +290,7 @@ fn parse_notify_buffer(root: &Location, buffer: &[u8], revision: u64) -> Vec<Pla
         if next == 0 {
             break;
         }
-        if next < 12 || offset.saturating_add(next) > buffer.len() {
+        if next < FILE_NOTIFY_HEADER_BYTES || offset.saturating_add(next) > buffer.len() {
             events.push(PlatformWatchEvent::RefreshRequired {
                 revision,
                 reason: "malformed directory notification offset".into(),
@@ -602,6 +610,11 @@ mod tests {
         assert!(matches!(
             events.as_slice(),
             [PlatformWatchEvent::RefreshRequired { revision: 5, .. }]
+        ));
+        let events = parse_notify_buffer(&root, &[0, 0, 0], 6);
+        assert!(matches!(
+            events.as_slice(),
+            [PlatformWatchEvent::RefreshRequired { revision: 6, .. }]
         ));
     }
 
