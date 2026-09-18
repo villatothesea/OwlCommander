@@ -56,6 +56,10 @@ struct DesktopShell {
     external_drop_summary: String,
     filter_input: Entity<InputState>,
     address_input: Entity<InputState>,
+    /// Owns shell-level shortcuts such as Ctrl+A. Inputs bind the same chord
+    /// for text selection while focused, so the file list must reclaim focus
+    /// on startup and when interacting with the viewport.
+    focus_handle: FocusHandle,
     viewport_scroll: ScrollHandle,
     rubber_band: Option<RubberBand>,
     thumbnail_cache: Entity<ThumbnailCache>,
@@ -388,7 +392,8 @@ impl DesktopShell {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.focus_handle.focus(window, cx);
                     this.select_entry(
                         &click_entry,
                         &click_keys,
@@ -590,7 +595,8 @@ impl Render for DesktopShell {
                     .vertical_scrollbar(&self.viewport_scroll)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            this.focus_handle.focus(window, cx);
                             this.begin_rubber_band(event, cx)
                         }),
                     )
@@ -636,6 +642,7 @@ impl Render for DesktopShell {
             }
         };
         div()
+            .track_focus(&self.focus_handle)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 let count = paths.paths().len();
                 this.external_drop_summary = if count == 0 {
@@ -789,7 +796,8 @@ impl Render for DesktopShell {
                     .child(
                         Button::new("select-all")
                             .label("全选")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.focus_handle.focus(window, cx);
                                 let visible_keys = this
                                     .active_snapshot()
                                     .map(|snapshot| {
@@ -967,6 +975,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     let layout = layout_store.load();
     let capabilities = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
     let view = cx.new(|cx| {
+        let focus_handle = cx.focus_handle().tab_stop(true);
         let subscription = cx.subscribe(
             &filter_input,
             |this: &mut DesktopShell, input, event, cx| {
@@ -986,6 +995,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             external_drop_summary: "未收到外部拖入".into(),
             filter_input,
             address_input,
+            focus_handle: focus_handle.clone(),
             viewport_scroll: ScrollHandle::new(),
             rubber_band: None,
             thumbnail_cache: cx.new(|cx| ThumbnailCache::new(THUMBNAIL_CACHE_CAPACITY, cx)),
@@ -995,6 +1005,9 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             _watcher_tick: None,
         };
         shell.ensure_active_session();
+        // Prefer the shell over the first autofocused Input so Ctrl+A selects
+        // directory entries immediately after launch, not an empty text field.
+        window.focus(&shell.focus_handle, cx);
         shell._watcher_tick = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
