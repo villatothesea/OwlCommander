@@ -128,6 +128,7 @@ struct DesktopShell {
     thumbnail_location: String,
     preview: PreviewState,
     preview_key: Option<String>,
+    preview_debounce: u64,
     preview_generation: u64,
     search_input: Entity<InputState>,
     search_generation: u64,
@@ -388,7 +389,7 @@ impl DesktopShell {
                 cx,
             );
         } else {
-            self.refresh_preview(cx);
+            self.schedule_preview_refresh(cx);
             cx.notify();
         }
     }
@@ -501,6 +502,29 @@ impl DesktopShell {
                     },
                     Err(message) => PreviewState::Error { label, message },
                 };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    
+    fn schedule_preview_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.state.layout.preview_visible {
+            return;
+        }
+        self.preview_debounce = self.preview_debounce.wrapping_add(1);
+        let token = self.preview_debounce;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(40))
+                .await;
+            this.update(cx, |shell, cx| {
+                if shell.preview_debounce != token {
+                    return;
+                }
+                shell.refresh_preview(cx);
                 cx.notify();
             })
             .ok();
@@ -3046,6 +3070,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             thumbnail_location: String::new(),
             preview: PreviewState::Hint("选择一个文件以预览".into()),
             preview_key: None,
+            preview_debounce: 0,
             preview_generation: 0,
             search_input,
             search_generation: 0,
@@ -3195,8 +3220,15 @@ fn rubber_band_hit_keys(
 }
 
 fn open_desktop_window(cx: &mut App) {
+    // 800x600, shown but not activated — user brings it forward from the taskbar.
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(size(px(800.), px(600.)), cx)),
+        focus: false,
+        show: true,
+        ..Default::default()
+    };
     cx.spawn(async move |cx| {
-        cx.open_window(WindowOptions::default(), |window, cx| {
+        cx.open_window(options, |window, cx| {
             build_desktop_shell(window, cx)
         })
         .expect("open desktop shell window");
