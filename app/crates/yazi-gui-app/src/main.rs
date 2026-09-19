@@ -396,8 +396,12 @@ impl DesktopShell {
 
     fn select_all_visible(&mut self, visible_keys: &[String], cx: &mut Context<Self>) {
         self.active_selection().select_all_visible(visible_keys);
-        self.message = format!("已选择 {} 项", visible_keys.len());
-        self.refresh_preview(cx);
+        let n = visible_keys.len();
+        self.message = format!("已选中 {n} 项");
+        if self.state.layout.preview_visible {
+            self.preview_key = None;
+            self.preview = PreviewState::Hint(format!("已选中 {n} 项，请只选一个文件预览"));
+        }
         cx.notify();
     }
 
@@ -536,6 +540,19 @@ impl DesktopShell {
         if !self.state.layout.preview_visible {
             return;
         }
+        let count = self.selected_count();
+        if count == 0 {
+            self.preview_key = None;
+            self.preview = PreviewState::Hint("选择一个文件以预览".into());
+            return;
+        }
+        if count > 1 {
+            self.preview_key = None;
+            self.preview = PreviewState::Hint(format!(
+                "已选中 {count} 项，请只选一个文件预览"
+            ));
+            return;
+        }
         let entries = self.selected_entries();
         match entries.as_slice() {
             [] => {
@@ -623,9 +640,11 @@ impl DesktopShell {
                     }
                 }
             }
-            many => {
+            _ => {
                 self.preview_key = None;
-                self.preview = PreviewState::Hint(format!("已选中 {} 项，请只选一个文件预览", many.len()));
+                self.preview = PreviewState::Hint(
+                    format!("已选中 {} 项，请只选一个文件预览", self.selected_count()),
+                );
             }
         }
     }
@@ -657,22 +676,41 @@ impl DesktopShell {
     }
 
 
-    fn selected_entries(&self) -> Vec<Entry> {
-        let selected = self
-            .selections
+    
+    fn selected_count(&self) -> usize {
+        self.selections
             .get(&self.state.active_id())
-            .map(|selection| selection.selected().clone())
-            .unwrap_or_default();
-        self.active_snapshot()
-            .map(|snapshot| {
-                snapshot
-                    .entries()
-                    .into_iter()
-                    .filter(|entry| selected.contains(&entry.stable_key))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+            .map(|selection| selection.selected().len())
+            .unwrap_or(0)
+    }
+
+fn selected_entries(&self) -> Vec<Entry> {
+        let Some(selection) = self.selections.get(&self.state.active_id()) else {
+            return Vec::new();
+        };
+        let selected = selection.selected();
+        if selected.is_empty() {
+            return Vec::new();
+        }
+        let Some(snapshot) = self.active_snapshot() else {
+            return Vec::new();
+        };
+        if selected.len() == 1 {
+            let key = selected.iter().next().expect("len checked");
+            return snapshot
+                .entries()
+                .into_iter()
+                .find(|entry| entry.stable_key == *key)
+                .cloned()
+                .into_iter()
+                .collect();
+        }
+        snapshot
+            .entries()
+            .into_iter()
+            .filter(|entry| selected.contains(&entry.stable_key))
+            .cloned()
+            .collect()
     }
 
     fn push_task_line(&mut self, line: String) {
@@ -3112,7 +3150,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         shell._watcher_tick = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(16))
+                    .timer(Duration::from_millis(100))
                     .await;
                 if !cx.update(|cx| {
                     this.update(cx, |shell, cx| {
