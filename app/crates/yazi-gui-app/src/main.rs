@@ -8,9 +8,12 @@ mod chooser;
 mod lua_stub;
 mod dds;
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
 use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::status_bar::StatusBar;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -1216,6 +1219,10 @@ fn selected_entries(&self) -> Vec<Entry> {
     }
 
 
+    fn icon_tool(id: impl Into<ElementId>, icon: IconName, tip: impl Into<SharedString>) -> Button {
+        Button::new(id).ghost().icon(icon).tooltip(tip)
+    }
+
     fn format_size_label(entry: &Entry) -> String {
         if entry.is_directory {
             return "—".into();
@@ -1277,7 +1284,7 @@ fn selected_entries(&self) -> Vec<Entry> {
                         .h(px(104.))
                         .p_2()
                         .border_1()
-                        .border_color(rgb(0x64748b))
+                        .border_color(cx.theme().border)
                 },
             )
             .when(
@@ -1890,68 +1897,78 @@ fn selected_entries(&self) -> Vec<Entry> {
 
 impl Render for DesktopShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = self
+        let tab_items: Vec<Tab> = self
             .state
             .tabs()
             .map(|tab| {
                 let id = tab.id;
                 let active = id == self.state.active_id();
                 let pinned = self.pinned_tabs.contains(&id);
-                let title = {
-                    let raw = tab.location.as_str();
-                    let short = std::path::Path::new(raw)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or(raw);
-                    if pinned {
-                        format!("📌 {short}")
-                    } else {
-                        short.to_string()
-                    }
+                let short = std::path::Path::new(tab.location.as_str())
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(tab.location.as_str())
+                    .to_string();
+                let label = if pinned {
+                    format!("📌 {short}")
+                } else {
+                    short
                 };
-                div()
-                    .id(("tab-wrap", tab.id.0))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Button::new(("tab", tab.id.0))
-                            .label(title)
-                            .selected(active)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.dispatch(AppAction::SelectTab { tab: id }, cx);
-                            })),
+                Tab::new()
+                    .label(label)
+                    .selected(active)
+                    .suffix(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new(("tab-pin", tab.id.0))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(if pinned { IconName::StarFill } else { IconName::Star })
+                                    .tooltip(if pinned { "取消固定" } else { "固定" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.pinned_tabs.contains(&id) {
+                                            this.pinned_tabs.remove(&id);
+                                        } else {
+                                            this.pinned_tabs.insert(id);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new(("tab-close", tab.id.0))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .tooltip("关闭")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.pinned_tabs.contains(&id) {
+                                            this.message = "已固定的页签需先取消固定".into();
+                                            cx.notify();
+                                            return;
+                                        }
+                                        this.pinned_tabs.remove(&id);
+                                        this.dispatch(AppAction::CloseTab { tab: id }, cx);
+                                    })),
+                            ),
                     )
-                    .child(
-                        Button::new(("tab-pin", tab.id.0))
-                            .label(if pinned { "固定" } else { "钉" })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.pinned_tabs.contains(&id) {
-                                    this.pinned_tabs.remove(&id);
-                                    this.message = "已取消固定页签".into();
-                                } else {
-                                    this.pinned_tabs.insert(id);
-                                    this.message = "已固定页签".into();
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new(("tab-close", tab.id.0))
-                            .label("×")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.pinned_tabs.contains(&id) {
-                                    this.message = "已固定的页签需先取消固定".into();
-                                    cx.notify();
-                                    return;
-                                }
-                                this.pinned_tabs.remove(&id);
-                                this.dispatch(AppAction::CloseTab { tab: id }, cx);
-                            })),
-                    )
-                    .into_any_element()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dispatch(AppAction::SelectTab { tab: id }, cx);
+                    }))
             })
-            .collect::<Vec<_>>();
+            .collect();
+        let tabs_bar = TabBar::new("workspace-tabs")
+            .children(tab_items)
+            .suffix(
+                Button::new("tab-add")
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .tooltip("新标签")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let location = this.state.active_tab().location.clone();
+                        this.dispatch(AppAction::NewTab { location }, cx);
+                    })),
+            );
         let entries = self
             .active_snapshot()
             .map(|snapshot| {
@@ -2057,7 +2074,7 @@ impl Render for DesktopShell {
                 .px_2()
                 .py_1()
                 .border_b_1()
-                .border_color(rgb(0x64748b))
+                .border_color(cx.theme().border)
                 .child(
                     div()
                         .flex_1()
@@ -2067,7 +2084,9 @@ impl Render for DesktopShell {
                 .child(div().w(px(64.)).child("类型"))
         });
         let up_row = Button::new("parent-up-row")
-            .label("↑ …")
+            .ghost()
+            .icon(IconName::ArrowUp)
+            .label("…")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.dispatch(AppAction::Up, cx);
             }));
@@ -2078,7 +2097,7 @@ impl Render for DesktopShell {
             .min_w_0()
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(0x64748b))
+            .border_color(cx.theme().border)
             .flex()
             .flex_col()
             .child(up_row)
@@ -2411,250 +2430,139 @@ impl Render for DesktopShell {
                 )
             })
             .child(
-                div()
-                    .id("titlebar-search")
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().text_sm().child("搜索"))
-                    .child(Input::new(&self.search_input).id("folder-search").flex_1())
-                    .child(
-                        Button::new("toggle-recursive")
-                            .label(if self.search_recursive { "递归·开" } else { "递归·关" })
-                            .selected(self.search_recursive)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.search_recursive = !this.search_recursive;
-                                this.message = if this.search_recursive {
-                                    "搜索：递归子目录".into()
-                                } else {
-                                    "搜索：仅过滤当前目录名".into()
-                                };
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("run-search")
-                            .label("执行")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.search_recursive {
-                                    this.run_recursive_search(cx);
-                                } else {
-                                    let needle = this.search_input.read(cx).value().to_string();
-                                    this.dispatch(AppAction::SetFilter(needle), cx);
-                                    this.message = "已按名称过滤当前目录".into();
+                TitleBar::new().child(
+                    h_flex()
+                        .id("chrome-titlebar")
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .w_full()
+                        .child(Input::new(&self.search_input).id("folder-search").flex_1())
+                        .child(
+                            Button::new("toggle-recursive")
+                                .ghost()
+                                .label(if self.search_recursive { "递归" } else { "当前" })
+                                .selected(self.search_recursive)
+                                .tooltip("递归搜索")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.search_recursive = !this.search_recursive;
                                     cx.notify();
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("open-settings-p1")
-                            .label("设置")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.config_open = true;
-                                cx.notify();
-                            })),
-                    ),
+                                })),
+                        )
+                        .child(
+                            Self::icon_tool("run-search", IconName::Search, "搜索").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if this.search_recursive {
+                                        this.run_recursive_search(cx);
+                                    } else {
+                                        let needle = this.search_input.read(cx).value().to_string();
+                                        this.dispatch(AppAction::SetFilter(needle), cx);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                        )
+                        .child(
+                            Self::icon_tool("open-settings-p1", IconName::Settings, "设置").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.config_open = true;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                ),
             )
             .child(
-                div()
+                h_flex()
                     .id("toolbar-nav")
-                    .flex()
-                    .flex_wrap()
+                    .items_center()
                     .gap_1()
+                    .px_1()
+                    .flex_wrap()
                     .child(
-                        Button::new("back")
-                            .label("←")
+                        Self::icon_tool("back", IconName::ArrowLeft, "后退")
                             .disabled(!self.state.active_tab().can_go_back())
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.dispatch(AppAction::Back, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, _, cx| this.dispatch(AppAction::Back, cx))),
                     )
                     .child(
-                        Button::new("forward")
-                            .label("→")
+                        Self::icon_tool("forward", IconName::ArrowRight, "前进")
                             .disabled(!self.state.active_tab().can_go_forward())
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.dispatch(AppAction::Forward, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, _, cx| this.dispatch(AppAction::Forward, cx))),
                     )
                     .child(
-                        Button::new("up").label("↑").on_click(
-                            cx.listener(|this, _, _, cx| this.dispatch(AppAction::Up, cx)),
+                        Self::icon_tool("up", IconName::ArrowUp, "上级")
+                            .on_click(cx.listener(|this, _, _, cx| this.dispatch(AppAction::Up, cx))),
+                    )
+                    .child(
+                        Self::icon_tool("refresh", IconName::RotateCw, "刷新").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.refresh_active();
+                                cx.notify();
+                            }),
                         ),
                     )
-                    .child(Button::new("refresh").label("刷新").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.refresh_active();
+                    .child(Separator::vertical())
+                    .child(Self::icon_tool("op-copy", IconName::Copy, "复制").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
+                    .child(Self::icon_tool("op-cut", IconName::Replace, "剪切").on_click(cx.listener(|this, _, _, cx| this.cut_selection(cx))))
+                    .child(Self::icon_tool("op-paste", IconName::Inbox, "粘贴").on_click(cx.listener(|this, _, _, cx| this.paste_clipboard(cx))))
+                    .child(Self::icon_tool("op-delete", IconName::Delete, "删除").on_click(cx.listener(|this, _, _, cx| this.delete_selection(cx))))
+                    .child(Self::icon_tool("op-open", IconName::ExternalLink, "打开").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))))
+                    .child(
+                        Self::icon_tool("op-rename", IconName::FileText, "重命名").on_click(cx.listener(|this, _, window, cx| {
+                            let name = this.selected_entries().into_iter().next().map(|e| e.display_name).unwrap_or_default();
+                            this.rename_input.update(cx, |input, cx| input.set_value(&name, window, cx));
+                            this.message = "已填入名称，改完后点勾应用".into();
                             cx.notify();
-                        },
-                    )))
-                    .child(
-                        Button::new("new-tab")
-                            .label("+标签")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let location = this.state.active_tab().location.clone();
-                                this.dispatch(AppAction::NewTab { location }, cx);
-                            })),
+                        })),
                     )
+                    .child(Self::icon_tool("op-rename-apply", IconName::Check, "应用重命名").on_click(cx.listener(|this, _, _, cx| this.rename_selection(cx))))
+                    .child(Separator::vertical())
                     .child(
-                        Button::new("new-window")
-                            .label("新窗")
-                            .on_click(cx.listener(|_, _, _, cx| open_desktop_window(cx))),
-                    )
-                    .child(
-                        Button::new("close-tab")
-                            .label("关标签")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let id = this.state.active_id();
-                                if this.pinned_tabs.contains(&id) {
-                                    this.message = "已固定的页签需先取消固定".into();
-                                    cx.notify();
-                                    return;
-                                }
-                                this.dispatch(AppAction::CloseTab { tab: id }, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("select-all")
-                            .label("全选")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.focus_handle.focus(window, cx);
-                                let visible_keys = this
-                                    .active_snapshot()
-                                    .map(|snapshot| {
-                                        snapshot
-                                            .filtered_entries(&this.state.active_tab().filter)
-                                            .into_iter()
-                                            .map(|entry| entry.stable_key.clone())
-                                            .collect::<Vec<_>>()
-                                    })
-                                    .unwrap_or_default();
-                                this.select_all_visible(&visible_keys, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("clear-selection")
-                            .label("清除")
-                            .on_click(cx.listener(|this, _, _, cx| this.clear_selection(cx))),
-                    )
-                    .child(Button::new("op-copy").label("复制").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
-                    .child(Button::new("op-cut").label("剪切").on_click(cx.listener(|this, _, _, cx| this.cut_selection(cx))))
-                    .child(Button::new("op-paste").label("粘贴").on_click(cx.listener(|this, _, _, cx| this.paste_clipboard(cx))))
-                    .child(Button::new("op-delete").label("删除").on_click(cx.listener(|this, _, _, cx| this.delete_selection(cx))))
-                    .child(Button::new("op-purge").label("永久删").on_click(cx.listener(|this, _, _, cx| this.permanent_delete_selection(cx))))
-                    .child(Button::new("op-open").label("打开").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))))
-                    .child(
-                        Button::new("op-rename")
-                            .label("重命名")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                // P1: no permanent rename row — prompt via input placeholder + existing rename_input
-                                let name = this
-                                    .selected_entries()
-                                    .into_iter()
-                                    .next()
-                                    .map(|e| e.display_name)
-                                    .unwrap_or_default();
-                                this.rename_input.update(cx, |input, cx| {
-                                    input.set_value(&name, window, cx);
-                                });
-                                this.bulk_rename_active = false;
-                                this.message = "已填入名称：再点一次「应用重命名」或改名后点右侧".into();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("op-rename-apply")
-                            .label("应用重命名")
-                            .on_click(cx.listener(|this, _, _, cx| this.rename_selection(cx))),
-                    )
-                    .child(Button::new("op-bulk-hint").label("批量名").on_click(cx.listener(|this, _, window, cx| {
-                        this.bulk_rename_active = true;
-                        this.rename_input.update(cx, |input, cx| {
-                            input.set_value("{stem}-{i}.{ext}", window, cx);
-                        });
-                        this.message = "批量模板已填：多选后点「应用重命名」".into();
-                        cx.notify();
-                    })))
-                    .child(Button::new("op-hardlink").label("硬链").on_click(cx.listener(|this, _, _, cx| this.link_selection(true, cx))))
-                    .child(Button::new("op-symlink").label("软链").on_click(cx.listener(|this, _, _, cx| this.link_selection(false, cx))))
-                    .child(Button::new("op-recycle").label("回收站").on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))))
-                    .child(Button::new("op-clear-queue").label("清队列").on_click(cx.listener(|this, _, _, cx| this.clear_queued_ops(cx))))
-                    .child(Button::new("op-retry").label("重试").on_click(cx.listener(|this, _, _, cx| this.retry_last_operation(cx))))
-                    .child(
-                        Button::new("drag-selection-to-explorer")
-                            .label("拖出")
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.drag_selection_to_explorer(cx)),
-                            ),
-                    )
-                    .child(Button::new("toggle-tasks").label("任务").on_click(
-                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleTaskDock, cx)),
-                    ))
-                    .child(
-                        Button::new("toggle-theme")
-                            .label("主题")
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                let next = if cx.theme().mode.is_dark() {
-                                    ThemeMode::Light
-                                } else {
-                                    ThemeMode::Dark
-                                };
-                                Theme::change(next, Some(window), cx);
-                                cx.refresh_windows();
-                            })),
-                    )
-                    .child(
-                        Button::new("details-view")
-                            .label("详情")
+                        Self::icon_tool("details-view", IconName::Menu, "详情")
                             .selected(matches!(view_mode, yazi_gui_application::ViewMode::Details))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.dispatch(
-                                    AppAction::SetViewMode(yazi_gui_application::ViewMode::Details),
-                                    cx,
-                                )
+                                this.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::Details), cx)
                             })),
                     )
                     .child(
-                        Button::new("list-view")
-                            .label("列表")
+                        Self::icon_tool("list-view", IconName::EllipsisVertical, "列表")
                             .selected(matches!(view_mode, yazi_gui_application::ViewMode::List))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.dispatch(
-                                    AppAction::SetViewMode(yazi_gui_application::ViewMode::List),
-                                    cx,
-                                )
+                                this.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::List), cx)
                             })),
                     )
                     .child(
-                        Button::new("grid-view")
-                            .label("网格")
+                        Self::icon_tool("grid-view", IconName::GalleryVerticalEnd, "网格")
                             .selected(matches!(view_mode, yazi_gui_application::ViewMode::Grid))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.dispatch(
-                                    AppAction::SetViewMode(yazi_gui_application::ViewMode::Grid),
-                                    cx,
-                                )
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().w(px(40.)).child("地址"))
-                    .child(Input::new(&self.address_input).id("address-input").flex_1())
-                    .child(
-                        Button::new("go-address")
-                            .label("转到")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let value = this.address_input.read(cx).value().to_string();
-                                this.navigate_address(value, cx);
+                                this.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::Grid), cx)
                             })),
                     )
-                    .child(Input::new(&self.rename_input).id("rename-input").w(px(160.))),
+                    .child(
+                        Self::icon_tool("toggle-theme", IconName::Sun, "主题").on_click(cx.listener(|_, _, window, cx| {
+                            let next = if cx.theme().mode.is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
+                            Theme::change(next, Some(window), cx);
+                            cx.refresh_windows();
+                        })),
+                    )
+                    .child(Input::new(&self.rename_input).id("rename-input").w(px(140.))),
             )
-            .child(div().flex().gap_1().children(tabs))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .child(Input::new(&self.address_input).id("address-input").flex_1())
+                    .child(
+                        Self::icon_tool("go-address", IconName::ChevronRight, "转到").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let value = this.address_input.read(cx).value().to_string();
+                                this.navigate_address(value, cx);
+                            }),
+                        ),
+                    ),
+            )
+.child(tabs_bar)
             .child(div().text_sm().child(self.search_status.clone()))
 
             .when(self.palette_open, |element| {
@@ -2815,7 +2723,7 @@ impl Render for DesktopShell {
                                         .p_4()
                                         .gap_2()
                                         .border_1()
-                                        .border_color(rgb(0x64748b))
+                                        .border_color(cx.theme().border)
                                         .bg(cx.theme().background)
                                         .child(div().text_sm().child(format!("粘贴冲突：{names}")))
                                         .child(
@@ -3072,7 +2980,7 @@ impl Render for DesktopShell {
                                 .min_h_0()
                                 .h_full()
                                 .border_1()
-                                .border_color(rgb(0x64748b))
+                                .border_color(cx.theme().border)
                                 .p_1()
                                 .gap_1()
                                 .child(div().flex().gap_1().child(fav_btn).child(parent_btn))
@@ -3125,7 +3033,7 @@ impl Render for DesktopShell {
                                 .min_h_0()
                                 .h_full()
                                 .border_1()
-                                .border_color(rgb(0x64748b))
+                                .border_color(cx.theme().border)
                                 .p_1()
                                 .gap_1()
                                 .child(div().text_sm().child(title))
@@ -3239,7 +3147,7 @@ impl Render for DesktopShell {
                                 .flex()
                                 .flex_col()
                                 .border_1()
-                                .border_color(rgb(0x64748b))
+                                .border_color(cx.theme().border)
                                 .p_2()
                                 .gap_1()
                                 .child(div().child("预览"))
@@ -3264,7 +3172,7 @@ impl Render for DesktopShell {
                     div()
                         .h(px(140.))
                         .border_1()
-                        .border_color(rgb(0x64748b))
+                        .border_color(cx.theme().border)
                         .bg(rgb(0x0f172a))
                         .p_2()
                         .child(div().text_sm().child("任务 Dock"))
@@ -3272,32 +3180,17 @@ impl Render for DesktopShell {
                 )
             })
             .child(
-                div()
-                    .id("status-bar")
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(rgb(0x64748b))
-                    .pt_1()
-                    .child(
-                        Button::new("toggle-sidebar")
-                            .label(if self.state.layout.sidebar_visible { "侧栏·开" } else { "侧栏·关" })
+                StatusBar::new()
+                    .left(
+                        Self::icon_tool("toggle-sidebar", IconName::PanelLeft, "侧栏")
                             .selected(self.state.layout.sidebar_visible)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::ToggleSidebar, cx);
                             })),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_sm()
-                            .child(format!("{status} · {}", self.external_drop_summary)),
-                    )
-                    .child(
-                        Button::new("toggle-preview")
-                            .label(if self.state.layout.preview_visible { "预览·开" } else { "预览·关" })
+                    .child(format!("{status} · {}", self.external_drop_summary))
+                    .right(
+                        Self::icon_tool("toggle-preview", IconName::PanelRight, "预览")
                             .selected(self.state.layout.preview_visible)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::TogglePreview, cx);
@@ -3549,12 +3442,12 @@ fn rubber_band_hit_keys(
 }
 
 fn open_desktop_window(cx: &mut App) {
-    // 800x600, shown but not activated — user brings it forward from the taskbar.
+    // 800x600, background; TitleBar owns drag / double-click.
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(size(px(800.), px(600.)), cx)),
         focus: false,
         show: true,
-        ..Default::default()
+        ..TitleBar::window_options()
     };
     cx.spawn(async move |cx| {
         cx.open_window(options, |window, cx| {
