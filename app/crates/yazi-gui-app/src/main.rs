@@ -172,9 +172,11 @@ pub(crate) struct DesktopShell {
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
     dock_area: Entity<gpui_kit::component::dock::DockArea>,
+    dock_skin: std::rc::Rc<gpui_kit::component::dock::DockSkin>,
     sidebar_panel: Entity<dock_panels::SidebarPanel>,
     files_panel: Entity<dock_panels::FilesPanel>,
     preview_panel: Entity<dock_panels::PreviewPanel>,
+    tasks_panel: Entity<dock_panels::TasksPanel>,
 }
 
 #[derive(Clone, Copy)]
@@ -2295,9 +2297,40 @@ fn selected_entries(&self) -> Vec<Entry> {
             &self.dock_area,
             self.state.layout.sidebar_visible,
             self.state.layout.preview_visible,
+            self.state.layout.task_dock_visible,
             window,
             cx,
         );
+    }
+
+    pub(crate) fn render_tasks_pane(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let lines = if self.task_log.is_empty() {
+            vec!["任务 Dock：暂无操作记录".to_owned()]
+        } else {
+            self.task_log.iter().cloned().collect::<Vec<_>>()
+        };
+        div()
+            .id("tasks-pane")
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .p_2()
+            .gap_1()
+            .child(div().text_sm().child("任务"))
+            .child(
+                div()
+                    .id("tasks-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .children(lines.into_iter().map(|line| div().text_sm().child(line))),
+            )
+            .into_any_element()
     }
 
 }
@@ -3113,35 +3146,35 @@ impl Render for DesktopShell {
                     .min_w_0()
                     .child(self.dock_area.clone()),
             )
-            .when(self.state.layout.task_dock_visible, |element| {
-                let lines = if self.task_log.is_empty() {
-                    vec!["任务 Dock：暂无操作任务".to_owned()]
-                } else {
-                    self.task_log.iter().cloned().collect::<Vec<_>>()
-                };
-                element.child(
-                    div()
-                        .h(px(140.))
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(rgb(0x0f172a))
-                        .p_2()
-                        .child(div().text_sm().child("任务 Dock"))
-                        .children(lines.into_iter().map(|line| div().text_sm().child(line))),
-                )
-            })
+
             .child(
                 StatusBar::new()
                     .left(
-                        Self::icon_tool("toggle-sidebar", IconName::PanelLeft, "侧栏")
+                        Button::new("toggle-left-dock")
+                            .ghost()
+                            .icon(IconName::PanelLeft)
+                            .tooltip("侧栏")
                             .selected(self.state.layout.sidebar_visible)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::ToggleSidebar, cx);
                             })),
                     )
+                    .left(
+                        Button::new("toggle-bottom-dock")
+                            .ghost()
+                            .icon(IconName::PanelBottom)
+                            .tooltip("任务")
+                            .selected(self.state.layout.task_dock_visible)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(AppAction::ToggleTaskDock, cx);
+                            })),
+                    )
                     .child(format!("{status} · {}", self.external_drop_summary))
                     .right(
-                        Self::icon_tool("toggle-preview", IconName::PanelRight, "预览")
+                        Button::new("toggle-right-dock")
+                            .ghost()
+                            .icon(IconName::PanelRight)
+                            .tooltip("预览")
                             .selected(self.state.layout.preview_visible)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::TogglePreview, cx);
@@ -3206,15 +3239,22 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             },
         );
         let weak_shell = cx.weak_entity();
-        let (dock_area, sidebar_panel, files_panel, preview_panel) = dock_panels::build_workspace_dock(
+        let workspace_dock = dock_panels::build_workspace_dock(
             weak_shell,
             layout.sidebar_width as f32,
             layout.preview_width as f32,
             layout.sidebar_visible,
             layout.preview_visible,
+            layout.task_dock_visible,
             window,
             cx,
         );
+        let dock_area = workspace_dock.dock_area;
+        let dock_skin = workspace_dock.skin;
+        let sidebar_panel = workspace_dock.sidebar;
+        let files_panel = workspace_dock.files;
+        let preview_panel = workspace_dock.preview;
+        let tasks_panel = workspace_dock.tasks;
         let mut shell = DesktopShell {
             state: WindowSession::with_layout(initial, layout),
             bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities.clone()),
@@ -3278,9 +3318,11 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             layout_store,
             _watcher_tick: None,
             dock_area,
+            dock_skin,
             sidebar_panel,
             files_panel,
             preview_panel,
+            tasks_panel,
         };
         shell.reload_keymap_bindings();
         shell.reload_yazi_config();
@@ -3326,6 +3368,10 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         shell
             .preview_panel
             .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
+        shell
+            .tasks_panel
+            .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
+        let _ = &shell.dock_skin;
     });
     cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
 }
