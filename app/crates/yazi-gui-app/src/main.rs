@@ -1,4 +1,4 @@
-mod operations;
+﻿mod operations;
 mod preview;
 mod search;
 mod keymap;
@@ -96,6 +96,12 @@ struct ConflictPrompt {
 
 /// Phase-C desktop shell. It intentionally has no filesystem APIs: listings
 /// and directory notifications are requested only through bridge sessions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SidebarMode {
+    Favorites,
+    Parent,
+}
+
 struct DesktopShell {
     state: WindowSession,
     bridge: Bridge,
@@ -134,6 +140,15 @@ struct DesktopShell {
     search_generation: u64,
     search_status: String,
     search_hits: Vec<SearchHit>,
+    /// Favorites | Parent mode for the left sidebar (P1 / 0023).
+    sidebar_mode: SidebarMode,
+    favorites: Vec<(String, String)>,
+    /// When true, title-bar search runs recursive; else filters current dir names via SetFilter.
+    search_recursive: bool,
+    /// false = click selects / double-click opens (default); true = single click opens.
+    open_on_single_click: bool,
+    pinned_tabs: std::collections::BTreeSet<TabId>,
+
     palette_open: bool,
     keymap_open: bool,
     palette_input: Entity<InputState>,
@@ -381,13 +396,22 @@ impl DesktopShell {
             selection.select_only(&entry.stable_key, visible_keys);
         }
 
-        if click_count >= 2 && entry.is_directory {
-            self.dispatch(
-                AppAction::Navigate {
-                    location: entry.location.clone(),
-                },
-                cx,
-            );
+        let open_now = if self.open_on_single_click {
+            click_count >= 1 && !modifiers.shift && !modifiers.control
+        } else {
+            click_count >= 2
+        };
+        if open_now {
+            if entry.is_directory {
+                self.dispatch(
+                    AppAction::Navigate {
+                        location: entry.location.clone(),
+                    },
+                    cx,
+                );
+            } else {
+                self.open_selection(cx);
+            }
         } else {
             self.schedule_preview_refresh(cx);
             cx.notify();
@@ -1191,6 +1215,29 @@ fn selected_entries(&self) -> Vec<Entry> {
         self.plan_and_run(OperationKind::Copy, sources, Some(destination), cx);
     }
 
+
+    fn format_size_label(entry: &Entry) -> String {
+        if entry.is_directory {
+            return "—".into();
+        }
+        let Some(n) = entry.size_bytes else {
+            return "?".into();
+        };
+        const KB: f64 = 1024.0;
+        const MB: f64 = KB * 1024.0;
+        const GB: f64 = MB * 1024.0;
+        let n = n as f64;
+        if n >= GB {
+            format!("{:.1} GB", n / GB)
+        } else if n >= MB {
+            format!("{:.1} MB", n / MB)
+        } else if n >= KB {
+            format!("{:.1} KB", n / KB)
+        } else {
+            format!("{n:.0} B")
+        }
+    }
+
     fn entry_row(
         &mut self,
         index: usize,
@@ -1263,7 +1310,10 @@ fn selected_entries(&self) -> Vec<Entry> {
             .child(div().flex_1().child(label))
             .when(
                 matches!(view_mode, yazi_gui_application::ViewMode::Details),
-                |row| row.child(div().w(px(80.)).text_sm().child(metadata)),
+                |row| {
+                    row.child(div().w(px(72.)).text_sm().child(Self::format_size_label(entry)))
+                        .child(div().w(px(64.)).text_sm().child(metadata))
+                },
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -1846,12 +1896,60 @@ impl Render for DesktopShell {
             .map(|tab| {
                 let id = tab.id;
                 let active = id == self.state.active_id();
-                Button::new(("tab", tab.id.0))
-                    .label(tab.location.as_str())
-                    .selected(active)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dispatch(AppAction::SelectTab { tab: id }, cx);
-                    }))
+                let pinned = self.pinned_tabs.contains(&id);
+                let title = {
+                    let raw = tab.location.as_str();
+                    let short = std::path::Path::new(raw)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(raw);
+                    if pinned {
+                        format!("📌 {short}")
+                    } else {
+                        short.to_string()
+                    }
+                };
+                div()
+                    .id(("tab-wrap", tab.id.0))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new(("tab", tab.id.0))
+                            .label(title)
+                            .selected(active)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.dispatch(AppAction::SelectTab { tab: id }, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(("tab-pin", tab.id.0))
+                            .label(if pinned { "固定" } else { "钉" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.pinned_tabs.contains(&id) {
+                                    this.pinned_tabs.remove(&id);
+                                    this.message = "已取消固定页签".into();
+                                } else {
+                                    this.pinned_tabs.insert(id);
+                                    this.message = "已固定页签".into();
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new(("tab-close", tab.id.0))
+                            .label("×")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.pinned_tabs.contains(&id) {
+                                    this.message = "已固定的页签需先取消固定".into();
+                                    cx.notify();
+                                    return;
+                                }
+                                this.pinned_tabs.remove(&id);
+                                this.dispatch(AppAction::CloseTab { tab: id }, cx);
+                            })),
+                    )
+                    .into_any_element()
             })
             .collect::<Vec<_>>();
         let entries = self
@@ -1965,8 +2063,14 @@ impl Render for DesktopShell {
                         .flex_1()
                         .child(format!("名称（已接收 {directory_entry_count} 项）")),
                 )
-                .child(div().w(px(80.)).child("类型"))
+                .child(div().w(px(72.)).child("大小"))
+                .child(div().w(px(64.)).child("类型"))
         });
+        let up_row = Button::new("parent-up-row")
+            .label("↑ …")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.dispatch(AppAction::Up, cx);
+            }));
         let viewport = div()
             .id("file-viewport")
             .flex_1()
@@ -1977,6 +2081,7 @@ impl Render for DesktopShell {
             .border_color(rgb(0x64748b))
             .flex()
             .flex_col()
+            .child(up_row)
             .children(details_header)
             .child(
                 // Same contract as yazi-gui-poc: definite height wrapper, then
@@ -2017,7 +2122,7 @@ impl Render for DesktopShell {
                     ),
             )
             .into_any_element();
-        let location = self.state.active_tab().location.as_str().to_owned();
+        let _location = self.state.active_tab().location.as_str().to_owned();
         let loading = self.active_snapshot().is_some_and(FolderSnapshot::loading);
         let error = self
             .active_snapshot()
@@ -2307,11 +2412,58 @@ impl Render for DesktopShell {
             })
             .child(
                 div()
+                    .id("titlebar-search")
                     .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().text_sm().child("搜索"))
+                    .child(Input::new(&self.search_input).id("folder-search").flex_1())
+                    .child(
+                        Button::new("toggle-recursive")
+                            .label(if self.search_recursive { "递归·开" } else { "递归·关" })
+                            .selected(self.search_recursive)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_recursive = !this.search_recursive;
+                                this.message = if this.search_recursive {
+                                    "搜索：递归子目录".into()
+                                } else {
+                                    "搜索：仅过滤当前目录名".into()
+                                };
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("run-search")
+                            .label("执行")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.search_recursive {
+                                    this.run_recursive_search(cx);
+                                } else {
+                                    let needle = this.search_input.read(cx).value().to_string();
+                                    this.dispatch(AppAction::SetFilter(needle), cx);
+                                    this.message = "已按名称过滤当前目录".into();
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("open-settings-p1")
+                            .label("设置")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.config_open = true;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("toolbar-nav")
+                    .flex()
+                    .flex_wrap()
                     .gap_1()
                     .child(
                         Button::new("back")
-                            .label("← 后退")
+                            .label("←")
                             .disabled(!self.state.active_tab().can_go_back())
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.dispatch(AppAction::Back, cx)),
@@ -2319,14 +2471,14 @@ impl Render for DesktopShell {
                     )
                     .child(
                         Button::new("forward")
-                            .label("前进 →")
+                            .label("→")
                             .disabled(!self.state.active_tab().can_go_forward())
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.dispatch(AppAction::Forward, cx)),
                             ),
                     )
                     .child(
-                        Button::new("up").label("↑ 上级").on_click(
+                        Button::new("up").label("↑").on_click(
                             cx.listener(|this, _, _, cx| this.dispatch(AppAction::Up, cx)),
                         ),
                     )
@@ -2338,7 +2490,7 @@ impl Render for DesktopShell {
                     )))
                     .child(
                         Button::new("new-tab")
-                            .label("+ 新标签")
+                            .label("+标签")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let location = this.state.active_tab().location.clone();
                                 this.dispatch(AppAction::NewTab { location }, cx);
@@ -2346,19 +2498,20 @@ impl Render for DesktopShell {
                     )
                     .child(
                         Button::new("new-window")
-                            .label("新窗口")
+                            .label("新窗")
                             .on_click(cx.listener(|_, _, _, cx| open_desktop_window(cx))),
                     )
                     .child(
                         Button::new("close-tab")
-                            .label("关闭标签")
+                            .label("关标签")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.dispatch(
-                                    AppAction::CloseTab {
-                                        tab: this.state.active_id(),
-                                    },
-                                    cx,
-                                );
+                                let id = this.state.active_id();
+                                if this.pinned_tabs.contains(&id) {
+                                    this.message = "已固定的页签需先取消固定".into();
+                                    cx.notify();
+                                    return;
+                                }
+                                this.dispatch(AppAction::CloseTab { tab: id }, cx);
                             })),
                     )
                     .child(
@@ -2381,72 +2534,58 @@ impl Render for DesktopShell {
                     )
                     .child(
                         Button::new("clear-selection")
-                            .label("清除选择")
+                            .label("清除")
                             .on_click(cx.listener(|this, _, _, cx| this.clear_selection(cx))),
                     )
-                    .child(
-                        Button::new("drag-selection-to-explorer")
-                            .label("拖到 Explorer")
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.drag_selection_to_explorer(cx)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                                        .child(Button::new("op-copy").label("复制").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
+                    .child(Button::new("op-copy").label("复制").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
                     .child(Button::new("op-cut").label("剪切").on_click(cx.listener(|this, _, _, cx| this.cut_selection(cx))))
                     .child(Button::new("op-paste").label("粘贴").on_click(cx.listener(|this, _, _, cx| this.paste_clipboard(cx))))
                     .child(Button::new("op-delete").label("删除").on_click(cx.listener(|this, _, _, cx| this.delete_selection(cx))))
-                    .child(Button::new("op-purge").label("永久删除").on_click(cx.listener(|this, _, _, cx| this.permanent_delete_selection(cx))))
+                    .child(Button::new("op-purge").label("永久删").on_click(cx.listener(|this, _, _, cx| this.permanent_delete_selection(cx))))
                     .child(Button::new("op-open").label("打开").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))))
-                    .child(Button::new("op-hardlink").label("硬链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(true, cx))))
-                    .child(Button::new("op-symlink").label("符号链接").on_click(cx.listener(|this, _, _, cx| this.link_selection(false, cx))))
-                    .child(Button::new("op-clear-queue").label("清队列").on_click(cx.listener(|this, _, _, cx| this.clear_queued_ops(cx))))
+                    .child(
+                        Button::new("op-rename")
+                            .label("重命名")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                // P1: no permanent rename row — prompt via input placeholder + existing rename_input
+                                let name = this
+                                    .selected_entries()
+                                    .into_iter()
+                                    .next()
+                                    .map(|e| e.display_name)
+                                    .unwrap_or_default();
+                                this.rename_input.update(cx, |input, cx| {
+                                    input.set_value(&name, window, cx);
+                                });
+                                this.bulk_rename_active = false;
+                                this.message = "已填入名称：再点一次「应用重命名」或改名后点右侧".into();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("op-rename-apply")
+                            .label("应用重命名")
+                            .on_click(cx.listener(|this, _, _, cx| this.rename_selection(cx))),
+                    )
                     .child(Button::new("op-bulk-hint").label("批量名").on_click(cx.listener(|this, _, window, cx| {
                         this.bulk_rename_active = true;
                         this.rename_input.update(cx, |input, cx| {
                             input.set_value("{stem}-{i}.{ext}", window, cx);
                         });
-                        this.message = "已填批量模板：多选后点重命名".into();
+                        this.message = "批量模板已填：多选后点「应用重命名」".into();
                         cx.notify();
                     })))
+                    .child(Button::new("op-hardlink").label("硬链").on_click(cx.listener(|this, _, _, cx| this.link_selection(true, cx))))
+                    .child(Button::new("op-symlink").label("软链").on_click(cx.listener(|this, _, _, cx| this.link_selection(false, cx))))
                     .child(Button::new("op-recycle").label("回收站").on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))))
-                    .child(Button::new("op-retry").label("重试失败").on_click(cx.listener(|this, _, _, cx| this.retry_last_operation(cx)))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .items_center()
-                    .child(div().w(px(56.)).child("重命名："))
-                    .child(Input::new(&self.rename_input).id("rename-input").flex_1())
+                    .child(Button::new("op-clear-queue").label("清队列").on_click(cx.listener(|this, _, _, cx| this.clear_queued_ops(cx))))
+                    .child(Button::new("op-retry").label("重试").on_click(cx.listener(|this, _, _, cx| this.retry_last_operation(cx))))
                     .child(
-                        Button::new("op-rename")
-                            .label("重命名")
-                            .on_click(cx.listener(|this, _, _, cx| this.rename_selection(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(Button::new("toggle-sidebar").label("侧栏").on_click(
-                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleSidebar, cx)),
-                    ))
-                    .child(Button::new("toggle-preview").label("预览").on_click(
-                        cx.listener(|this, _, _, cx| this.dispatch(AppAction::TogglePreview, cx)),
-                    ))
-                    .child(
-                        Button::new("toggle-parent-pane")
-                            .label("Parent")
-                            .selected(self.state.layout.parent_pane_visible)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.dispatch(AppAction::ToggleParentPane, cx);
-                                this.refresh_parent_pane();
-                            })),
+                        Button::new("drag-selection-to-explorer")
+                            .label("拖出")
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.drag_selection_to_explorer(cx)),
+                            ),
                     )
                     .child(Button::new("toggle-tasks").label("任务").on_click(
                         cx.listener(|this, _, _, cx| this.dispatch(AppAction::ToggleTaskDock, cx)),
@@ -2500,18 +2639,10 @@ impl Render for DesktopShell {
             )
             .child(
                 div()
-                    .p_2()
-                    .border_1()
-                    .border_color(rgb(0x64748b))
-                    .child(format!("地址：{location}")),
-            )
-            .child(div().flex().gap_1().children(tabs))
-            .child(
-                div()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(div().w(px(56.)).child("地址栏："))
+                    .child(div().w(px(40.)).child("地址"))
                     .child(Input::new(&self.address_input).id("address-input").flex_1())
                     .child(
                         Button::new("go-address")
@@ -2520,29 +2651,10 @@ impl Render for DesktopShell {
                                 let value = this.address_input.read(cx).value().to_string();
                                 this.navigate_address(value, cx);
                             })),
-                    ),
+                    )
+                    .child(Input::new(&self.rename_input).id("rename-input").w(px(160.))),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().w(px(56.)).child("筛选："))
-                    .child(Input::new(&self.filter_input).id("folder-filter").flex_1()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(div().w(px(56.)).child("搜索："))
-                    .child(Input::new(&self.search_input).id("folder-search").flex_1())
-                    .child(
-                        Button::new("run-search")
-                            .label("搜索")
-                            .on_click(cx.listener(|this, _, _, cx| this.run_recursive_search(cx))),
-                    ),
-            )
+            .child(div().flex().gap_1().children(tabs))
             .child(div().text_sm().child(self.search_status.clone()))
 
             .when(self.palette_open, |element| {
@@ -2805,7 +2917,25 @@ impl Render for DesktopShell {
                                             this.save_user_config(cx)
                                         })),
                                 )
+                                
                                 .child(
+                                    Button::new("config-open-gesture")
+                                        .label(if self.open_on_single_click {
+                                            "打开：单击打开"
+                                        } else {
+                                            "打开：单击选中 / 双击打开"
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.open_on_single_click = !this.open_on_single_click;
+                                            this.message = if this.open_on_single_click {
+                                                "已切换：单击打开".into()
+                                            } else {
+                                                "已切换：单击选中 / 双击打开".into()
+                                            };
+                                            cx.notify();
+                                        })),
+                                )
+.child(
                                     Button::new("config-theme")
                                         .label("切换深浅色")
                                         .on_click(cx.listener(|_, _, window, cx| {
@@ -2836,32 +2966,136 @@ impl Render for DesktopShell {
                     .flex()
                     .gap_2()
                     .when(self.state.layout.sidebar_visible, |element| {
+                        let mode = self.sidebar_mode;
+                        let fav_btn = Button::new("side-fav")
+                            .label("收藏")
+                            .selected(matches!(mode, SidebarMode::Favorites))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar_mode = SidebarMode::Favorites;
+                                cx.notify();
+                            }));
+                        let parent_btn = Button::new("side-parent")
+                            .label("Parent")
+                            .selected(matches!(mode, SidebarMode::Parent))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar_mode = SidebarMode::Parent;
+                                this.state.layout.parent_pane_visible = true;
+                                this.refresh_parent_pane();
+                                cx.notify();
+                            }));
+                        let body: AnyElement = match mode {
+                            SidebarMode::Favorites => {
+                                let items = self.favorites.clone();
+                                div()
+                                    .id("fav-list")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_y_scrollbar()
+                                    .children(items.into_iter().enumerate().map(|(index, (label, path))| {
+                                        Button::new(("fav", index as u64))
+                                            .label(label)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.navigate_address(path.clone(), cx);
+                                            }))
+                                    }))
+                                    .into_any_element()
+                            }
+                            SidebarMode::Parent => {
+                                let parent_loc = self.parent_location.clone();
+                                let current = self.state.active_tab().location.as_str().to_string();
+                                let mut entries = self
+                                    .parent_watch
+                                    .snapshot()
+                                    .map(|snap| snap.entries().to_vec())
+                                    .unwrap_or_default();
+                                const PARENT_LIST_CAP: usize = 400;
+                                if entries.len() > PARENT_LIST_CAP {
+                                    entries.truncate(PARENT_LIST_CAP);
+                                }
+                                let title = parent_loc
+                                    .as_ref()
+                                    .map(|l| format!("Parent · {}", l.as_str()))
+                                    .unwrap_or_else(|| "Parent · (none)".into());
+                                div()
+                                    .id("side-parent-list")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .gap_1()
+                                    .child(div().text_sm().child(title))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scrollbar()
+                                            .children(entries.into_iter().enumerate().map(|(index, entry)| {
+                                                let loc = entry.location.clone();
+                                                let highlight = {
+                                                    let norm = |s: &str| {
+                                                        s.replace('/', "\\")
+                                                            .trim_end_matches('\\')
+                                                            .to_ascii_lowercase()
+                                                    };
+                                                    let cur = norm(&current);
+                                                    let loc_s = norm(loc.as_str());
+                                                    cur == loc_s
+                                                        || std::path::Path::new(&current)
+                                                            .file_name()
+                                                            .and_then(|n| n.to_str())
+                                                            .is_some_and(|name| {
+                                                                name.eq_ignore_ascii_case(&entry.display_name)
+                                                            })
+                                                };
+                                                let label = if entry.is_directory {
+                                                    format!("[D] {}", entry.display_name)
+                                                } else {
+                                                    entry.display_name.clone()
+                                                };
+                                                Button::new(("side-parent-entry", index as u64))
+                                                    .label(label)
+                                                    .selected(highlight)
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.dispatch(
+                                                            AppAction::Navigate { location: loc.clone() },
+                                                            cx,
+                                                        );
+                                                    }))
+                                            })),
+                                    )
+                                    .into_any_element()
+                            }
+                        };
+                        // Search hits under favorites when recursive search has results
                         let hits = self.search_hits.clone();
                         element.child(
                             div()
                                 .w(px(self.state.layout.sidebar_width as f32))
                                 .min_h_0()
+                                .h_full()
                                 .border_1()
                                 .border_color(rgb(0x64748b))
-                                .p_2()
-                                .child("侧栏 / 搜索结果")
-                                .child(div().text_sm().child(self.search_status.clone()))
-                                .children(hits.into_iter().enumerate().map(|(index, hit)| {
-                                    let label = if hit.is_directory {
-                                        format!("[目录] {}", hit.path.display())
-                                    } else {
-                                        format!("{}", hit.path.display())
-                                    };
-                                    Button::new(("search-hit", index as u64))
-                                        .label(label)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_search_hit(hit.clone(), cx);
+                                .p_1()
+                                .gap_1()
+                                .child(div().flex().gap_1().child(fav_btn).child(parent_btn))
+                                .child(body)
+                                .when(!hits.is_empty(), |el| {
+                                    el.child(div().text_sm().child("搜索结果"))
+                                        .children(hits.into_iter().enumerate().take(30).map(|(index, hit)| {
+                                            let label = if hit.is_directory {
+                                                format!("[目录] {}", hit.path.display())
+                                            } else {
+                                                format!("{}", hit.path.display())
+                                            };
+                                            Button::new(("search-hit", index as u64))
+                                                .label(label)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.open_search_hit(hit.clone(), cx);
+                                                }))
                                         }))
-                                })),
+                                }),
                         )
                     })
                     
-                    .when(self.state.layout.parent_pane_visible, |element| {
+                    .when(false && self.state.layout.parent_pane_visible, |element| { // P1: parent lives in sidebar
                         let parent_loc = self.parent_location.clone();
                         let current = self.state.active_tab().location.as_str().to_string();
                         let mut entries = self
@@ -3037,9 +3271,57 @@ impl Render for DesktopShell {
                         .children(lines.into_iter().map(|line| div().text_sm().child(line))),
                 )
             })
-            .child(div().text_sm().child(status))
-            .child(div().text_sm().child(self.external_drop_summary.clone()))
+            .child(
+                div()
+                    .id("status-bar")
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(rgb(0x64748b))
+                    .pt_1()
+                    .child(
+                        Button::new("toggle-sidebar")
+                            .label(if self.state.layout.sidebar_visible { "侧栏·开" } else { "侧栏·关" })
+                            .selected(self.state.layout.sidebar_visible)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(AppAction::ToggleSidebar, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .child(format!("{status} · {}", self.external_drop_summary)),
+                    )
+                    .child(
+                        Button::new("toggle-preview")
+                            .label(if self.state.layout.preview_visible { "预览·开" } else { "预览·关" })
+                            .selected(self.state.layout.preview_visible)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dispatch(AppAction::TogglePreview, cx);
+                            })),
+                    ),
+            )
     }
+}
+
+
+fn dirs_desktop() -> String {
+    std::env::var("USERPROFILE")
+        .map(|h| format!("{h}\\Desktop"))
+        .unwrap_or_else(|_| "C:\\".into())
+}
+fn dirs_documents() -> String {
+    std::env::var("USERPROFILE")
+        .map(|h| format!("{h}\\Documents"))
+        .unwrap_or_else(|_| "C:\\".into())
+}
+fn dirs_downloads() -> String {
+    std::env::var("USERPROFILE")
+        .map(|h| format!("{h}\\Downloads"))
+        .unwrap_or_else(|_| "C:\\".into())
 }
 
 fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
@@ -3056,7 +3338,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     let layout_store = LayoutStore::user_default();
     let layout = layout_store.load();
     let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("输入新名称后点「重命名」"));
-    let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("递归搜索子目录中的名称，Enter 或点搜索"));
+    let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索（默认过滤当前目录；开递归后搜子树）"));
     let palette_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter commands..."));
     let shell_executor = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
     let capabilities = shell_executor.clone();
@@ -3114,6 +3396,15 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             search_generation: 0,
             search_status: "搜索：输入关键字后回车".into(),
             search_hits: Vec::new(),
+            sidebar_mode: SidebarMode::Favorites,
+            favorites: vec![
+                ("桌面".into(), dirs_desktop()),
+                ("文档".into(), dirs_documents()),
+                ("下载".into(), dirs_downloads()),
+            ],
+            search_recursive: false,
+            open_on_single_click: false,
+            pinned_tabs: std::collections::BTreeSet::new(),
             palette_open: false,
             keymap_open: false,
             palette_input,
@@ -3150,7 +3441,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         shell._watcher_tick = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(100))
+                    .timer(Duration::from_millis(250))
                     .await;
                 if !cx.update(|cx| {
                     this.update(cx, |shell, cx| {

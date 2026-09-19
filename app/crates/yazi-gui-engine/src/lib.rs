@@ -97,6 +97,8 @@ pub struct Entry {
     pub location: Location,
     pub display_name: String,
     pub is_directory: bool,
+    /// File size in bytes; None for directories or when unknown.
+    pub size_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -389,14 +391,16 @@ impl FileEngine for PagedVfsEngine {
 
 fn local_entry(entry: fs::DirEntry) -> Result<Entry, std::io::Error> {
     let path = entry.path();
-    let metadata = entry.file_type()?;
+    let metadata = entry.metadata()?;
     let display_name = entry.file_name().to_string_lossy().into_owned();
     let location = file_location_from_path(&path).map_err(std::io::Error::other)?;
+    let is_directory = metadata.is_dir();
     Ok(Entry {
         stable_key: path.to_string_lossy().into_owned(),
         location,
         display_name,
-        is_directory: metadata.is_dir(),
+        is_directory,
+        size_bytes: if is_directory { None } else { Some(metadata.len()) },
     })
 }
 
@@ -479,6 +483,7 @@ mod tests {
                 location,
                 display_name: "a.txt".into(),
                 is_directory: false,
+            size_bytes: None,
             }],
         );
         for event in engine.list(request.clone()) {
@@ -557,6 +562,7 @@ mod tests {
                 location: Location::parse("remote://server/home/item").expect("item"),
                 display_name: "item".into(),
                 is_directory: false,
+            size_bytes: None,
             }]]),
         }));
         let events = engine.list(request.clone());
@@ -630,6 +636,7 @@ mod tests {
             location: Location::parse("remote://server/home/a").expect("entry"),
             display_name: "a".into(),
             is_directory: false,
+            size_bytes: None,
         };
         let engine =
             PagedVfsEngine::with_pages(location.clone(), vec![vec![entry.clone()], vec![]]);
