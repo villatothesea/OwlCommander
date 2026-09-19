@@ -1,145 +1,439 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>YaziGPUI · Full Toolbar Layout Preview</title>
+<title>YaziGPUI · Layout Demo (Tabler icons)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.34.1/tabler-icons.min.css" />
 <style>
   :root {
-    --bg:#1e1e22; --bg2:#25252b; --bg3:#2c2c34; --bd:#3a3a44; --bd2:#4a4a58;
-    --tx:#e8e8ed; --dim:#9a9aa8; --acc:#6c8cff; --acc2:rgba(108,140,255,.18);
-    --font:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-    --mono:"Cascadia Code",Consolas,ui-monospace,monospace;
+    --bg: #1c1c21;
+    --bg2: #24242b;
+    --bg3: #2d2d36;
+    --bd: #3c3c48;
+    --bd2: #4c4c5a;
+    --tx: #ececf1;
+    --dim: #9898a6;
+    --acc: #6c8cff;
+    --acc-soft: rgba(108,140,255,.16);
+    --ok: #5dcea0;
+    --radius: 7px;
+    --font: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: "Cascadia Code", Consolas, ui-monospace, monospace;
   }
-  *{box-sizing:border-box}
-  body{margin:0;background:#121216;color:var(--tx);font:12.5px/1.4 var(--font);padding:24px 16px 48px}
-  h1{margin:0 0 6px;font-size:18px}
-  .lead{color:var(--dim);max-width:70ch;margin:0 0 16px}
-  .wrap{max-width:1180px;margin:0 auto}
-  .chrome{width:800px;max-width:100%;height:600px;margin:0 auto;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--bd2);border-radius:10px;overflow:hidden;box-shadow:0 16px 48px rgba(0,0,0,.5)}
-  .titlebar{height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;background:linear-gradient(180deg,#2a2a32,#222228);border-bottom:1px solid var(--bd);color:var(--dim)}
-  .dots{display:flex;gap:6px}.dots i{width:10px;height:10px;border-radius:50%;background:#555;display:block}
-  .dots .r{background:#ff5f57}.dots .y{background:#febc2e}.dots .g{background:#28c840}
-  .tabs{display:flex;gap:2px;padding:6px 8px 0;background:var(--bg2);border-bottom:1px solid var(--bd)}
-  .tab{padding:6px 12px;border-radius:8px 8px 0 0;color:var(--dim)}.tab.on{background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-bottom-color:var(--bg)}
-  .tool{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--bd);background:var(--bg)}
-  .tool.ops{background:var(--bg2)}
-  .btn{height:24px;padding:0 8px;border-radius:6px;border:1px solid var(--bd);background:var(--bg3);color:var(--tx);font:inherit;font-size:11.5px;white-space:nowrap}
-  .btn.dim{color:var(--dim);background:transparent}
-  .btn.on{background:var(--acc2);border-color:color-mix(in srgb,var(--acc) 45%,var(--bd));color:#c9d4ff}
-  .addr{flex:1 1 180px;min-width:140px;height:24px;display:flex;align-items:center;padding:0 8px;border:1px solid var(--bd);border-radius:6px;background:#1a1a1f;color:var(--dim);font-family:var(--mono);font-size:11px}
-  .filt{width:120px;height:24px;border:1px solid var(--bd);border-radius:6px;background:#1a1a1f;color:var(--dim);padding:0 8px;font:inherit}
-  .body{flex:1;min-height:0;display:grid;grid-template-columns:180px 1fr 220px}
-  .pane{min-width:0;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--bd)}
-  .pane:last-child{border-right:0}
-  .ph{padding:5px 8px;font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--dim);background:var(--bg2);border-bottom:1px solid var(--bd);display:flex;justify-content:space-between}
-  .pl{flex:1;overflow:auto;padding:4px}
-  .row{display:grid;grid-template-columns:16px 1fr auto;gap:6px;padding:4px 6px;border-radius:5px}
-  .row.on{background:var(--acc2)}
-  .prev{padding:8px;color:var(--dim);font-size:11.5px}
-  .prev pre{margin:6px 0 0;padding:8px;background:#18181e;border:1px solid var(--bd);border-radius:6px;font-family:var(--mono);font-size:11px;white-space:pre-wrap}
-  .status{height:26px;display:flex;justify-content:space-between;align-items:center;padding:0 10px;border-top:1px solid var(--bd);background:var(--bg2);color:var(--dim);font-size:11px}
-  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:18px}
-  .card{background:var(--bg2);border:1px solid var(--bd);border-radius:8px;padding:12px 14px}
-  .card h2{margin:0 0 8px;font-size:13px}
-  .card ul{margin:0;padding-left:18px;color:var(--dim)}
-  .card code{font-family:var(--mono);font-size:11px;color:#c9d4ff}
-  .tag{display:inline-block;font-size:10px;padding:2px 8px;border-radius:999px;background:var(--acc2);color:var(--acc);margin-left:8px}
-  @media(max-width:860px){.chrome{height:auto;min-height:580px}.body{grid-template-columns:1fr}}
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    background: #0f0f13;
+    color: var(--tx);
+    font: 13px/1.45 var(--font);
+    padding: 28px 18px 56px;
+  }
+  .page { max-width: 1180px; margin: 0 auto; }
+  .page-head { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-start; justify-content: space-between; margin-bottom: 18px; }
+  .page-head h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .page-head p { margin: 6px 0 0; color: var(--dim); max-width: 62ch; }
+  .badge {
+    font-size: 11px; color: var(--acc);
+    background: var(--acc-soft);
+    border: 1px solid color-mix(in srgb, var(--acc) 35%, transparent);
+    padding: 5px 11px; border-radius: 999px; white-space: nowrap;
+  }
+
+  .stage {
+    background: #0c0c10;
+    border: 1px solid var(--bd);
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 20px 50px rgba(0,0,0,.45);
+  }
+
+  /* Window chrome — default product size */
+  .win {
+    width: 800px; height: 600px; max-width: 100%;
+    margin: 0 auto;
+    display: flex; flex-direction: column;
+    background: var(--bg);
+    border: 1px solid var(--bd2);
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.03), 0 14px 40px rgba(0,0,0,.55);
+  }
+
+  .titlebar {
+    height: 34px; flex: 0 0 auto;
+    display: flex; align-items: center; gap: 8px;
+    padding: 0 10px;
+    background: linear-gradient(180deg, #2a2a32, #212127);
+    border-bottom: 1px solid var(--bd);
+    user-select: none;
+  }
+  .dots { display: flex; gap: 6px; }
+  .dots i { width: 10px; height: 10px; border-radius: 50%; display: block; background: #555; }
+  .dots .r { background: #ff5f57; }
+  .dots .y { background: #febc2e; }
+  .dots .g { background: #28c840; }
+  .title { flex: 1; text-align: center; color: var(--dim); font-size: 12px; }
+
+  .tabs {
+    display: flex; align-items: stretch; gap: 2px;
+    padding: 5px 8px 0;
+    background: var(--bg2);
+    border-bottom: 1px solid var(--bd);
+    flex: 0 0 auto;
+  }
+  .tab {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 11px;
+    border-radius: 8px 8px 0 0;
+    color: var(--dim); font-size: 12px;
+    border: 1px solid transparent; border-bottom: none;
+  }
+  .tab.active {
+    background: var(--bg); color: var(--tx); border-color: var(--bd);
+    position: relative;
+  }
+  .tab.active::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--bg);
+  }
+  .tab .ti { font-size: 14px; opacity: .75; }
+  .tab-add {
+    width: 26px; height: 26px; margin: 2px 0 0 4px; align-self: center;
+    display: grid; place-items: center;
+    border-radius: 6px; color: var(--dim);
+  }
+  .tab-add:hover { background: var(--bg3); color: var(--tx); }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 3px; align-items: center;
+    padding: 5px 7px;
+    border-bottom: 1px solid var(--bd);
+    background: var(--bg);
+    flex: 0 0 auto;
+  }
+  .toolbar.ops { background: var(--bg2); }
+
+  .sep {
+    width: 1px; height: 18px; background: var(--bd);
+    margin: 0 3px;
+  }
+
+  /* Icon button + tooltip */
+  .ibtn {
+    position: relative;
+    width: 28px; height: 28px;
+    display: inline-grid; place-items: center;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--tx);
+    cursor: default;
+    padding: 0;
+  }
+  .ibtn .ti { font-size: 16px; line-height: 1; }
+  .ibtn:hover { background: var(--bg3); border-color: var(--bd); }
+  .ibtn.on {
+    background: var(--acc-soft);
+    border-color: color-mix(in srgb, var(--acc) 40%, var(--bd));
+    color: #c9d4ff;
+  }
+  .ibtn:hover::after {
+    content: attr(data-tip);
+    position: absolute;
+    left: 50%; bottom: calc(100% + 7px);
+    transform: translateX(-50%);
+    white-space: nowrap;
+    font-size: 11px; line-height: 1.2;
+    color: var(--tx);
+    background: #14141a;
+    border: 1px solid var(--bd2);
+    border-radius: 6px;
+    padding: 5px 8px;
+    box-shadow: 0 8px 20px rgba(0,0,0,.45);
+    z-index: 20;
+    pointer-events: none;
+  }
+  .ibtn:hover::before {
+    content: "";
+    position: absolute;
+    left: 50%; bottom: calc(100% + 2px);
+    transform: translateX(-50%);
+    border: 5px solid transparent;
+    border-top-color: var(--bd2);
+    z-index: 20;
+  }
+
+  .addr {
+    flex: 1 1 200px; min-width: 140px; height: 28px;
+    display: flex; align-items: center; gap: 7px;
+    padding: 0 9px;
+    border: 1px solid var(--bd);
+    border-radius: 6px;
+    background: #17171c;
+    color: var(--dim);
+    font-family: var(--mono); font-size: 11.5px;
+  }
+  .addr .ti { color: var(--acc); font-size: 15px; }
+  .field {
+    width: 108px; height: 28px;
+    border: 1px solid var(--bd);
+    border-radius: 6px;
+    background: #17171c;
+    color: var(--dim);
+    padding: 0 8px;
+    font: inherit; font-size: 11.5px;
+  }
+
+  .body {
+    flex: 1 1 auto; min-height: 0;
+    display: grid;
+    grid-template-columns: 168px minmax(0, 1fr) 210px;
+  }
+  .pane {
+    min-width: 0; min-height: 0;
+    display: flex; flex-direction: column;
+    border-right: 1px solid var(--bd);
+    background: var(--bg);
+  }
+  .pane:last-child { border-right: none; }
+  .pane-h {
+    flex: 0 0 auto;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 5px 9px;
+    font-size: 10px; letter-spacing: .05em; text-transform: uppercase;
+    color: var(--dim);
+    background: var(--bg2);
+    border-bottom: 1px solid var(--bd);
+  }
+  .pane-h code { font-family: var(--mono); font-size: 10px; opacity: .75; text-transform: none; letter-spacing: 0; }
+  .pane-b { flex: 1; overflow: auto; padding: 4px; }
+  .row {
+    display: grid;
+    grid-template-columns: 18px 1fr auto;
+    gap: 7px; align-items: center;
+    padding: 5px 7px;
+    border-radius: 6px;
+    font-size: 12.5px;
+  }
+  .row:hover { background: rgba(255,255,255,.035); }
+  .row.on { background: var(--acc-soft); outline: 1px solid color-mix(in srgb, var(--acc) 35%, transparent); }
+  .row .ti { font-size: 15px; color: var(--dim); }
+  .row .meta { color: var(--dim); font-size: 11px; font-family: var(--mono); }
+  .preview { padding: 10px; color: var(--dim); font-size: 12px; }
+  .preview h3 { margin: 0 0 8px; color: var(--tx); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .preview pre {
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.5;
+    background: #16161b; border: 1px solid var(--bd);
+    border-radius: 8px; padding: 10px;
+  }
+
+  .status {
+    flex: 0 0 auto; height: 26px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 0 10px;
+    border-top: 1px solid var(--bd);
+    background: var(--bg2);
+    color: var(--dim); font-size: 11px;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 6px; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+    margin-top: 18px;
+  }
+  .card {
+    background: var(--bg2);
+    border: 1px solid var(--bd);
+    border-radius: 10px;
+    padding: 13px 15px;
+  }
+  .card h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+  .card ul { margin: 0; padding-left: 18px; color: var(--dim); }
+  .card code { font-family: var(--mono); font-size: 11px; color: #c9d4ff; }
+  .card .note { color: #e0b35a; }
+
+  .overlay-strip {
+    margin-top: 14px;
+    display: flex; flex-wrap: wrap; gap: 8px;
+  }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px dashed var(--bd2);
+    background: #16161c;
+    color: var(--dim); font-size: 12px;
+  }
+  .chip .ti { color: var(--acc); }
+
+  @media (max-width: 860px) {
+    .win { width: 100%; height: auto; min-height: 560px; }
+    .body { grid-template-columns: 1fr; }
+    .pane { border-right: none; border-bottom: 1px solid var(--bd); min-height: 120px; }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>YaziGPUI 布局预览 <span class="tag">mock · 对齐真机工具栏</span></h1>
-  <p class="lead">按钮<strong>没有</strong>收进菜单；上一版 HTML 只画了示意子集。下面按当前 <code>main.rs</code> 工具栏补全。窗口示意仍为默认 <code>800×600</code>。命令面板 / 快捷键浏览 / 配置面板是叠加层，不是隐藏进系统菜单。</p>
+<div class="page">
+  <header class="page-head">
+    <div>
+      <h1>YaziGPUI · 布局定稿 Demo</h1>
+      <p>先定 HTML，再落 GPUI。工具栏 = <strong>Tabler Icons + tooltip</strong>（不是收进菜单）。窗口默认示意 <code>800×600</code>。Tab / Pane 对齐决策 0021。</p>
+    </div>
+    <span class="badge">HTML only · layout lock</span>
+  </header>
 
-  <div class="chrome">
-    <div class="titlebar"><div class="dots"><i class="r"></i><i class="y"></i><i class="g"></i></div><div style="flex:1;text-align:center">YaziGPUI — samples</div></div>
-    <div class="tabs"><div class="tab on">samples ×</div><div class="tab">docs ×</div><div class="tab">+</div></div>
+  <div class="stage">
+    <div class="win" aria-label="YaziGPUI 800x600 layout demo">
+      <div class="titlebar">
+        <div class="dots" aria-hidden="true"><i class="r"></i><i class="y"></i><i class="g"></i></div>
+        <div class="title">YaziGPUI — D:\MyWords\VibeCoding\YaziGPUI\samples</div>
+      </div>
 
-    <!-- Row 1: nav + window + chrome toggles -->
-    <div class="tool">
-      <button class="btn dim">← 后退</button>
-      <button class="btn dim">前进 →</button>
-      <button class="btn dim">↑ 上级</button>
-      <button class="btn dim">刷新</button>
-      <button class="btn">+ 新标签</button>
-      <button class="btn">新窗口</button>
-      <button class="btn">关闭标签</button>
-      <div class="addr">D:\…\YaziGPUI\samples</div>
-      <button class="btn">转到</button>
-      <input class="filt" value="筛选…" readonly />
-      <button class="btn">侧栏</button>
-      <button class="btn">Parent</button>
-      <button class="btn on">预览</button>
-      <button class="btn">任务</button>
-      <button class="btn">主题</button>
-      <button class="btn on">详情</button>
-      <button class="btn">列表</button>
-      <button class="btn">网格</button>
+      <!-- Tabs = Yazi tabs -->
+      <div class="tabs" role="tablist">
+        <div class="tab active" role="tab"><i class="ti ti-folder"></i><span>samples</span><i class="ti ti-x" style="font-size:12px;opacity:.5"></i></div>
+        <div class="tab" role="tab"><i class="ti ti-folder"></i><span>docs</span><i class="ti ti-x" style="font-size:12px;opacity:.5"></i></div>
+        <div class="tab-add" title="新标签" data-tip="新标签"><i class="ti ti-plus"></i></div>
+      </div>
+
+      <!-- Row 1: navigation / chrome -->
+      <div class="toolbar" aria-label="导航与布局">
+        <button class="ibtn" type="button" data-tip="后退 · Alt+←"><i class="ti ti-arrow-left"></i></button>
+        <button class="ibtn" type="button" data-tip="前进 · Alt+→"><i class="ti ti-arrow-right"></i></button>
+        <button class="ibtn" type="button" data-tip="上级目录 · Alt+↑"><i class="ti ti-arrow-up"></i></button>
+        <button class="ibtn" type="button" data-tip="刷新 · F5"><i class="ti ti-refresh"></i></button>
+        <span class="sep"></span>
+        <button class="ibtn" type="button" data-tip="新标签 · Ctrl+T"><i class="ti ti-folder-plus"></i></button>
+        <button class="ibtn" type="button" data-tip="新窗口 · Ctrl+N"><i class="ti ti-app-window"></i></button>
+        <button class="ibtn" type="button" data-tip="关闭标签 · Ctrl+W"><i class="ti ti-square-x"></i></button>
+        <span class="sep"></span>
+        <div class="addr"><i class="ti ti-folder-open"></i><span>D:\MyWords\VibeCoding\YaziGPUI\samples</span></div>
+        <button class="ibtn" type="button" data-tip="转到地址"><i class="ti ti-corner-down-left"></i></button>
+        <input class="field" value="筛选…" readonly title="筛选" />
+        <span class="sep"></span>
+        <button class="ibtn" type="button" data-tip="侧栏 · Ctrl+Shift+S"><i class="ti ti-layout-sidebar"></i></button>
+        <button class="ibtn" type="button" data-tip="Parent 列 · Ctrl+Shift+0"><i class="ti ti-layout-columns"></i></button>
+        <button class="ibtn on" type="button" data-tip="预览列 · Ctrl+Shift+P"><i class="ti ti-layout-sidebar-right"></i></button>
+        <button class="ibtn" type="button" data-tip="任务 Dock · Ctrl+J"><i class="ti ti-list-check"></i></button>
+        <button class="ibtn" type="button" data-tip="主题浅/深 · Ctrl+Shift+T"><i class="ti ti-sun-moon"></i></button>
+        <span class="sep"></span>
+        <button class="ibtn on" type="button" data-tip="详情视图 · Ctrl+1"><i class="ti ti-list-details"></i></button>
+        <button class="ibtn" type="button" data-tip="列表视图 · Ctrl+2"><i class="ti ti-list"></i></button>
+        <button class="ibtn" type="button" data-tip="网格视图 · Ctrl+3"><i class="ti ti-layout-grid"></i></button>
+        <span class="sep"></span>
+        <button class="ibtn" type="button" data-tip="命令面板 · Ctrl+Shift+K"><i class="ti ti-terminal-2"></i></button>
+        <button class="ibtn" type="button" data-tip="快捷键浏览 · Ctrl+Shift+M"><i class="ti ti-keyboard"></i></button>
+        <button class="ibtn" type="button" data-tip="配置面板 · Ctrl+Shift+,"><i class="ti ti-settings"></i></button>
+      </div>
+
+      <!-- Row 2: selection + file ops -->
+      <div class="toolbar ops" aria-label="选择与文件操作">
+        <button class="ibtn" type="button" data-tip="全选 · Ctrl+A"><i class="ti ti-select-all"></i></button>
+        <button class="ibtn" type="button" data-tip="清除选择 · Esc"><i class="ti ti-deselect"></i></button>
+        <span class="sep"></span>
+        <button class="ibtn" type="button" data-tip="复制 · Ctrl+C / y"><i class="ti ti-copy"></i></button>
+        <button class="ibtn" type="button" data-tip="剪切 · Ctrl+X / x"><i class="ti ti-cut"></i></button>
+        <button class="ibtn" type="button" data-tip="粘贴 · Ctrl+V / p"><i class="ti ti-clipboard"></i></button>
+        <button class="ibtn" type="button" data-tip="删除到回收站"><i class="ti ti-trash"></i></button>
+        <button class="ibtn" type="button" data-tip="永久删除（需确认两次）"><i class="ti ti-trash-x"></i></button>
+        <button class="ibtn" type="button" data-tip="重命名"><i class="ti ti-pencil"></i></button>
+        <button class="ibtn" type="button" data-tip="批量重命名模板 {stem}-{i}.{ext}"><i class="ti ti-replace"></i></button>
+        <button class="ibtn" type="button" data-tip="打开 · Enter"><i class="ti ti-external-link"></i></button>
+        <button class="ibtn" type="button" data-tip="硬链接"><i class="ti ti-link"></i></button>
+        <button class="ibtn" type="button" data-tip="符号链接"><i class="ti ti-unlink"></i></button>
+        <button class="ibtn" type="button" data-tip="拖到资源管理器"><i class="ti ti-drag-drop"></i></button>
+        <button class="ibtn" type="button" data-tip="打开系统回收站"><i class="ti ti-recycle"></i></button>
+        <button class="ibtn" type="button" data-tip="清队列（无法中断进行中的 Shell）"><i class="ti ti-player-stop"></i></button>
+        <button class="ibtn" type="button" data-tip="重试失败操作"><i class="ti ti-reload"></i></button>
+        <span class="sep"></span>
+        <input class="field" style="width:120px" value="重命名…" readonly title="重命名输入" />
+        <input class="field" style="width:120px" value="递归搜索…" readonly title="递归搜索" />
+        <button class="ibtn" type="button" data-tip="执行递归搜索 · F1"><i class="ti ti-search"></i></button>
+      </div>
+
+      <!-- Panes = mgr.ratio -->
+      <div class="body">
+        <section class="pane" aria-label="Parent pane">
+          <div class="pane-h"><span>Parent</span><code>ratio[0]</code></div>
+          <div class="pane-b">
+            <div class="row"><i class="ti ti-folder"></i><span>app</span><span class="meta"></span></div>
+            <div class="row on"><i class="ti ti-folder-filled"></i><span>samples</span><span class="meta"></span></div>
+            <div class="row"><i class="ti ti-folder"></i><span>docs</span><span class="meta"></span></div>
+            <div class="row"><i class="ti ti-folder"></i><span>vendor</span><span class="meta"></span></div>
+            <div class="row"><i class="ti ti-file"></i><span>Cargo.toml</span><span class="meta">4k</span></div>
+          </div>
+        </section>
+        <section class="pane" aria-label="Current pane">
+          <div class="pane-h"><span>Current</span><code>ratio[1]</code></div>
+          <div class="pane-b">
+            <div class="row"><i class="ti ti-folder"></i><span>images</span><span class="meta">dir</span></div>
+            <div class="row on"><i class="ti ti-file-text"></i><span>readme.md</span><span class="meta">2.1k</span></div>
+            <div class="row"><i class="ti ti-file-type-pdf"></i><span>sample.pdf</span><span class="meta">pdf</span></div>
+            <div class="row"><i class="ti ti-movie"></i><span>clip.mp4</span><span class="meta">media</span></div>
+            <div class="row"><i class="ti ti-file-zip"></i><span>archive.zip</span><span class="meta">zip</span></div>
+            <div class="row"><i class="ti ti-typography"></i><span>font.ttf</span><span class="meta">font</span></div>
+          </div>
+        </section>
+        <section class="pane" aria-label="Preview pane">
+          <div class="pane-h"><span>Preview</span><code>ratio[2]</code></div>
+          <div class="preview">
+            <h3><i class="ti ti-file-text"></i> readme.md</h3>
+            <pre># Samples
+
+Text / image / PDF metadata
+Media · archive · font summaries
+
+Layout locked in HTML first;
+GPUI follows this mock.</pre>
+          </div>
+        </section>
+      </div>
+
+      <div class="status">
+        <span><i class="dot"></i>1 selected · details · Parent 默认关（示意里画开以便看三列）</span>
+        <span>Tab = Yazi tab · Pane = mgr.ratio</span>
+      </div>
     </div>
 
-    <!-- Row 2: selection + file ops (phase E) -->
-    <div class="tool ops">
-      <button class="btn">全选</button>
-      <button class="btn">清除选择</button>
-      <button class="btn">复制</button>
-      <button class="btn">剪切</button>
-      <button class="btn">粘贴</button>
-      <button class="btn">删除</button>
-      <button class="btn">永久删除</button>
-      <button class="btn">重命名</button>
-      <button class="btn">批量名</button>
-      <button class="btn">打开</button>
-      <button class="btn">硬链接</button>
-      <button class="btn">符号链接</button>
-      <button class="btn">拖到 Explorer</button>
-      <button class="btn">回收站</button>
-      <button class="btn">清队列</button>
-      <button class="btn">重试失败</button>
-      <input class="filt" style="width:140px" value="重命名框…" readonly />
-      <input class="filt" style="width:140px" value="递归搜索…" readonly />
-      <button class="btn">搜索</button>
+    <div class="overlay-strip" aria-label="叠加层（非系统菜单）">
+      <span class="chip"><i class="ti ti-terminal-2"></i> 命令面板 · Ctrl+Shift+K</span>
+      <span class="chip"><i class="ti ti-keyboard"></i> 快捷键浏览 · Ctrl+Shift+M</span>
+      <span class="chip"><i class="ti ti-settings"></i> 配置面板 · Ctrl+Shift+,</span>
+      <span class="chip"><i class="ti ti-arrows-exchange"></i> 粘贴冲突：替换 / 保留两者 / 取消</span>
     </div>
-
-    <div class="body">
-      <section class="pane"><div class="ph"><span>Parent</span><span>ratio[0]</span></div><div class="pl">
-        <div class="row"><span>📁</span><span>app</span><span></span></div>
-        <div class="row on"><span>📁</span><span>samples</span><span></span></div>
-        <div class="row"><span>📁</span><span>docs</span><span></span></div>
-      </div></section>
-      <section class="pane"><div class="ph"><span>Current</span><span>ratio[1]</span></div><div class="pl">
-        <div class="row on"><span>📄</span><span>readme.md</span><span>2KB</span></div>
-        <div class="row"><span>📄</span><span>sample.pdf</span><span></span></div>
-        <div class="row"><span>📁</span><span>images</span><span></span></div>
-      </div></section>
-      <section class="pane"><div class="ph"><span>Preview</span><span>ratio[2]</span></div><div class="prev"><strong style="color:var(--tx)">readme.md</strong><pre># Samples…</pre></div></section>
-    </div>
-    <div class="status"><span>工具栏两行 = 真机现状（未收进菜单）</span><span>叠加层：Ctrl+Shift+K 命令面板 · Ctrl+Shift+M 快捷键 · Ctrl+Shift+, 配置</span></div>
   </div>
 
-  <div class="cards">
-    <article class="card"><h2>为什么上一版按钮少？</h2>
+  <section class="cards">
+    <article class="card">
+      <h2>已定布局</h2>
       <ul>
-        <li>只是 mock 画简了，<strong>不是</strong>集成到系统菜单。</li>
-        <li>真机所有操作仍在窗口内：工具栏 Button + 命令面板/快捷键浏览器/配置面板叠加层。</li>
+        <li>窗口默认 <code>800×600</code>，启动不抢前台。</li>
+        <li>顶栏 Tabs；工具栏两行图标 + tooltip。</li>
+        <li>主体三列：Parent / Current / Preview。</li>
+        <li>底栏状态；叠加层单独出现，不进系统菜单。</li>
       </ul>
     </article>
-    <article class="card"><h2>Tabs / Panes</h2>
+    <article class="card">
+      <h2>图标约定</h2>
       <ul>
-        <li><code>Tab</code> = Yazi tab（顶栏）。</li>
-        <li><code>Pane</code> = <code>mgr.ratio</code> 三列 parent / current / preview。</li>
-        <li>Parent 默认关，防大目录拖垮 UI。</li>
+        <li>使用 <strong>Tabler Icons</strong>（MIT）。</li>
+        <li>本页经 CDN 加载 webfont；GPUI 落地时改为内嵌 SVG / 资源表。</li>
+        <li>悬停按钮看 tooltip（含快捷键提示）。</li>
       </ul>
     </article>
-    <article class="card"><h2>卡顿相关（本轮）</h2>
+    <article class="card">
+      <h2>下一步</h2>
       <ul>
-        <li>目录监视轮询 16ms → 100ms，少占主线程。</li>
-        <li>全选不再克隆整表做预览，只显示数量 Hint。</li>
-        <li>单选查找条目走短路径。</li>
+        <li class="note">你确认此 HTML 后，再按同一结构改 GPUI（图标按钮 + tooltip）。</li>
+        <li>性能：release 构建 + 收窄工具栏控件树，另开一轮。</li>
+        <li>H 仍不做。</li>
       </ul>
     </article>
-  </div>
+  </section>
 </div>
 </body>
 </html>
