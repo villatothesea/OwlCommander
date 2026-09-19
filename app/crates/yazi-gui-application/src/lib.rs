@@ -31,7 +31,7 @@ impl Default for LayoutState {
             sidebar_visible: true,
             preview_visible: true,
             task_dock_visible: false,
-            parent_pane_visible: true,
+            parent_pane_visible: false,
             sidebar_width: 240,
             preview_width: 320,
             parent_pane_width: 220,

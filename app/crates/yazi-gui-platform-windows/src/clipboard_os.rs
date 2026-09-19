@@ -2,6 +2,7 @@
 #![allow(unsafe_code)]
 
 use anyhow::{Context as _, Result, bail};
+use std::time::Duration;
 use std::{
     ffi::OsStr,
     mem,
@@ -20,6 +21,18 @@ use windows::Win32::{
     UI::Shell::{DROPFILES, DragQueryFileW, HDROP},
 };
 use yazi_gui_engine::Location;
+
+
+fn open_clipboard_brief() -> Result<()> {
+    // Never block the UI thread waiting on another owner.
+    for _ in 0..3 {
+        match unsafe { OpenClipboard(None) } {
+            Ok(()) => return Ok(()),
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    bail!("clipboard busy")
+}
 
 /// Place absolute paths on the Windows clipboard as `CF_HDROP`.
 pub fn clipboard_set_hdrop(paths: &[PathBuf]) -> Result<()> {
@@ -58,7 +71,7 @@ pub fn clipboard_set_hdrop(paths: &[PathBuf]) -> Result<()> {
         );
         let _ = GlobalUnlock(hglobal);
 
-        OpenClipboard(None).context("OpenClipboard")?;
+        open_clipboard_brief()?;
         let result = (|| -> Result<()> {
             EmptyClipboard().context("EmptyClipboard")?;
             let handle = HANDLE(hglobal.0);
@@ -74,7 +87,7 @@ pub fn clipboard_set_hdrop(paths: &[PathBuf]) -> Result<()> {
 /// Read `CF_HDROP` paths from the Windows clipboard (if present).
 pub fn clipboard_get_hdrop() -> Result<Vec<PathBuf>> {
     unsafe {
-        OpenClipboard(None).context("OpenClipboard")?;
+        open_clipboard_brief()?;
         let result = (|| -> Result<Vec<PathBuf>> {
             let handle = GetClipboardData(CF_HDROP.0 as u32).context("GetClipboardData CF_HDROP")?;
             if handle.is_invalid() {

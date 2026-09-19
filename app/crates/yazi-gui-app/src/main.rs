@@ -328,26 +328,29 @@ impl DesktopShell {
     /// Returns true only after a watcher event produced a new folder snapshot.
     /// The scheduler must not repaint an idle window just to poll its channels.
     fn poll_watchers(&mut self) -> bool {
-        let mut observed = false;
+        let mut tab_observed = false;
         for session in self.watches.values_mut() {
-            let changes = session.poll(&mut self.reconciler);
-            if !changes.is_empty() {
-                observed = true;
+            if !session.poll(&mut self.reconciler).is_empty() {
+                tab_observed = true;
             }
         }
-        let parent_changes = self.parent_watch.poll(&mut self.reconciler);
-        if !parent_changes.is_empty() {
-            observed = true;
+        let parent_observed = self.state.layout.parent_pane_visible
+            && !self.parent_watch.poll(&mut self.reconciler).is_empty();
+        if !tab_observed && !parent_observed {
+            return false;
         }
-        if observed {
+        if tab_observed {
             for session in self.watches.values_mut() {
                 let _ = session.refresh(&mut self.bridge);
+                // Drop self-triggered ReadDirectoryChanges noise from the refresh itself.
+                let _ = session.poll(&mut self.reconciler);
             }
-            let _ = self.parent_watch.refresh(&mut self.bridge);
-            self.message = "目录已变更，自动刷新".into();
-            return true;
         }
-        false
+        if parent_observed || (tab_observed && self.state.layout.parent_pane_visible) {
+            let _ = self.parent_watch.refresh(&mut self.bridge);
+            let _ = self.parent_watch.poll(&mut self.reconciler);
+        }
+        true
     }
 
     fn active_snapshot(&self) -> Option<&FolderSnapshot> {
@@ -2799,14 +2802,25 @@ impl Render for DesktopShell {
                     .when(self.state.layout.parent_pane_visible, |element| {
                         let parent_loc = self.parent_location.clone();
                         let current = self.state.active_tab().location.as_str().to_string();
-                        let entries = self
+                        let mut entries = self
                             .parent_watch
                             .snapshot()
                             .map(|snap| snap.entries().to_vec())
                             .unwrap_or_default();
+                        const PARENT_LIST_CAP: usize = 400;
+                        let parent_truncated = entries.len() > PARENT_LIST_CAP;
+                        if parent_truncated {
+                            entries.truncate(PARENT_LIST_CAP);
+                        }
                         let title = parent_loc
                             .as_ref()
-                            .map(|l| format!("Parent · {}", l.as_str()))
+                            .map(|l| {
+                                if parent_truncated {
+                                    format!("Parent · {} (前 {PARENT_LIST_CAP} 项)", l.as_str())
+                                } else {
+                                    format!("Parent · {}", l.as_str())
+                                }
+                            })
                             .unwrap_or_else(|| "Parent · (none)".into());
                         element.child(
                             div()
