@@ -7,6 +7,7 @@ mod config;
 mod chooser;
 mod lua_stub;
 mod dds;
+mod dock_panels;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
@@ -105,7 +106,7 @@ enum SidebarMode {
     Parent,
 }
 
-struct DesktopShell {
+pub(crate) struct DesktopShell {
     state: WindowSession,
     bridge: Bridge,
     watches: BTreeMap<TabId, WatchedFolderSession>,
@@ -170,6 +171,10 @@ struct DesktopShell {
     _subscriptions: Vec<Subscription>,
     layout_store: LayoutStore,
     _watcher_tick: Option<Task<()>>,
+    dock_area: Entity<gpui_kit::component::dock::DockArea>,
+    sidebar_panel: Entity<dock_panels::SidebarPanel>,
+    files_panel: Entity<dock_panels::FilesPanel>,
+    preview_panel: Entity<dock_panels::PreviewPanel>,
 }
 
 #[derive(Clone, Copy)]
@@ -1893,82 +1898,12 @@ fn selected_entries(&self) -> Vec<Entry> {
             }
         }
     }
-}
 
-impl Render for DesktopShell {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab_items: Vec<Tab> = self
-            .state
-            .tabs()
-            .map(|tab| {
-                let id = tab.id;
-                let active = id == self.state.active_id();
-                let pinned = self.pinned_tabs.contains(&id);
-                let short = std::path::Path::new(tab.location.as_str())
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(tab.location.as_str())
-                    .to_string();
-                let label = if pinned {
-                    format!("📌 {short}")
-                } else {
-                    short
-                };
-                Tab::new()
-                    .label(label)
-                    .selected(active)
-                    .suffix(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                Button::new(("tab-pin", tab.id.0))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(if pinned { IconName::StarFill } else { IconName::Star })
-                                    .tooltip(if pinned { "取消固定" } else { "固定" })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.pinned_tabs.contains(&id) {
-                                            this.pinned_tabs.remove(&id);
-                                        } else {
-                                            this.pinned_tabs.insert(id);
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new(("tab-close", tab.id.0))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Close)
-                                    .tooltip("关闭")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.pinned_tabs.contains(&id) {
-                                            this.message = "已固定的页签需先取消固定".into();
-                                            cx.notify();
-                                            return;
-                                        }
-                                        this.pinned_tabs.remove(&id);
-                                        this.dispatch(AppAction::CloseTab { tab: id }, cx);
-                                    })),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dispatch(AppAction::SelectTab { tab: id }, cx);
-                    }))
-            })
-            .collect();
-        let tabs_bar = TabBar::new("workspace-tabs")
-            .children(tab_items)
-            .suffix(
-                Button::new("tab-add")
-                    .ghost()
-                    .icon(IconName::Plus)
-                    .tooltip("新标签")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let location = this.state.active_tab().location.clone();
-                        this.dispatch(AppAction::NewTab { location }, cx);
-                    })),
-            );
+    fn render_files_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let entries = self
             .active_snapshot()
             .map(|snapshot| {
@@ -2141,6 +2076,309 @@ impl Render for DesktopShell {
                     ),
             )
             .into_any_element();
+        viewport
+    }
+
+    fn render_sidebar_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mode = self.sidebar_mode;
+        let fav_btn = Button::new("side-fav")
+            .label("收藏")
+            .selected(matches!(mode, SidebarMode::Favorites))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.sidebar_mode = SidebarMode::Favorites;
+                cx.notify();
+            }));
+        let parent_btn = Button::new("side-parent")
+            .label("Parent")
+            .selected(matches!(mode, SidebarMode::Parent))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.sidebar_mode = SidebarMode::Parent;
+                this.state.layout.parent_pane_visible = true;
+                this.refresh_parent_pane();
+                cx.notify();
+            }));
+        let body: AnyElement = match mode {
+            SidebarMode::Favorites => {
+                let items = self.favorites.clone();
+                div()
+                    .id("fav-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .children(items.into_iter().enumerate().map(|(index, (label, path))| {
+                        Button::new(("fav", index as u64))
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.navigate_address(path.clone(), cx);
+                            }))
+                    }))
+                    .into_any_element()
+            }
+            SidebarMode::Parent => {
+                let parent_loc = self.parent_location.clone();
+                let current = self.state.active_tab().location.as_str().to_string();
+                let mut entries = self
+                    .parent_watch
+                    .snapshot()
+                    .map(|snap| snap.entries().to_vec())
+                    .unwrap_or_default();
+                const PARENT_LIST_CAP: usize = 400;
+                if entries.len() > PARENT_LIST_CAP {
+                    entries.truncate(PARENT_LIST_CAP);
+                }
+                let title = parent_loc
+                    .as_ref()
+                    .map(|l| format!("Parent · {}", l.as_str()))
+                    .unwrap_or_else(|| "Parent · (none)".into());
+                div()
+                    .id("side-parent-list")
+                    .flex_1()
+                    .min_h_0()
+                    .gap_1()
+                    .child(div().text_sm().child(title))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .children(entries.into_iter().enumerate().map(|(index, entry)| {
+                                let loc = entry.location.clone();
+                                let highlight = {
+                                    let norm = |s: &str| {
+                                        s.replace('/', "\\")
+                                            .trim_end_matches('\\')
+                                            .to_ascii_lowercase()
+                                    };
+                                    let cur = norm(&current);
+                                    let loc_s = norm(loc.as_str());
+                                    cur == loc_s
+                                        || std::path::Path::new(&current)
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .is_some_and(|name| {
+                                                name.eq_ignore_ascii_case(&entry.display_name)
+                                            })
+                                };
+                                let label = if entry.is_directory {
+                                    format!("[D] {}", entry.display_name)
+                                } else {
+                                    entry.display_name.clone()
+                                };
+                                Button::new(("parent-entry", index as u64))
+                                    .label(label)
+                                    .selected(highlight)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch(
+                                            AppAction::Navigate { location: loc.clone() },
+                                            cx,
+                                        );
+                                    }))
+                            })),
+                    )
+                    .into_any_element()
+            }
+        };
+        let hits = self.search_hits.clone();
+        div()
+            .id("sidebar-pane")
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .p_1()
+            .gap_1()
+            .child(div().flex().gap_1().child(fav_btn).child(parent_btn))
+            .child(body)
+            .when(!hits.is_empty(), |el| {
+                el.child(div().text_sm().child("搜索结果"))
+                    .children(hits.into_iter().enumerate().take(30).map(|(index, hit)| {
+                        let label = if hit.is_directory {
+                            format!("[目录] {}", hit.path.display())
+                        } else {
+                            format!("{}", hit.path.display())
+                        };
+                        Button::new(("search-hit", index as u64))
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_search_hit(hit.clone(), cx);
+                            }))
+                    }))
+            })
+            .into_any_element()
+    }
+
+    fn render_preview_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let thumbnail_cache = self.thumbnail_cache.clone();
+        let preview_body = match &self.preview {
+            PreviewState::Idle => div().child("预览"),
+            PreviewState::Hint(text) => div().text_sm().child(text.clone()),
+            PreviewState::Loading { label } => div()
+                .text_sm()
+                .child(format!("正在加载 {label}…")),
+            PreviewState::Text {
+                label,
+                body,
+                truncated,
+            } => {
+                let mut text = format!("文本 · {label}\n\n{body}");
+                if *truncated {
+                    text.push_str("\n\n……已截断到 64 KiB。");
+                }
+                div().text_sm().child(text)
+            }
+            PreviewState::Summary { kind, label, summary } => div()
+                .text_sm()
+                .child(format!("{kind} · {label}\n\n{summary}")),
+            PreviewState::Image { label, path } => div()
+                .gap_2()
+                .child(div().text_sm().child(format!("图片 · {label}")))
+                .child(
+                    img(path.clone())
+                        .image_cache(&thumbnail_cache)
+                        .id("preview-image")
+                        .w(px(
+                            (self.state.layout.preview_width as f32 - 24.0).max(64.0),
+                        ))
+                        .h(px(240.))
+                        .with_loading(|| {
+                            div()
+                                .w(px(120.))
+                                .h(px(120.))
+                                .child("加载中…")
+                                .into_any_element()
+                        })
+                        .with_fallback(|| {
+                            div()
+                                .w(px(120.))
+                                .h(px(120.))
+                                .child("图片不可用")
+                                .into_any_element()
+                        }),
+                ),
+            PreviewState::Unsupported { label, detail } => div()
+                .text_sm()
+                .child(format!("{label}\n{detail}")),
+            PreviewState::Error { label, message } => div()
+                .text_sm()
+                .child(format!("{label}\n{message}")),
+        };
+        div()
+            .id("preview-pane")
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .p_2()
+            .gap_1()
+            .child(div().child("预览"))
+            .child(
+                div()
+                    .id("preview-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(preview_body),
+            )
+            .into_any_element()
+    }
+
+    fn sync_workspace_docks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        dock_panels::sync_docks_to_layout(
+            &self.dock_area,
+            self.state.layout.sidebar_visible,
+            self.state.layout.preview_visible,
+            window,
+            cx,
+        );
+    }
+
+}
+
+impl Render for DesktopShell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tab_items: Vec<Tab> = self
+            .state
+            .tabs()
+            .map(|tab| {
+                let id = tab.id;
+                let active = id == self.state.active_id();
+                let pinned = self.pinned_tabs.contains(&id);
+                let short = std::path::Path::new(tab.location.as_str())
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(tab.location.as_str())
+                    .to_string();
+                let label = if pinned {
+                    format!("📌 {short}")
+                } else {
+                    short
+                };
+                Tab::new()
+                    .label(label)
+                    .selected(active)
+                    .suffix(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new(("tab-pin", tab.id.0))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(if pinned { IconName::StarFill } else { IconName::Star })
+                                    .tooltip(if pinned { "取消固定" } else { "固定" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.pinned_tabs.contains(&id) {
+                                            this.pinned_tabs.remove(&id);
+                                        } else {
+                                            this.pinned_tabs.insert(id);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new(("tab-close", tab.id.0))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .tooltip("关闭")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.pinned_tabs.contains(&id) {
+                                            this.message = "已固定的页签需先取消固定".into();
+                                            cx.notify();
+                                            return;
+                                        }
+                                        this.pinned_tabs.remove(&id);
+                                        this.dispatch(AppAction::CloseTab { tab: id }, cx);
+                                    })),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dispatch(AppAction::SelectTab { tab: id }, cx);
+                    }))
+            })
+            .collect();
+        let tabs_bar = TabBar::new("workspace-tabs")
+            .children(tab_items)
+            .suffix(
+                Button::new("tab-add")
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .tooltip("新标签")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let location = this.state.active_tab().location.clone();
+                        this.dispatch(AppAction::NewTab { location }, cx);
+                    })),
+            );
+        self.sync_workspace_docks(window, cx);
+        let selected_keys = self.active_selection().selected().clone();
+        let view_mode = self.state.active_tab().view_mode;
         let _location = self.state.active_tab().location.as_str().to_owned();
         let loading = self.active_snapshot().is_some_and(FolderSnapshot::loading);
         let error = self
@@ -2867,300 +3105,13 @@ impl Render for DesktopShell {
                 )
             })
 
-.child(
+            .child(
                 div()
+                    .id("workspace-dock")
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .gap_2()
-                    .when(self.state.layout.sidebar_visible, |element| {
-                        let mode = self.sidebar_mode;
-                        let fav_btn = Button::new("side-fav")
-                            .label("收藏")
-                            .selected(matches!(mode, SidebarMode::Favorites))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar_mode = SidebarMode::Favorites;
-                                cx.notify();
-                            }));
-                        let parent_btn = Button::new("side-parent")
-                            .label("Parent")
-                            .selected(matches!(mode, SidebarMode::Parent))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar_mode = SidebarMode::Parent;
-                                this.state.layout.parent_pane_visible = true;
-                                this.refresh_parent_pane();
-                                cx.notify();
-                            }));
-                        let body: AnyElement = match mode {
-                            SidebarMode::Favorites => {
-                                let items = self.favorites.clone();
-                                div()
-                                    .id("fav-list")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scrollbar()
-                                    .children(items.into_iter().enumerate().map(|(index, (label, path))| {
-                                        Button::new(("fav", index as u64))
-                                            .label(label)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.navigate_address(path.clone(), cx);
-                                            }))
-                                    }))
-                                    .into_any_element()
-                            }
-                            SidebarMode::Parent => {
-                                let parent_loc = self.parent_location.clone();
-                                let current = self.state.active_tab().location.as_str().to_string();
-                                let mut entries = self
-                                    .parent_watch
-                                    .snapshot()
-                                    .map(|snap| snap.entries().to_vec())
-                                    .unwrap_or_default();
-                                const PARENT_LIST_CAP: usize = 400;
-                                if entries.len() > PARENT_LIST_CAP {
-                                    entries.truncate(PARENT_LIST_CAP);
-                                }
-                                let title = parent_loc
-                                    .as_ref()
-                                    .map(|l| format!("Parent · {}", l.as_str()))
-                                    .unwrap_or_else(|| "Parent · (none)".into());
-                                div()
-                                    .id("side-parent-list")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .gap_1()
-                                    .child(div().text_sm().child(title))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_h_0()
-                                            .overflow_y_scrollbar()
-                                            .children(entries.into_iter().enumerate().map(|(index, entry)| {
-                                                let loc = entry.location.clone();
-                                                let highlight = {
-                                                    let norm = |s: &str| {
-                                                        s.replace('/', "\\")
-                                                            .trim_end_matches('\\')
-                                                            .to_ascii_lowercase()
-                                                    };
-                                                    let cur = norm(&current);
-                                                    let loc_s = norm(loc.as_str());
-                                                    cur == loc_s
-                                                        || std::path::Path::new(&current)
-                                                            .file_name()
-                                                            .and_then(|n| n.to_str())
-                                                            .is_some_and(|name| {
-                                                                name.eq_ignore_ascii_case(&entry.display_name)
-                                                            })
-                                                };
-                                                let label = if entry.is_directory {
-                                                    format!("[D] {}", entry.display_name)
-                                                } else {
-                                                    entry.display_name.clone()
-                                                };
-                                                Button::new(("side-parent-entry", index as u64))
-                                                    .label(label)
-                                                    .selected(highlight)
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.dispatch(
-                                                            AppAction::Navigate { location: loc.clone() },
-                                                            cx,
-                                                        );
-                                                    }))
-                                            })),
-                                    )
-                                    .into_any_element()
-                            }
-                        };
-                        // Search hits under favorites when recursive search has results
-                        let hits = self.search_hits.clone();
-                        element.child(
-                            div()
-                                .w(px(self.state.layout.sidebar_width as f32))
-                                .min_h_0()
-                                .h_full()
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .p_1()
-                                .gap_1()
-                                .child(div().flex().gap_1().child(fav_btn).child(parent_btn))
-                                .child(body)
-                                .when(!hits.is_empty(), |el| {
-                                    el.child(div().text_sm().child("搜索结果"))
-                                        .children(hits.into_iter().enumerate().take(30).map(|(index, hit)| {
-                                            let label = if hit.is_directory {
-                                                format!("[目录] {}", hit.path.display())
-                                            } else {
-                                                format!("{}", hit.path.display())
-                                            };
-                                            Button::new(("search-hit", index as u64))
-                                                .label(label)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.open_search_hit(hit.clone(), cx);
-                                                }))
-                                        }))
-                                }),
-                        )
-                    })
-                    
-                    .when(false && self.state.layout.parent_pane_visible, |element| { // P1: parent lives in sidebar
-                        let parent_loc = self.parent_location.clone();
-                        let current = self.state.active_tab().location.as_str().to_string();
-                        let mut entries = self
-                            .parent_watch
-                            .snapshot()
-                            .map(|snap| snap.entries().to_vec())
-                            .unwrap_or_default();
-                        const PARENT_LIST_CAP: usize = 400;
-                        let parent_truncated = entries.len() > PARENT_LIST_CAP;
-                        if parent_truncated {
-                            entries.truncate(PARENT_LIST_CAP);
-                        }
-                        let title = parent_loc
-                            .as_ref()
-                            .map(|l| {
-                                if parent_truncated {
-                                    format!("Parent · {} (前 {PARENT_LIST_CAP} 项)", l.as_str())
-                                } else {
-                                    format!("Parent · {}", l.as_str())
-                                }
-                            })
-                            .unwrap_or_else(|| "Parent · (none)".into());
-                        element.child(
-                            div()
-                                .id("parent-pane")
-                                .w(px(self.state.layout.parent_pane_width as f32))
-                                .min_h_0()
-                                .h_full()
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .p_1()
-                                .gap_1()
-                                .child(div().text_sm().child(title))
-                                .child(
-                                    div()
-                                        .id("parent-pane-list")
-                                        .flex_1()
-                                        .min_h_0()
-                                        .overflow_y_scrollbar()
-                                        .children(entries.into_iter().enumerate().map(|(index, entry)| {
-                                            let loc = entry.location.clone();
-                                            let highlight = {
-                                                let norm = |s: &str| {
-                                                    s.replace('/', "\\")
-                                                        .trim_end_matches('\\')
-                                                        .to_ascii_lowercase()
-                                                };
-                                                let cur = norm(&current);
-                                                let loc_s = norm(loc.as_str());
-                                                cur == loc_s
-                                                    || std::path::Path::new(&current)
-                                                        .file_name()
-                                                        .and_then(|n| n.to_str())
-                                                        .is_some_and(|name| name.eq_ignore_ascii_case(&entry.display_name))
-                                            };
-                                            let label = if entry.is_directory {
-                                                format!("[D] {}", entry.display_name)
-                                            } else {
-                                                entry.display_name.clone()
-                                            };
-                                            Button::new(("parent-entry", index as u64))
-                                                .label(label)
-                                                .selected(highlight)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.dispatch(
-                                                        AppAction::Navigate { location: loc.clone() },
-                                                        cx,
-                                                    );
-                                                }))
-                                        })),
-                                ),
-                        )
-                    })
-
-.child(viewport)
-                                        .when(self.state.layout.preview_visible, |element| {
-                        let thumbnail_cache = self.thumbnail_cache.clone();
-                        let preview_body = match &self.preview {
-                            PreviewState::Idle => div().child("预览"),
-                            PreviewState::Hint(text) => div()
-                                .text_sm()
-                                .child(text.clone()),
-                            PreviewState::Loading { label } => div()
-                                .text_sm()
-                                .child(format!("正在加载 {label}…")),
-                            PreviewState::Text {
-                                label,
-                                body,
-                                truncated,
-                            } => {
-                                let mut text = format!("文本 · {label}\n\n{body}");
-                                if *truncated {
-                                    text.push_str("\n\n…（已截断到 64 KiB）");
-                                }
-                                div().text_sm().child(text)
-                            }
-                            PreviewState::Summary { kind, label, summary } => div()
-                                .text_sm()
-                                .child(format!("{kind} · {label}
-
-{summary}")),
-                            PreviewState::Image { label, path } => div()
-                                .gap_2()
-                                .child(div().text_sm().child(format!("图片 · {label}")))
-                                .child(
-                                    img(path.clone())
-                                        .image_cache(&thumbnail_cache)
-                                        .id("preview-image")
-                                        .w(px(
-                                            (self.state.layout.preview_width as f32 - 24.0).max(64.0),
-                                        ))
-                                        .h(px(240.))
-                                        .with_loading(|| {
-                                            div()
-                                                .w(px(120.))
-                                                .h(px(120.))
-                                                .child("加载中…")
-                                                .into_any_element()
-                                        })
-                                        .with_fallback(|| {
-                                            div()
-                                                .w(px(120.))
-                                                .h(px(120.))
-                                                .child("图片不可用")
-                                                .into_any_element()
-                                        }),
-                                ),
-                            PreviewState::Unsupported { label, detail } => div()
-                                .text_sm()
-                                .child(format!("{label}\n{detail}")),
-                            PreviewState::Error { label, message } => div()
-                                .text_sm()
-                                .child(format!("{label}\n{message}")),
-                        };
-                        element.child(
-                            div()
-                                .id("preview-pane")
-                                .w(px(self.state.layout.preview_width as f32))
-                                .h_full()
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .p_2()
-                                .gap_1()
-                                .child(div().child("预览"))
-                                .child(
-                                    div()
-                                        .id("preview-scroll")
-                                        .flex_1()
-                                        .min_h_0()
-                                        .overflow_y_scrollbar()
-                                        .child(preview_body),
-                                ),
-                        )
-                    }),
+                    .min_w_0()
+                    .child(self.dock_area.clone()),
             )
             .when(self.state.layout.task_dock_visible, |element| {
                 let lines = if self.task_log.is_empty() {
@@ -3254,6 +3205,16 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
                 }
             },
         );
+        let weak_shell = cx.weak_entity();
+        let (dock_area, sidebar_panel, files_panel, preview_panel) = dock_panels::build_workspace_dock(
+            weak_shell,
+            layout.sidebar_width as f32,
+            layout.preview_width as f32,
+            layout.sidebar_visible,
+            layout.preview_visible,
+            window,
+            cx,
+        );
         let mut shell = DesktopShell {
             state: WindowSession::with_layout(initial, layout),
             bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities.clone()),
@@ -3316,6 +3277,10 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             _subscriptions: vec![subscription, palette_subscription],
             layout_store,
             _watcher_tick: None,
+            dock_area,
+            sidebar_panel,
+            files_panel,
+            preview_panel,
         };
         shell.reload_keymap_bindings();
         shell.reload_yazi_config();
@@ -3349,6 +3314,18 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             }
         }));
         shell
+    });
+    view.update(cx, |shell, cx| {
+        let entity = cx.entity();
+        shell
+            .sidebar_panel
+            .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
+        shell
+            .files_panel
+            .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
+        shell
+            .preview_panel
+            .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
     });
     cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
 }
@@ -3464,7 +3441,9 @@ fn main() {
         .name("yazi-gui-main".into())
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
-            gpui_kit::application().run(|cx| {
+            gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(|cx| {
                 gpui_kit::init(cx);
                 cx.bind_keys([
                     KeyBinding::new("ctrl-n", NewWindow, None),
