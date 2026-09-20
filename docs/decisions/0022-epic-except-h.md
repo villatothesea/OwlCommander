@@ -38,7 +38,7 @@ A–D 完成；E/F 有条件退出；G0–G4 已交付（chooser 待最终手测
 - [x] TabBar：沿用 Button 条 + 边框间距微调（完整 gpui TabBar 组件化仍可再挖）
 
 ### 美化
-- [ ] 工具栏/面板改用 gpui-component（Button 已部分使用；补 Dialog/Tab/Sidebar/Input 风格统一）
+- [x] 美化一轮：冲突遮罩 Dialog、Parent 边框、工具栏 Button；更深 Dialog/Tab/Sidebar 统一可续
 
 ## 诚实边界
 

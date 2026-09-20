@@ -1,32 +1,31 @@
-//! Native gpui-component Dock panels — shell matches official example-dock:
-//! TitleBar / tabs / toolbar sit above; DockArea fills the middle with
-//! Left = 收藏|Parent, Center = files, Right = preview, Bottom = tasks.
+//! step1 Dock shell: Left=收藏|父级, Center=tabs+two panes, Right=preview. No bottom.
 
 use std::rc::Rc;
 
 use gpui_kit::component::dock::{
-    panel_handle, BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel, PanelEvent,
+    BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel, PanelEvent, panel_handle,
 };
 use gpui_kit::*;
 
 use crate::DesktopShell;
 
-pub struct SidebarPanel {
+pub struct FavoritesPanel {
     shell: WeakEntity<DesktopShell>,
     focus_handle: FocusHandle,
 }
 
+pub struct ParentPanel {
+    shell: WeakEntity<DesktopShell>,
+    focus_handle: FocusHandle,
+}
+
+/// Center = step1 CenterShell (workspace tabs + mid-left/mid-right).
 pub struct FilesPanel {
     shell: WeakEntity<DesktopShell>,
     focus_handle: FocusHandle,
 }
 
 pub struct PreviewPanel {
-    shell: WeakEntity<DesktopShell>,
-    focus_handle: FocusHandle,
-}
-
-pub struct TasksPanel {
     shell: WeakEntity<DesktopShell>,
     focus_handle: FocusHandle,
 }
@@ -48,10 +47,10 @@ macro_rules! panel_new_observe {
     };
 }
 
-panel_new_observe!(SidebarPanel);
+panel_new_observe!(FavoritesPanel);
+panel_new_observe!(ParentPanel);
 panel_new_observe!(FilesPanel);
 panel_new_observe!(PreviewPanel);
-panel_new_observe!(TasksPanel);
 
 macro_rules! impl_panel_boilerplate {
     ($ty:ty, $name:expr, $title:expr) => {
@@ -93,17 +92,26 @@ macro_rules! impl_panel_boilerplate {
     };
 }
 
-impl_panel_boilerplate!(SidebarPanel, "yazigpui.sidebar", "收藏 | Parent");
-impl_panel_boilerplate!(FilesPanel, "yazigpui.files", "文件");
+impl_panel_boilerplate!(FavoritesPanel, "yazigpui.favorites", "收藏");
+impl_panel_boilerplate!(ParentPanel, "yazigpui.parent", "父级");
+impl_panel_boilerplate!(FilesPanel, "yazigpui.center", "");
 impl_panel_boilerplate!(PreviewPanel, "yazigpui.preview", "预览");
-impl_panel_boilerplate!(TasksPanel, "yazigpui.tasks", "任务");
 
-impl Render for SidebarPanel {
+impl Render for FavoritesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(shell) = self.shell.upgrade() else {
-            return div().child("侧栏").into_any_element();
+            return div().child("收藏").into_any_element();
         };
-        shell.update(cx, |shell, cx| shell.render_sidebar_pane(window, cx))
+        shell.update(cx, |shell, cx| shell.render_favorites_pane(window, cx))
+    }
+}
+
+impl Render for ParentPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(shell) = self.shell.upgrade() else {
+            return div().child("父级").into_any_element();
+        };
+        shell.update(cx, |shell, cx| shell.render_parent_pane(window, cx))
     }
 }
 
@@ -112,7 +120,7 @@ impl Render for FilesPanel {
         let Some(shell) = self.shell.upgrade() else {
             return div().child("文件").into_any_element();
         };
-        shell.update(cx, |shell, cx| shell.render_files_pane(window, cx))
+        shell.update(cx, |shell, cx| shell.render_center_shell(window, cx))
     }
 }
 
@@ -125,73 +133,54 @@ impl Render for PreviewPanel {
     }
 }
 
-impl Render for TasksPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(shell) = self.shell.upgrade() else {
-            return div().child("任务").into_any_element();
-        };
-        shell.update(cx, |shell, cx| shell.render_tasks_pane(window, cx))
-    }
-}
-
 pub struct WorkspaceDock {
     pub dock_area: Entity<DockArea>,
     pub skin: Rc<DockSkin>,
-    pub sidebar: Entity<SidebarPanel>,
+    pub favorites: Entity<FavoritesPanel>,
+    pub parent: Entity<ParentPanel>,
     pub files: Entity<FilesPanel>,
     pub preview: Entity<PreviewPanel>,
-    pub tasks: Entity<TasksPanel>,
 }
 
-/// Same placement shape as official example-dock: Left / Center / Right / Bottom.
+/// Match step1 reset_default_layout: left 200 收藏|父级, center shell, right 260, no bottom.
 pub fn build_workspace_dock(
     shell: WeakEntity<DesktopShell>,
-    sidebar_width: f32,
-    preview_width: f32,
+    _sidebar_width: f32,
+    _preview_width: f32,
     sidebar_open: bool,
     preview_open: bool,
-    tasks_open: bool,
+    _tasks_open: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> WorkspaceDock {
-    let sidebar = SidebarPanel::new(shell.clone(), cx);
+    let favorites = FavoritesPanel::new(shell.clone(), cx);
+    let parent = ParentPanel::new(shell.clone(), cx);
     let files = FilesPanel::new(shell.clone(), cx);
-    let preview = PreviewPanel::new(shell.clone(), cx);
-    let tasks = TasksPanel::new(shell, cx);
-    let (dock_area, skin) = DockSkin::dock_area("yazigpui-workspace", Some(2), window, cx);
-    skin.set_toggle_button_visible(false, cx); // StatusBar owns toggles (HTML 底栏)
+    let preview = PreviewPanel::new(shell, cx);
+    let (dock_area, skin) = DockSkin::dock_area("yazigpui-workspace", Some(4), window, cx);
+    skin.set_toggle_button_visible(false, cx);
 
-    let left_size = px(sidebar_width.max(160.0));
-    let right_size = px(preview_width.max(200.0));
-    let bottom_size = px(140.);
-
-    let sidebar_h = panel_handle(sidebar.clone());
+    let favorites_h = panel_handle(favorites.clone());
+    let parent_h = panel_handle(parent.clone());
     let files_h = panel_handle(files.clone());
     let preview_h = panel_handle(preview.clone());
-    let tasks_h = panel_handle(tasks.clone());
+
+    let left_panels = DockLayout::tabs()
+        .panel_view(favorites_h, cx)
+        .panel_view(parent_h, cx);
+    let center = DockLayout::tabs().panel_view(files_h, cx);
+    let right_panels = DockLayout::tabs().panel_view(preview_h, cx);
 
     dock_area.update(cx, |area, cx| {
-        area.set_center(DockLayout::tabs().panel_view(files_h, cx), window, cx);
-        for (placement, layout, size) in [
-            (
-                DockPlacement::Left,
-                DockLayout::tabs().panel_view(sidebar_h, cx),
-                left_size,
-            ),
-            (
-                DockPlacement::Right,
-                DockLayout::tabs().panel_view(preview_h, cx),
-                right_size,
-            ),
-            (
-                DockPlacement::Bottom,
-                DockLayout::tabs().panel_view(tasks_h, cx),
-                bottom_size,
-            ),
-        ] {
-            area.set_dock(placement, layout, window, cx);
-            area.set_dock_size(placement, size, window, cx);
-            area.set_dock_collapsible(placement, true, window, cx);
+        area.set_center(center, window, cx);
+        area.set_dock(DockPlacement::Left, left_panels, window, cx);
+        area.set_dock_size(DockPlacement::Left, px(200.), window, cx);
+        area.set_dock_collapsible(DockPlacement::Left, true, window, cx);
+        area.set_dock(DockPlacement::Right, right_panels, window, cx);
+        area.set_dock_size(DockPlacement::Right, px(260.), window, cx);
+        area.set_dock_collapsible(DockPlacement::Right, true, window, cx);
+        if area.has_dock(DockPlacement::Bottom) {
+            area.remove_dock(DockPlacement::Bottom, window, cx);
         }
         if !sidebar_open && area.is_dock_open(DockPlacement::Left) {
             area.toggle_dock(DockPlacement::Left, window, cx);
@@ -199,18 +188,15 @@ pub fn build_workspace_dock(
         if !preview_open && area.is_dock_open(DockPlacement::Right) {
             area.toggle_dock(DockPlacement::Right, window, cx);
         }
-        if !tasks_open && area.is_dock_open(DockPlacement::Bottom) {
-            area.toggle_dock(DockPlacement::Bottom, window, cx);
-        }
     });
 
     WorkspaceDock {
         dock_area,
         skin,
-        sidebar,
+        favorites,
+        parent,
         files,
         preview,
-        tasks,
     }
 }
 
@@ -218,7 +204,7 @@ pub fn sync_docks_to_layout(
     dock_area: &Entity<DockArea>,
     sidebar_visible: bool,
     preview_visible: bool,
-    tasks_visible: bool,
+    _tasks_visible: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -228,9 +214,6 @@ pub fn sync_docks_to_layout(
         }
         if area.is_dock_open(DockPlacement::Right) != preview_visible {
             area.toggle_dock(DockPlacement::Right, window, cx);
-        }
-        if area.is_dock_open(DockPlacement::Bottom) != tasks_visible {
-            area.toggle_dock(DockPlacement::Bottom, window, cx);
         }
     });
 }

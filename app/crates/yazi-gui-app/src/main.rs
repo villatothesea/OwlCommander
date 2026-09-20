@@ -1,14 +1,19 @@
-﻿mod operations;
-mod preview;
-mod search;
-mod keymap;
-mod palette;
-mod config;
 mod chooser;
-mod lua_stub;
+mod config;
 mod dds;
 mod dock_panels;
+mod keymap;
+mod lua_stub;
+mod operations;
+mod palette;
+mod preview;
+mod search;
 
+use chooser::ChooserMode;
+use config::{
+    YaziConfigSummary, entry_is_dotfile, format_summary, load_yazi_config, write_user_mgr_overrides,
+};
+use dds::InProcessBus;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, Input, InputEvent, InputState};
 use gpui_kit::component::scroll::{ScrollableElement, ScrollbarAxis};
@@ -18,6 +23,20 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use keymap::{
+    KeymapEntry, SingleKey, WiredCommand, build_single_key_map, load_mgr_keymap, lookup_binding,
+    user_keymap_path,
+};
+use lua_stub::LuaHostStub;
+use operations::{
+    ClipboardPayload, apply_bulk_rename_pattern, location_file_name, unique_child_path,
+};
+use palette::{PaletteAction, PaletteItem, builtin_palette_items, filter_palette_items};
+use preview::{
+    MAX_TEXT_BYTES, PreviewClass, PreviewState, classify_name, read_archive_summary,
+    read_font_summary, read_pdf_summary, read_text_preview, read_video_summary,
+};
+use search::{SearchHit, search_names};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     path::{Path, PathBuf},
@@ -26,24 +45,15 @@ use std::{
     time::Duration,
 };
 use yazi_gui_application::{AppAction, TabId, WindowSession, parent_location};
-use operations::{ClipboardPayload, apply_bulk_rename_pattern, location_file_name, unique_child_path};
-use preview::{PreviewClass, PreviewState, classify_name, read_archive_summary, read_font_summary, read_pdf_summary, read_text_preview, read_video_summary, MAX_TEXT_BYTES};
-use search::{SearchHit, search_names};
-use keymap::{KeymapEntry, SingleKey, WiredCommand, build_single_key_map, load_mgr_keymap, lookup_binding, user_keymap_path};
-use config::{YaziConfigSummary, entry_is_dotfile, format_summary, load_yazi_config, write_user_mgr_overrides};
-use chooser::ChooserMode;
-use lua_stub::LuaHostStub;
-use dds::InProcessBus;
-use palette::{PaletteAction, PaletteItem, builtin_palette_items, filter_palette_items};
 use yazi_gui_bridge::{
     Bridge, DispatchRouter, FolderSnapshot, NormalizedTaskEvent, OperationKind, SelectionModel,
     TaskCenter, WatchReconciler, WatchedFolderSession,
 };
 use yazi_gui_engine::{Entry, LocalFileEngine, Location};
 use yazi_gui_platform_windows::{
-    WindowsDirectoryWatchFactory, WindowsShellExecutor, drag_location_to_explorer,
-    shell_open_location, shell_open_recycle_bin,
-    clipboard_get_hdrop, clipboard_set_hdrop, locations_to_paths, paths_to_locations,
+    WindowsDirectoryWatchFactory, WindowsShellExecutor, clipboard_get_hdrop, clipboard_set_hdrop,
+    drag_location_to_explorer, locations_to_paths, paths_to_locations, shell_open_location,
+    shell_open_recycle_bin,
 };
 use yazi_gui_storage::LayoutStore;
 
@@ -106,6 +116,7 @@ enum SidebarMode {
     Parent,
 }
 
+// chrome-align-dock-demo-v9
 pub(crate) struct DesktopShell {
     state: WindowSession,
     bridge: Bridge,
@@ -173,10 +184,10 @@ pub(crate) struct DesktopShell {
     _watcher_tick: Option<Task<()>>,
     dock_area: Entity<gpui_kit::component::dock::DockArea>,
     dock_skin: std::rc::Rc<gpui_kit::component::dock::DockSkin>,
-    sidebar_panel: Entity<dock_panels::SidebarPanel>,
+    favorites_panel: Entity<dock_panels::FavoritesPanel>,
+    parent_panel: Entity<dock_panels::ParentPanel>,
     files_panel: Entity<dock_panels::FilesPanel>,
     preview_panel: Entity<dock_panels::PreviewPanel>,
-    tasks_panel: Entity<dock_panels::TasksPanel>,
 }
 
 #[derive(Clone, Copy)]
@@ -308,7 +319,7 @@ impl DesktopShell {
             self.refresh_active();
             self.refresh_parent_pane();
         }
-                if layout_changed {
+        if layout_changed {
             if is_task_dock_toggle {
                 self.message = if self.state.layout.task_dock_visible {
                     "任务 Dock 已显示".into()
@@ -439,8 +450,6 @@ impl DesktopShell {
         cx.notify();
     }
 
-
-
     fn run_recursive_search(&mut self, cx: &mut Context<Self>) {
         let needle = self.search_input.read(cx).value().trim().to_string();
         if needle.is_empty() {
@@ -502,11 +511,15 @@ impl DesktopShell {
             cx.notify();
             return;
         };
-        self.dispatch(AppAction::Navigate { location: parent_loc }, cx);
+        self.dispatch(
+            AppAction::Navigate {
+                location: parent_loc,
+            },
+            cx,
+        );
         self.message = format!("已打开所在目录：{}", hit.display_name);
         cx.notify();
     }
-
 
     fn spawn_summary_preview<F>(
         &mut self,
@@ -547,7 +560,6 @@ impl DesktopShell {
         .detach();
     }
 
-    
     fn schedule_preview_refresh(&mut self, cx: &mut Context<Self>) {
         if !self.state.layout.preview_visible {
             return;
@@ -582,9 +594,7 @@ impl DesktopShell {
         }
         if count > 1 {
             self.preview_key = None;
-            self.preview = PreviewState::Hint(format!(
-                "已选中 {count} 项，请只选一个文件预览"
-            ));
+            self.preview = PreviewState::Hint(format!("已选中 {count} 项，请只选一个文件预览"));
             return;
         }
         let entries = self.selected_entries();
@@ -676,9 +686,10 @@ impl DesktopShell {
             }
             _ => {
                 self.preview_key = None;
-                self.preview = PreviewState::Hint(
-                    format!("已选中 {} 项，请只选一个文件预览", self.selected_count()),
-                );
+                self.preview = PreviewState::Hint(format!(
+                    "已选中 {} 项，请只选一个文件预览",
+                    self.selected_count()
+                ));
             }
         }
     }
@@ -709,8 +720,6 @@ impl DesktopShell {
         cx.notify();
     }
 
-
-    
     fn selected_count(&self) -> usize {
         self.selections
             .get(&self.state.active_id())
@@ -718,7 +727,7 @@ impl DesktopShell {
             .unwrap_or(0)
     }
 
-fn selected_entries(&self) -> Vec<Entry> {
+    fn selected_entries(&self) -> Vec<Entry> {
         let Some(selection) = self.selections.get(&self.state.active_id()) else {
             return Vec::new();
         };
@@ -781,11 +790,7 @@ fn selected_entries(&self) -> Vec<Entry> {
             .unwrap_or_else(|| "无任务事件".into())
     }
 
-    fn run_windows_plan(
-        &mut self,
-        plan: yazi_gui_bridge::OperationPlan,
-        cx: &mut Context<Self>,
-    ) {
+    fn run_windows_plan(&mut self, plan: yazi_gui_bridge::OperationPlan, cx: &mut Context<Self>) {
         let kind = format!("{:?}", plan.kind);
         match self.dispatch_router.execute_windows_into_task_center(
             plan.clone(),
@@ -794,9 +799,10 @@ fn selected_entries(&self) -> Vec<Entry> {
         ) {
             Ok(executed) => {
                 let summary = Self::describe_events(&executed.events);
-                let failed = executed.events.iter().any(|event| {
-                    matches!(event, NormalizedTaskEvent::Failed { .. })
-                });
+                let failed = executed
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, NormalizedTaskEvent::Failed { .. }));
                 self.push_task_line(format!("{kind} · {summary}"));
                 self.message = summary.clone();
                 if failed {
@@ -1059,10 +1065,7 @@ fn selected_entries(&self) -> Vec<Entry> {
             if errors.is_empty() {
                 self.message = format!("批量重命名已提交 {ok} 项");
             } else {
-                self.message = format!(
-                    "批量重命名提交 {ok}；问题：{}",
-                    errors.join("；")
-                );
+                self.message = format!("批量重命名提交 {ok}；问题：{}", errors.join("；"));
             }
             cx.notify();
             return;
@@ -1142,7 +1145,11 @@ fn selected_entries(&self) -> Vec<Entry> {
             cx.notify();
             return;
         };
-        let prefix = if hard { "硬链接 - " } else { "符号链接 - " };
+        let prefix = if hard {
+            "硬链接 - "
+        } else {
+            "符号链接 - "
+        };
         let target = unique_child_path(&dir, &format!("{prefix}{name}"));
         let Ok(destination) = Location::file(target.to_string_lossy()) else {
             self.message = "无法构建链接目标".into();
@@ -1157,12 +1164,10 @@ fn selected_entries(&self) -> Vec<Entry> {
         self.plan_and_run(kind, vec![entry.location.clone()], Some(destination), cx);
     }
 
-    
     fn clear_queued_ops(&mut self, cx: &mut Context<Self>) {
         self.last_failed_plan = None;
         self.conflict_prompt = None;
-        self.message =
-            "已清除重试计划/冲突提示（正在执行的 Shell 操作无法中途取消）".into();
+        self.message = "已清除重试计划/冲突提示（正在执行的 Shell 操作无法中途取消）".into();
         cx.notify();
     }
 
@@ -1221,10 +1226,12 @@ fn selected_entries(&self) -> Vec<Entry> {
                 }
             }
         }
-        self.external_drop_summary = format!("已接收 Explorer 拖入 {} 项，正在创建复制计划", sources.len());
+        self.external_drop_summary = format!(
+            "已接收 Explorer 拖入 {} 项，正在创建复制计划",
+            sources.len()
+        );
         self.plan_and_run(OperationKind::Copy, sources, Some(destination), cx);
     }
-
 
     fn icon_tool(id: impl Into<ElementId>, icon: IconName, tip: impl Into<SharedString>) -> Button {
         Button::new(id).ghost().icon(icon).tooltip(tip)
@@ -1325,8 +1332,13 @@ fn selected_entries(&self) -> Vec<Entry> {
             .when(
                 matches!(view_mode, yazi_gui_application::ViewMode::Details),
                 |row| {
-                    row.child(div().w(px(72.)).text_sm().child(Self::format_size_label(entry)))
-                        .child(div().w(px(64.)).text_sm().child(metadata))
+                    row.child(
+                        div()
+                            .w(px(72.))
+                            .text_sm()
+                            .child(Self::format_size_label(entry)),
+                    )
+                    .child(div().w(px(64.)).text_sm().child(metadata))
                 },
             )
             .on_mouse_down(
@@ -1344,7 +1356,6 @@ fn selected_entries(&self) -> Vec<Entry> {
                 }),
             )
     }
-
 
     fn begin_rubber_band(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         self.rubber_band = Some(RubberBand {
@@ -1386,10 +1397,6 @@ fn selected_entries(&self) -> Vec<Entry> {
         }
     }
 
-
-
-
-
     fn confirm_chooser(&mut self, cx: &mut Context<Self>) {
         if !self.chooser.enabled() {
             return;
@@ -1427,7 +1434,6 @@ fn selected_entries(&self) -> Vec<Entry> {
         cx.quit();
     }
 
-
     fn refresh_parent_pane(&mut self) {
         if !self.state.layout.parent_pane_visible {
             self.parent_location = None;
@@ -1460,17 +1466,21 @@ fn selected_entries(&self) -> Vec<Entry> {
             "配置：show_hidden={} · sort={}{}{}",
             self.yazi_config.show_hidden,
             self.yazi_config.sort_by,
-            if self.yazi_config.sort_reverse { " desc" } else { "" },
+            if self.yazi_config.sort_reverse {
+                " desc"
+            } else {
+                ""
+            },
             warn
         );
     }
-
 
     fn save_user_config(&mut self, cx: &mut Context<Self>) {
         match write_user_mgr_overrides(&self.yazi_config) {
             Ok(path) => {
                 self.message = format!("已写回 {}", path.display());
-                self.dds_bus.publish("config/written", path.display().to_string());
+                self.dds_bus
+                    .publish("config/written", path.display().to_string());
             }
             Err(error) => self.message = format!("写回失败：{error}"),
         }
@@ -1577,7 +1587,8 @@ fn selected_entries(&self) -> Vec<Entry> {
     }
 
     fn input_captures_keys(&self, window: &Window, cx: &App) -> bool {
-        let focused = |input: &Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
+        let focused =
+            |input: &Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
         focused(&self.address_input)
             || focused(&self.filter_input)
             || focused(&self.rename_input)
@@ -1737,7 +1748,12 @@ fn selected_entries(&self) -> Vec<Entry> {
         cx.notify();
     }
 
-    fn run_palette_action(&mut self, action: PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_palette_action(
+        &mut self,
+        action: PaletteAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match action {
             PaletteAction::NewTab => {
                 let location = self.state.active_tab().location.clone();
@@ -1762,12 +1778,14 @@ fn selected_entries(&self) -> Vec<Entry> {
                 AppAction::SetViewMode(yazi_gui_application::ViewMode::Details),
                 cx,
             ),
-            PaletteAction::ListView => {
-                self.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::List), cx)
-            }
-            PaletteAction::GridView => {
-                self.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::Grid), cx)
-            }
+            PaletteAction::ListView => self.dispatch(
+                AppAction::SetViewMode(yazi_gui_application::ViewMode::List),
+                cx,
+            ),
+            PaletteAction::GridView => self.dispatch(
+                AppAction::SetViewMode(yazi_gui_application::ViewMode::Grid),
+                cx,
+            ),
             PaletteAction::SelectAll => {
                 let visible_keys = self
                     .active_snapshot()
@@ -1901,11 +1919,7 @@ fn selected_entries(&self) -> Vec<Entry> {
         }
     }
 
-    fn render_files_pane(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_files_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let entries = self
             .active_snapshot()
             .map(|snapshot| {
@@ -1959,17 +1973,41 @@ fn selected_entries(&self) -> Vec<Entry> {
         let rubber_keys = Rc::new(visible_keys.clone());
         let render_keys = rubber_keys.clone();
         let virtual_entries = entries.clone();
-        let list = if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
-            gpui_kit::base::v_virtual_list(
-                cx.entity(),
-                "file-viewport-grid",
-                self.virtual_sizes.clone(),
-                move |this, range, _, cx| {
-                    range
-                        .map(|row_index| {
-                            let start = row_index * 4;
-                            let end = (start + 4).min(virtual_entries.len());
-                            div().h(px(112.)).flex().gap_2().children((start..end).map(|index| {
+        let list =
+            if matches!(view_mode, yazi_gui_application::ViewMode::Grid) {
+                gpui_kit::base::v_virtual_list(
+                    cx.entity(),
+                    "file-viewport-grid",
+                    self.virtual_sizes.clone(),
+                    move |this, range, _, cx| {
+                        range
+                            .map(|row_index| {
+                                let start = row_index * 4;
+                                let end = (start + 4).min(virtual_entries.len());
+                                div().h(px(112.)).flex().gap_2().children((start..end).map(
+                                    |index| {
+                                        this.entry_row(
+                                            index,
+                                            &virtual_entries[index],
+                                            render_keys.as_ref(),
+                                            view_mode,
+                                            cx,
+                                        )
+                                    },
+                                ))
+                            })
+                            .collect::<Vec<_>>()
+                    },
+                )
+                .track_scroll(&self.virtual_scroll)
+            } else {
+                gpui_kit::base::v_virtual_list(
+                    cx.entity(),
+                    "file-viewport-rows",
+                    self.virtual_sizes.clone(),
+                    move |this, range, _, cx| {
+                        range
+                            .map(|index| {
                                 this.entry_row(
                                     index,
                                     &virtual_entries[index],
@@ -1977,49 +2015,29 @@ fn selected_entries(&self) -> Vec<Entry> {
                                     view_mode,
                                     cx,
                                 )
-                            }))
-                        })
-                        .collect::<Vec<_>>()
-                },
-            )
-            .track_scroll(&self.virtual_scroll)
-        } else {
-            gpui_kit::base::v_virtual_list(
-                cx.entity(),
-                "file-viewport-rows",
-                self.virtual_sizes.clone(),
-                move |this, range, _, cx| {
-                    range
-                        .map(|index| {
-                            this.entry_row(
-                                index,
-                                &virtual_entries[index],
-                                render_keys.as_ref(),
-                                view_mode,
-                                cx,
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                },
-            )
-            .track_scroll(&self.virtual_scroll)
-        };
-        let details_header = matches!(view_mode, yazi_gui_application::ViewMode::Details).then(|| {
-            div()
-                .flex()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .flex_1()
-                        .child(format!("名称（已接收 {directory_entry_count} 项）")),
+                            })
+                            .collect::<Vec<_>>()
+                    },
                 )
-                .child(div().w(px(72.)).child("大小"))
-                .child(div().w(px(64.)).child("类型"))
-        });
+                .track_scroll(&self.virtual_scroll)
+            };
+        let details_header =
+            matches!(view_mode, yazi_gui_application::ViewMode::Details).then(|| {
+                div()
+                    .flex()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(format!("名称（已接收 {directory_entry_count} 项）")),
+                    )
+                    .child(div().w(px(72.)).child("大小"))
+                    .child(div().w(px(64.)).child("类型"))
+            });
         let up_row = Button::new("parent-up-row")
             .ghost()
             .icon(IconName::ArrowUp)
@@ -2081,11 +2099,7 @@ fn selected_entries(&self) -> Vec<Entry> {
         viewport
     }
 
-    fn render_sidebar_pane(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_sidebar_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.sidebar_mode;
         let fav_btn = Button::new("side-fav")
             .label("收藏")
@@ -2142,45 +2156,43 @@ fn selected_entries(&self) -> Vec<Entry> {
                     .min_h_0()
                     .gap_1()
                     .child(div().text_sm().child(title))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .children(entries.into_iter().enumerate().map(|(index, entry)| {
-                                let loc = entry.location.clone();
-                                let highlight = {
-                                    let norm = |s: &str| {
-                                        s.replace('/', "\\")
-                                            .trim_end_matches('\\')
-                                            .to_ascii_lowercase()
-                                    };
-                                    let cur = norm(&current);
-                                    let loc_s = norm(loc.as_str());
-                                    cur == loc_s
-                                        || std::path::Path::new(&current)
-                                            .file_name()
-                                            .and_then(|n| n.to_str())
-                                            .is_some_and(|name| {
-                                                name.eq_ignore_ascii_case(&entry.display_name)
-                                            })
+                    .child(div().flex_1().min_h_0().overflow_y_scrollbar().children(
+                        entries.into_iter().enumerate().map(|(index, entry)| {
+                            let loc = entry.location.clone();
+                            let highlight = {
+                                let norm = |s: &str| {
+                                    s.replace('/', "\\")
+                                        .trim_end_matches('\\')
+                                        .to_ascii_lowercase()
                                 };
-                                let label = if entry.is_directory {
-                                    format!("[D] {}", entry.display_name)
-                                } else {
-                                    entry.display_name.clone()
-                                };
-                                Button::new(("parent-entry", index as u64))
-                                    .label(label)
-                                    .selected(highlight)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch(
-                                            AppAction::Navigate { location: loc.clone() },
-                                            cx,
-                                        );
-                                    }))
-                            })),
-                    )
+                                let cur = norm(&current);
+                                let loc_s = norm(loc.as_str());
+                                cur == loc_s
+                                    || std::path::Path::new(&current)
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .is_some_and(|name| {
+                                            name.eq_ignore_ascii_case(&entry.display_name)
+                                        })
+                            };
+                            let label = if entry.is_directory {
+                                format!("[D] {}", entry.display_name)
+                            } else {
+                                entry.display_name.clone()
+                            };
+                            Button::new(("parent-entry", index as u64))
+                                .label(label)
+                                .selected(highlight)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.dispatch(
+                                        AppAction::Navigate {
+                                            location: loc.clone(),
+                                        },
+                                        cx,
+                                    );
+                                }))
+                        }),
+                    ))
                     .into_any_element()
             }
         };
@@ -2196,8 +2208,8 @@ fn selected_entries(&self) -> Vec<Entry> {
             .child(div().flex().gap_1().child(fav_btn).child(parent_btn))
             .child(body)
             .when(!hits.is_empty(), |el| {
-                el.child(div().text_sm().child("搜索结果"))
-                    .children(hits.into_iter().enumerate().take(30).map(|(index, hit)| {
+                el.child(div().text_sm().child("搜索结果")).children(
+                    hits.into_iter().enumerate().take(30).map(|(index, hit)| {
                         let label = if hit.is_directory {
                             format!("[目录] {}", hit.path.display())
                         } else {
@@ -2208,23 +2220,18 @@ fn selected_entries(&self) -> Vec<Entry> {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.open_search_hit(hit.clone(), cx);
                             }))
-                    }))
+                    }),
+                )
             })
             .into_any_element()
     }
 
-    fn render_preview_pane(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_preview_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let thumbnail_cache = self.thumbnail_cache.clone();
         let preview_body = match &self.preview {
             PreviewState::Idle => div().child("预览"),
             PreviewState::Hint(text) => div().text_sm().child(text.clone()),
-            PreviewState::Loading { label } => div()
-                .text_sm()
-                .child(format!("正在加载 {label}…")),
+            PreviewState::Loading { label } => div().text_sm().child(format!("正在加载 {label}…")),
             PreviewState::Text {
                 label,
                 body,
@@ -2236,7 +2243,11 @@ fn selected_entries(&self) -> Vec<Entry> {
                 }
                 div().text_sm().child(text)
             }
-            PreviewState::Summary { kind, label, summary } => div()
+            PreviewState::Summary {
+                kind,
+                label,
+                summary,
+            } => div()
                 .text_sm()
                 .child(format!("{kind} · {label}\n\n{summary}")),
             PreviewState::Image { label, path } => div()
@@ -2246,9 +2257,7 @@ fn selected_entries(&self) -> Vec<Entry> {
                     img(path.clone())
                         .image_cache(&thumbnail_cache)
                         .id("preview-image")
-                        .w(px(
-                            (self.state.layout.preview_width as f32 - 24.0).max(64.0),
-                        ))
+                        .w(px((self.state.layout.preview_width as f32 - 24.0).max(64.0)))
                         .h(px(240.))
                         .with_loading(|| {
                             div()
@@ -2265,12 +2274,12 @@ fn selected_entries(&self) -> Vec<Entry> {
                                 .into_any_element()
                         }),
                 ),
-            PreviewState::Unsupported { label, detail } => div()
-                .text_sm()
-                .child(format!("{label}\n{detail}")),
-            PreviewState::Error { label, message } => div()
-                .text_sm()
-                .child(format!("{label}\n{message}")),
+            PreviewState::Unsupported { label, detail } => {
+                div().text_sm().child(format!("{label}\n{detail}"))
+            }
+            PreviewState::Error { label, message } => {
+                div().text_sm().child(format!("{label}\n{message}"))
+            }
         };
         div()
             .id("preview-pane")
@@ -2288,6 +2297,316 @@ fn selected_entries(&self) -> Vec<Entry> {
                     .min_h_0()
                     .overflow_y_scrollbar()
                     .child(preview_body),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn render_favorites_pane(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.sidebar_mode = SidebarMode::Favorites;
+        let items = self.favorites.clone();
+        div()
+            .id("fav-list")
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .p_1()
+            .child(
+                div()
+                    .id("fav-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .children(items.into_iter().enumerate().map(|(index, (label, path))| {
+                        Button::new(("fav", index as u64))
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.navigate_address(path.clone(), cx);
+                            }))
+                    })),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn render_parent_pane(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.sidebar_mode = SidebarMode::Parent;
+        self.state.layout.parent_pane_visible = true;
+        self.refresh_parent_pane();
+        let parent_loc = self.parent_location.clone();
+        let current = self.state.active_tab().location.as_str().to_string();
+        let mut entries = self
+            .parent_watch
+            .snapshot()
+            .map(|snap| snap.entries().to_vec())
+            .unwrap_or_default();
+        const PARENT_LIST_CAP: usize = 400;
+        if entries.len() > PARENT_LIST_CAP {
+            entries.truncate(PARENT_LIST_CAP);
+        }
+        let title = parent_loc
+            .as_ref()
+            .map(|l| format!("父级 · {}", l.as_str()))
+            .unwrap_or_else(|| "父级 · (none)".into());
+        div()
+            .id("side-parent-list")
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .p_1()
+            .gap_1()
+            .child(div().text_sm().child(title))
+            .child(div().flex_1().min_h_0().overflow_y_scrollbar().children(
+                entries.into_iter().enumerate().map(|(index, entry)| {
+                    let loc = entry.location.clone();
+                    let highlight = {
+                        let norm = |s: &str| {
+                            s.replace('/', "\\")
+                                .trim_end_matches('\\')
+                                .to_ascii_lowercase()
+                        };
+                        let cur = norm(&current);
+                        let loc_s = norm(loc.as_str());
+                        cur == loc_s
+                            || std::path::Path::new(&current)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|name| name.eq_ignore_ascii_case(&entry.display_name))
+                    };
+                    let label = if entry.is_directory {
+                        format!("[D] {}", entry.display_name)
+                    } else {
+                        entry.display_name.clone()
+                    };
+                    Button::new(("parent-entry", index as u64))
+                        .label(label)
+                        .selected(highlight)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.dispatch(
+                                AppAction::Navigate {
+                                    location: loc.clone(),
+                                },
+                                cx,
+                            );
+                        }))
+                }),
+            ))
+            .into_any_element()
+    }
+
+    pub(crate) fn render_center_shell(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tab_items: Vec<Tab> = self
+            .state
+            .tabs()
+            .map(|tab| {
+                let id = tab.id;
+                let active = id == self.state.active_id();
+                let pinned = self.pinned_tabs.contains(&id);
+                let short = std::path::Path::new(tab.location.as_str())
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(tab.location.as_str())
+                    .to_string();
+                let label = if pinned {
+                    format!("📌 {short}")
+                } else {
+                    short
+                };
+                Tab::new()
+                    .label(label)
+                    .selected(active)
+                    .suffix(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new(("tab-pin", tab.id.0))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(if pinned {
+                                        IconName::StarFill
+                                    } else {
+                                        IconName::Star
+                                    })
+                                    .tooltip(if pinned { "取消固定" } else { "固定" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.pinned_tabs.contains(&id) {
+                                            this.pinned_tabs.remove(&id);
+                                        } else {
+                                            this.pinned_tabs.insert(id);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new(("tab-close", tab.id.0))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .tooltip("关闭")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.pinned_tabs.contains(&id) {
+                                            this.message = "已固定的页签需先取消固定".into();
+                                            cx.notify();
+                                            return;
+                                        }
+                                        this.pinned_tabs.remove(&id);
+                                        this.dispatch(AppAction::CloseTab { tab: id }, cx);
+                                    })),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dispatch(AppAction::SelectTab { tab: id }, cx);
+                    }))
+            })
+            .collect();
+        let tabs_bar = TabBar::new("workspace-tabs")
+            .segmented()
+            .w_full()
+            .children(tab_items)
+            .suffix(
+                Button::new("tab-add")
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .tooltip("新标签")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let location = this.state.active_tab().location.clone();
+                        this.dispatch(AppAction::NewTab { location }, cx);
+                    })),
+            );
+        let border = cx.theme().border;
+        let drive_label = {
+            let v = self.address_input.read(cx).value();
+            let s = v.to_string();
+            let drive = s.chars().take(2).collect::<String>();
+            if drive.ends_with(':') {
+                SharedString::from(drive)
+            } else {
+                SharedString::from("C:")
+            }
+        };
+        let path_left = h_flex()
+            .id("path-bar-left")
+            .h(px(30.))
+            .w_full()
+            .items_center()
+            .gap_0()
+            .px_0()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .pl_2()
+                    .pr_2()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .child(
+                        Button::new("drive-left")
+                            .ghost()
+                            .small()
+                            .selected(true)
+                            .label(drive_label.clone()),
+                    ),
+            )
+            .child(div().h_full().w(px(1.)).bg(border).flex_shrink_0())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(Input::new(&self.address_input).id("address-input").flex_1()),
+            );
+        let path_right = h_flex()
+            .id("path-bar-right")
+            .h(px(30.))
+            .w_full()
+            .items_center()
+            .gap_0()
+            .px_0()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .pl_2()
+                    .pr_2()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .child(
+                        Button::new("drive-right")
+                            .ghost()
+                            .small()
+                            .selected(true)
+                            .label(drive_label),
+                    ),
+            )
+            .child(div().h_full().w(px(1.)).bg(border).flex_shrink_0())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .text_sm()
+                    .truncate()
+                    .child(self.address_input.read(cx).value().to_string()),
+            );
+        let files_left = self.render_files_pane(window, cx);
+        let mid_left = div()
+            .id("mid-left")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .border_r_1()
+            .border_color(border)
+            .child(path_left)
+            .child(div().flex_1().min_h_0().min_w_0().child(files_left));
+        let mid_right = div()
+            .id("mid-right")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(path_right)
+            .child(div().flex_1().min_h_0());
+        div()
+            .id("center-shell")
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .child(tabs_bar)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(mid_left)
+                    .child(mid_right),
             )
             .into_any_element()
     }
@@ -2332,83 +2651,10 @@ fn selected_entries(&self) -> Vec<Entry> {
             )
             .into_any_element()
     }
-
 }
 
 impl Render for DesktopShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab_items: Vec<Tab> = self
-            .state
-            .tabs()
-            .map(|tab| {
-                let id = tab.id;
-                let active = id == self.state.active_id();
-                let pinned = self.pinned_tabs.contains(&id);
-                let short = std::path::Path::new(tab.location.as_str())
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(tab.location.as_str())
-                    .to_string();
-                let label = if pinned {
-                    format!("📌 {short}")
-                } else {
-                    short
-                };
-                Tab::new()
-                    .label(label)
-                    .selected(active)
-                    .suffix(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                Button::new(("tab-pin", tab.id.0))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(if pinned { IconName::StarFill } else { IconName::Star })
-                                    .tooltip(if pinned { "取消固定" } else { "固定" })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.pinned_tabs.contains(&id) {
-                                            this.pinned_tabs.remove(&id);
-                                        } else {
-                                            this.pinned_tabs.insert(id);
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new(("tab-close", tab.id.0))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Close)
-                                    .tooltip("关闭")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.pinned_tabs.contains(&id) {
-                                            this.message = "已固定的页签需先取消固定".into();
-                                            cx.notify();
-                                            return;
-                                        }
-                                        this.pinned_tabs.remove(&id);
-                                        this.dispatch(AppAction::CloseTab { tab: id }, cx);
-                                    })),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dispatch(AppAction::SelectTab { tab: id }, cx);
-                    }))
-            })
-            .collect();
-        let tabs_bar = TabBar::new("workspace-tabs")
-            .children(tab_items)
-            .suffix(
-                Button::new("tab-add")
-                    .ghost()
-                    .icon(IconName::Plus)
-                    .tooltip("新标签")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let location = this.state.active_tab().location.clone();
-                        this.dispatch(AppAction::NewTab { location }, cx);
-                    })),
-            );
         self.sync_workspace_docks(window, cx);
         let selected_keys = self.active_selection().selected().clone();
         let view_mode = self.state.active_tab().view_mode;
@@ -2705,34 +2951,11 @@ impl Render for DesktopShell {
                     h_flex()
                         .id("chrome-titlebar")
                         .items_center()
+                        .justify_between()
                         .gap_2()
                         .px_2()
                         .w_full()
-                        .child(Input::new(&self.search_input).id("folder-search").flex_1())
-                        .child(
-                            Button::new("toggle-recursive")
-                                .ghost()
-                                .label(if self.search_recursive { "递归" } else { "当前" })
-                                .selected(self.search_recursive)
-                                .tooltip("递归搜索")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.search_recursive = !this.search_recursive;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Self::icon_tool("run-search", IconName::Search, "搜索").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    if this.search_recursive {
-                                        this.run_recursive_search(cx);
-                                    } else {
-                                        let needle = this.search_input.read(cx).value().to_string();
-                                        this.dispatch(AppAction::SetFilter(needle), cx);
-                                        cx.notify();
-                                    }
-                                }),
-                            ),
-                        )
+                        .child(div().text_sm().child("YaziGPUI"))
                         .child(
                             Self::icon_tool("open-settings-p1", IconName::Settings, "设置").on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -2816,25 +3039,50 @@ impl Render for DesktopShell {
                             cx.refresh_windows();
                         })),
                     )
-                    .child(Input::new(&self.rename_input).id("rename-input").w(px(140.))),
-            )
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .child(Input::new(&self.address_input).id("address-input").flex_1())
+                    .child(Input::new(&self.rename_input).id("rename-input").w(px(140.)))
+                    .child(div().flex_1())
                     .child(
-                        Self::icon_tool("go-address", IconName::ChevronRight, "转到").on_click(
+                        Button::new("toggle-recursive")
+                            .ghost()
+                            .icon(IconName::FolderOpen)
+                            .selected(self.search_recursive)
+                            .tooltip(if self.search_recursive {
+                                "递归搜索：开"
+                            } else {
+                                "递归搜索：关"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search_recursive = !this.search_recursive;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .w(px(260.))
+                            .child(
+                                Input::new(&self.search_input)
+                                    .id("folder-search")
+                                    .prefix(
+                                        Icon::new(IconName::Search)
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                    .cleanable(true),
+                            ),
+                    )
+                    .child(
+                        Self::icon_tool("run-search", IconName::Search, "搜索").on_click(
                             cx.listener(|this, _, _, cx| {
-                                let value = this.address_input.read(cx).value().to_string();
-                                this.navigate_address(value, cx);
+                                if this.search_recursive {
+                                    this.run_recursive_search(cx);
+                                } else {
+                                    let needle = this.search_input.read(cx).value().to_string();
+                                    this.dispatch(AppAction::SetFilter(needle), cx);
+                                    cx.notify();
+                                }
                             }),
                         ),
                     ),
             )
-.child(tabs_bar)
-            .child(div().text_sm().child(self.search_status.clone()))
 
             .when(self.palette_open, |element| {
                 let query = self.palette_input.read(cx).value().to_string();
@@ -2970,10 +3218,7 @@ impl Render for DesktopShell {
                         ),
                 )
             })
-
-            
-            
-                    .when(self.conflict_prompt.is_some(), |element| {
+            .when(self.conflict_prompt.is_some(), |element| {
                         let names = self
                             .conflict_prompt
                             .as_ref()
@@ -3096,7 +3341,6 @@ impl Render for DesktopShell {
                                             this.save_user_config(cx)
                                         })),
                                 )
-                                
                                 .child(
                                     Button::new("config-open-gesture")
                                         .label(if self.open_on_single_click {
@@ -3184,7 +3428,6 @@ impl Render for DesktopShell {
     }
 }
 
-
 fn dirs_desktop() -> String {
     std::env::var("USERPROFILE")
         .map(|h| format!("{h}\\Desktop"))
@@ -3214,8 +3457,11 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     });
     let layout_store = LayoutStore::user_default();
     let layout = layout_store.load();
-    let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("输入新名称后点「重命名」"));
-    let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索（默认过滤当前目录；开递归后搜子树）"));
+    let rename_input =
+        cx.new(|cx| InputState::new(window, cx).placeholder("输入新名称后点「重命名」"));
+    let search_input = cx.new(|cx| {
+        InputState::new(window, cx).placeholder("搜索（默认过滤当前目录；开递归后搜子树）")
+    });
     let palette_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter commands..."));
     let shell_executor = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
     let capabilities = shell_executor.clone();
@@ -3229,15 +3475,13 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
                 }
             },
         );
-        let palette_subscription = cx.subscribe(
-            &palette_input,
-            |this: &mut DesktopShell, _, event, cx| {
+        let palette_subscription =
+            cx.subscribe(&palette_input, |this: &mut DesktopShell, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.palette_index = 0;
                     cx.notify();
                 }
-            },
-        );
+            });
         let weak_shell = cx.weak_entity();
         let workspace_dock = dock_panels::build_workspace_dock(
             weak_shell,
@@ -3251,10 +3495,10 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         );
         let dock_area = workspace_dock.dock_area;
         let dock_skin = workspace_dock.skin;
-        let sidebar_panel = workspace_dock.sidebar;
+        let favorites_panel = workspace_dock.favorites;
+        let parent_panel = workspace_dock.parent;
         let files_panel = workspace_dock.files;
         let preview_panel = workspace_dock.preview;
-        let tasks_panel = workspace_dock.tasks;
         let mut shell = DesktopShell {
             state: WindowSession::with_layout(initial, layout),
             bridge: Bridge::new(Arc::new(LocalFileEngine), capabilities.clone()),
@@ -3319,10 +3563,10 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             _watcher_tick: None,
             dock_area,
             dock_skin,
-            sidebar_panel,
+            favorites_panel,
+            parent_panel,
             files_panel,
             preview_panel,
-            tasks_panel,
         };
         shell.reload_keymap_bindings();
         shell.reload_yazi_config();
@@ -3331,8 +3575,7 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         if shell.chooser.enabled() {
             shell.message = format!(
                 "Chooser mode on (file={:?} cwd={:?})",
-                shell.chooser.file,
-                shell.chooser.cwd
+                shell.chooser.file, shell.chooser.cwd
             );
         }
         // Prefer the shell over the first autofocused Input so Ctrl+A selects
@@ -3360,7 +3603,10 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
     view.update(cx, |shell, cx| {
         let entity = cx.entity();
         shell
-            .sidebar_panel
+            .favorites_panel
+            .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
+        shell
+            .parent_panel
             .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
         shell
             .files_panel
@@ -3368,14 +3614,10 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
         shell
             .preview_panel
             .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
-        shell
-            .tasks_panel
-            .update(cx, |panel, cx| panel.observe_shell(&entity, cx));
         let _ = &shell.dock_skin;
     });
     cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
 }
-
 
 /// Row count and row height for the FileViewport virtual list.
 fn virtual_list_metrics(
@@ -3473,10 +3715,8 @@ fn open_desktop_window(cx: &mut App) {
         ..TitleBar::window_options()
     };
     cx.spawn(async move |cx| {
-        cx.open_window(options, |window, cx| {
-            build_desktop_shell(window, cx)
-        })
-        .expect("open desktop shell window");
+        cx.open_window(options, |window, cx| build_desktop_shell(window, cx))
+            .expect("open desktop shell window");
     })
     .detach();
 }
@@ -3488,53 +3728,52 @@ fn main() {
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
             gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(|cx| {
-                gpui_kit::init(cx);
-                cx.bind_keys([
-                    KeyBinding::new("ctrl-n", NewWindow, None),
-                    KeyBinding::new("ctrl-t", NewTab, None),
-                    KeyBinding::new("ctrl-w", CloseTab, None),
-                    KeyBinding::new("alt-left", Back, None),
-                    KeyBinding::new("alt-right", Forward, None),
-                    KeyBinding::new("alt-up", Up, None),
-                    KeyBinding::new("f5", Refresh, None),
-                    KeyBinding::new("ctrl-l", FocusAddress, None),
-                    KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
-        KeyBinding::new("ctrl-shift-0", ToggleParentPane, None),
-                    KeyBinding::new("ctrl-shift-p", TogglePreview, None),
-                    KeyBinding::new("ctrl-j", ToggleTasks, None),
-                    KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
-                    KeyBinding::new("ctrl-1", DetailsView, None),
-                    KeyBinding::new("ctrl-2", ListView, None),
-                    KeyBinding::new("ctrl-3", GridView, None),
-                    KeyBinding::new("ctrl-a", SelectAll, None),
-                    KeyBinding::new("escape", ClearSelection, None),
-                    KeyBinding::new("ctrl-c", CopySelection, None),
-                    KeyBinding::new("ctrl-x", CutSelection, None),
-                    KeyBinding::new("ctrl-v", PasteClipboard, None),
-                    KeyBinding::new("delete", DeleteSelection, None),
-                    KeyBinding::new("shift-delete", PermanentDeleteSelection, None),
-                    KeyBinding::new("f2", RenameSelection, None),
-                    KeyBinding::new("enter", OpenSelection, None),
-                    KeyBinding::new("ctrl-shift-h", HardLinkSelection, None),
-                    KeyBinding::new("ctrl-shift-l", SymlinkSelection, None),
-                    KeyBinding::new("ctrl-shift-r", OpenRecycleBin, None),
-                    KeyBinding::new("ctrl-y", RetryLastOperation, None),
-        KeyBinding::new("ctrl-shift-k", ToggleCommandPalette, None),
-        KeyBinding::new("ctrl-shift-m", ToggleKeymapBrowser, None),
-        KeyBinding::new("ctrl-shift-,", ToggleConfigPanel, None),
-        KeyBinding::new("ctrl-enter", ConfirmChooser, None),
-        KeyBinding::new("ctrl-shift-escape", CancelChooser, None),
-                ]);
-                open_desktop_window(cx);
-            });
+                .with_assets(gpui_kit::assets::Assets)
+                .run(|cx| {
+                    gpui_kit::init(cx);
+                    cx.bind_keys([
+                        KeyBinding::new("ctrl-n", NewWindow, None),
+                        KeyBinding::new("ctrl-t", NewTab, None),
+                        KeyBinding::new("ctrl-w", CloseTab, None),
+                        KeyBinding::new("alt-left", Back, None),
+                        KeyBinding::new("alt-right", Forward, None),
+                        KeyBinding::new("alt-up", Up, None),
+                        KeyBinding::new("f5", Refresh, None),
+                        KeyBinding::new("ctrl-l", FocusAddress, None),
+                        KeyBinding::new("ctrl-shift-s", ToggleSidebar, None),
+                        KeyBinding::new("ctrl-shift-0", ToggleParentPane, None),
+                        KeyBinding::new("ctrl-shift-p", TogglePreview, None),
+                        KeyBinding::new("ctrl-j", ToggleTasks, None),
+                        KeyBinding::new("ctrl-shift-t", ToggleTheme, None),
+                        KeyBinding::new("ctrl-1", DetailsView, None),
+                        KeyBinding::new("ctrl-2", ListView, None),
+                        KeyBinding::new("ctrl-3", GridView, None),
+                        KeyBinding::new("ctrl-a", SelectAll, None),
+                        KeyBinding::new("escape", ClearSelection, None),
+                        KeyBinding::new("ctrl-c", CopySelection, None),
+                        KeyBinding::new("ctrl-x", CutSelection, None),
+                        KeyBinding::new("ctrl-v", PasteClipboard, None),
+                        KeyBinding::new("delete", DeleteSelection, None),
+                        KeyBinding::new("shift-delete", PermanentDeleteSelection, None),
+                        KeyBinding::new("f2", RenameSelection, None),
+                        KeyBinding::new("enter", OpenSelection, None),
+                        KeyBinding::new("ctrl-shift-h", HardLinkSelection, None),
+                        KeyBinding::new("ctrl-shift-l", SymlinkSelection, None),
+                        KeyBinding::new("ctrl-shift-r", OpenRecycleBin, None),
+                        KeyBinding::new("ctrl-y", RetryLastOperation, None),
+                        KeyBinding::new("ctrl-shift-k", ToggleCommandPalette, None),
+                        KeyBinding::new("ctrl-shift-m", ToggleKeymapBrowser, None),
+                        KeyBinding::new("ctrl-shift-,", ToggleConfigPanel, None),
+                        KeyBinding::new("ctrl-enter", ConfirmChooser, None),
+                        KeyBinding::new("ctrl-shift-escape", CancelChooser, None),
+                    ]);
+                    open_desktop_window(cx);
+                });
         })
         .expect("spawn main UI thread")
         .join()
         .expect("main UI thread panicked");
 }
-
 
 #[cfg(test)]
 mod viewport_render_path_tests {
@@ -3603,18 +3842,30 @@ mod viewport_render_path_tests {
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let bounds = Bounds {
-            origin: Point { x: px(0.), y: px(100.) },
+            origin: Point {
+                x: px(0.),
+                y: px(100.),
+            },
             size: Size {
                 width: px(200.),
                 height: px(200.),
             },
         };
-        let offset = Point { x: px(0.), y: px(0.) };
+        let offset = Point {
+            x: px(0.),
+            y: px(0.),
+        };
         let hit = rubber_band_hit_keys(
             &keys,
             ViewMode::List,
-            Point { x: px(10.), y: px(100.) },
-            Point { x: px(10.), y: px(150.) },
+            Point {
+                x: px(10.),
+                y: px(100.),
+            },
+            Point {
+                x: px(10.),
+                y: px(150.),
+            },
             bounds,
             offset,
         );
