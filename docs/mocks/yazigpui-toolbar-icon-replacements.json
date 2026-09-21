@@ -1,0 +1,184 @@
+[
+  {
+    "id": "back",
+    "name": "后退",
+    "currentIcon": "ArrowLeft",
+    "lucide": "arrow-left",
+    "replacement": ""
+  },
+  {
+    "id": "forward",
+    "name": "前进",
+    "currentIcon": "ArrowRight",
+    "lucide": "arrow-right",
+    "replacement": ""
+  },
+  {
+    "id": "up",
+    "name": "上级",
+    "currentIcon": "ArrowUp",
+    "lucide": "arrow-up",
+    "replacement": ""
+  },
+  {
+    "id": "refresh",
+    "name": "刷新",
+    "currentIcon": "RotateCw",
+    "lucide": "rotate-cw",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\refresh.svg"
+  },
+  {
+    "id": "copy",
+    "name": "复制",
+    "currentIcon": "Copy",
+    "lucide": "copy",
+    "replacement": ""
+  },
+  {
+    "id": "cut",
+    "name": "剪切",
+    "currentIcon": "Replace",
+    "lucide": "replace",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\cut.svg"
+  },
+  {
+    "id": "paste",
+    "name": "粘贴",
+    "currentIcon": "Inbox",
+    "lucide": "inbox",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\clipboard-copy.svg"
+  },
+  {
+    "id": "delete",
+    "name": "删除",
+    "currentIcon": "Delete",
+    "lucide": "delete",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\trash-x.svg"
+  },
+  {
+    "id": "rename",
+    "name": "重命名",
+    "currentIcon": "FileText",
+    "lucide": "file-text",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\cursor-text.svg"
+  },
+  {
+    "id": "open",
+    "name": "打开",
+    "currentIcon": "ExternalLink",
+    "lucide": "external-link",
+    "replacement": ""
+  },
+  {
+    "id": "select-all",
+    "name": "全选",
+    "currentIcon": "Check",
+    "lucide": "check",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\list-check.svg"
+  },
+  {
+    "id": "link",
+    "name": "链接",
+    "currentIcon": "Network",
+    "lucide": "network",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\link.svg"
+  },
+  {
+    "id": "recycle",
+    "name": "回收站",
+    "currentIcon": "Folder",
+    "lucide": "folder",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\trash.svg"
+  },
+  {
+    "id": "layout",
+    "name": "布局切换",
+    "currentIcon": "LayoutDashboard",
+    "lucide": "layout-dashboard",
+    "replacement": ""
+  },
+  {
+    "id": "disk",
+    "name": "磁盘/设备",
+    "currentIcon": "HardDrive",
+    "lucide": "hard-drive",
+    "replacement": ""
+  },
+  {
+    "id": "remote",
+    "name": "远程",
+    "currentIcon": "Globe",
+    "lucide": "globe",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\remote-control.svg"
+  },
+  {
+    "id": "scan",
+    "name": "扫描",
+    "currentIcon": "ChartPie",
+    "lucide": "chart-pie",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\device-desktop-search.svg"
+  },
+  {
+    "id": "theme",
+    "name": "主题",
+    "currentIcon": "Sun",
+    "lucide": "sun",
+    "replacement": ""
+  },
+  {
+    "id": "recursive-search",
+    "name": "递归搜索",
+    "currentIcon": "FolderOpen",
+    "lucide": "folder-open",
+    "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\folder-search.svg"
+  },
+  {
+    "id": "search",
+    "name": "搜索框",
+    "currentIcon": "Search",
+    "lucide": "search",
+    "replacement": ""
+  },
+  {
+    "id": "tab-add",
+    "name": "添加页签",
+    "currentIcon": "Plus",
+    "lucide": "plus",
+    "replacement": ""
+  },
+  {
+    "id": "tab-close",
+    "name": "关闭页签",
+    "currentIcon": "Close",
+    "lucide": "close",
+    "replacement": ""
+  },
+  {
+    "id": "github",
+    "name": "GitHub",
+    "currentIcon": "Github",
+    "lucide": "github",
+    "replacement": ""
+  },
+  {
+    "id": "settings",
+    "name": "设置",
+    "currentIcon": "Settings2",
+    "lucide": "settings-2",
+    "replacement": ""
+  },
+  {
+    "id": "toggle-left",
+    "name": "切换左栏",
+    "currentIcon": "PanelLeft",
+    "lucide": "panel-left",
+    "replacement": ""
+  },
+  {
+    "id": "toggle-right",
+    "name": "切换右栏",
+    "currentIcon": "PanelRight",
+    "lucide": "panel-right",
+    "replacement": ""
+  }
+]

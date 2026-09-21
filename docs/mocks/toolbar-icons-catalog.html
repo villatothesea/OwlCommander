@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>YaziGPUI 工具栏按钮 · 图标目录</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --border:#e2e5ea; --text:#1a1d21; --muted:#6b7280; --accent:#2563eb; --preview-bg:#f0f2f5; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; font:14px/1.45 system-ui,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; color:var(--text); background:var(--bg); }
+  h1 { font-size:18px; font-weight:600; margin:0 0 6px; }
+  .sub { color:var(--muted); margin:0 0 18px; max-width:860px; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px; }
+  button.action { border:1px solid var(--border); background:var(--card); border-radius:8px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button.action.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .table-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:12px; background:var(--card); }
+  table { width:100%; min-width:960px; border-collapse:collapse; }
+  th,td { border-bottom:1px solid var(--border); padding:10px 12px; vertical-align:middle; text-align:left; }
+  th { background:#eef1f5; font-weight:600; font-size:12px; color:#374151; }
+  .id { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--muted); }
+  .name { font-weight:600; }
+  .group { display:inline-block; font-size:11px; color:var(--muted); background:#eef1f5; border-radius:999px; padding:1px 8px; margin-left:6px; }
+  .icon-cell { display:flex; align-items:center; gap:10px; }
+  .icon-box { width:36px; height:36px; display:grid; place-items:center; border:1px solid var(--border); border-radius:8px; background:var(--preview-bg); color:#111; flex-shrink:0; }
+  .icon-meta { font-size:12px; color:var(--muted); }
+  input.path { width:100%; min-width:240px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; font:13px/1.3 ui-monospace,Consolas,monospace; }
+  .preview-box { width:48px; height:48px; display:grid; place-items:center; border:1px dashed var(--border); border-radius:10px; background:var(--preview-bg); overflow:hidden; }
+  .preview-box img { max-width:40px; max-height:40px; object-fit:contain; }
+  .preview-box .empty { color:#9ca3af; font-size:11px; }
+  .preview-box .err { color:#dc2626; font-size:11px; text-align:center; padding:4px; }
+  .hint { margin-top:14px; color:var(--muted); font-size:12px; max-width:900px; }
+  code { font-family:ui-monospace,Consolas,monospace; font-size:12px; background:#eef1f5; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+  <h1>YaziGPUI 工具栏按钮 · 图标目录</h1>
+  <p class="sub">第二列「现用图标」来自 gpui-component 真实 Lucide 资源（与软件工具栏一致）。第三列粘贴 Tabler/自定义路径；第四列即时预览。填写保存在浏览器本地。</p>
+  <div class="toolbar">
+    <button type="button" class="action primary" id="btn-export">导出 JSON（含替换地址）</button>
+    <button type="button" class="action" id="btn-clear">清空所有替换地址</button>
+    <span class="id" id="save-status">未改动</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr>
+        <th style="width:24%">功能名称</th>
+        <th style="width:24%">现用图标（软件真实）</th>
+        <th>替换图标地址</th>
+        <th style="width:96px">预览</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <p class="hint">粘贴 <code>D:\MyWords\VibeCoding\Mimi\docs\icons\...</code> 会走 <code>http://127.0.0.1:8765</code>。填完请「导出 JSON」给我改软件。</p>
+<script>
+const ICONS = {
+  "arrow-left": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m12 19-7-7 7-7\" />\n  <path d=\"M19 12H5\" />\n</svg>\n",
+  "arrow-right": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M5 12h14\" />\n  <path d=\"m12 5 7 7-7 7\" />\n</svg>\n",
+  "arrow-up": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m5 12 7-7 7 7\" />\n  <path d=\"M12 19V5\" />\n</svg>\n",
+  "rotate-cw": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8\" />\n  <path d=\"M21 3v5h-5\" />\n</svg>\n",
+  "copy": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\" />\n  <path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\" />\n</svg>\n",
+  "replace": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M14 4a1 1 0 0 1 1-1\" />\n  <path d=\"M15 10a1 1 0 0 1-1-1\" />\n  <path d=\"M21 4a1 1 0 0 0-1-1\" />\n  <path d=\"M21 9a1 1 0 0 1-1 1\" />\n  <path d=\"m3 7 3 3 3-3\" />\n  <path d=\"M6 10V5a2 2 0 0 1 2-2h2\" />\n  <rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\" />\n</svg>\n",
+  "inbox": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <polyline points=\"22 12 16 12 14 15 10 15 8 12 2 12\" />\n  <path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\" />\n</svg>\n",
+  "delete": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z\" />\n  <path d=\"m12 9 6 6\" />\n  <path d=\"m18 9-6 6\" />\n</svg>\n",
+  "file-text": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" />\n  <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" />\n  <path d=\"M10 9H8\" />\n  <path d=\"M16 13H8\" />\n  <path d=\"M16 17H8\" />\n</svg>\n",
+  "external-link": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M15 3h6v6\" />\n  <path d=\"M10 14 21 3\" />\n  <path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\" />\n</svg>\n",
+  "check": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M20 6 9 17l-5-5\" />\n</svg>\n",
+  "network": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect x=\"16\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\" />\n  <rect x=\"2\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\" />\n  <rect x=\"9\" y=\"2\" width=\"6\" height=\"6\" rx=\"1\" />\n  <path d=\"M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3\" />\n  <path d=\"M12 12V8\" />\n</svg>\n",
+  "folder": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\" />\n</svg>\n",
+  "layout-dashboard": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\" />\n  <rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\" />\n  <rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\" />\n  <rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\" />\n</svg>\n",
+  "hard-drive": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M10 16h.01\" />\n  <path d=\"M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\" />\n  <path d=\"M21.946 12.013H2.054\" />\n  <path d=\"M6 16h.01\" />\n</svg>\n",
+  "globe": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <circle cx=\"12\" cy=\"12\" r=\"10\" />\n  <path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\" />\n  <path d=\"M2 12h20\" />\n</svg>\n",
+  "chart-pie": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z\" />\n  <path d=\"M21.21 15.89A10 10 0 1 1 8 2.83\" />\n</svg>\n",
+  "sun": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <circle cx=\"12\" cy=\"12\" r=\"4\" />\n  <path d=\"M12 2v2\" />\n  <path d=\"M12 20v2\" />\n  <path d=\"m4.93 4.93 1.41 1.41\" />\n  <path d=\"m17.66 17.66 1.41 1.41\" />\n  <path d=\"M2 12h2\" />\n  <path d=\"M20 12h2\" />\n  <path d=\"m6.34 17.66-1.41 1.41\" />\n  <path d=\"m19.07 4.93-1.41 1.41\" />\n</svg>\n",
+  "folder-open": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\" />\n</svg>\n",
+  "search": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m21 21-4.34-4.34\" />\n  <circle cx=\"11\" cy=\"11\" r=\"8\" />\n</svg>\n",
+  "plus": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M5 12h14\" />\n  <path d=\"M12 5v14\" />\n</svg>\n",
+  "close": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" class=\"lucide lucide-x\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg>\n",
+  "github": "<svg width=\"20\" height=\"20\" xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12'/></svg>",
+  "settings-2": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"M14 17H5\" />\n  <path d=\"M19 7h-9\" />\n  <circle cx=\"17\" cy=\"17\" r=\"3\" />\n  <circle cx=\"7\" cy=\"7\" r=\"3\" />\n</svg>\n",
+  "panel-left": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />\n  <path d=\"M9 3v18\" />\n</svg>\n",
+  "panel-right": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />\n  <path d=\"M15 3v18\" />\n</svg>\n"
+};
+const BUTTONS = [
+{"id": "back", "name": "后退", "tip": "后退", "icon": "ArrowLeft", "stem": "arrow-left", "group": "工具栏"},
+{"id": "forward", "name": "前进", "tip": "前进", "icon": "ArrowRight", "stem": "arrow-right", "group": "工具栏"},
+{"id": "up", "name": "上级", "tip": "上级目录", "icon": "ArrowUp", "stem": "arrow-up", "group": "工具栏"},
+{"id": "refresh", "name": "刷新", "tip": "刷新", "icon": "RotateCw", "stem": "rotate-cw", "group": "工具栏"},
+{"id": "copy", "name": "复制", "tip": "复制", "icon": "Copy", "stem": "copy", "group": "工具栏"},
+{"id": "cut", "name": "剪切", "tip": "剪切", "icon": "Replace", "stem": "replace", "group": "工具栏"},
+{"id": "paste", "name": "粘贴", "tip": "粘贴", "icon": "Inbox", "stem": "inbox", "group": "工具栏"},
+{"id": "delete", "name": "删除", "tip": "删除", "icon": "Delete", "stem": "delete", "group": "工具栏"},
+{"id": "rename", "name": "重命名", "tip": "重命名", "icon": "FileText", "stem": "file-text", "group": "工具栏"},
+{"id": "open", "name": "打开", "tip": "打开", "icon": "ExternalLink", "stem": "external-link", "group": "工具栏"},
+{"id": "select-all", "name": "全选", "tip": "全选", "icon": "Check", "stem": "check", "group": "工具栏"},
+{"id": "link", "name": "链接", "tip": "链接", "icon": "Network", "stem": "network", "group": "工具栏"},
+{"id": "recycle", "name": "回收站", "tip": "回收站", "icon": "Folder", "stem": "folder", "group": "工具栏"},
+{"id": "layout", "name": "布局切换", "tip": "布局切换", "icon": "LayoutDashboard", "stem": "layout-dashboard", "group": "工具栏"},
+{"id": "disk", "name": "磁盘/设备", "tip": "磁盘/设备", "icon": "HardDrive", "stem": "hard-drive", "group": "工具栏"},
+{"id": "remote", "name": "远程", "tip": "远程", "icon": "Globe", "stem": "globe", "group": "工具栏"},
+{"id": "scan", "name": "扫描", "tip": "扫描", "icon": "ChartPie", "stem": "chart-pie", "group": "工具栏"},
+{"id": "theme", "name": "主题", "tip": "主题", "icon": "Sun", "stem": "sun", "group": "工具栏"},
+{"id": "recursive-search", "name": "递归搜索", "tip": "递归搜索开关（默认关）", "icon": "FolderOpen", "stem": "folder-open", "group": "工具栏右侧"},
+{"id": "search", "name": "搜索框", "tip": "搜索（约 260px，前缀放大镜）", "icon": "Search", "stem": "search", "group": "工具栏右侧"},
+{"id": "tab-add", "name": "添加页签", "tip": "工作区页签 +", "icon": "Plus", "stem": "plus", "group": "页签"},
+{"id": "tab-close", "name": "关闭页签", "tip": "页签关闭", "icon": "Close", "stem": "close", "group": "页签"},
+{"id": "github", "name": "GitHub", "tip": "TitleBar GitHub", "icon": "Github", "stem": "github", "group": "标题栏"},
+{"id": "settings", "name": "设置", "tip": "TitleBar 设置", "icon": "Settings2", "stem": "settings-2", "group": "标题栏"},
+{"id": "toggle-left", "name": "切换左栏", "tip": "StatusBar 左 Dock", "icon": "PanelLeft", "stem": "panel-left", "group": "状态栏"},
+{"id": "toggle-right", "name": "切换右栏", "tip": "StatusBar 右 Dock", "icon": "PanelRight", "stem": "panel-right", "group": "状态栏"}
+];
+const STORAGE_KEY = "yazigpui-toolbar-icon-replacements-v1";
+const ICON_ROOTS = [
+  { win: "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\", base: "http://127.0.0.1:8765/" },
+  { win: "D:/MyWords/VibeCoding/Mimi/docs/icons/", base: "http://127.0.0.1:8765/" },
+];
+function loadMap() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)||"{}")||{}; } catch { return {}; } }
+function saveMap(map) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+  const n = Object.values(map).filter(Boolean).length;
+  document.getElementById("save-status").textContent = n ? `已保存 ${n} 条替换地址` : "已保存（无替换）";
+}
+function toSrc(raw) {
+  const s = (raw||"").trim().replace(/^["']|["']$/g,"");
+  if (!s) return "";
+  if (/^(https?:|data:|blob:)/i.test(s)) return s;
+  const norm = s.replace(/\\/g, "/");
+  for (const root of ICON_ROOTS) {
+    const r = root.win.replace(/\\/g, "/");
+    if (norm.toLowerCase().startsWith(r.toLowerCase())) {
+      const rel = norm.slice(r.length).replace(/^\/+/, "");
+      return root.base + rel.split("/").map(encodeURIComponent).join("/");
+    }
+  }
+  if (/^file:/i.test(s)) return s;
+  if (/^[a-zA-Z]:[\\/]/.test(s) || /^\\\\/.test(s)) {
+    let p = s.replace(/\\/g, "/");
+    if (/^[a-zA-Z]:/.test(p)) p = "/" + p;
+    return "file://" + encodeURI(p).replace(/#/g, "%23");
+  }
+  return s;
+}
+function renderPreview(box, raw) {
+  box.innerHTML = "";
+  const src = toSrc(raw);
+  if (!src) { box.innerHTML = '<span class="empty">—</span>'; return; }
+  const img = document.createElement("img");
+  img.alt = "preview"; img.src = src;
+  img.onerror = () => { box.innerHTML = '<span class="err">加载失败</span>'; };
+  box.appendChild(img);
+}
+function build() {
+  const tbody = document.getElementById("rows");
+  const map = loadMap();
+  tbody.innerHTML = "";
+  for (const b of BUTTONS) {
+    const tr = document.createElement("tr");
+    const tdName = document.createElement("td");
+    tdName.innerHTML = `<div class="name">${b.name}<span class="group">${b.group}</span></div><div class="id">${b.id} · ${b.tip}</div>`;
+    const tdIcon = document.createElement("td");
+    tdIcon.innerHTML = `<div class="icon-cell"><div class="icon-box">${ICONS[b.stem]||""}</div><div class="icon-meta">IconName::${b.icon}<br/>icons/${b.stem}.svg</div></div>`;
+    const tdPath = document.createElement("td");
+    const input = document.createElement("input");
+    input.type="text"; input.className="path"; input.placeholder="粘贴图标路径或 URL…";
+    input.value = map[b.id]||""; input.spellcheck=false;
+    tdPath.appendChild(input);
+    const tdPrev = document.createElement("td");
+    const box = document.createElement("div"); box.className="preview-box"; tdPrev.appendChild(box);
+    const sync = () => { map[b.id]=input.value.trim(); if(!map[b.id]) delete map[b.id]; saveMap(map); renderPreview(box, input.value); };
+    input.addEventListener("input", sync); input.addEventListener("change", sync);
+    input.addEventListener("paste", () => setTimeout(sync, 0));
+    renderPreview(box, input.value);
+    tr.append(tdName, tdIcon, tdPath, tdPrev); tbody.appendChild(tr);
+  }
+  saveMap(map);
+}
+document.getElementById("btn-clear").onclick = () => { if(confirm("清空所有已填的替换地址？")) { localStorage.removeItem(STORAGE_KEY); build(); } };
+document.getElementById("btn-export").onclick = () => {
+  const map = loadMap();
+  const rows = BUTTONS.map(b => ({ id:b.id, name:b.name, currentIcon:b.icon, lucide:b.stem, replacement: map[b.id]||"" }));
+  const blob = new Blob([JSON.stringify(rows,null,2)], {type:"application/json"});
+  const a = document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="yazigpui-toolbar-icon-replacements.json"; a.click();
+};
+build();
+</script>
+</body>
+</html>
