@@ -3,3 +3,7 @@
 /artifacts/
 *.user
 *.suo
+
+# DuckCommander / local cargo builds
+/build-target/
+/build-t*.log
