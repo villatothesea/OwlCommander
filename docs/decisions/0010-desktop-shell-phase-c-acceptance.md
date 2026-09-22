@@ -21,7 +21,7 @@ reconciliation path 重新列举。布局开关（导航、预览、任务 Dock�
 * 本地文件夹列表可进入目录；后退、前进、上级、刷新、新建/关闭/切换 tab
   均走 application reducer。
 * 当前目录筛选、导航栏/预览栏/任务 Dock 显隐已连接到状态机，布局保存到
-  `%APPDATA%\YaziGPUI\layout-v1.txt`，损坏配置会安全回退默认值。
+  `%APPDATA%\DuckCommander\layout-v1.txt`，损坏配置会安全回退默认值。
 * Windows directory watcher 的变化经 bridge 触发当前 tab 重列举。
 * `Ctrl+N` 新窗口，`Ctrl+T/W` tab，`Alt+←/→/↑` 导航，`F5` 刷新，`Ctrl+L`
   聚焦地址，`Ctrl+Shift+S/P` 与 `Ctrl+J` 控制区域，`Ctrl+1/2/3` 切换视图状态。

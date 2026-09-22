@@ -1,4 +1,4 @@
-# YaziGPUI repository discipline
+# DuckCommander repository discipline
 
 ## Scope and architecture
 

@@ -1,6 +1,6 @@
-# YaziGPUI 设计文档
+# DuckCommander 设计文档
 
-本目录定义 YaziGPUI 的最终产品与实施契约：它是一个 Windows 优先、鼠标优先、以 GPUI 渲染的原生文件管理器；它保留 Yazi 的文件管理、异步任务、VFS、Lua 扩展、预览和配置能力，而不把终端 UI 嵌入窗口。
+本目录定义 DuckCommander 的最终产品与实施契约：它是一个 Windows 优先、鼠标优先、以 GPUI 渲染的原生文件管理器；它保留 Yazi 的文件管理、异步任务、VFS、Lua 扩展、预览和配置能力，而不把终端 UI 嵌入窗口。
 
 仓库基线和唯一 bootstrap 指令见仓库根的 `UPSTREAM_LOCK.json`、`rust-toolchain.toml`、`.cargo/config.toml` 与 `scripts/bootstrap.ps1`。在 `scripts/bootstrap.ps1 -VerifyOnly` 通过前，本设计不能进入阶段 B 或任何业务实现。
 

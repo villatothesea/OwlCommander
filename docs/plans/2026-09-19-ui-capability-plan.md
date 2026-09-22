@@ -1,4 +1,4 @@
-# YaziGPUI UI/能力计划（Villa HTML 反馈 · 含 0023）
+# DuckCommander UI/能力计划（Villa HTML 反馈 · 含 0023）
 
 日期：2026-09-19
 

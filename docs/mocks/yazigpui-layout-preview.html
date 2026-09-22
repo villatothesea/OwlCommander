@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>YaziGPUI · P0 Layout (0023 PaneGrid)</title>
+<title>DuckCommander · P0 Layout (0023 PaneGrid)</title>
 <style>
 :root{--bg:#1c1c21;--bg2:#24242b;--bg3:#2d2d36;--bd:#3c3c48;--bd2:#4c4c5a;--tx:#ececf1;--dim:#9898a6;--acc:#6c8cff;--acc2:rgba(108,140,255,.16);--ok:#5dcea0;--warn:#e0b35a;--font:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;--mono:Consolas,monospace}
 *{box-sizing:border-box}body{margin:0;background:#0f0f13;color:var(--tx);font:12.5px/1.4 var(--font);padding:20px 14px 40px}
@@ -75,14 +75,14 @@ h1{margin:0;font-size:17px}.lead{color:var(--dim);margin:6px 0 0;max-width:78ch}
 </head>
 <body>
 <div class="page">
-  <div class="head"><div><h1>YaziGPUI · P0 布局定稿（0023）</h1>
+  <div class="head"><div><h1>DuckCommander · P0 布局定稿（0023）</h1>
   <p class="lead">标题栏搜索+递归；单行工具栏；底栏左右开关侧栏/Preview；页签拖排序·钉住·关闭；一页签多 pane；跨 pane 拖拽默认复制；收藏|Parent；列表 … 上行与大小列。</p></div>
   <span class="badge">P0 HTML</span></div>
   <div class="stage">
     <div class="win" id="win">
       <div class="titlebar">
         <div class="dots"><i class="r"></i><i class="y"></i><i class="g"></i></div>
-        <span class="title-lab">YaziGPUI</span>
+        <span class="title-lab">DuckCommander</span>
         <div class="search-wrap"><input id="q" type="search" placeholder="搜索当前目录…"/><button type="button" class="tog" id="rec">递归</button></div>
         <button class="ibtn" type="button" id="btn-settings" data-tip="设置"></button>
       </div>
@@ -168,7 +168,7 @@ document.getElementById('btn-side').innerHTML=svg('layout-sidebar');
 document.getElementById('btn-preview').innerHTML=svg('layout-sidebar-right');
 
 const favs=[{name:'桌面',path:'C:\\Users\\Villa\\Desktop',ico:'folder'},{name:'文档',path:'C:\\Users\\Villa\\Documents',ico:'folder'},{name:'下载',path:'C:\\Users\\Villa\\Downloads',ico:'folder'},{name:'readme.md',path:'D:\\samples\\readme.md',ico:'file-text'}];
-const parentMap={'D:\\samples':[{name:'app',ico:'folder'},{name:'samples',ico:'folder',on:1},{name:'docs',ico:'folder'}],'D:\\docs':[{name:'YaziGPUI',ico:'folder',on:1},{name:'VibeCoding',ico:'folder'}],'D:\\other':[{name:'Temp',ico:'folder',on:1}]};
+const parentMap={'D:\\samples':[{name:'app',ico:'folder'},{name:'samples',ico:'folder',on:1},{name:'docs',ico:'folder'}],'D:\\docs':[{name:'DuckCommander',ico:'folder',on:1},{name:'VibeCoding',ico:'folder'}],'D:\\other':[{name:'Temp',ico:'folder',on:1}]};
 let tabs=[{id:'t1',title:'work',pinned:false,layout:'l12',focus:0,panes:[
   {path:'D:\\samples',files:[{name:'images',ico:'folder',sz:'—',dir:1},{name:'readme.md',ico:'file-text',sz:'2.1 KB',preview:'# Samples'},{name:'sample.pdf',ico:'file',sz:'180 KB'},{name:'clip.mp4',ico:'file',sz:'12.4 MB'}]},
   {path:'D:\\docs',files:[{name:'decisions',ico:'folder',sz:'—',dir:1},{name:'mocks',ico:'folder',sz:'—',dir:1},{name:'plan.md',ico:'file-text',sz:'8 KB',preview:'# Plan'}]}
