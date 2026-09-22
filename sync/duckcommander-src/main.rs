@@ -49,7 +49,7 @@ use gpui_kit::assets::Assets;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::{path::PathBuf, rc::Rc, time::{Duration, Instant}};
+use std::{path::{Path, PathBuf}, rc::Rc, time::{Duration, Instant}};
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = story, no_json)]
@@ -860,6 +860,8 @@ struct DirEntry {
     is_dir: bool,
     size: u64,
     modified: Option<std::time::SystemTime>,
+    /// Dotfile and/or Windows FILE_ATTRIBUTE_HIDDEN.
+    is_hidden: bool,
 }
 
 fn format_size(bytes: u64, is_dir: bool) -> String {
@@ -956,7 +958,16 @@ fn list_dir_entries(path: &str, filter: &str, show_hidden: bool, sort_dir_first:
         if name == "." || name == ".." {
             continue;
         }
-        if !show_hidden && name.starts_with('.') {
+        let mut is_hidden = name.starts_with('.');
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const HIDDEN: u32 = 0x2;
+            if meta.file_attributes() & HIDDEN != 0 {
+                is_hidden = true;
+            }
+        }
+        if !show_hidden && is_hidden {
             continue;
         }
         if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
@@ -969,6 +980,7 @@ fn list_dir_entries(path: &str, filter: &str, show_hidden: bool, sort_dir_first:
             is_dir: meta.is_dir(),
             size: meta.len(),
             modified: meta.modified().ok(),
+            is_hidden,
         });
     }
     entries.sort_by(|a, b| {
@@ -1020,6 +1032,21 @@ fn sort_entries(
         let primary = if sort_asc { primary } else { primary.reverse() };
         dir_ord.then(primary)
     });
+}
+
+
+fn path_key_eq(a: &Path, b: &Path) -> bool {
+    let aa = a.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    let bb = b.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    aa == bb
+}
+
+/// True if `child` is strictly inside `parent` (not equal).
+fn is_strict_subpath(child: &Path, parent: &Path) -> bool {
+    if path_key_eq(child, parent) {
+        return false;
+    }
+    child.starts_with(parent)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1185,7 +1212,18 @@ impl PaneSelection {
             return None;
         }
         match target {
-            Some(DropTarget::Folder { path, .. }) => Some((paths, path, true)),
+            Some(DropTarget::Folder { path, .. }) => {
+                // Reject: dest is one of the dragged items, or dest lies inside a dragged folder.
+                let invalid = paths.iter().any(|p| {
+                    path_key_eq(p, &path) || is_strict_subpath(&path, p)
+                });
+                if invalid {
+                    None
+                } else {
+                    // Explorer: drop onto a folder always moves into it.
+                    Some((paths, path, true))
+                }
+            }
             Some(DropTarget::PaneBg { pane }) if pane != from => {
                 let _ = (pane, onto);
                 Some((paths, PathBuf::new(), !cross_mode_copy))
@@ -2646,6 +2684,8 @@ struct MidColumnPanel {
     single_click_open: bool,
     /// Use Windows shell context menu (true) or custom PopupMenu.
     menu_system: bool,
+    /// When settings float is open — skip row tooltips (bleed).
+    suppress_tooltips: bool,
     custom_menu_items: Vec<app_settings::MenuItem>,
     /// Optional selection highlight override (0xRRGGBB).
     selection_rgb: Option<u32>,
@@ -2711,6 +2751,7 @@ impl MidColumnPanel {
             dir_watch_gen: 0,
             single_click_open: false,
             menu_system: true,
+            suppress_tooltips: false,
             custom_menu_items: Vec::new(),
             selection_rgb: None,
             cross_pane_copy: true,
@@ -3656,6 +3697,7 @@ impl Render for MidColumnPanel {
                             .justify_start()
                             .gap_1()
                             .when(active && up_on, |this| this.bg(pane_selected_bg(cx)))
+                            .when(!up_on, |this| this.hover(|s| s.bg(pane_hover_bg(cx))))
                             .when(!up_enabled, |this| this.text_color(muted))
                             .child(Icon::new(IconName::ArrowUp).text_color(if up_enabled {
                                 cx.theme().foreground
@@ -3667,7 +3709,7 @@ impl Render for MidColumnPanel {
                                     .flex_1()
                                     .min_w(px(self.col_w_name.max(80.)))
                                     .text_sm()
-                                    .child("......"),
+                                    .child(".."),
                             );
                         if up_enabled {
                             row.on_mouse_down(
@@ -3710,12 +3752,14 @@ impl Render for MidColumnPanel {
                         let show_owner = win_owner::linemode_wants_owner(&linemode);
                         let menu_system = self.menu_system;
                         let custom_menu_items = self.custom_menu_items.clone();
+                        let suppress_tips = self.suppress_tooltips;
                         entries.into_iter().enumerate().map(move |(i, e)| {
                         let full = e.full.clone();
                         let full2 = e.full.clone();
                         let full_r = e.full.clone();
                         let full_tip = e.name.clone();
                         let is_dir = e.is_dir;
+                        let is_hidden = e.is_hidden;
                         let on = selected_set.iter().any(|s| s.as_ref() == e.full.as_str())
                             || selected
                                 .as_ref()
@@ -3823,15 +3867,19 @@ impl Render for MidColumnPanel {
                                 // Always pane grey — never settings selection_rgb (legacy blue).
                                 this.bg(pane_selected_bg(cx))
                             })
-                            .hover(|s| s.bg(pane_hover_bg(cx)))
+                            // Selected rows: no hover flash over selection.
+                            .when(!on, |this| this.hover(|s| s.bg(pane_hover_bg(cx))))
+                            .when(is_hidden, |this| this.opacity(0.7))
                             .when(drop_folder_hl, |this| {
                                 this.border_1()
                                     .border_color(rgb(0x38bdf8))
                                     .bg(pane_hover_bg(cx))
                             })
-                            .tooltip({
-                                let tip = full_tip.clone();
-                                move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+                            .when(!suppress_tips, |this| {
+                                this.tooltip({
+                                    let tip = full_tip.clone();
+                                    move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+                                })
                             })
                             .child(file_row_icon(&icon_path, icon_is_dir))
                             .child(name_el)
@@ -3957,6 +4005,13 @@ impl Render for MidColumnPanel {
                                     });
                                 })
                             })
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev: &MouseUpEvent, window, cx| {
+                                    // Accept drop on the row itself (Folder target stays set from mouse_move).
+                                    this.try_accept_file_drop(window, cx);
+                                }),
+                            )
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |this, _ev: &MouseDownEvent, window, cx| {
@@ -3975,21 +4030,9 @@ impl Render for MidColumnPanel {
                                         this.select_one(path, cx);
                                     }
                                     this.activate(cx);
-                                    // System scheme → native shell menu on STA thread (never block GPUI).
-                                    // menu_system is true whenever active scheme.is_system (see is_system_menu).
-                                    if this.menu_system {
-                                        let paths: Vec<PathBuf> = if this.selected_set.is_empty() {
-                                            vec![PathBuf::from(full_r.as_str())]
-                                        } else {
-                                            this.selected_set
-                                                .iter()
-                                                .map(|s| PathBuf::from(s.as_ref()))
-                                                .collect()
-                                        };
-                                        let (sx, sy) = win_shell_menu::cursor_pos();
-                                        let _ = win_shell_menu::show_shell_context_menu(&paths, sx, sy);
-                                    }
-                                    // Custom scheme uses .context_menu below.
+                                    // System scheme: no auto shell menu here — GPUI .context_menu
+                                    // below always offers 重命名 → begin_inline_rename (+ 完整系统菜单).
+                                    let _ = (window, this.menu_system);
                                 }),
                             )
                             .on_double_click({
@@ -3999,13 +4042,26 @@ impl Render for MidColumnPanel {
                                     this.open_path(full2_dbl.clone(), is_dir, cx);
                                 })
                             });
-                        if menu_system {
-                            row.into_any_element()
-                        } else {
-                            let items = custom_menu_items.clone();
+                        {
+                            // Always GPUI menu so Rename → begin_inline_rename works
+                            // (system shell Rename is unreliable). System schemes still get
+                            // 「完整系统菜单…」 at the end.
+                            let items = if custom_menu_items.is_empty() {
+                                // Minimal fallback when scheme items empty.
+                                vec![app_settings::MenuItem {
+                                    id: "rename".into(),
+                                    label: "重命名".into(),
+                                    kind: app_settings::MenuItemKind::Rename,
+                                    visible: true,
+                                    group: "file".into(),
+                                }]
+                            } else {
+                                custom_menu_items.clone()
+                            };
                             let full_menu = full2.clone();
                             let is_dir_menu = is_dir;
                             let entity = cx.entity();
+                            let _menu_system = menu_system;
                             row.context_menu(move |menu, window, _cx| {
                                 let mut menu = menu;
                                 for it in items.iter() {
@@ -4030,8 +4086,10 @@ impl Render for MidColumnPanel {
                                             let p = SharedString::from(full_menu.clone());
                                             let ent = entity.clone();
                                             menu = menu.item(PopupMenuItem::new(it.label.clone()).on_click({
-                                                window.listener_for(&ent, move |this, _, _, cx| {
+                                                window.listener_for(&ent, move |this, _, window, cx| {
                                                     this.begin_inline_rename(p.clone(), cx);
+                                                    this.focus_handle.focus(window, cx);
+                                                    cx.notify();
                                                 })
                                             }));
                                         }
@@ -4476,6 +4534,11 @@ pub struct StoryWorkspace {
     settings_open: bool,
     /// Instant settings was opened — ignore backdrop close for ~400ms.
     settings_opened_at: Option<Instant>,
+    /// Fade epoch bumps on each open/close (with_animation opacity).
+    settings_fade_epoch: u64,
+    /// Closing: animate opacity then actually close.
+    settings_closing: bool,
+    _settings_close_task: Option<Task<()>>,
     /// Remote / SFTP overlay
     remote_open: bool,
     remote_session: yazi_remote::RemoteSession,
@@ -4497,9 +4560,11 @@ pub struct StoryWorkspace {
     layout_cycle: u8,
     undo_stack: Vec<EditOp>,
     redo_stack: Vec<EditOp>,
-    /// Workspace tab rename overlay.
+    /// Workspace tab inline rename (no modal).
     tab_rename_ix: Option<usize>,
     tab_rename_draft: String,
+    /// Whole-label selection highlight while renaming a tab.
+    tab_rename_selected: bool,
     /// Spotter (fuzzy jump) overlay.
     spotter_open: bool,
     spotter_input: Entity<InputState>,
@@ -4617,6 +4682,9 @@ impl StoryWorkspace {
             palette_index: 0,
             settings_open: false,
             settings_opened_at: None,
+            settings_fade_epoch: 0,
+            settings_closing: false,
+            _settings_close_task: None,
             remote_open: false,
             remote_session: yazi_remote::default_session(),
             remote_entries: Vec::new(),
@@ -4645,6 +4713,7 @@ impl StoryWorkspace {
             redo_stack: Vec::new(),
             tab_rename_ix: None,
             tab_rename_draft: String::new(),
+            tab_rename_selected: false,
             spotter_open: false,
             spotter_input: cx.new(|cx| InputState::new(window, cx).placeholder("快速跳转…")),
             settings_theme_input: cx.new(|cx| InputState::new(window, cx).placeholder("主题名称")),
@@ -5977,6 +6046,7 @@ impl StoryWorkspace {
             .unwrap_or_default();
         self.tab_rename_ix = Some(ix);
         self.tab_rename_draft = title;
+        self.tab_rename_selected = true;
         cx.notify();
     }
 
@@ -5986,6 +6056,7 @@ impl StoryWorkspace {
         };
         let draft = self.tab_rename_draft.trim().to_string();
         self.tab_rename_draft.clear();
+        self.tab_rename_selected = false;
         if !draft.is_empty() {
             self.center_shell.update(cx, |shell, cx| {
                 shell.rename_workspace_tab(ix, draft, cx);
@@ -5997,7 +6068,36 @@ impl StoryWorkspace {
     fn cancel_tab_rename(&mut self, cx: &mut Context<Self>) {
         self.tab_rename_ix = None;
         self.tab_rename_draft.clear();
+        self.tab_rename_selected = false;
         cx.notify();
+    }
+
+    /// If tab inline rename is active, consume `ch` into the draft and return true.
+    fn try_tab_rename_type(&mut self, ch: &str, cx: &mut Context<Self>) -> bool {
+        if self.tab_rename_ix.is_none() {
+            return false;
+        }
+        if ch == "\x08" {
+            if self.tab_rename_selected {
+                self.tab_rename_draft.clear();
+                self.tab_rename_selected = false;
+            } else {
+                self.tab_rename_draft.pop();
+            }
+        } else {
+            let printable: String = ch.chars().filter(|c| !c.is_control()).collect();
+            if printable.is_empty() {
+                return true;
+            }
+            if self.tab_rename_selected {
+                self.tab_rename_draft = printable;
+                self.tab_rename_selected = false;
+            } else {
+                self.tab_rename_draft.push_str(&printable);
+            }
+        }
+        cx.notify();
+        true
     }
 
     fn open_recycle_bin(&mut self, cx: &mut Context<Self>) {
@@ -6730,11 +6830,54 @@ impl StoryWorkspace {
         let _ = cx;
     }
 
+    fn set_mids_suppress_tooltips(&mut self, on: bool, cx: &mut Context<Self>) {
+        for mid in [&self.mid_left, &self.mid_right] {
+            mid.update(cx, |m, cx| {
+                m.suppress_tooltips = on;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Fade out (~150ms) then close settings.
+    fn request_close_settings(&mut self, cx: &mut Context<Self>) {
+        if !self.settings_open && !self.settings_float.open {
+            return;
+        }
+        if self.settings_closing {
+            return;
+        }
+        self.settings_closing = true;
+        self.settings_fade_epoch = self.settings_fade_epoch.wrapping_add(1);
+        cx.notify();
+        self._settings_close_task = Some(cx.spawn(async move |this, mut cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            this.update(cx, |this, cx| {
+                this.settings_open = false;
+                this.settings_opened_at = None;
+                this.settings_float.close();
+                this.settings_closing = false;
+                this.settings_appearance_page = None;
+                this.settings_menu_page = None;
+                this.set_mids_suppress_tooltips(false, cx);
+                this.persist_float_geom(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     fn open_settings_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Open flags FIRST so UI shows even if pickers fail later.
         self.settings_open = true;
         self.settings_float.open = true;
         self.settings_opened_at = Some(Instant::now());
+        self.settings_closing = false;
+        self.settings_fade_epoch = self.settings_fade_epoch.wrapping_add(1);
+        self._settings_close_task = None;
+        self.set_mids_suppress_tooltips(true, cx);
         self.remote_open = false;
         self.remote_float.close();
         self.palette_open = false;
@@ -7019,12 +7162,18 @@ impl StoryWorkspace {
     fn close_overlays(&mut self, cx: &mut Context<Self>) {
         self.palette_open = false;
         self.keymap_open = false;
-        self.settings_open = false;
-        self.settings_opened_at = None;
+        if self.settings_open || self.settings_float.open {
+            self.request_close_settings(cx);
+        } else {
+            self.settings_open = false;
+            self.settings_opened_at = None;
+            self.settings_float.close();
+            self.settings_closing = false;
+            self.set_mids_suppress_tooltips(false, cx);
+        }
         self.settings_appearance_page = None;
         self.settings_menu_page = None;
         self.remote_open = false;
-        self.settings_float.close();
         self.remote_float.close();
         self.bulk_rename_open = false;
         self.search_hits_open = false;
@@ -7033,6 +7182,7 @@ impl StoryWorkspace {
         self._which_key_task = None;
         self.tab_rename_ix = None;
         self.tab_rename_draft.clear();
+        self.tab_rename_selected = false;
         cx.notify();
     }
 
@@ -7043,6 +7193,8 @@ impl StoryWorkspace {
         self.settings_open = false;
         self.settings_opened_at = None;
         self.settings_float.close();
+        self.settings_closing = false;
+        self.set_mids_suppress_tooltips(false, cx);
         self.keymap_open = false;
         self.sync_session_to_remote_inputs(window, cx);
         self.remote_bookmarks = yazi_remote::load_bookmarks();
@@ -7397,7 +7549,10 @@ impl Render for StoryWorkspace {
             }))
             .on_action(cx.listener(|this, _: &UndoEdit, _, cx| this.undo_edit(cx)))
             .on_action(cx.listener(|this, _: &RedoEdit, _, cx| this.redo_edit(cx)))
-            .on_action(cx.listener(|this, _: &RenameFile, _, cx| this.rename_selection(cx)))
+            .on_action(cx.listener(|this, _: &RenameFile, window, cx| {
+                this.rename_selection(cx);
+                this.active_mid(cx).read(cx).focus_handle(cx).focus(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenSelected, window, cx| {
                 if this.spotter_open {
                     this.activate_spotter_hit(cx);
@@ -7435,6 +7590,7 @@ impl Render for StoryWorkspace {
                 this.set_status("过滤/搜索已聚焦（窗格过滤 + 标题栏搜索）", cx);
             }))
             .on_action(cx.listener(|this, _: &LeaveDir, window, cx| {
+                if this.try_tab_rename_type("h", cx) { return; }
                 if this.try_filter_type("h", cx) { return; }
                 if this.try_rename_type("h", cx) { return; }
                 if this.spotter_open {
@@ -7445,10 +7601,7 @@ impl Render for StoryWorkspace {
                     this.dispatch_wired(yazi_keymap::WiredCommand::Leave, window, cx);
                     return;
                 }
-                if this.tab_rename_ix.is_some() {
-                    this.cancel_tab_rename(cx);
-                    return;
-                }
+                // tab rename: typing handled by try_tab_rename_type; Esc cancels via EscapeOverlay
                 if this.active_mid(cx).read(cx).renaming_path.is_some() {
                     this.active_mid(cx).update(cx, |m, cx| m.cancel_inline_rename(cx));
                     return;
@@ -7466,6 +7619,7 @@ impl Render for StoryWorkspace {
                 this.active_mid(cx).update(cx, |m, cx| m.go_up(cx));
             }))
             .on_action(cx.listener(|this, _: &EnterOrOpen, window, cx| {
+                if this.try_tab_rename_type("l", cx) { return; }
                 if this.try_filter_type("l", cx) { return; }
                 if this.try_rename_type("l", cx) { return; }
                 if this.spotter_open {
@@ -7480,6 +7634,7 @@ impl Render for StoryWorkspace {
                 this.enter_or_open_selection(cx);
             }))
             .on_action(cx.listener(|this, _: &ArrowPrevFile, _, cx| {
+                if this.try_tab_rename_type("k", cx) { return; }
                 if this.try_filter_type("k", cx) { return; }
                 if this.try_rename_type("k", cx) { return; }
                 if this.spotter_open {
@@ -7500,6 +7655,7 @@ impl Render for StoryWorkspace {
                 this.move_selection(-1, cx);
             }))
             .on_action(cx.listener(|this, _: &ArrowNextFile, _, cx| {
+                if this.try_tab_rename_type("j", cx) { return; }
                 if this.try_filter_type("j", cx) { return; }
                 if this.try_rename_type("j", cx) { return; }
                 if this.spotter_open {
@@ -7581,10 +7737,7 @@ impl Render for StoryWorkspace {
                 if this.spotter_open || this.palette_open || this.which_key_open {
                     return;
                 }
-                if this.tab_rename_ix.is_some() {
-                    // backspace while renaming tab: edit draft
-                    this.tab_rename_draft.pop();
-                    cx.notify();
+                if this.try_tab_rename_type("\x08", cx) {
                     return;
                 }
                 if this.active_mid(cx).read(cx).renaming_path.is_some() {
@@ -7620,6 +7773,7 @@ impl Render for StoryWorkspace {
                 this.toggle_which_key(window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredYank, window, cx| {
+                if this.try_tab_rename_type("y", cx) { return; }
                 if this.try_filter_type("y", cx) { return; }
                 if this.try_rename_type("y", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7627,6 +7781,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Yank, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredYankCut, window, cx| {
+                if this.try_tab_rename_type("x", cx) { return; }
                 if this.try_filter_type("x", cx) { return; }
                 if this.try_rename_type("x", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7634,6 +7789,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::YankCut, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredPaste, window, cx| {
+                if this.try_tab_rename_type("p", cx) { return; }
                 if this.try_filter_type("p", cx) { return; }
                 if this.try_rename_type("p", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7641,6 +7797,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Paste, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredRemove, window, cx| {
+                if this.try_tab_rename_type("d", cx) { return; }
                 if this.try_filter_type("d", cx) { return; }
                 if this.try_rename_type("d", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7648,6 +7805,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Remove, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredRename, window, cx| {
+                if this.try_tab_rename_type("r", cx) { return; }
                 if this.try_filter_type("r", cx) { return; }
                 if this.try_rename_type("r", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7655,6 +7813,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Rename, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredOpen, window, cx| {
+                if this.try_tab_rename_type("o", cx) { return; }
                 if this.try_filter_type("o", cx) { return; }
                 if this.try_rename_type("o", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7662,6 +7821,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Open, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredCloseTab, window, cx| {
+                if this.try_tab_rename_type("q", cx) { return; }
                 if this.try_filter_type("q", cx) { return; }
                 if this.try_rename_type("q", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7674,6 +7834,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Refresh, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredNewTab, window, cx| {
+                if this.try_tab_rename_type("t", cx) { return; }
                 if this.try_filter_type("t", cx) { return; }
                 if this.try_rename_type("t", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7681,6 +7842,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::NewTab, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredToggleHidden, window, cx| {
+                if this.try_tab_rename_type(".", cx) { return; }
                 if this.try_filter_type(".", cx) { return; }
                 if this.try_rename_type(".", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7688,6 +7850,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::ToggleHidden, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredSelectAll, window, cx| {
+                if this.try_tab_rename_type("a", cx) { return; }
                 if this.try_filter_type("a", cx) { return; }
                 if this.try_rename_type("a", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7699,6 +7862,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Find, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredSearch, window, cx| {
+                if this.try_tab_rename_type("f", cx) { return; }
                 if this.try_filter_type("f", cx) { return; }
                 if this.try_rename_type("f", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7706,6 +7870,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Search, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredCd, window, cx| {
+                if this.try_tab_rename_type("g", cx) { return; }
                 if this.try_filter_type("g", cx) { return; }
                 if this.try_rename_type("g", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7713,6 +7878,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Cd, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredSort, window, cx| {
+                if this.try_tab_rename_type("s", cx) { return; }
                 if this.try_filter_type("s", cx) { return; }
                 if this.try_rename_type("s", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7720,6 +7886,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::Sort, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredToggleVisual, window, cx| {
+                if this.try_tab_rename_type("v", cx) { return; }
                 if this.try_filter_type("v", cx) { return; }
                 if this.try_rename_type("v", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7727,6 +7894,7 @@ impl Render for StoryWorkspace {
                 this.dispatch_wired(yazi_keymap::WiredCommand::ToggleVisual, window, cx);
             }))
             .on_action(cx.listener(|this, _: &WiredToggleSelect, window, cx| {
+                if this.try_tab_rename_type(" ", cx) { return; }
                 if this.try_filter_type(" ", cx) { return; }
                 if this.try_rename_type(" ", cx) { return; }
                 if this.block_wired_letter(cx) { return; }
@@ -7800,11 +7968,36 @@ impl Render for StoryWorkspace {
                                         });
                                         cx.notify();
                                     }));
+                                let tab_ren_ix = self.tab_rename_ix;
+                                let tab_ren_draft = self.tab_rename_draft.clone();
+                                let tab_ren_sel = self.tab_rename_selected;
+                                let tab_sel_bg = pane_selected_bg(cx);
                                 for (ix, (id, title)) in tabs.into_iter().enumerate() {
                                     let is_sel = ix == active;
                                     let is_pinned = pinned.contains(&id);
+                                    let renaming_this = tab_ren_ix == Some(ix);
+                                    // Inline rename: draft text with only selection highlight on characters.
+                                    let label_ss: SharedString = if renaming_this {
+                                        if tab_ren_draft.is_empty() {
+                                            SharedString::from(" ")
+                                        } else {
+                                            SharedString::from(tab_ren_draft.clone())
+                                        }
+                                    } else {
+                                        title.clone()
+                                    };
                                     // Pinned: red Tabler pin SVG prefix + plain title (no 📌 emoji).
-                                    let mut tab = if is_pinned {
+                                    let mut tab = if renaming_this {
+                                        // Highlight characters only via prefix text chip (no border/chrome).
+                                        Tab::new()
+                                            .min_w(px(100.))
+                                            .prefix(
+                                                div()
+                                                    .when(tab_ren_sel, |d| d.bg(tab_sel_bg))
+                                                    .child(label_ss.clone()),
+                                            )
+                                            .label("")
+                                    } else if is_pinned {
                                         Tab::new()
                                             .min_w(px(100.))
                                             .prefix(
@@ -7814,14 +8007,14 @@ impl Render for StoryWorkspace {
                                                     .h(px(14.))
                                                     .text_color(rgb(0xe11d48)),
                                             )
-                                            .label(title.clone())
+                                            .label(label_ss)
                                     } else {
-                                        Tab::new().min_w(px(100.)).label(title.clone())
+                                        Tab::new().min_w(px(100.)).label(label_ss)
                                     };
                                     // Selected unpinned: close X. muted_foreground = dark X on
                                     // Segmented's light raised segment (kit demo parity).
-                                    // Selected pinned: still no close X.
-                                    if is_sel && !is_pinned {
+                                    // Selected pinned / renaming: still no close X.
+                                    if is_sel && !is_pinned && !renaming_this {
                                         tab = tab.suffix(
                                             Button::new(format!("ws-tab-close-{id}"))
                                                 .ghost()
@@ -8118,7 +8311,10 @@ impl Render for StoryWorkspace {
                     )
                     .child(
                         Self::tool_btn("rename", IconName::FileText, "重命名", cx).on_click(
-                            cx.listener(|this, _, _, cx| this.rename_selection(cx)),
+                            cx.listener(|this, _, window, cx| {
+                                this.rename_selection(cx);
+                                this.active_mid(cx).read(cx).focus_handle(cx).focus(window, cx);
+                            }),
                         ),
                     )
                     .child(
@@ -8219,9 +8415,17 @@ impl Render for StoryWorkspace {
                     )
                     .child(
                         div()
+                            .id("chrome-search")
                             .w(px(260.))
                             .border_1()
                             .border_color(rgb(0xd0d0d0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.search_input.read(cx).focus_handle(cx).focus(window, cx);
+                                }),
+                            )
                             .child(
                                 Input::new(&self.search_input)
                                     .appearance(false)
@@ -8495,100 +8699,6 @@ impl Render for StoryWorkspace {
                     })
             })
 
-            .when(self.tab_rename_ix.is_some(), |el| {
-                let draft = self.tab_rename_draft.clone();
-                el.child(
-                    div()
-                        .id("tab-rename-overlay")
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(rgba(0x00000088))
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            this.cancel_tab_rename(cx);
-                        }))
-                        .child(
-                            div()
-                                .w(px(360.))
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .p_3()
-                                .rounded(px(12.))
-                                .border_1()
-                                .border_color(rgb(0x38bdf8))
-                                .bg(cx.theme().background)
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(div().text_sm().child("重命名页签"))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded(px(6.))
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .child(if draft.is_empty() {
-                                            SharedString::from("（输入名称）")
-                                        } else {
-                                            SharedString::from(draft.clone())
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap_1()
-                                        .children(
-                                            ["页签", "工作区", "A", "B", "C", "1", "2", "3", " "]
-                                                .into_iter()
-                                                .enumerate()
-                                                .map(|(i, ch)| {
-                                                    Button::new(format!("tab-ren-ch-{i}"))
-                                                        .ghost()
-                                                        .xsmall()
-                                                        .label(ch)
-                                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                                            this.tab_rename_draft.push_str(ch);
-                                                            cx.notify();
-                                                        }))
-                                                }),
-                                        )
-                                        .child(
-                                            Button::new("tab-ren-bs")
-                                                .ghost()
-                                                .xsmall()
-                                                .label("⌫")
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.tab_rename_draft.pop();
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .child(
-                                            Button::new("tab-ren-ok")
-                                                .label("确定 Enter")
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.apply_tab_rename(cx);
-                                                })),
-                                        )
-                                        .child(
-                                            Button::new("tab-ren-cancel")
-                                                .label("取消 Esc")
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.cancel_tab_rename(cx);
-                                                })),
-                                        ),
-                                ),
-                        ),
-                )
-            })
 
             .when(self.spotter_open, |el| {
                 let entries = self.spotter_entries(cx);
@@ -8745,20 +8855,14 @@ impl Render for StoryWorkspace {
                     _ => false,
                 };
                 let over_folder = matches!(sel.drop_target, Some(DropTarget::Folder { .. }));
-                let badge = if over_folder {
-                    "✂" // scissors = move into folder
-                } else if cross_other {
-                    if matches!(
-                        self.app_settings.cross_pane_drag,
-                        app_settings::CrossPaneDragMode::Move
-                    ) {
-                        "✂"
-                    } else {
-                        "+"
-                    }
-                } else {
-                    ""
-                };
+                // Dark grey badge: move = IconName::Replace (toolbar cut); copy = white +.
+                let show_badge = over_folder || cross_other;
+                let move_badge = over_folder
+                    || (cross_other
+                        && matches!(
+                            self.app_settings.cross_pane_drag,
+                            app_settings::CrossPaneDragMode::Move
+                        ));
                 let icon_path = sel.drag_icon_path.clone().unwrap_or_default();
                 let icon_is_dir = sel.drag_icon_is_dir;
                 let ghost_bg: Hsla = if cx.theme().mode.is_dark() {
@@ -8766,6 +8870,8 @@ impl Render for StoryWorkspace {
                 } else {
                     rgb(0xffffff).into()
                 };
+                let badge_bg: Hsla = rgb(0x5a5a5a).into();
+                let badge_fg: Hsla = rgb(0xffffff).into();
                 el.child(
                     div()
                         .id("drag-ghost")
@@ -8782,28 +8888,35 @@ impl Render for StoryWorkspace {
                         .border_color(rgb(0xf5f5f5))
                         .bg(ghost_bg)
                         .child(
-                            div()
-                                .when(!badge.is_empty(), |d| {
-                                    d.absolute()
-                                        .left(px(-6.))
-                                        .top(px(-8.))
-                                        .w(px(16.))
-                                        .h(px(16.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(3.))
-                                        .bg({ let c: Hsla = rgb(0xf3f3f3).into(); c })
-                                        .text_color({ let c: Hsla = rgb(0xffffff).into(); c })
-                                        .text_xs()
-                                        .child(badge)
-                                }),
+                            div().when(show_badge, |d| {
+                                let chip = d
+                                    .absolute()
+                                    .left(px(-6.))
+                                    .top(px(-8.))
+                                    .w(px(16.))
+                                    .h(px(16.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(3.))
+                                    .bg(badge_bg)
+                                    .text_color(badge_fg);
+                                if move_badge {
+                                    chip.child(
+                                        Icon::new(IconName::Replace).text_color(badge_fg),
+                                    )
+                                } else {
+                                    chip.text_xs().child("+")
+                                }
+                            }),
                         )
                         .child(file_row_icon(&icon_path, icon_is_dir))
                         .child(div().text_xs().truncate().max_w(px(180.)).child(label)),
                 )
             })
-            .when(self.settings_open || self.settings_float.open, |el| {
+            .when(self.settings_open || self.settings_float.open || self.settings_closing, |el| {
+                let fade_epoch = self.settings_fade_epoch;
+                let fading_out = self.settings_closing;
                 let tab = self.settings_tab;
                 let appearance_page = self.settings_appearance_page.clone();
                 let menu_page = self.settings_menu_page.clone();
@@ -9613,6 +9726,7 @@ impl Render for StoryWorkspace {
                         .items_center()
                         .justify_center()
                         .bg(rgba(0x00000066))
+                        .opacity(if fading_out { 0. } else { 1. })
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                             // Ignore close for 400ms after open (same-click / bubble).
                             if let Some(t) = this.settings_opened_at {
@@ -9620,7 +9734,7 @@ impl Render for StoryWorkspace {
                                     return;
                                 }
                             }
-                            this.close_overlays(cx);
+                            this.request_close_settings(cx);
                         }))
                         .child(
                             div()
@@ -9673,7 +9787,7 @@ impl Render for StoryWorkspace {
                                                 .icon(IconName::Close)
                                                 .cursor_default()
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.close_overlays(cx);
+                                                    this.request_close_settings(cx);
                                                 })),
                                         ),
                                 )
