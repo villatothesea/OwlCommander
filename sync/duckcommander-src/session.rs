@@ -8,6 +8,9 @@ pub struct SessionTab {
     pub title: String,
     #[serde(default)]
     pub pinned: bool,
+    /// Per-tab accent from 「调色」 (hex like "#82aaff").
+    #[serde(default)]
+    pub color: Option<String>,
     pub left_path: String,
     pub right_path: String,
 }
@@ -50,13 +53,19 @@ pub fn save_session(state: &SessionState) -> Result<(), String> {
         .tabs
         .iter()
         .map(|t| {
-            serde_json::json!({
-                "id": t.id,
-                "title": t.title,
-                "pinned": t.pinned,
-                "left_path": t.left_path,
-                "right_path": t.right_path,
-            })
+            {
+                let mut m = serde_json::json!({
+                    "id": t.id,
+                    "title": t.title,
+                    "pinned": t.pinned,
+                    "left_path": t.left_path,
+                    "right_path": t.right_path,
+                });
+                if let Some(c) = &t.color {
+                    m["color"] = serde_json::Value::String(c.clone());
+                }
+                m
+            }
         })
         .collect();
     let mut v = serde_json::json!({
