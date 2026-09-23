@@ -108,7 +108,7 @@ pub struct MenuScheme {
     pub items: Vec<MenuItem>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeColors {
     /// 顶栏
     pub titlebar: String,
@@ -130,16 +130,8 @@ pub struct ThemeColors {
 
 impl ThemeColors {
     pub fn default_dark() -> Self {
-        Self {
-            titlebar: "#1e1e1e".into(),
-            toolbar: "#252526".into(),
-            divider: "#3c3c3c".into(),
-            background: "#1e1e1e".into(),
-            foreground: "#e0e0e0".into(),
-            accent: "#38bdf8".into(),
-            selection: "#454545".into(),
-            border: "#3c3c3c".into(),
-        }
+        // Product default chrome = Night Owl dark (Zeron palette).
+        Self::night_owl_dark()
     }
 
     pub fn default_light() -> Self {
@@ -152,6 +144,34 @@ impl ThemeColors {
             accent: "#0284c7".into(),
             selection: "#e8e8e8".into(),
             border: "#d0d0d0".into(),
+        }
+    }
+
+    pub fn night_owl_dark() -> Self {
+        Self {
+            titlebar: "#01111d".into(),
+            toolbar: "#0b253a".into(),
+            divider: "#1d3b53".into(),
+            background: "#011627".into(),
+            foreground: "#d6deeb".into(),
+            accent: "#82aaff".into(),
+            selection: "#1d3b53".into(),
+            border: "#1d3b53".into(),
+        }
+    }
+
+    pub fn night_owl_light() -> Self {
+        // Distinct from Default Light: cool blue-gray chrome + purple-ink foreground
+        // (Sarah Drasner Night Owl Light–inspired), not neutral VS Code grays.
+        Self {
+            titlebar: "#e8f1fb".into(),
+            toolbar: "#c5dff5".into(),
+            divider: "#a8bfd4".into(),
+            background: "#fbfbfb".into(),
+            foreground: "#403f53".into(),
+            accent: "#4876d6".into(),
+            selection: "#c5dff5".into(),
+            border: "#a8bfd4".into(),
         }
     }
 
@@ -296,7 +316,7 @@ impl Default for AppSettings {
             appearance: "dark".into(),
             colors: ThemeColors::default_dark(),
             themes: default_builtin_themes(),
-            active_theme: Some("Default Dark".into()),
+            active_theme: Some("Night Owl".into()),
             pane_click: PaneClickMode::Select,
             cross_pane_drag: CrossPaneDragMode::Copy,
             workspace_tab_style: WorkspaceTabStyle::Segmented,
@@ -311,21 +331,41 @@ impl Default for AppSettings {
 impl AppSettings {
     /// Ensure chrome colors match appearance / active builtin theme.
     pub fn reconcile_chrome_with_appearance(&mut self) {
-        if self.active_theme.as_deref() == Some("Default Light") || self.appearance == "light" {
+        let active = self.active_theme.as_deref();
+        // Never force Default Light over Night Owl Light (or other named light themes).
+        if active == Some("Night Owl Light") {
+            let dark = ThemeColors::default_dark();
+            let title_is_dark = self.colors.titlebar.eq_ignore_ascii_case(&dark.titlebar);
+            if title_is_dark {
+                self.colors = ThemeColors::night_owl_light();
+                self.appearance = "light".into();
+            }
+            return;
+        }
+        if active == Some("Night Owl") {
+            let light = ThemeColors::default_light();
+            let title_is_light = self.colors.titlebar.eq_ignore_ascii_case(&light.titlebar)
+                || self.colors.titlebar.eq_ignore_ascii_case(&ThemeColors::night_owl_light().titlebar);
+            if title_is_light {
+                self.colors = ThemeColors::night_owl_dark();
+                self.appearance = "dark".into();
+            }
+            return;
+        }
+        if active == Some("Default Light") || (self.appearance == "light" && active.is_none()) {
             let dark = ThemeColors::default_dark();
             let title_is_dark = self.colors.titlebar.eq_ignore_ascii_case(&dark.titlebar);
             // Force light chrome for Default Light, or when light appearance still has dark defaults.
-            if self.active_theme.as_deref() == Some("Default Light") || title_is_dark {
+            if active == Some("Default Light") || title_is_dark {
                 self.colors = ThemeColors::default_light();
                 self.appearance = "light".into();
-                if self.active_theme.as_deref() != Some("Default Light")
-                    && (self.active_theme.is_none()
-                        || self.active_theme.as_deref() == Some("Default Dark"))
+                if active != Some("Default Light")
+                    && (active.is_none() || active == Some("Default Dark"))
                 {
                     self.active_theme = Some("Default Light".into());
                 }
             }
-        } else if self.active_theme.as_deref() == Some("Default Dark") {
+        } else if active == Some("Default Dark") {
             let light = ThemeColors::default_light();
             let title_is_light = self.colors.titlebar.eq_ignore_ascii_case(&light.titlebar);
             if title_is_light {
@@ -334,14 +374,79 @@ impl AppSettings {
             }
         }
     }
+
+    /// Refresh built-in theme color tables from code so saved near-duplicates get fixed.
+    /// Returns true if any theme entry changed.
+    pub fn refresh_builtin_theme_colors(&mut self) -> bool {
+        let mut changed = false;
+        for t in self.themes.iter_mut() {
+            let fresh = match t.name.as_str() {
+                "Night Owl" => Some(ThemeColors::night_owl_dark()),
+                "Night Owl Light" => Some(ThemeColors::night_owl_light()),
+                "Default Light" => Some(ThemeColors::default_light()),
+                "Default Dark" => Some(ThemeColors {
+                    titlebar: "#1e1e1e".into(),
+                    toolbar: "#252526".into(),
+                    divider: "#3c3c3c".into(),
+                    background: "#1e1e1e".into(),
+                    foreground: "#e0e0e0".into(),
+                    accent: "#38bdf8".into(),
+                    selection: "#454545".into(),
+                    border: "#3c3c3c".into(),
+                }),
+                _ => None,
+            };
+            if let Some(fresh) = fresh {
+                if t.colors != fresh {
+                    t.colors = fresh;
+                    changed = true;
+                }
+                let want_mode = if t.name.contains("Light") { "light" } else { "dark" };
+                if t.mode != want_mode {
+                    t.mode = want_mode.into();
+                    changed = true;
+                }
+            }
+        }
+        // If active is a refreshed builtin, mirror into live chrome.
+        if let Some(name) = self.active_theme.clone() {
+            if let Some(t) = self.themes.iter().find(|th| th.name == name) {
+                if self.colors != t.colors {
+                    self.colors = t.colors.clone();
+                    self.appearance = t.mode.clone();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
 }
 
 pub fn default_builtin_themes() -> Vec<NamedTheme> {
     vec![
         NamedTheme {
+            name: "Night Owl".into(),
+            mode: "dark".into(),
+            colors: ThemeColors::night_owl_dark(),
+        },
+        NamedTheme {
+            name: "Night Owl Light".into(),
+            mode: "light".into(),
+            colors: ThemeColors::night_owl_light(),
+        },
+        NamedTheme {
             name: "Default Dark".into(),
             mode: "dark".into(),
-            colors: ThemeColors::default_dark(),
+            colors: ThemeColors {
+                titlebar: "#1e1e1e".into(),
+                toolbar: "#252526".into(),
+                divider: "#3c3c3c".into(),
+                background: "#1e1e1e".into(),
+                foreground: "#e0e0e0".into(),
+                accent: "#38bdf8".into(),
+                selection: "#454545".into(),
+                border: "#3c3c3c".into(),
+            },
         },
         NamedTheme {
             name: "Default Light".into(),
@@ -583,6 +688,13 @@ pub fn load() -> AppSettings {
             if s.themes.is_empty() {
                 s.themes = default_builtin_themes();
             }
+            // Ensure Night Owl pair exists for upgrades from older settings files.
+            if !s.themes.iter().any(|th| th.name == "Night Owl") {
+                let mut head = default_builtin_themes();
+                head.retain(|th| th.name == "Night Owl" || th.name == "Night Owl Light");
+                head.extend(s.themes.drain(..));
+                s.themes = head;
+            }
             if s.menu_schemes.is_empty() {
                 s.menu_schemes = default_menu_schemes();
             }
@@ -605,7 +717,14 @@ pub fn load() -> AppSettings {
             }
             // Light appearance / Default Light must not keep Default Dark chrome.
             s.reconcile_chrome_with_appearance();
+            let mut need_save = false;
+            if s.refresh_builtin_theme_colors() {
+                need_save = true;
+            }
             if migrate_legacy_selection_blue(&mut s) {
+                need_save = true;
+            }
+            if need_save {
                 let _ = save(&s);
             }
             s

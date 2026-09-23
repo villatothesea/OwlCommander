@@ -12059,7 +12059,7 @@ impl Render for StoryWorkspace {
                                         );
                                     }
                                     let ctx_tab_ix2 = ctx_tab_ix.clone();
-                                    // 「调色」 highlight-chrome tint (white pill fill; not a left strip).
+                                    // 「调色」 left accent strip (~3px) via Tab::tint.
                                     if let Some(hex) = tab_colors_for_render.get(&id) {
                                         if let Some(u) = app_settings::parse_hex_u32(hex) {
                                             tab = tab.tint(rgb(u));
@@ -12156,24 +12156,24 @@ impl Render for StoryWorkspace {
                                                             })
                                                         }))
                                                     };
-                                                    menu = menu.submenu("调色", window, cx, move |menu, window, cx| {
+                                                                                                        menu = menu.submenu("调色", window, cx, move |menu, window, cx| {
                                                         let submenu_entity = cx.entity().clone();
-                                                        let mut menu = menu.min_w(px(300.)).max_w(px(420.));
-                                                        for (fam_ix, family) in tab_color_palette::TAB_COLOR_FAMILIES.iter().enumerate() {
-                                                            let fam_name = family.name;
-                                                            let colors: Vec<&'static str> = family.colors.to_vec();
-                                                            let entity_row = entity_paint.clone();
-                                                            let submenu_row = submenu_entity.clone();
-                                                            menu = menu.item(PopupMenuItem::element(move |_, _| {
-                                                                let mut swatches = div().flex().items_center().gap(px(4.));
-                                                                for (col_ix, hex) in colors.iter().enumerate() {
+                                                        // Hue columns: horizontal family order, vertical dark→light.
+                                                        let mut menu = menu.min_w(px(220.)).max_w(px(520.));
+                                                        let entity_grid = entity_paint.clone();
+                                                        let submenu_grid = submenu_entity.clone();
+                                                        menu = menu.item(PopupMenuItem::element(move |_, _| {
+                                                            let mut cols = div().flex().items_start().gap(px(6.));
+                                                            for (col_ix, column) in tab_color_palette::TAB_COLOR_COLUMNS.iter().enumerate() {
+                                                                let mut col = div().flex().flex_col().items_center().gap(px(4.));
+                                                                for (row_ix, hex) in column.colors.iter().enumerate() {
                                                                     let hex_owned = (*hex).to_string();
-                                                                    let ent = entity_row.clone();
-                                                                    let sub = submenu_row.clone();
+                                                                    let ent = entity_grid.clone();
+                                                                    let sub = submenu_grid.clone();
                                                                     let u = app_settings::parse_hex_u32(hex).unwrap_or(0x82aaff);
-                                                                    swatches = swatches.child(
+                                                                    col = col.child(
                                                                         div()
-                                                                            .id(("tab-color", fam_ix * 64 + col_ix))
+                                                                            .id(("tab-color", col_ix * 64 + row_ix))
                                                                             .size(px(14.))
                                                                             .rounded(px(3.))
                                                                             .border_1()
@@ -12195,22 +12195,10 @@ impl Render for StoryWorkspace {
                                                                             }),
                                                                     );
                                                                 }
-                                                                div()
-                                                                    .flex()
-                                                                    .items_center()
-                                                                    .gap_2()
-                                                                    .w_full()
-                                                                    .child(
-                                                                        div()
-                                                                            .w(px(118.))
-                                                                            .flex_shrink_0()
-                                                                            .text_sm()
-                                                                            .truncate()
-                                                                            .child(fam_name),
-                                                                    )
-                                                                    .child(swatches)
-                                                            }));
-                                                        }
+                                                                cols = cols.child(col);
+                                                            }
+                                                            div().flex().w_full().px_1().py_1().child(cols)
+                                                        }));
                                                         menu = menu.separator();
                                                         let ent = entity_clear.clone();
                                                         menu = menu.item(
@@ -13744,7 +13732,8 @@ impl Render for StoryWorkspace {
                                 .enumerate()
                                 .map(|(i, t)| {
                                     let name = t.name.clone();
-                                    let name2 = t.name.clone();
+                                    let name_apply = t.name.clone();
+                                    let name_edit = t.name.clone();
                                     let on = active_theme.as_deref() == Some(name.as_str());
                                     div()
                                         .id(format!("settings-theme-row-{i}"))
@@ -13753,19 +13742,39 @@ impl Render for StoryWorkspace {
                                         .px_2()
                                         .flex()
                                         .items_center()
+                                        .gap_2()
                                         .rounded(px(0.))
                                         .when(on, |d| d.bg(sel_bg))
                                         .hover(|s| s.bg(hover_bg))
                                         .cursor_default()
-                                        .child(div().text_sm().child(name))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(move |this, _, window, cx| {
-                                                this.settings_appearance_page = Some(name2.clone());
-                                                this.apply_settings_theme(&name2, window, cx);
-                                                this.ensure_settings_color_pickers(window, cx);
-                                                cx.notify();
-                                            }),
+                                        .child(
+                                            div()
+                                                .id(format!("settings-theme-apply-{i}"))
+                                                .flex_1()
+                                                .h_full()
+                                                .flex()
+                                                .items_center()
+                                                .child(div().text_sm().child(name))
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, window, cx| {
+                                                        // Click name/row body: apply theme only (stay on list).
+                                                        this.apply_settings_theme(&name_apply, window, cx);
+                                                        cx.notify();
+                                                    }),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new(format!("settings-theme-edit-{i}"))
+                                                .ghost()
+                                                .label("编辑")
+                                                .cursor_default()
+                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                    this.settings_appearance_page = Some(name_edit.clone());
+                                                    this.apply_settings_theme(&name_edit, window, cx);
+                                                    this.ensure_settings_color_pickers(window, cx);
+                                                    cx.notify();
+                                                })),
                                         )
                                         .into_any_element()
                                 })
@@ -13824,7 +13833,7 @@ impl Render for StoryWorkspace {
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .px_1()
-                                        .child("点击主题名称以应用并编辑颜色。"),
+                                        .child("点击主题名称以应用；右侧「编辑」进入颜色编辑。"),
                                 )
                                 .children(rows)
                                 .child(
