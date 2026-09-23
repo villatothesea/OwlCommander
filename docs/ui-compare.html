@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DuckCommander × Zeron · 图标 / 字体 / 菜单对照</title>
+<style>
+@font-face {
+  font-family: "Geist";
+  src: url("ui-compare-assets/fonts/Geist.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("ui-compare-assets/fonts/GeistMono.ttf") format("truetype");
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font: 13px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #0c0c0e;
+  color: #e6e6ea;
+}
+header {
+  padding: 14px 20px 0;
+  border-bottom: 1px solid #ffffff12;
+  background: #101012;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+header h1 { margin: 0 0 6px; font-size: 16px; font-weight: 650; }
+header p { margin: 0 0 12px; color: #8b8b94; font-size: 12px; max-width: 72ch; }
+.tabs { display: flex; gap: 4px; }
+#tab-icons, #tab-fonts, #tab-menus { display: none; }
+.tab-label {
+  padding: 8px 14px;
+  border-radius: 8px 8px 0 0;
+  color: #9a9aa3;
+  cursor: pointer;
+  font-size: 13px;
+  user-select: none;
+}
+#tab-icons:checked ~ header .lbl-icons,
+#tab-fonts:checked ~ header .lbl-fonts,
+#tab-menus:checked ~ header .lbl-menus {
+  background: #18181c;
+  color: #f0f0f4;
+  box-shadow: inset 0 -2px 0 #6b8cff;
+}
+main { padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }
+.tab-panel { display: none; }
+#tab-icons:checked ~ main #panel-icons,
+#tab-fonts:checked ~ main #panel-fonts,
+#tab-menus:checked ~ main #panel-menus { display: block; }
+.cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.col-h {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #7c7c86;
+}
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.icon-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #101014;
+  border: 1px solid #ffffff08;
+}
+.icon-row .name {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: #888;
+  word-break: break-all;
+}
+.icon-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-height: 72px;
+  justify-content: center;
+}
+.icon-cell img { object-fit: contain; filter: invert(0.92); }
+.icon-cell .ph, .mi-ph {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  color: #666;
+  border: 1px dashed #444;
+  border-radius: 4px;
+  text-align: center;
+  padding: 2px;
+}
+.icon-cell small { font-size: 10px; color: #6a6a74; text-align: center; }
+.section-title {
+  margin: 18px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #c8c8d0;
+}
+.mock-split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) {
+  .cols, .mock-split { grid-template-columns: 1fr; }
+}
+.mock-window {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #ffffff14;
+  box-shadow: 0 12px 40px #00000050;
+}
+.mock-title {
+  padding: 8px 12px;
+  font-size: 11px;
+  background: #1a1a20;
+  border-bottom: 1px solid #ffffff10;
+}
+.mock-body { padding: 14px; min-height: 260px; }
+.font-duck-ui { font-family: Consolas, "Courier New", monospace; font-size: 14px; }
+.font-duck-mono { font-family: Consolas, monospace; font-size: 14px; }
+.font-zeron-ui { font-family: Geist, "Segoe UI", system-ui, sans-serif; font-size: 16px; }
+.font-zeron-mono { font-family: "Geist Mono", Consolas, monospace; font-size: 12.5px; }
+.sample-ui {
+  padding: 12px;
+  background: #f4f1ea;
+  color: #1a1a1a;
+  border-radius: 6px;
+}
+.sample-ui.dark { background: #1e1e22; color: #ececf0; }
+.sample-block h3 { margin: 0 0 6px; font-size: 12px; color: #9a9aa3; }
+.menubar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px 8px;
+  background: #e8e8ec;
+  color: #111;
+  font-size: 12px;
+  border-bottom: 1px solid #ccc;
+}
+.menubar span { padding: 3px 8px; border-radius: 4px; }
+.menubar.empty {
+  background: #2a2a30;
+  color: #aaa;
+  font-style: italic;
+  justify-content: center;
+}
+.popup-menu {
+  display: inline-block;
+  min-width: 220px;
+  background: #fafafa;
+  color: #111;
+  border: 1px solid #c8c8d0;
+  box-shadow: 0 8px 24px #00000030;
+  font-size: 13px;
+  padding: 4px 0;
+}
+.popup-menu.zeron { border-radius: 8px; font-family: Geist, "Segoe UI", sans-serif; font-size: 16px; }
+.popup-menu.duck { font-family: Consolas, monospace; font-size: 14px; border-radius: 0; }
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 10px;
+}
+.menu-item:hover { background: #e0e4f8; }
+.menu-item img.mi { width: 14px; height: 14px; filter: invert(0.15); }
+.menu-sep { height: 1px; background: #ddd; margin: 4px 0; }
+.card {
+  margin-top: 12px;
+  background: #141418;
+  border: 1px solid #ffffff10;
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 12px;
+  color: #b0b0b8;
+}
+</style>
+</head>
+<body>
+<input type="radio" name="tab" id="tab-icons" checked hidden>
+<input type="radio" name="tab" id="tab-fonts" hidden>
+<input type="radio" name="tab" id="tab-menus" hidden>
+<header>
+  <h1>DuckCommander × Zeron 对照台</h1>
+  <p>资源在 <code>docs/ui-compare-assets/</code>，纯静态页面（无脚本依赖）。图标左 Duck / 右 Zeron。</p>
+  <nav class="tabs">
+    <label class="tab-label lbl-icons" for="tab-icons">图标</label>
+    <label class="tab-label lbl-fonts" for="tab-fonts">字体</label>
+    <label class="tab-label lbl-menus" for="tab-menus">菜单</label>
+  </nav>
+</header>
+<main>
+  <section id="panel-icons" class="tab-panel">
+    <div class="cols"><div class="col-h">DuckCommander</div><div class="col-h">Zeron</div></div>
+    <h2 class="section-title">菜单动词映射</h2>
+    <div class="icon-grid">
+<div class="icon-row"><div class="name">copy</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/copy.svg" alt="" width="28" height="28" loading="lazy"><small>copy.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/copy.svg" alt="" width="28" height="28" loading="lazy"><small>copy.svg</small></div></div>
+<div class="icon-row"><div class="name">cut</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/cut.svg" alt="" width="28" height="28" loading="lazy"><small>cut.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">delete</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/delete.svg" alt="" width="28" height="28" loading="lazy"><small>delete.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/trash-bin-minimalistic.svg" alt="" width="28" height="28" loading="lazy"><small>trash-bin-minimalistic.svg</small></div></div>
+<div class="icon-row"><div class="name">edit</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/pencil.svg" alt="" width="28" height="28" loading="lazy"><small>pencil.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/pen-new-square.svg" alt="" width="28" height="28" loading="lazy"><small>pen-new-square.svg</small></div></div>
+<div class="icon-row"><div class="name">layout-add-down</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-add-down.svg" alt="" width="28" height="28" loading="lazy"><small>layout-add-down.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-add-left</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-add-left.svg" alt="" width="28" height="28" loading="lazy"><small>layout-add-left.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-add-right</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-add-right.svg" alt="" width="28" height="28" loading="lazy"><small>layout-add-right.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-add-up</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-add-up.svg" alt="" width="28" height="28" loading="lazy"><small>layout-add-up.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-close</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-close.svg" alt="" width="28" height="28" loading="lazy"><small>layout-close.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/close.svg" alt="" width="28" height="28" loading="lazy"><small>close.svg</small></div></div>
+<div class="icon-row"><div class="name">layout-equalize</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-equalize.svg" alt="" width="28" height="28" loading="lazy"><small>layout-equalize.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/split-columns.svg" alt="" width="28" height="28" loading="lazy"><small>split-columns.svg</small></div></div>
+<div class="icon-row"><div class="name">layout-toggle-left</div><div class="icon-cell"><div class="ph">IconName::PanelLeft</div><small>IconName::PanelLeft</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/sidebar-minimalistic-left.svg" alt="" width="28" height="28" loading="lazy"><small>sidebar-minimalistic-left.svg</small></div></div>
+<div class="icon-row"><div class="name">layout-toggle-right</div><div class="icon-cell"><div class="ph">IconName::PanelRight</div><small>IconName::PanelRight</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/sidebar-minimalistic.svg" alt="" width="28" height="28" loading="lazy"><small>sidebar-minimalistic.svg</small></div></div>
+<div class="icon-row"><div class="name">move</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/folder-share.svg" alt="" width="28" height="28" loading="lazy"><small>folder-share.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/folder-with-files.svg" alt="" width="28" height="28" loading="lazy"><small>folder-with-files.svg</small></div></div>
+<div class="icon-row"><div class="name">new-folder</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/new-folder.svg" alt="" width="28" height="28" loading="lazy"><small>new-folder.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/folder.svg" alt="" width="28" height="28" loading="lazy"><small>folder.svg</small></div></div>
+<div class="icon-row"><div class="name">new-group</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/folder-plus.svg" alt="" width="28" height="28" loading="lazy"><small>folder-plus.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/folder.svg" alt="" width="28" height="28" loading="lazy"><small>folder.svg</small></div></div>
+<div class="icon-row"><div class="name">open</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/open.svg" alt="" width="28" height="28" loading="lazy"><small>open.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/document.svg" alt="" width="28" height="28" loading="lazy"><small>document.svg</small></div></div>
+<div class="icon-row"><div class="name">open-system-menu</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/open-system-menu.svg" alt="" width="28" height="28" loading="lazy"><small>open-system-menu.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/more-horizontal.svg" alt="" width="28" height="28" loading="lazy"><small>more-horizontal.svg</small></div></div>
+<div class="icon-row"><div class="name">open-with</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/open-with.svg" alt="" width="28" height="28" loading="lazy"><small>open-with.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/widget.svg" alt="" width="28" height="28" loading="lazy"><small>widget.svg</small></div></div>
+<div class="icon-row"><div class="name">paste-shortcut</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/paste.svg" alt="" width="28" height="28" loading="lazy"><small>paste.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/paperclip.svg" alt="" width="28" height="28" loading="lazy"><small>paperclip.svg</small></div></div>
+<div class="icon-row"><div class="name">preview</div><div class="icon-cell"><div class="ph">IconName::Eye</div><small>IconName::Eye</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/eye.svg" alt="" width="28" height="28" loading="lazy"><small>eye.svg</small></div></div>
+<div class="icon-row"><div class="name">properties</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/properties.svg" alt="" width="28" height="28" loading="lazy"><small>properties.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/tuning.svg" alt="" width="28" height="28" loading="lazy"><small>tuning.svg</small></div></div>
+<div class="icon-row"><div class="name">redo</div><div class="icon-cell"><div class="ph">IconName::Redo</div><small>IconName::Redo</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">refresh</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/refresh.svg" alt="" width="28" height="28" loading="lazy"><small>refresh.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/refresh.svg" alt="" width="28" height="28" loading="lazy"><small>refresh.svg</small></div></div>
+<div class="icon-row"><div class="name">rename</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/rename.svg" alt="" width="28" height="28" loading="lazy"><small>rename.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/pen.svg" alt="" width="28" height="28" loading="lazy"><small>pen.svg</small></div></div>
+<div class="icon-row"><div class="name">undo</div><div class="icon-cell"><div class="ph">IconName::Undo</div><small>IconName::Undo</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/return.svg" alt="" width="28" height="28" loading="lazy"><small>return.svg</small></div></div>
+</div>
+    <h2 class="section-title">全部 SVG 文件名对照</h2>
+    <div class="icon-grid">
+<div class="icon-row"><div class="name">action-build.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/action-build.svg" alt="" width="28" height="28" loading="lazy"><small>action-build.svg</small></div></div>
+<div class="icon-row"><div class="name">action-configure.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/action-configure.svg" alt="" width="28" height="28" loading="lazy"><small>action-configure.svg</small></div></div>
+<div class="icon-row"><div class="name">action-debug.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/action-debug.svg" alt="" width="28" height="28" loading="lazy"><small>action-debug.svg</small></div></div>
+<div class="icon-row"><div class="name">action-lint.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/action-lint.svg" alt="" width="28" height="28" loading="lazy"><small>action-lint.svg</small></div></div>
+<div class="icon-row"><div class="name">action-play.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/action-play.svg" alt="" width="28" height="28" loading="lazy"><small>action-play.svg</small></div></div>
+<div class="icon-row"><div class="name">action-test.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/action-test.svg" alt="" width="28" height="28" loading="lazy"><small>action-test.svg</small></div></div>
+<div class="icon-row"><div class="name">add-circle.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/add-circle.svg" alt="" width="28" height="28" loading="lazy"><small>add-circle.svg</small></div></div>
+<div class="icon-row"><div class="name">alt-arrow-down.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/alt-arrow-down.svg" alt="" width="28" height="28" loading="lazy"><small>alt-arrow-down.svg</small></div></div>
+<div class="icon-row"><div class="name">alt-arrow-left.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/alt-arrow-left.svg" alt="" width="28" height="28" loading="lazy"><small>alt-arrow-left.svg</small></div></div>
+<div class="icon-row"><div class="name">alt-arrow-right.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/alt-arrow-right.svg" alt="" width="28" height="28" loading="lazy"><small>alt-arrow-right.svg</small></div></div>
+<div class="icon-row"><div class="name">alt-arrow-up.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/alt-arrow-up.svg" alt="" width="28" height="28" loading="lazy"><small>alt-arrow-up.svg</small></div></div>
+<div class="icon-row"><div class="name">antigravity-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/antigravity-mark.svg" alt="" width="28" height="28" loading="lazy"><small>antigravity-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">apps.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/apps.svg" alt="" width="28" height="28" loading="lazy"><small>apps.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">archive-minimalistic.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/archive-minimalistic.svg" alt="" width="28" height="28" loading="lazy"><small>archive-minimalistic.svg</small></div></div>
+<div class="icon-row"><div class="name">archive-up-minimalistic.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/archive-up-minimalistic.svg" alt="" width="28" height="28" loading="lazy"><small>archive-up-minimalistic.svg</small></div></div>
+<div class="icon-row"><div class="name">arrow-bar-down.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/arrow-bar-down.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-bar-down.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">arrow-bar-left.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/arrow-bar-left.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-bar-left.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">arrow-bar-right.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/arrow-bar-right.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-bar-right.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">arrow-bar-to-down.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/arrow-bar-to-down.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-bar-to-down.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">arrow-bar-to-up.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/arrow-bar-to-up.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-bar-to-up.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">arrow-bar-up.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/arrow-bar-up.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-bar-up.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">arrow-down.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/arrow-down.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-down.svg</small></div></div>
+<div class="icon-row"><div class="name">arrow-left.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/arrow-left.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-left.svg</small></div></div>
+<div class="icon-row"><div class="name">arrow-right.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/arrow-right.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-right.svg</small></div></div>
+<div class="icon-row"><div class="name">arrow-up-right.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/arrow-up-right.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-up-right.svg</small></div></div>
+<div class="icon-row"><div class="name">arrow-up.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/arrow-up.svg" alt="" width="28" height="28" loading="lazy"><small>arrow-up.svg</small></div></div>
+<div class="icon-row"><div class="name">baseline-density-large.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/baseline-density-large.svg" alt="" width="28" height="28" loading="lazy"><small>baseline-density-large.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">bell.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/bell.svg" alt="" width="28" height="28" loading="lazy"><small>bell.svg</small></div></div>
+<div class="icon-row"><div class="name">bot.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/bot.svg" alt="" width="28" height="28" loading="lazy"><small>bot.svg</small></div></div>
+<div class="icon-row"><div class="name">calendar.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/calendar.svg" alt="" width="28" height="28" loading="lazy"><small>calendar.svg</small></div></div>
+<div class="icon-row"><div class="name">chat-round-line.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/chat-round-line.svg" alt="" width="28" height="28" loading="lazy"><small>chat-round-line.svg</small></div></div>
+<div class="icon-row"><div class="name">check.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/check.svg" alt="" width="28" height="28" loading="lazy"><small>check.svg</small></div></div>
+<div class="icon-row"><div class="name">checklist.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/checklist.svg" alt="" width="28" height="28" loading="lazy"><small>checklist.svg</small></div></div>
+<div class="icon-row"><div class="name">claude-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/claude-mark.svg" alt="" width="28" height="28" loading="lazy"><small>claude-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">clipboard-check.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/clipboard-check.svg" alt="" width="28" height="28" loading="lazy"><small>clipboard-check.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">clipboard-plus.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/clipboard-plus.svg" alt="" width="28" height="28" loading="lazy"><small>clipboard-plus.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">clock-circle.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/clock-circle.svg" alt="" width="28" height="28" loading="lazy"><small>clock-circle.svg</small></div></div>
+<div class="icon-row"><div class="name">close-circle.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/close-circle.svg" alt="" width="28" height="28" loading="lazy"><small>close-circle.svg</small></div></div>
+<div class="icon-row"><div class="name">close.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/close.svg" alt="" width="28" height="28" loading="lazy"><small>close.svg</small></div></div>
+<div class="icon-row"><div class="name">cloud.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/cloud.svg" alt="" width="28" height="28" loading="lazy"><small>cloud.svg</small></div></div>
+<div class="icon-row"><div class="name">collapse-arrows.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/collapse-arrows.svg" alt="" width="28" height="28" loading="lazy"><small>collapse-arrows.svg</small></div></div>
+<div class="icon-row"><div class="name">columns-3.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/columns-3.svg" alt="" width="28" height="28" loading="lazy"><small>columns-3.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">command.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/command.svg" alt="" width="28" height="28" loading="lazy"><small>command.svg</small></div></div>
+<div class="icon-row"><div class="name">copy.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/copy.svg" alt="" width="28" height="28" loading="lazy"><small>copy.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/copy.svg" alt="" width="28" height="28" loading="lazy"><small>copy.svg</small></div></div>
+<div class="icon-row"><div class="name">cursor-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/cursor-mark.svg" alt="" width="28" height="28" loading="lazy"><small>cursor-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">cut.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/cut.svg" alt="" width="28" height="28" loading="lazy"><small>cut.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">danger-triangle.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/danger-triangle.svg" alt="" width="28" height="28" loading="lazy"><small>danger-triangle.svg</small></div></div>
+<div class="icon-row"><div class="name">delete.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/delete.svg" alt="" width="28" height="28" loading="lazy"><small>delete.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">devin-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/devin-mark.svg" alt="" width="28" height="28" loading="lazy"><small>devin-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">document-add.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/document-add.svg" alt="" width="28" height="28" loading="lazy"><small>document-add.svg</small></div></div>
+<div class="icon-row"><div class="name">document.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/document.svg" alt="" width="28" height="28" loading="lazy"><small>document.svg</small></div></div>
+<div class="icon-row"><div class="name">dots-vertical.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/dots-vertical.svg" alt="" width="28" height="28" loading="lazy"><small>dots-vertical.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">dots.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/dots.svg" alt="" width="28" height="28" loading="lazy"><small>dots.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">drag-handle.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/drag-handle.svg" alt="" width="28" height="28" loading="lazy"><small>drag-handle.svg</small></div></div>
+<div class="icon-row"><div class="name">expand-arrows.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/expand-arrows.svg" alt="" width="28" height="28" loading="lazy"><small>expand-arrows.svg</small></div></div>
+<div class="icon-row"><div class="name">external-link.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/external-link.svg" alt="" width="28" height="28" loading="lazy"><small>external-link.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">eye-closed.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/eye-closed.svg" alt="" width="28" height="28" loading="lazy"><small>eye-closed.svg</small></div></div>
+<div class="icon-row"><div class="name">eye.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/eye.svg" alt="" width="28" height="28" loading="lazy"><small>eye.svg</small></div></div>
+<div class="icon-row"><div class="name">file-code.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/file-code.svg" alt="" width="28" height="28" loading="lazy"><small>file-code.svg</small></div></div>
+<div class="icon-row"><div class="name">file-data.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/file-data.svg" alt="" width="28" height="28" loading="lazy"><small>file-data.svg</small></div></div>
+<div class="icon-row"><div class="name">file-image.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/file-image.svg" alt="" width="28" height="28" loading="lazy"><small>file-image.svg</small></div></div>
+<div class="icon-row"><div class="name">file-markdown.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/file-markdown.svg" alt="" width="28" height="28" loading="lazy"><small>file-markdown.svg</small></div></div>
+<div class="icon-row"><div class="name">file-plus.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/file-plus.svg" alt="" width="28" height="28" loading="lazy"><small>file-plus.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">file-style.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/file-style.svg" alt="" width="28" height="28" loading="lazy"><small>file-style.svg</small></div></div>
+<div class="icon-row"><div class="name">file-symlink.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/file-symlink.svg" alt="" width="28" height="28" loading="lazy"><small>file-symlink.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">file-tree.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/file-tree.svg" alt="" width="28" height="28" loading="lazy"><small>file-tree.svg</small></div></div>
+<div class="icon-row"><div class="name">floppy-disk.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/floppy-disk.svg" alt="" width="28" height="28" loading="lazy"><small>floppy-disk.svg</small></div></div>
+<div class="icon-row"><div class="name">fold-vertical.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/fold-vertical.svg" alt="" width="28" height="28" loading="lazy"><small>fold-vertical.svg</small></div></div>
+<div class="icon-row"><div class="name">folder-bolt.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/folder-bolt.svg" alt="" width="28" height="28" loading="lazy"><small>folder-bolt.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">folder-open.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/folder-open.svg" alt="" width="28" height="28" loading="lazy"><small>folder-open.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">folder-plus.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/folder-plus.svg" alt="" width="28" height="28" loading="lazy"><small>folder-plus.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">folder-share.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/folder-share.svg" alt="" width="28" height="28" loading="lazy"><small>folder-share.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">folder-with-files.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/folder-with-files.svg" alt="" width="28" height="28" loading="lazy"><small>folder-with-files.svg</small></div></div>
+<div class="icon-row"><div class="name">folder.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/folder.svg" alt="" width="28" height="28" loading="lazy"><small>folder.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/folder.svg" alt="" width="28" height="28" loading="lazy"><small>folder.svg</small></div></div>
+<div class="icon-row"><div class="name">git-branch.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/git-branch.svg" alt="" width="28" height="28" loading="lazy"><small>git-branch.svg</small></div></div>
+<div class="icon-row"><div class="name">global.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/global.svg" alt="" width="28" height="28" loading="lazy"><small>global.svg</small></div></div>
+<div class="icon-row"><div class="name">globe.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/globe.svg" alt="" width="28" height="28" loading="lazy"><small>globe.svg</small></div></div>
+<div class="icon-row"><div class="name">grok-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/grok-mark.svg" alt="" width="28" height="28" loading="lazy"><small>grok-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">hard-drive.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/hard-drive.svg" alt="" width="28" height="28" loading="lazy"><small>hard-drive.svg</small></div></div>
+<div class="icon-row"><div class="name">hermes-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/hermes-mark.svg" alt="" width="28" height="28" loading="lazy"><small>hermes-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">home.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/home.svg" alt="" width="28" height="28" loading="lazy"><small>home.svg</small></div></div>
+<div class="icon-row"><div class="name">info-circle.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/info-circle.svg" alt="" width="28" height="28" loading="lazy"><small>info-circle.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/info-circle.svg" alt="" width="28" height="28" loading="lazy"><small>info-circle.svg</small></div></div>
+<div class="icon-row"><div class="name">key-minimalistic.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/key-minimalistic.svg" alt="" width="28" height="28" loading="lazy"><small>key-minimalistic.svg</small></div></div>
+<div class="icon-row"><div class="name">keyboard.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/keyboard.svg" alt="" width="28" height="28" loading="lazy"><small>keyboard.svg</small></div></div>
+<div class="icon-row"><div class="name">laptop.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/laptop.svg" alt="" width="28" height="28" loading="lazy"><small>laptop.svg</small></div></div>
+<div class="icon-row"><div class="name">layout-add-down.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-add-down.svg" alt="" width="28" height="28" loading="lazy"><small>layout-add-down.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-add-left.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-add-left.svg" alt="" width="28" height="28" loading="lazy"><small>layout-add-left.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-add-right.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-add-right.svg" alt="" width="28" height="28" loading="lazy"><small>layout-add-right.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-add-up.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-add-up.svg" alt="" width="28" height="28" loading="lazy"><small>layout-add-up.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-board.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-board.svg" alt="" width="28" height="28" loading="lazy"><small>layout-board.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-close.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-close.svg" alt="" width="28" height="28" loading="lazy"><small>layout-close.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-columns.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-columns.svg" alt="" width="28" height="28" loading="lazy"><small>layout-columns.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-distribute-horizontal.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-distribute-horizontal.svg" alt="" width="28" height="28" loading="lazy"><small>layout-distribute-horizontal.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-equalize.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-equalize.svg" alt="" width="28" height="28" loading="lazy"><small>layout-equalize.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-rows.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-rows.svg" alt="" width="28" height="28" loading="lazy"><small>layout-rows.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-sidebar-right.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-sidebar-right.svg" alt="" width="28" height="28" loading="lazy"><small>layout-sidebar-right.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">layout-sidebar.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/layout-sidebar.svg" alt="" width="28" height="28" loading="lazy"><small>layout-sidebar.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">list.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/list.svg" alt="" width="28" height="28" loading="lazy"><small>list.svg</small></div></div>
+<div class="icon-row"><div class="name">logout-2.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/logout-2.svg" alt="" width="28" height="28" loading="lazy"><small>logout-2.svg</small></div></div>
+<div class="icon-row"><div class="name">magnifer.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/magnifer.svg" alt="" width="28" height="28" loading="lazy"><small>magnifer.svg</small></div></div>
+<div class="icon-row"><div class="name">monitor.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/monitor.svg" alt="" width="28" height="28" loading="lazy"><small>monitor.svg</small></div></div>
+<div class="icon-row"><div class="name">moon.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/moon.svg" alt="" width="28" height="28" loading="lazy"><small>moon.svg</small></div></div>
+<div class="icon-row"><div class="name">more-horizontal.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/more-horizontal.svg" alt="" width="28" height="28" loading="lazy"><small>more-horizontal.svg</small></div></div>
+<div class="icon-row"><div class="name">new-folder.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/new-folder.svg" alt="" width="28" height="28" loading="lazy"><small>new-folder.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">open-system-menu.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/open-system-menu.svg" alt="" width="28" height="28" loading="lazy"><small>open-system-menu.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">open-with.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/open-with.svg" alt="" width="28" height="28" loading="lazy"><small>open-with.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">open.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/open.svg" alt="" width="28" height="28" loading="lazy"><small>open.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">openai-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/openai-mark.svg" alt="" width="28" height="28" loading="lazy"><small>openai-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">opencode-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/opencode-mark.svg" alt="" width="28" height="28" loading="lazy"><small>opencode-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">owl-logo.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/owl-logo.svg" alt="" width="28" height="28" loading="lazy"><small>owl-logo.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">palette-search.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/palette-search.svg" alt="" width="28" height="28" loading="lazy"><small>palette-search.svg</small></div></div>
+<div class="icon-row"><div class="name">paperclip.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/paperclip.svg" alt="" width="28" height="28" loading="lazy"><small>paperclip.svg</small></div></div>
+<div class="icon-row"><div class="name">paste.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/paste.svg" alt="" width="28" height="28" loading="lazy"><small>paste.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">pen-new-square.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/pen-new-square.svg" alt="" width="28" height="28" loading="lazy"><small>pen-new-square.svg</small></div></div>
+<div class="icon-row"><div class="name">pen.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/pen.svg" alt="" width="28" height="28" loading="lazy"><small>pen.svg</small></div></div>
+<div class="icon-row"><div class="name">pencil.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/pencil.svg" alt="" width="28" height="28" loading="lazy"><small>pencil.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">pi-mark.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/pi-mark.svg" alt="" width="28" height="28" loading="lazy"><small>pi-mark.svg</small></div></div>
+<div class="icon-row"><div class="name">pin.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/pin.svg" alt="" width="28" height="28" loading="lazy"><small>pin.svg</small></div></div>
+<div class="icon-row"><div class="name">plus.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/plus.svg" alt="" width="28" height="28" loading="lazy"><small>plus.svg</small></div></div>
+<div class="icon-row"><div class="name">project-default.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/project-default.svg" alt="" width="28" height="28" loading="lazy"><small>project-default.svg</small></div></div>
+<div class="icon-row"><div class="name">properties.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/properties.svg" alt="" width="28" height="28" loading="lazy"><small>properties.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">pull-request.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/pull-request.svg" alt="" width="28" height="28" loading="lazy"><small>pull-request.svg</small></div></div>
+<div class="icon-row"><div class="name">queue-check.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/queue-check.svg" alt="" width="28" height="28" loading="lazy"><small>queue-check.svg</small></div></div>
+<div class="icon-row"><div class="name">queue-close.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/queue-close.svg" alt="" width="28" height="28" loading="lazy"><small>queue-close.svg</small></div></div>
+<div class="icon-row"><div class="name">queue-drag-handle.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/queue-drag-handle.svg" alt="" width="28" height="28" loading="lazy"><small>queue-drag-handle.svg</small></div></div>
+<div class="icon-row"><div class="name">queue-paperclip.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/queue-paperclip.svg" alt="" width="28" height="28" loading="lazy"><small>queue-paperclip.svg</small></div></div>
+<div class="icon-row"><div class="name">queue-send.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/queue-send.svg" alt="" width="28" height="28" loading="lazy"><small>queue-send.svg</small></div></div>
+<div class="icon-row"><div class="name">refresh.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/refresh.svg" alt="" width="28" height="28" loading="lazy"><small>refresh.svg</small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/refresh.svg" alt="" width="28" height="28" loading="lazy"><small>refresh.svg</small></div></div>
+<div class="icon-row"><div class="name">remote-server.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/remote-server.svg" alt="" width="28" height="28" loading="lazy"><small>remote-server.svg</small></div></div>
+<div class="icon-row"><div class="name">rename.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/rename.svg" alt="" width="28" height="28" loading="lazy"><small>rename.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">restart.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/restart.svg" alt="" width="28" height="28" loading="lazy"><small>restart.svg</small></div></div>
+<div class="icon-row"><div class="name">return.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/return.svg" alt="" width="28" height="28" loading="lazy"><small>return.svg</small></div></div>
+<div class="icon-row"><div class="name">send-to.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/send-to.svg" alt="" width="28" height="28" loading="lazy"><small>send-to.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">send.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/send.svg" alt="" width="28" height="28" loading="lazy"><small>send.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">settings-minimalistic.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/settings-minimalistic.svg" alt="" width="28" height="28" loading="lazy"><small>settings-minimalistic.svg</small></div></div>
+<div class="icon-row"><div class="name">share-2.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/share-2.svg" alt="" width="28" height="28" loading="lazy"><small>share-2.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">share.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/share.svg" alt="" width="28" height="28" loading="lazy"><small>share.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">sidebar-minimalistic-left.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/sidebar-minimalistic-left.svg" alt="" width="28" height="28" loading="lazy"><small>sidebar-minimalistic-left.svg</small></div></div>
+<div class="icon-row"><div class="name">sidebar-minimalistic.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/sidebar-minimalistic.svg" alt="" width="28" height="28" loading="lazy"><small>sidebar-minimalistic.svg</small></div></div>
+<div class="icon-row"><div class="name">smartphone.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/smartphone.svg" alt="" width="28" height="28" loading="lazy"><small>smartphone.svg</small></div></div>
+<div class="icon-row"><div class="name">sort-vertical.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/sort-vertical.svg" alt="" width="28" height="28" loading="lazy"><small>sort-vertical.svg</small></div></div>
+<div class="icon-row"><div class="name">sort.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/sort.svg" alt="" width="28" height="28" loading="lazy"><small>sort.svg</small></div></div>
+<div class="icon-row"><div class="name">split-columns.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/split-columns.svg" alt="" width="28" height="28" loading="lazy"><small>split-columns.svg</small></div></div>
+<div class="icon-row"><div class="name">star-bold.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/star-bold.svg" alt="" width="28" height="28" loading="lazy"><small>star-bold.svg</small></div></div>
+<div class="icon-row"><div class="name">star.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/star.svg" alt="" width="28" height="28" loading="lazy"><small>star.svg</small></div></div>
+<div class="icon-row"><div class="name">stop.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/stop.svg" alt="" width="28" height="28" loading="lazy"><small>stop.svg</small></div></div>
+<div class="icon-row"><div class="name">sun.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/sun.svg" alt="" width="28" height="28" loading="lazy"><small>sun.svg</small></div></div>
+<div class="icon-row"><div class="name">tag.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/tag.svg" alt="" width="28" height="28" loading="lazy"><small>tag.svg</small></div></div>
+<div class="icon-row"><div class="name">terminal.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/terminal.svg" alt="" width="28" height="28" loading="lazy"><small>terminal.svg</small></div></div>
+<div class="icon-row"><div class="name">trash-bin-minimalistic.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/trash-bin-minimalistic.svg" alt="" width="28" height="28" loading="lazy"><small>trash-bin-minimalistic.svg</small></div></div>
+<div class="icon-row"><div class="name">trash.svg</div><div class="icon-cell"><img src="ui-compare-assets/duck-icons/trash.svg" alt="" width="28" height="28" loading="lazy"><small>trash.svg</small></div><div class="icon-cell"><div class="ph">无对应</div><small>无对应</small></div></div>
+<div class="icon-row"><div class="name">tuning.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/tuning.svg" alt="" width="28" height="28" loading="lazy"><small>tuning.svg</small></div></div>
+<div class="icon-row"><div class="name">volume-loud.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/volume-loud.svg" alt="" width="28" height="28" loading="lazy"><small>volume-loud.svg</small></div></div>
+<div class="icon-row"><div class="name">widget.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/widget.svg" alt="" width="28" height="28" loading="lazy"><small>widget.svg</small></div></div>
+<div class="icon-row"><div class="name">wifi-off.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/wifi-off.svg" alt="" width="28" height="28" loading="lazy"><small>wifi-off.svg</small></div></div>
+<div class="icon-row"><div class="name">window-maximize.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/window-maximize.svg" alt="" width="28" height="28" loading="lazy"><small>window-maximize.svg</small></div></div>
+<div class="icon-row"><div class="name">window-minimize.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/window-minimize.svg" alt="" width="28" height="28" loading="lazy"><small>window-minimize.svg</small></div></div>
+<div class="icon-row"><div class="name">window-restore.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/window-restore.svg" alt="" width="28" height="28" loading="lazy"><small>window-restore.svg</small></div></div>
+<div class="icon-row"><div class="name">wrap-text.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/wrap-text.svg" alt="" width="28" height="28" loading="lazy"><small>wrap-text.svg</small></div></div>
+<div class="icon-row"><div class="name">zeron-logo.svg</div><div class="icon-cell"><div class="ph">—</div><small></small></div><div class="icon-cell"><img src="ui-compare-assets/zeron-icons/zeron-logo.svg" alt="" width="28" height="28" loading="lazy"><small>zeron-logo.svg</small></div></div>
+</div>
+  </section>
+
+  <section id="panel-fonts" class="tab-panel">
+    <div class="mock-split">
+      <div>
+        <div class="col-h">DuckCommander · 14px 全 UI 用 mono（Consolas）</div>
+        <div class="mock-window">
+          <div class="mock-title">圆角 0 · dock/main.rs</div>
+          <div class="mock-body sample-ui font-duck-ui">
+            <div class="sample-block"><h3>界面正文</h3><p>文件管理器 · 路径 D:/Users/项目/文档</p><p>The quick brown fox jumps over 13 lazy widgets.</p></div>
+            <div class="sample-block font-duck-mono"><h3>列表 / 预览</h3><pre style="margin:0">fn main() {
+    println!(&quot;duck vs zeron&quot;);
+}</pre></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="col-h">Zeron · Geist 16px UI + Geist Mono 代码</div>
+        <div class="mock-window">
+          <div class="mock-title">终端 13px · 代码 12.5px</div>
+          <div class="mock-body sample-ui dark font-zeron-ui">
+            <div class="sample-block"><h3>界面正文</h3><p>文件管理器 · 路径 D:/Users/项目/文档</p><p>The quick brown fox jumps over 13 lazy widgets.</p></div>
+            <div class="sample-block font-zeron-mono"><h3>Diff / 终端</h3><pre style="margin:0">fn main() {
+    println!(&quot;duck vs zeron&quot;);
+}</pre></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-menus" class="tab-panel">
+    <div class="mock-split">
+      <div>
+        <div class="col-h">DuckCommander</div>
+        <div class="mock-window">
+          <div class="menubar empty">无原生顶栏菜单（set_menus 为空）</div>
+          <div class="mock-body" style="background:#2a2a32">
+            <p style="color:#aaa;font-size:12px;margin:0 0 10px">文件区右键 PopupMenu</p>
+            <div class="popup-menu duck"><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/open.svg" alt=""><span>打开</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/open-with.svg" alt=""><span>打开方式</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/cut.svg" alt=""><span>剪切</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/copy.svg" alt=""><span>复制</span></div><div class="menu-item"><span class="mi-ph">·</span><span>粘贴</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/delete.svg" alt=""><span>删除</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/rename.svg" alt=""><span>重命名</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/new-folder.svg" alt=""><span>新建文件夹</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/refresh.svg" alt=""><span>刷新</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/properties.svg" alt=""><span>属性</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/open-system-menu.svg" alt=""><span>打开系统菜单…</span></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/pencil.svg" alt=""><span>编辑</span></div><div class="menu-item"><span class="mi-ph">Eye</span><span>预览</span></div><div class="menu-item"><span class="mi-ph">·</span><span>在新窗口中打开</span></div><div class="menu-sep"></div><div class="menu-item"><img class="mi" src="ui-compare-assets/duck-icons/properties.svg" alt=""><span>属性</span></div></div>
+          </div>
+        </div>
+        <div class="card">Story 参考：Story · Edit · Go · Help（gpui-component 示例，未接入本应用）</div>
+      </div>
+      <div>
+        <div class="col-h">Zeron</div>
+        <div class="mock-window">
+          <div class="menubar"><span>About Zeron</span><span>Settings</span><span>Quit Zeron</span></div><div class="menubar"><span>Undo</span><span>Redo</span><span>Cut</span><span>Copy</span><span>Paste</span><span>Select All</span></div><div class="menubar"><span>Appearance: System</span><span>Appearance: Light</span><span>Appearance: Dark</span></div><div class="menubar"><span>Minimize</span><span>Zoom</span><span>Close Window</span></div>
+          <div class="mock-body" style="background:#1a1a1f">
+            <p style="color:#9a9aa8;font-size:12px;margin:0 0 10px">侧栏弹出（示意）</p>
+            <div class="popup-menu zeron">
+              <div class="menu-item"><img class="mi" src="ui-compare-assets/zeron-icons/pen.svg" alt=""><span>Rename</span></div>
+              <div class="menu-item"><img class="mi" src="ui-compare-assets/zeron-icons/copy.svg" alt=""><span>Duplicate</span></div>
+              <div class="menu-sep"></div>
+              <div class="menu-item"><img class="mi" src="ui-compare-assets/zeron-icons/trash-bin-minimalistic.svg" alt=""><span>Delete</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
