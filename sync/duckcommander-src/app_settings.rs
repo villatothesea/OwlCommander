@@ -130,8 +130,8 @@ pub struct ThemeColors {
 
 impl ThemeColors {
     pub fn default_dark() -> Self {
-        // Product default chrome = Night Owl dark (Zeron palette).
-        Self::night_owl_dark()
+        // Product default chrome = Kami dark (Kami 紙 / Ink Blue).
+        Self::kami_dark()
     }
 
     pub fn default_light() -> Self {
@@ -147,31 +147,31 @@ impl ThemeColors {
         }
     }
 
-    pub fn night_owl_dark() -> Self {
+    pub fn kami_dark() -> Self {
+        // Kami 紙 dark: Ink Blue #1B365D as main surface (kami.tw93.fun).
         Self {
-            titlebar: "#01111d".into(),
-            toolbar: "#0b253a".into(),
-            divider: "#1d3b53".into(),
-            background: "#011627".into(),
-            foreground: "#d6deeb".into(),
-            accent: "#82aaff".into(),
-            selection: "#1d3b53".into(),
-            border: "#1d3b53".into(),
+            titlebar: "#142847".into(),
+            toolbar: "#234775".into(),
+            divider: "#2D5A8A".into(),
+            background: "#1B365D".into(),
+            foreground: "#FAF9F5".into(),
+            accent: "#E8E6DC".into(),
+            selection: "#2D5A8A".into(),
+            border: "#2D5A8A".into(),
         }
     }
 
-    pub fn night_owl_light() -> Self {
-        // Distinct from Default Light: cool blue-gray chrome + purple-ink foreground
-        // (Sarah Drasner Night Owl Light–inspired), not neutral VS Code grays.
+    pub fn kami_light() -> Self {
+        // Kami 紙 light: Ivory #FAF9F5 main + Parchment chrome + Ink Blue accent.
         Self {
-            titlebar: "#e8f1fb".into(),
-            toolbar: "#c5dff5".into(),
-            divider: "#a8bfd4".into(),
-            background: "#fbfbfb".into(),
-            foreground: "#403f53".into(),
-            accent: "#4876d6".into(),
-            selection: "#c5dff5".into(),
-            border: "#a8bfd4".into(),
+            titlebar: "#F5F4ED".into(),
+            toolbar: "#E8E6DC".into(),
+            divider: "#D4D2C8".into(),
+            background: "#FAF9F5".into(),
+            foreground: "#141413".into(),
+            accent: "#1B365D".into(),
+            selection: "#E4ECF5".into(),
+            border: "#E8E6DC".into(),
         }
     }
 
@@ -316,7 +316,7 @@ impl Default for AppSettings {
             appearance: "dark".into(),
             colors: ThemeColors::default_dark(),
             themes: default_builtin_themes(),
-            active_theme: Some("Night Owl".into()),
+            active_theme: Some("Kami".into()),
             pane_click: PaneClickMode::Select,
             cross_pane_drag: CrossPaneDragMode::Copy,
             workspace_tab_style: WorkspaceTabStyle::Segmented,
@@ -332,22 +332,22 @@ impl AppSettings {
     /// Ensure chrome colors match appearance / active builtin theme.
     pub fn reconcile_chrome_with_appearance(&mut self) {
         let active = self.active_theme.as_deref();
-        // Never force Default Light over Night Owl Light (or other named light themes).
-        if active == Some("Night Owl Light") {
+        // Never force Default Light over Kami Light (or other named light themes).
+        if active == Some("Kami Light") {
             let dark = ThemeColors::default_dark();
             let title_is_dark = self.colors.titlebar.eq_ignore_ascii_case(&dark.titlebar);
             if title_is_dark {
-                self.colors = ThemeColors::night_owl_light();
+                self.colors = ThemeColors::kami_light();
                 self.appearance = "light".into();
             }
             return;
         }
-        if active == Some("Night Owl") {
+        if active == Some("Kami") {
             let light = ThemeColors::default_light();
             let title_is_light = self.colors.titlebar.eq_ignore_ascii_case(&light.titlebar)
-                || self.colors.titlebar.eq_ignore_ascii_case(&ThemeColors::night_owl_light().titlebar);
+                || self.colors.titlebar.eq_ignore_ascii_case(&ThemeColors::kami_light().titlebar);
             if title_is_light {
-                self.colors = ThemeColors::night_owl_dark();
+                self.colors = ThemeColors::kami_dark();
                 self.appearance = "dark".into();
             }
             return;
@@ -381,8 +381,8 @@ impl AppSettings {
         let mut changed = false;
         for t in self.themes.iter_mut() {
             let fresh = match t.name.as_str() {
-                "Night Owl" => Some(ThemeColors::night_owl_dark()),
-                "Night Owl Light" => Some(ThemeColors::night_owl_light()),
+                "Kami" => Some(ThemeColors::kami_dark()),
+                "Kami Light" => Some(ThemeColors::kami_light()),
                 "Default Light" => Some(ThemeColors::default_light()),
                 "Default Dark" => Some(ThemeColors {
                     titlebar: "#1e1e1e".into(),
@@ -425,14 +425,14 @@ impl AppSettings {
 pub fn default_builtin_themes() -> Vec<NamedTheme> {
     vec![
         NamedTheme {
-            name: "Night Owl".into(),
+            name: "Kami".into(),
             mode: "dark".into(),
-            colors: ThemeColors::night_owl_dark(),
+            colors: ThemeColors::kami_dark(),
         },
         NamedTheme {
-            name: "Night Owl Light".into(),
+            name: "Kami Light".into(),
             mode: "light".into(),
-            colors: ThemeColors::night_owl_light(),
+            colors: ThemeColors::kami_light(),
         },
         NamedTheme {
             name: "Default Dark".into(),
@@ -688,13 +688,31 @@ pub fn load() -> AppSettings {
             if s.themes.is_empty() {
                 s.themes = default_builtin_themes();
             }
-            // Ensure Night Owl pair exists for upgrades from older settings files.
-            if !s.themes.iter().any(|th| th.name == "Night Owl") {
+            // Ensure Kami pair exists; migrate legacy Night Owl theme names.
+            for th in s.themes.iter_mut() {
+                if th.name == "Night Owl" {
+                    th.name = "Kami".into();
+                    th.mode = "dark".into();
+                    th.colors = ThemeColors::kami_dark();
+                } else if th.name == "Night Owl Light" {
+                    th.name = "Kami Light".into();
+                    th.mode = "light".into();
+                    th.colors = ThemeColors::kami_light();
+                }
+            }
+            if s.active_theme.as_deref() == Some("Night Owl") {
+                s.active_theme = Some("Kami".into());
+            } else if s.active_theme.as_deref() == Some("Night Owl Light") {
+                s.active_theme = Some("Kami Light".into());
+            }
+            if !s.themes.iter().any(|th| th.name == "Kami") {
                 let mut head = default_builtin_themes();
-                head.retain(|th| th.name == "Night Owl" || th.name == "Night Owl Light");
+                head.retain(|th| th.name == "Kami" || th.name == "Kami Light");
                 head.extend(s.themes.drain(..));
                 s.themes = head;
             }
+            // Drop leftover Night Owl entries if any survived rename edge cases.
+            s.themes.retain(|th| th.name != "Night Owl" && th.name != "Night Owl Light");
             if s.menu_schemes.is_empty() {
                 s.menu_schemes = default_menu_schemes();
             }

@@ -309,15 +309,15 @@ pub fn init(cx: &mut App) {
     cx.set_menus(vec![]);
     gpui_component_story::init(cx);
 
-    // Night Owl pack: embed so Desktop exe works without CWD ./themes.
+    // Kami 紙 pack: embed so Desktop exe works without CWD ./themes.
     {
-        const NIGHT_OWL_JSON: &str = include_str!("../../../themes/night-owl.json");
-        if let Err(err) = ThemeRegistry::global_mut(cx).load_themes_from_str(NIGHT_OWL_JSON) {
-            eprintln!("Night Owl embed load failed: {err}");
+        const KAMI_JSON: &str = include_str!("../../../themes/kami.json");
+        if let Err(err) = ThemeRegistry::global_mut(cx).load_themes_from_str(KAMI_JSON) {
+            eprintln!("Kami embed load failed: {err}");
         } else {
             if let Some(cfg) = ThemeRegistry::global(cx)
                 .themes()
-                .get(&SharedString::from("Night Owl"))
+                .get(&SharedString::from("Kami"))
                 .cloned()
             {
                 let theme = Theme::global_mut(cx);
@@ -328,7 +328,7 @@ pub fn init(cx: &mut App) {
             }
             if let Some(light) = ThemeRegistry::global(cx)
                 .themes()
-                .get(&SharedString::from("Night Owl Light"))
+                .get(&SharedString::from("Kami Light"))
                 .cloned()
             {
                 Theme::global_mut(cx).light_theme = light;
@@ -10612,30 +10612,30 @@ impl StoryWorkspace {
         self.appearance = mode.to_string();
         let next = if mode == "dark" { ThemeMode::Dark } else { ThemeMode::Light };
         Theme::change(next, Some(window), cx);
-        // Prefer Night Owl ↔ Night Owl Light; fall back to Default pair.
+        // Prefer Kami ↔ Kami Light; fall back to Default pair.
         let active = self.app_settings.active_theme.as_deref();
-        let night_pair = matches!(active, Some("Night Owl") | Some("Night Owl Light") | None);
+        let kami_pair = matches!(active, Some("Kami") | Some("Kami Light") | None);
         let default_pair = matches!(active, Some("Default Dark") | Some("Default Light"));
         if mode == "dark" {
-            if night_pair || active == Some("Night Owl Light") {
-                let _ = self.app_settings.apply_named_theme("Night Owl");
+            if kami_pair || active == Some("Kami Light") {
+                let _ = self.app_settings.apply_named_theme("Kami");
             } else if default_pair || active == Some("Default Light") {
                 let _ = self.app_settings.apply_named_theme("Default Dark");
             }
-        } else if night_pair || active == Some("Night Owl") {
-            let _ = self.app_settings.apply_named_theme("Night Owl Light");
+        } else if kami_pair || active == Some("Kami") {
+            let _ = self.app_settings.apply_named_theme("Kami Light");
         } else if default_pair || active == Some("Default Dark") {
             let _ = self.app_settings.apply_named_theme("Default Light");
         }
-        Self::select_registry_night_owl(mode, cx);
+        Self::select_registry_kami(mode, cx);
         let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
         self.schedule_session_save(cx);
         self.refresh_color_pickers_from_settings(window, cx);
         cx.notify();
     }
 
-    fn select_registry_night_owl(mode: &str, cx: &mut App) {
-        let want = if mode == "dark" { "Night Owl" } else { "Night Owl Light" };
+    fn select_registry_kami(mode: &str, cx: &mut App) {
+        let want = if mode == "dark" { "Kami" } else { "Kami Light" };
         let Some(cfg) = ThemeRegistry::global(cx)
             .themes()
             .get(&SharedString::from(want))
