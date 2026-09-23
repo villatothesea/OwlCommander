@@ -12059,7 +12059,7 @@ impl Render for StoryWorkspace {
                                         );
                                     }
                                     let ctx_tab_ix2 = ctx_tab_ix.clone();
-                                    // 「调色」 full-tab background tint (not a left strip).
+                                    // 「调色」 highlight-chrome tint (white pill fill; not a left strip).
                                     if let Some(hex) = tab_colors_for_render.get(&id) {
                                         if let Some(u) = app_settings::parse_hex_u32(hex) {
                                             tab = tab.tint(rgb(u));
