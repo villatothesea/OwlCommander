@@ -168,80 +168,195 @@ const CHROME_TOOLBAR_HEIGHT: Pixels = px(38.);
 const TAB_UNDERLINE_H: Pixels = px(2.);
 
 /// Light → black; dark → light gray (visible on dark chrome).
-fn tab_underline_color(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0xd0d0d0).into()
+pub(crate) fn tab_underline_color(cx: &App) -> Hsla {
+    // Side-dock appendix underline — ThemeColors.accent via ChromeSurfaces (underline only; not tokens.accent)
+    // (Kami Light ink #1B365D / Kami parchment #E8E6DC), not hardcoded grey/black.
+    chrome_surfaces(cx)
+        .map(|s| s.accent)
+        .unwrap_or_else(|| cx.theme().primary)
+}
+
+
+/// App chrome surfaces — preferred over ActiveTheme so story's Default Light
+/// watch (#f5f5f5 / #171717) cannot paint over Kami after titlebar is correct.
+struct ChromeSurfaces {
+    background: Hsla,
+    toolbar: Hsla,
+    titlebar: Hsla,
+    border: Hsla,
+    divider: Hsla,
+    /// Selection / list row highlight (ThemeColors.selection).
+    selection: Hsla,
+    /// Accent for side-dock tab underline etc. (ThemeColors.accent).
+    accent: Hsla,
+    /// When set, theme-registry reloads must re-pin Kami (dark|light).
+    kami_mode: Option<SharedString>,
+}
+
+impl Global for ChromeSurfaces {}
+
+pub(crate) fn sync_chrome_surfaces(settings: &app_settings::AppSettings, cx: &mut App) {
+    let parse = |hex: &str, fallback: Hsla| -> Hsla {
+        app_settings::parse_hex_u32(hex)
+            .map(|v| rgb(v).into())
+            .unwrap_or(fallback)
+    };
+    let th = cx.theme();
+    let kami_mode = match settings.active_theme.as_deref() {
+        Some("Kami") => Some(SharedString::from("dark")),
+        Some("Kami Light") => Some(SharedString::from("light")),
+        None => {
+            // Product default is Kami pair.
+            Some(SharedString::from(if settings.appearance == "dark" {
+                "dark"
+            } else {
+                "light"
+            }))
+        }
+        _ => None,
+    };
+    let surfaces = ChromeSurfaces {
+        background: parse(&settings.colors.background, th.background),
+        toolbar: parse(&settings.colors.toolbar, th.tab_bar),
+        titlebar: parse(&settings.colors.titlebar, th.title_bar),
+        border: parse(&settings.colors.border, th.border),
+        divider: parse(&settings.colors.divider, th.border),
+        selection: parse(&settings.colors.selection, th.list_active),
+        accent: parse(&settings.colors.accent, th.accent),
+        kami_mode,
+    };
+    // Push into ActiveTheme so kit TabBar (Segmented track / raised), dock
+    // TabPanel chrome, and preview shell follow app_settings even when story
+    // themes watch leaves Default Light tokens. Keep left accent tint elsewhere.
+    let th_fg = th.foreground;
+    {
+        let theme = Theme::global_mut(cx);
+        theme.tab_bar = surfaces.toolbar;
+        theme.tab_bar_segmented = surfaces.toolbar;
+        theme.secondary = surfaces.toolbar;
+        theme.background = surfaces.background;
+        theme.tab_active = surfaces.background;
+        theme.title_bar = surfaces.titlebar;
+        theme.status_bar = surfaces.titlebar;
+        theme.sidebar = surfaces.titlebar;
+        theme.border = surfaces.border;
+        // List row selected / hover — defeat Default Light cool list_active
+        // (#bfdbfe33) and kami.json clamp_alpha(0.2) wash; solid ThemeColors.
+        theme.list_active = surfaces.selection;
+        theme.list_hover = surfaces.toolbar;
+        theme.list_active_border = surfaces.accent;
+        theme.secondary_active = surfaces.selection;
+        theme.selection = surfaces.selection;
+        // Hover wash for Ghost / MenuItem — selection sand/mid-ink (kami accent
+        // surface), NOT ThemeColors.accent underline ink (#1B365D). Prior wiring
+        // painted solid blue close × squares and loud menu hovers.
+        let hover_wash = surfaces.selection;
+        let fg = parse(&settings.colors.foreground, th_fg);
+        theme.accent = hover_wash;
+        theme.accent_foreground = fg;
+        theme.popover = surfaces.background;
+        theme.popover_foreground = fg;
+        theme.muted = surfaces.titlebar;
+        theme.secondary_hover = surfaces.divider;
+        theme.tokens.tab_bar = surfaces.toolbar.into();
+        theme.tokens.tab_bar_segmented = surfaces.toolbar.into();
+        theme.tokens.secondary = surfaces.toolbar.into();
+        theme.tokens.background = surfaces.background.into();
+        theme.tokens.tab_active = surfaces.background.into();
+        theme.tokens.title_bar = surfaces.titlebar.into();
+        theme.tokens.status_bar = surfaces.titlebar.into();
+        theme.tokens.sidebar = surfaces.titlebar.into();
+        theme.tokens.border = surfaces.border.into();
+        theme.tokens.list_active = surfaces.selection.into();
+        theme.tokens.list_hover = surfaces.toolbar.into();
+        theme.tokens.secondary_active = surfaces.selection.into();
+        theme.tokens.selection = surfaces.selection.into();
+        theme.tokens.accent = hover_wash.into();
+        theme.tokens.popover = surfaces.background.into();
+        theme.tokens.muted = surfaces.titlebar.into();
+        theme.tokens.secondary_hover = surfaces.divider.into();
+    }
+    Theme::sync_base(cx);
+    cx.set_global(surfaces);
+}
+
+pub(crate) fn chrome_surfaces(cx: &App) -> Option<&ChromeSurfaces> {
+    if cx.has_global::<ChromeSurfaces>() {
+        Some(cx.global::<ChromeSurfaces>())
     } else {
-        rgb(0x000000).into()
+        None
     }
 }
 
-/// Tab / path / dock track gray — intentionally different from toolbar.
-/// Toolbar uses `app_settings.colors.toolbar` (#f3f3f3 light / #252526 dark); do NOT force-merge.
-/// Light #f5f5f5; dark #2a2a2a (explicitly a bit lighter than typical dark chrome).
-fn tab_bar_bg(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0x2a2a2a).into()
-    } else {
-        rgb(0xf5f5f5).into()
-    }
+/// Tab / path / dock track — app_settings.toolbar, else ActiveTheme tab_bar.
+pub(crate) fn tab_bar_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.toolbar)
+        .unwrap_or_else(|| cx.theme().tab_bar)
 }
 
-/// Pane / list row hover — light gray (never theme accent / secondary blue).
-/// Light #f5f5f5; dark #2e2e2e (slightly lighter than typical dark chrome).
-fn pane_hover_bg(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0x2e2e2e).into()
-    } else {
-        rgb(0xf5f5f5).into()
-    }
+/// Pane / list / preview / left-dock body — app_settings.background.
+pub(crate) fn pane_surface_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.background)
+        .unwrap_or_else(|| cx.theme().background)
 }
 
-/// Pane / list row selected — deeper gray than hover (all greys, no blue).
-/// Light #e8e8e8 (noticeably darker than hover #f5f5f5); dark #454545 (above hover #2e2e2e).
-fn pane_selected_bg(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0x454545).into()
-    } else {
-        rgb(0xe8e8e8).into()
-    }
+/// Pane / list row hover — toolbar / list_hover family via ChromeSurfaces.
+pub(crate) fn pane_hover_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.toolbar)
+        .unwrap_or_else(|| cx.theme().list_hover)
 }
 
-fn pane_selected_pulse_bg(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0x6a6a6a).into()
-    } else {
-        rgb(0xc0c0c0).into()
-    }
+/// Pane / list row selected — ThemeColors.selection via ChromeSurfaces,
+/// else ActiveTheme list_active (Kami list.active.background).
+pub(crate) fn pane_selected_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.selection)
+        .unwrap_or_else(|| cx.theme().list_active)
 }
 
-/// Breadcrumb / path-segment hover — white (light) / elevated gray (dark), like top tabs.
-fn crumb_hover_bg(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0x3a3a3a).into()
-    } else {
-        rgb(0xffffff).into()
-    }
+pub(crate) fn pane_selected_pulse_bg(cx: &App) -> Hsla {
+    cx.theme().secondary_active
+}
+
+/// Side-dock appendix selected fill — pane ivory/ink vs toolbar (selection==toolbar was invisible).
+pub(crate) fn appendix_tab_selected_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.background)
+        .unwrap_or_else(|| cx.theme().background)
+}
+
+/// Side-dock appendix hover — parchment/titlebar vs toolbar.
+pub(crate) fn appendix_tab_hover_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.titlebar)
+        .unwrap_or_else(|| cx.theme().muted)
+}
+
+/// Breadcrumb / path-segment hover — elevated secondary surface.
+pub(crate) fn crumb_hover_bg(cx: &App) -> Hsla {
+    // Parchment/titlebar against toolbar sand (secondary was synced to toolbar → invisible).
+    chrome_surfaces(cx)
+        .map(|s| s.titlebar)
+        .unwrap_or_else(|| cx.theme().muted)
+}
+
+/// Current / last breadcrumb segment — ivory pane so it reads on the path bar.
+pub(crate) fn crumb_active_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.background)
+        .unwrap_or_else(|| cx.theme().background)
 }
 
 /// Chrome hover for titlebar glyphs + toolbar icons.
-/// Light titlebar is white and tab bar is #f5f5f5 — never use #fff or #f5f5f5 here.
-/// Match pane selected grey so owl/theme/settings read clearly on hover.
-fn chrome_hover_bg(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0x505050).into()
-    } else {
-        // pane_selected_bg light — visible on white title and on #f5f5f5 toolbar
-        rgb(0xe8e8e8).into()
-    }
+pub(crate) fn chrome_hover_bg(cx: &App) -> Hsla {
+    cx.theme().secondary_hover
 }
 
-fn chrome_active_bg(cx: &App) -> Hsla {
-    if cx.theme().mode.is_dark() {
-        rgb(0x5a5a5a).into()
-    } else {
-        rgb(0xd0d0d0).into()
-    }
+pub(crate) fn chrome_active_bg(cx: &App) -> Hsla {
+    cx.theme().secondary_active
 }
 
 /// Light horizontal pad for breadcrumb segment hover chrome (adjacent hover rects abut via gap 0).
@@ -304,6 +419,45 @@ fn titlebar_owl_logo(icon_fg: Hsla) -> AnyElement {
 
 
 
+const KAMI_THEME_JSON: &str = include_str!("../../../themes/kami.json");
+
+
+/// Ensure Kami / Kami Light sit in Theme.dark_theme / light_theme and ActiveTheme
+/// colors match. Re-embeds the pack if a themes-dir reload wiped the registry.
+fn ensure_registry_kami(mode: &str, cx: &mut App) {
+    let has_kami = ThemeRegistry::global(cx)
+        .themes()
+        .contains_key(&SharedString::from("Kami"));
+    if !has_kami {
+        let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(KAMI_THEME_JSON);
+    }
+    let dark = ThemeRegistry::global(cx)
+        .themes()
+        .get(&SharedString::from("Kami"))
+        .cloned();
+    let light = ThemeRegistry::global(cx)
+        .themes()
+        .get(&SharedString::from("Kami Light"))
+        .cloned();
+    let want = if mode == "dark" { dark.clone() } else { light.clone() };
+    // Apply via global_mut + sync_base + refresh_windows (Assets Theme has no Theme::update).
+    // Story themes::init can still race with Default Light; ChromeSurfaces + delayed repin cover that.
+    {
+        let theme = Theme::global_mut(cx);
+        if let Some(cfg) = dark {
+            theme.dark_theme = cfg;
+        }
+        if let Some(cfg) = light {
+            theme.light_theme = cfg;
+        }
+        if let Some(cfg) = want {
+            theme.apply_config(&cfg);
+        }
+    }
+    Theme::sync_base(cx);
+    cx.refresh_windows();
+}
+
 pub fn init(cx: &mut App) {
     cx.on_action(|_action: &Open, _cx: &mut App| {});
     cx.set_menus(vec![]);
@@ -311,8 +465,7 @@ pub fn init(cx: &mut App) {
 
     // Kami 紙 pack: embed so Desktop exe works without CWD ./themes.
     {
-        const KAMI_JSON: &str = include_str!("../../../themes/kami.json");
-        if let Err(err) = ThemeRegistry::global_mut(cx).load_themes_from_str(KAMI_JSON) {
+        if let Err(err) = ThemeRegistry::global_mut(cx).load_themes_from_str(KAMI_THEME_JSON) {
             eprintln!("Kami embed load failed: {err}");
         } else {
             if let Some(cfg) = ThemeRegistry::global(cx)
@@ -338,7 +491,18 @@ pub fn init(cx: &mut App) {
             if let Some(dir) = exe.parent() {
                 let themes_dir = dir.join("themes");
                 if themes_dir.is_dir() {
-                    let _ = ThemeRegistry::watch_dir(themes_dir, cx, |_| {});
+                    let _ = ThemeRegistry::watch_dir(themes_dir, cx, |cx| {
+                    // Disk reload clears embedded packs — re-inject Kami and re-select.
+                    let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(KAMI_THEME_JSON);
+                    let mode = if let Some(s) = chrome_surfaces(cx).and_then(|c| c.kami_mode.clone()) {
+                        s.to_string()
+                    } else if Theme::global(cx).mode.is_dark() {
+                        "dark".into()
+                    } else {
+                        "light".into()
+                    };
+                    ensure_registry_kami(&mode, cx);
+                });
                 }
             }
         }
@@ -2917,7 +3081,7 @@ impl Render for PreviewPanel {
                 .border_1()
                 .border_color(border)
                 .rounded(px(4.))
-                .bg(cx.theme().background)
+                .bg(pane_surface_bg(cx))
                 .overflow_hidden()
                 .child(
                     Button::new("disk-scan-drive-pick")
@@ -3249,7 +3413,8 @@ impl Render for PreviewPanel {
                                             .justify_center()
                                             .cursor_default()
                                             .text_sm()
-                                            .hover(|s| s.bg(pane_hover_bg(cx)))
+                                            .when(tab == ix, |d| d.bg(appendix_tab_selected_bg(cx)))
+                                            .hover(|s| s.bg(appendix_tab_hover_bg(cx)))
                                             .child(lab)
                                             .on_mouse_down(
                                                 MouseButton::Left,
@@ -4633,6 +4798,7 @@ impl Render for MidColumnPanel {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
+            .bg(pane_surface_bg(cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -4910,8 +5076,11 @@ impl Render for MidColumnPanel {
                                 // Each path segment, then a `>` menu of that segment's siblings.
                                 // Trailing `>` after the last folder lists its siblings too.
                                 let seg_list: Vec<(SharedString, String)> = crumb_segments;
+                                let last_si = seg_list.len().saturating_sub(1);
+                                let crumb_act = crumb_active_bg(cx);
                                 for (si, (label, target)) in seg_list.iter().enumerate() {
                                     let target_c = target.clone();
+                                    let is_current = si == last_si;
                                     row.push(
                                         div()
                                             .id(format!("path-seg-{}-{}", self.name, si))
@@ -4923,6 +5092,7 @@ impl Render for MidColumnPanel {
                                             .py(px(1.))
                                             .rounded(px(4.))
                                             .cursor_default()
+                                            .when(is_current, |d| d.bg(crumb_act))
                                             .hover(|s| s.bg(crumb_hov))
                                             .text_sm()
                                             .child(label.clone())
@@ -5055,7 +5225,7 @@ impl Render for MidColumnPanel {
                         .px_2()
                         .border_b_1()
                         .when(focused, |t| t.border_color(rgb(0x38bdf8)).bg(rgba(0x38bdf822)))
-                        .when(!focused, |t| t.border_color(border).bg(cx.theme().background))
+                        .when(!focused, |t| t.border_color(border).bg(pane_surface_bg(cx)))
                         .child(div().text_xs().text_color(muted).child("过滤"))
                         .child(
                             div()
@@ -5092,7 +5262,7 @@ impl Render for MidColumnPanel {
                         .px_2()
                         .border_b_1()
                         .when(focused, |t| t.border_color(rgb(0xf59e0b)).bg(rgba(0xf59e0b22)))
-                        .when(!focused, |t| t.border_color(border).bg(cx.theme().background))
+                        .when(!focused, |t| t.border_color(border).bg(pane_surface_bg(cx)))
                         .child(div().text_xs().text_color(muted).child("查找"))
                         .child(
                             div()
@@ -5287,6 +5457,7 @@ impl Render for MidColumnPanel {
                             .flex()
                             .items_center()
                             .overflow_hidden()
+                            .bg(tab_bar_bg(cx))
                             .border_b_1()
                             .border_color(border)
                             .text_xs()
@@ -5303,6 +5474,8 @@ impl Render for MidColumnPanel {
                                     .items_center()
                                     .justify_start()
                                     .cursor_default()
+                                    .when(sort_col == 0, |d| d.bg(pane_selected_bg(cx)))
+                                    .hover(|s| s.bg(pane_hover_bg(cx)))
                                     .child(
                                         div()
                                             .flex_shrink_0()
@@ -5329,6 +5502,8 @@ impl Render for MidColumnPanel {
                                     .h_full()
                                     .overflow_hidden()
                                     .cursor_default()
+                                    .when(sort_col == 1, |d| d.bg(pane_selected_bg(cx)))
+                                    .hover(|s| s.bg(pane_hover_bg(cx)))
                                     .child(right_cell(format!("大小{}", arrow(1)).into()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.sort_col == 1 {
@@ -5349,6 +5524,8 @@ impl Render for MidColumnPanel {
                                     .h_full()
                                     .overflow_hidden()
                                     .cursor_default()
+                                    .when(sort_col == 2, |d| d.bg(pane_selected_bg(cx)))
+                                    .hover(|s| s.bg(pane_hover_bg(cx)))
                                     .child(right_cell(format!("修改时间{}", arrow(2)).into()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.sort_col == 2 {
@@ -5369,6 +5546,8 @@ impl Render for MidColumnPanel {
                                     .h_full()
                                     .overflow_hidden()
                                     .cursor_default()
+                                    .when(sort_col == 3, |d| d.bg(pane_selected_bg(cx)))
+                                    .hover(|s| s.bg(pane_hover_bg(cx)))
                                     .child(right_cell(
                                         format!(
                                             "{}{}",
@@ -5640,8 +5819,8 @@ impl Render for MidColumnPanel {
                             .justify_start()
                             .overflow_hidden()
                             .when(active && on, |this| {
-                                // Always pane grey — never settings selection_rgb (legacy blue).
-                                // Pulse phase uses a stronger grey so search jumps are obvious.
+                                // Selected row: ThemeColors.selection via pane_selected_bg (Kami sand/ink).
+                                // Pulse uses secondary_active (synced from selection).
                                 if selection_pulse {
                                     this.bg(pane_selected_pulse_bg(cx))
                                 } else {
@@ -7358,6 +7537,8 @@ pub struct StoryWorkspace {
     _which_key_task: Option<Task<()>>,
     /// Debounced session persist.
     _session_save_task: Option<Task<()>>,
+    /// Re-pin Kami after story Default Light watch clobber.
+    _kami_repin_task: Option<Task<()>>,
     _fs_watch_tasks: Vec<Task<()>>,
     session_fingerprint: u64,
     /// Debounce pending fingerprint refresh.
@@ -7560,6 +7741,7 @@ impl StoryWorkspace {
             which_key_open: false,
             _which_key_task: None,
             _session_save_task: None,
+            _kami_repin_task: None,
             _fs_watch_tasks: Vec::new(),
             session_fingerprint: 0,
             fs_debounce_left: None,
@@ -7593,6 +7775,7 @@ impl StoryWorkspace {
         // Prefer app-settings appearance when present (load() already reconciled
         // light appearance ↔ light chrome so titlebar is not #1e1e1e on light UI).
         this.app_settings.reconcile_chrome_with_appearance();
+        sync_chrome_surfaces(&this.app_settings, cx);
         if this.app_settings.appearance == "dark" || this.app_settings.appearance == "light" {
             this.appearance = this.app_settings.appearance.clone();
         }
@@ -7609,6 +7792,35 @@ impl StoryWorkspace {
                     Some(window),
                     cx,
                 );
+            }
+            let kami = matches!(
+                this.app_settings.active_theme.as_deref(),
+                Some("Kami") | Some("Kami Light") | None
+            );
+            if kami {
+                Self::select_registry_kami(&this.appearance, cx);
+            }
+            sync_chrome_surfaces(&this.app_settings, cx);
+        }
+        // Re-pin Kami after story themes::init watch applies Default Light on ./themes.
+        {
+            let appearance = this.appearance.clone();
+            let kami = matches!(
+                this.app_settings.active_theme.as_deref(),
+                Some("Kami") | Some("Kami Light") | None
+            );
+            if kami {
+                this._kami_repin_task = Some(cx.spawn(async move |this, mut cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(120))
+                        .await;
+                    this.update(cx, |this, cx| {
+                        Self::select_registry_kami(&appearance, cx);
+                        sync_chrome_surfaces(&this.app_settings, cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }));
             }
         }
         // Pane layout verbs (context/settings menus) need StoryWorkspace APIs.
@@ -9966,6 +10178,16 @@ impl StoryWorkspace {
             };
             Theme::change(next, Some(window), cx);
         }
+    
+        let kami = matches!(
+            self.app_settings.active_theme.as_deref(),
+            Some("Kami") | Some("Kami Light") | None
+        );
+        if kami {
+            Self::select_registry_kami(&self.appearance, cx);
+        }
+        // Re-apply chrome tokens after session Theme::change / Kami pin.
+        sync_chrome_surfaces(&self.app_settings, cx);
     }
 
     fn reload_yazi_config(&mut self, cx: &mut Context<Self>) {
@@ -10448,13 +10670,15 @@ impl StoryWorkspace {
 
 
     fn sync_app_settings_to_mids(&mut self, cx: &mut Context<Self>) {
-        if app_settings::migrate_legacy_selection_blue(&mut self.app_settings) {
+        if app_settings::migrate_cool_kami_light_selection(&mut self.app_settings)
+            || app_settings::migrate_legacy_selection_blue(&mut self.app_settings)
+        {
             let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
         }
         let single = matches!(self.app_settings.pane_click, app_settings::PaneClickMode::Open);
         let system = self.app_settings.is_system_menu();
         let items = self.app_settings.visible_custom_items();
-        // Keep selection_rgb for settings UI; mid panes always paint pane_selected_bg (grey).
+        // Keep selection_rgb for settings UI; mid panes paint pane_selected_bg (token).
         let sel = app_settings::parse_hex_u32(&self.app_settings.colors.selection);
         let cross_copy = matches!(
             self.app_settings.cross_pane_drag,
@@ -10628,6 +10852,8 @@ impl StoryWorkspace {
             let _ = self.app_settings.apply_named_theme("Default Light");
         }
         Self::select_registry_kami(mode, cx);
+        sync_chrome_surfaces(&self.app_settings, cx);
+        self.sync_app_settings_to_mids(cx);
         let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
         self.schedule_session_save(cx);
         self.refresh_color_pickers_from_settings(window, cx);
@@ -10635,15 +10861,7 @@ impl StoryWorkspace {
     }
 
     fn select_registry_kami(mode: &str, cx: &mut App) {
-        let want = if mode == "dark" { "Kami" } else { "Kami Light" };
-        let Some(cfg) = ThemeRegistry::global(cx)
-            .themes()
-            .get(&SharedString::from(want))
-            .cloned()
-        else {
-            return;
-        };
-        Theme::global_mut(cx).apply_config(&cfg);
+        ensure_registry_kami(mode, cx);
     }
 
     fn blur_search_if_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -10672,6 +10890,16 @@ impl StoryWorkspace {
         self.appearance = mode.clone();
         let next = if mode == "dark" { ThemeMode::Dark } else { ThemeMode::Light };
         Theme::change(next, Some(window), cx);
+        let kami = matches!(name, "Kami" | "Kami Light")
+            || matches!(
+                self.app_settings.active_theme.as_deref(),
+                Some("Kami") | Some("Kami Light") | None
+            );
+        if kami {
+            Self::select_registry_kami(&mode, cx);
+        }
+        sync_chrome_surfaces(&self.app_settings, cx);
+        self.sync_app_settings_to_mids(cx);
         let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
         self.schedule_session_save(cx);
         self.refresh_color_pickers_from_settings(window, cx);
@@ -11237,9 +11465,21 @@ impl Render for StoryWorkspace {
         let title_bg = app_settings::parse_hex_u32(&self.app_settings.colors.titlebar)
             .map(rgb)
             .unwrap_or_else(|| cx.theme().title_bar.into());
+        let toolbar_bg = app_settings::parse_hex_u32(&self.app_settings.colors.toolbar)
+            .map(rgb)
+            .unwrap_or_else(|| cx.theme().tab_bar.into());
+        let body_bg = app_settings::parse_hex_u32(&self.app_settings.colors.background)
+            .map(rgb)
+            .unwrap_or_else(|| cx.theme().background.into());
+        let status_bg = app_settings::parse_hex_u32(&self.app_settings.colors.titlebar)
+            .map(rgb)
+            .unwrap_or_else(|| cx.theme().status_bar.into());
         let chrome_border = app_settings::parse_hex_u32(&self.app_settings.colors.border)
             .map(rgb)
             .unwrap_or_else(|| border.into());
+        let chrome_divider = app_settings::parse_hex_u32(&self.app_settings.colors.divider)
+            .map(rgb)
+            .unwrap_or_else(|| chrome_border);
         // Titlebar / chrome glyph color: light theme → dark glyph; dark → light. No Button gray hover.
         let icon_fg: Hsla = if cx.theme().mode.is_dark() {
             rgb(0xf0f0f0).into()
@@ -11248,6 +11488,7 @@ impl Render for StoryWorkspace {
         };
         div()
             .id("story-workspace")
+            .bg(body_bg)
             .relative()
             .size_full()
             .on_mouse_down(
@@ -11945,6 +12186,9 @@ impl Render for StoryWorkspace {
                                 let ctx_tab_ix = std::rc::Rc::new(std::cell::Cell::new(active));
                                 let mut tab_bar = TabBar::new("ws-workspace-tabs")
                                     .with_variant(kit_variant)
+                                    // ChromeSurfaces.toolbar overrides kit Theme
+                                    // tab_bar_segmented so workspace tabs track Kami.
+                                    .bg(tab_bar_bg(cx))
                                     .selected_index(active)
                                     .on_click(cx.listener(|this, ix: &usize, _, cx| {
                                         let ix = *ix;
@@ -12375,7 +12619,7 @@ impl Render for StoryWorkspace {
                     .border_b_1()
                     .border_color(chrome_border)
                     // Unified with tab track (tab_bar_bg) per Villa — toolbar matches top tab grey.
-                    .bg(tab_bar_bg(cx))
+                    .bg(toolbar_bg)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
@@ -12823,7 +13067,8 @@ impl Render for StoryWorkspace {
                     .w_full()
                     .child(
                         StatusBar::new()
-                            .border_color(border)
+                            .border_color(chrome_divider)
+                            .bg(status_bg)
                             .left(
                                 div()
                                     .flex()
@@ -13072,7 +13317,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(0.))
                                 .border_1()
                                 .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .child(
                                     div()
                                         .w_full()
@@ -13134,7 +13379,7 @@ impl Render for StoryWorkspace {
                                         .rounded(px(6.))
                                         .border_1()
                                         .border_color(cx.theme().border)
-                                        .bg(cx.theme().background)
+                                        .bg(pane_surface_bg(cx))
                                         .child(
                                             div()
                                                 .w_full()
@@ -13259,7 +13504,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(12.))
                                 .border_1()
                                 .border_color(rgb(0x38bdf8))
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(div().text_sm().child("快速跳转（Ctrl+Shift+O）"))
                                 .child(
@@ -13329,7 +13574,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(12.))
                                 .border_1()
                                 .border_color(rgb(0x38bdf8))
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .child(div().text_sm().child("which-key · 再按键执行（Esc/; 取消）"))
                                 .child(
                                     div()
@@ -14388,7 +14633,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(0.))
                                 .border_1()
                                 .border_color(rgb(0x38bdf8))
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
                                     let lx = f32::from(ev.position.x) - this.remote_float.x;
@@ -14827,7 +15072,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(0.))
                                 .border_1()
                                 .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .child(div().text_sm().child("批量重命名"))
                                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
                                     format!("模式：{pattern}  （{{name}} {{stem}} {{ext}} {{index}}/{{i}} {{index:03}}）")
@@ -14959,7 +15204,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(12.))
                                 .border_1()
                                 .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .child(div().text_sm().child(title))
                                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(body))
                                 .child(
@@ -15026,7 +15271,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(12.))
                                 .border_1()
                                 .border_color(rgb(0x38bdf8))
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .child(div().text_sm().child(title))
                                 .children(rows)
                                 .child(
@@ -15120,7 +15365,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(12.))
                                 .border_1()
                                 .border_color(rgb(0xf59e0b))
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(div().text_sm().child("快速预览 · Esc / 点击外部关闭"))
                                 .child(div().text_xs().text_color(muted).child(path_s))
@@ -15206,7 +15451,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(12.))
                                 .border_1()
                                 .border_color(rgb(0x38bdf8))
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(div().text_sm().child("快捷键帮助 · Esc / F1 关闭"))
                                 .children(chips)
@@ -15247,7 +15492,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(12.))
                                 .border_1()
                                 .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .child(div().text_sm().child(title))
                                 .child(
                                     div()
@@ -15334,7 +15579,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(12.))
                                 .border_1()
                                 .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .child(div().text_sm().child(format!("粘贴冲突：{names}")))
                                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child("默认：重命名"))
                                 .child(
@@ -15462,7 +15707,7 @@ impl Render for StoryWorkspace {
                                 .rounded(px(4.))
                                 .border_1()
                                 .border_color(cx.theme().border)
-                                .bg(cx.theme().background)
+                                .bg(pane_surface_bg(cx))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|_, _, _, cx| {
