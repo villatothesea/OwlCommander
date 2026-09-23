@@ -167,13 +167,17 @@ const CHROME_TOOLBAR_HEIGHT: Pixels = px(38.);
 /// Tab underline height; color is theme-aware (see tab_underline_color).
 const TAB_UNDERLINE_H: Pixels = px(2.);
 
-/// Light → black; dark → light gray (visible on dark chrome).
+/// Light → black; dark → light gray / parchment (visible on dark chrome).
+/// Restored pre-accent-swap paint: Kami Light must be `#000000` (user: not blue).
+/// Kami dark may use ThemeColors.accent parchment via ChromeSurfaces; else `#d0d0d0`.
 pub(crate) fn tab_underline_color(cx: &App) -> Hsla {
-    // Side-dock appendix underline — ThemeColors.accent via ChromeSurfaces (underline only; not tokens.accent)
-    // (Kami Light ink #1B365D / Kami parchment #E8E6DC), not hardcoded grey/black.
-    chrome_surfaces(cx)
-        .map(|s| s.accent)
-        .unwrap_or_else(|| cx.theme().primary)
+    if cx.theme().mode.is_dark() {
+        chrome_surfaces(cx)
+            .map(|s| s.accent)
+            .unwrap_or_else(|| rgb(0xd0d0d0).into())
+    } else {
+        rgb(0x000000).into()
+    }
 }
 
 
@@ -187,7 +191,7 @@ struct ChromeSurfaces {
     divider: Hsla,
     /// Selection / list row highlight (ThemeColors.selection).
     selection: Hsla,
-    /// Accent for side-dock tab underline etc. (ThemeColors.accent).
+    /// ThemeColors.accent — list_active_border; dark-mode tab underline parchment fallback.
     accent: Hsla,
     /// When set, theme-registry reloads must re-pin Kami (dark|light).
     kami_mode: Option<SharedString>,
@@ -336,18 +340,12 @@ pub(crate) fn appendix_tab_hover_bg(cx: &App) -> Hsla {
 }
 
 /// Breadcrumb / path-segment hover — elevated secondary surface.
+/// Idle segments stay flat (no always-on last-segment fill); wash only on hover/press.
 pub(crate) fn crumb_hover_bg(cx: &App) -> Hsla {
     // Parchment/titlebar against toolbar sand (secondary was synced to toolbar → invisible).
     chrome_surfaces(cx)
         .map(|s| s.titlebar)
         .unwrap_or_else(|| cx.theme().muted)
-}
-
-/// Current / last breadcrumb segment — ivory pane so it reads on the path bar.
-pub(crate) fn crumb_active_bg(cx: &App) -> Hsla {
-    chrome_surfaces(cx)
-        .map(|s| s.background)
-        .unwrap_or_else(|| cx.theme().background)
 }
 
 /// Chrome hover for titlebar glyphs + toolbar icons.
@@ -4946,6 +4944,8 @@ impl Render for MidColumnPanel {
                                         div()
                                             .id(format!("path-drive-label-{}", self.name))
                                             .flex()
+                                            .flex_shrink_0()
+                                            .h(px(20.)) // match Button XSmall h_5 / path-seg hover height
                                             .items_center()
                                             .justify_center()
                                             .px(pad)
@@ -5003,6 +5003,7 @@ impl Render for MidColumnPanel {
                                             .with_size(Size::XSmall)
                                             .compact()
                                             .rounded(px(4.))
+                                            .h(px(20.)) // equal hover height with path-seg / drive label
                                             .px(pad)
                                             .py(px(1.))
                                             .icon(drive_chev)
@@ -5076,23 +5077,20 @@ impl Render for MidColumnPanel {
                                 // Each path segment, then a `>` menu of that segment's siblings.
                                 // Trailing `>` after the last folder lists its siblings too.
                                 let seg_list: Vec<(SharedString, String)> = crumb_segments;
-                                let last_si = seg_list.len().saturating_sub(1);
-                                let crumb_act = crumb_active_bg(cx);
                                 for (si, (label, target)) in seg_list.iter().enumerate() {
                                     let target_c = target.clone();
-                                    let is_current = si == last_si;
                                     row.push(
                                         div()
                                             .id(format!("path-seg-{}-{}", self.name, si))
                                             .flex()
                                             .flex_shrink_0()
+                                            .h(px(20.)) // match Button XSmall h_5 so hover wash == chevron height
                                             .items_center()
                                             .justify_center()
                                             .px(pad)
                                             .py(px(1.))
                                             .rounded(px(4.))
                                             .cursor_default()
-                                            .when(is_current, |d| d.bg(crumb_act))
                                             .hover(|s| s.bg(crumb_hov))
                                             .text_sm()
                                             .child(label.clone())
@@ -5145,6 +5143,7 @@ impl Render for MidColumnPanel {
                                             .with_size(Size::XSmall)
                                             .compact()
                                             .rounded(px(4.))
+                                            .h(px(20.)) // equal hover height with path-seg
                                             .px(pad)
                                             .py(px(1.))
                                             .icon(path_chev)
