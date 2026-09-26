@@ -26,7 +26,7 @@ Zed 当前源码中的 crate 为 `gpui 0.2.2`；gpui-component 当前源码的 w
 ## 初始仓库布局
 
 ```text
-DuckCommander/
+OwlCommander/
 ├─ app/                         # workspace members；根 Cargo.toml 是 workspace root
 ├─ vendor/
 │  ├─ yazi/                     # 精确 checkout 到 a228e69…，允许本项目补丁

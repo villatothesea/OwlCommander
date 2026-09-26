@@ -4,7 +4,7 @@ Captured: 2026-09-18, Asia/Shanghai.
 
 ## Completed
 
-* The repository is initialized at `D:\MyWords\VibeCoding\DuckCommander`.
+* The repository is initialized at `D:\MyWords\VibeCoding\OwlCommander`.
 * `vendor/yazi`, `vendor/gpui-component`, and sparse audit-only `vendor/zed` are detached at the commits recorded in `UPSTREAM_LOCK.json`.
 * Rust `1.98.0-x86_64-pc-windows-msvc` is installed and selected by `rust-toolchain.toml`.
 * Root Cargo workspace and `app/crates/yazi-gui-poc` exist. The POC is a

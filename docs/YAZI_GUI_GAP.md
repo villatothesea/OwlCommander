@@ -43,19 +43,19 @@
 
 ### Spotter 快速跳转（`OpenSpotter` / Ctrl+Shift+O）
 - **作用**：在大量项目目录之间用模糊匹配快速落到目标 cwd，不必一层层点树或背路径。结果会合并 frecency 命中，常用目录会排得更靠前，比资源管理器地址栏或单纯「最近使用」更适合多仓库并行。相对现有 GUI，它把「想起名字就能去」做成一次覆盖层完成的动作。
-- **案例场景**：例如你同时维护 `DuckCommander`、`gpui-component` 与若干客户交付目录，想立刻去 `...\Assets\gpui-component-061-run\examples\dock`。没有显式「跳转」按钮时，只能记 Ctrl+Shift+O 或从命令面板翻；新人鼠标党往往先去侧栏硬点。补上工具栏「跳转」后：点按钮 → 输入 `dock` → 回车进入，并可在设置页看到快捷键说明。
+- **案例场景**：例如你同时维护 `OwlCommander`、`gpui-component` 与若干客户交付目录，想立刻去 `...\Assets\gpui-component-061-run\examples\dock`。没有显式「跳转」按钮时，只能记 Ctrl+Shift+O 或从命令面板翻；新人鼠标党往往先去侧栏硬点。补上工具栏「跳转」后：点按钮 → 输入 `dock` → 回车进入，并可在设置页看到快捷键说明。
 - **GUI现状**：部分入口
 - **建议操作入口**：工具栏增加「跳转」按钮；设置页说明快捷键；命令面板保留同名项
 
 ### Frecency 访问记录（`yazi_frecency::record_visit/query`）
 - **作用**：静默记录当前工作目录的访问频次与时间，供 Spotter 等跳转 UI 做排序加权。解决「上周常去的路径今天还要重新找」的问题，比纯书签更贴近真实使用热度，又不强迫用户手动收藏每一个临时目录。
-- **案例场景**：例如你连续三天都在 `D:\MyWords\VibeCoding\DuckCommander\docs` 改文档，第四天 Spotter 输入 `docs` 时该路径应靠前。没有侧栏「最近位置」时，用户感知不到 frecency 在工作，会以为只有自己记得路径。补入口后：打开 Spotter 即可受益；可选在侧栏增加「最近位置」段，一点即跳。
+- **案例场景**：例如你连续三天都在 `D:\MyWords\VibeCoding\OwlCommander\docs` 改文档，第四天 Spotter 输入 `docs` 时该路径应靠前。没有侧栏「最近位置」时，用户感知不到 frecency 在工作，会以为只有自己记得路径。补入口后：打开 Spotter 即可受益；可选在侧栏增加「最近位置」段，一点即跳。
 - **GUI现状**：部分入口
 - **建议操作入口**：随 Spotter；可选「最近位置」侧栏段
 
 ### zoxide 风格跳转（`ZoxideJump` / `z`）
 - **作用**：用更短的交互（类 zoxide）落到高频目录，覆盖层专注「常用目录跳转」而不是全量模糊搜一切。适合已经形成目录肌肉记忆的用户，与 Spotter 互补：一个偏「搜得到」，一个偏「跳得快」。
-- **案例场景**：例如你每天多次在 `Downloads`、项目 `target` 产物目录与源码根之间切换。只靠资源管理器收藏夹会膨胀；只靠 `z` 快捷键则鼠标用户永远发现不了。建议与 Spotter 合并入口，或工具栏「跳转」长按弹出 zoxide 模式，输入 `dc` 直达 DuckCommander 根。
+- **案例场景**：例如你每天多次在 `Downloads`、项目 `target` 产物目录与源码根之间切换。只靠资源管理器收藏夹会膨胀；只靠 `z` 快捷键则鼠标用户永远发现不了。建议与 Spotter 合并入口，或工具栏「跳转」长按弹出 zoxide 模式，输入 `dc` 直达 OwlCommander 根。
 - **GUI现状**：部分入口
 - **建议操作入口**：与 Spotter 合并入口，或工具栏长按「跳转」
 
@@ -441,9 +441,9 @@
 
 ### 上游完整 yazi（scheduler/Lua/插件）
 - **作用**：兼容矩阵中的远期项（调度器、Lua、插件生态）。本树无完整上游 clone，不能当已实现能力承诺。
-- **案例场景**：例如有人问「能否装 yazi 插件」：应指向 `DuckCommander/docs/yazi-compatibility.md`，说明当前是派生模块而非完整上游。
+- **案例场景**：例如有人问「能否装 yazi 插件」：应指向 `OwlCommander/docs/yazi-compatibility.md`，说明当前是派生模块而非完整上游。
 - **GUI现状**：无实现
-- **建议操作入口**：见 `DuckCommander/docs/yazi-compatibility.md`；本树无完整 clone
+- **建议操作入口**：见 `OwlCommander/docs/yazi-compatibility.md`；本树无完整 clone
 
 ---
 

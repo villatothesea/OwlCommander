@@ -1,4 +1,4 @@
-# DuckCommander repository discipline
+# OwlCommander repository discipline
 
 ## Scope and architecture
 
