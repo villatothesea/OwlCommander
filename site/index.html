@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OwlCommander</title>
+<meta name="description" content="OwlCommander 是给 Windows 做的图形文件管理器。鼠标优先，目录、任务、虚拟文件系统和 Lua 留在引擎里。">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ink: #121212;
+  --ink-soft: rgba(18, 18, 18, 0.75);
+  --paper: #e5e5e5;
+  --white: #fff;
+  --blue: #0083ff;
+  --blue-press: #006ed6;
+  --head: #1a1b1b;
+  --measure: 700px;
+  --wide: 1522px;
+  --hero: 1200px;
+  --narrow: 900px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--white);
+  color: var(--ink-soft);
+  font: 400 16px/1.8 "Instrument Sans", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+img { max-width: 100%; display: block; }
+a { color: inherit; }
+button, a { font-family: inherit; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 72px;
+  background: var(--white);
+  border-bottom: 1px solid #e6e6e6;
+}
+.site-header .bar {
+  height: 72px;
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-decoration: none;
+  color: var(--ink);
+}
+.brand svg { width: 36px; height: 36px; display: block; }
+.word {
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: -0.36px;
+  line-height: 1;
+}
+.word small {
+  display: block;
+  margin-top: 3px;
+  font-weight: 500;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgba(18, 18, 18, 0.55);
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nav a {
+  text-decoration: none;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: -0.32px;
+  line-height: 20px;
+  padding: 10px 14px;
+  border-radius: 64px;
+}
+.nav a:hover { background: #f2f2f2; }
+.nav a.pill {
+  background: var(--blue);
+  color: var(--white);
+  font-weight: 500;
+  letter-spacing: 0;
+  padding: 10px 22px;
+}
+.nav a.pill:hover { background: var(--blue-press); }
+
+.hero {
+  position: relative;
+  min-height: 669px;
+  background: var(--ink);
+  color: var(--white);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.hero-stage {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(720px 360px at 50% 46%, rgba(0, 131, 255, 0.22), transparent 68%),
+    linear-gradient(180deg, #1c1c1c 0%, #121212 70%);
+}
+.hero-copy {
+  position: relative;
+  z-index: 1;
+  width: min(var(--hero), calc(100% - 48px));
+  text-align: center;
+  padding: 72px 0 64px;
+}
+.lockup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  margin: 0 auto 28px;
+}
+.lockup svg, .brand svg { fill: currentColor; }
+.lockup svg { width: 92px; height: 92px; color: #fff; }
+.brand svg { color: #121212; }
+.lockup strong {
+  font-size: 64px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -1.28px;
+  color: var(--white);
+}
+.hero h1 {
+  margin: 0;
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 600;
+  letter-spacing: -0.64px;
+  color: var(--white);
+}
+.cta-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 22px;
+  margin-top: 28px;
+  flex-wrap: wrap;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 54px;
+  padding: 17px 50px;
+  border-radius: 64px;
+  background: var(--blue);
+  color: var(--white);
+  text-decoration: none;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.btn:hover { background: var(--blue-press); }
+.btn.dark { background: var(--ink); }
+.btn.dark:hover { background: #000; }
+.linkish {
+  display: inline-block;
+  padding: 10px 0;
+  color: var(--white);
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 20px;
+  letter-spacing: -0.32px;
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+.linkish:hover { border-bottom-color: currentColor; }
+.linkish.dark { color: var(--ink); }
+
+.band { background: var(--paper); }
+.band.white { background: var(--white); }
+.band.ink { background: var(--ink); color: var(--white); }
+.wrap {
+  width: min(var(--wide), calc(100% - 48px));
+  margin: 0 auto;
+}
+.center-block {
+  width: min(var(--measure), 100%);
+  margin: 0 auto;
+  text-align: center;
+  padding: 72px 0 56px;
+}
+.center-block h2, .split h2, .log-head h2, .action-head h2 {
+  margin: 0;
+  color: var(--head);
+  font-size: 64px;
+  line-height: 80px;
+  font-weight: 600;
+  letter-spacing: -1.28px;
+}
+.band.ink h2, .band.ink h3 { color: var(--white); }
+.center-block p, .prose {
+  margin: 16px 0 0;
+  font-size: 16px;
+  line-height: 28.8px;
+  font-weight: 400;
+}
+.center-block p { color: var(--ink-soft); }
+
+.cats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 31px;
+  padding: 8px 0 72px;
+}
+.cat {
+  text-decoration: none;
+  color: var(--ink);
+  text-align: center;
+}
+.cat figure {
+  margin: 0;
+  height: 201px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #2a2a2a;
+  display: grid;
+  place-items: center;
+}
+.cat strong {
+  display: block;
+  margin-top: 14px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.32px;
+  color: var(--ink);
+}
+.cat:hover figure { outline: 2px solid var(--blue); }
+
+.split {
+  width: min(var(--narrow), calc(100% - 48px));
+  margin: 0 auto;
+  padding: 80px 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 48px;
+  align-items: center;
+}
+.split.solo {
+  grid-template-columns: 1fr;
+  width: min(760px, calc(100% - 48px));
+}
+.split h2 { font-size: 40px; line-height: 48px; letter-spacing: -0.8px; }
+.split p { margin: 16px 0 0; color: var(--ink-soft); }
+.band.ink .split p { color: rgba(255, 255, 255, 0.86); }
+.actions { display: flex; align-items: center; gap: 22px; margin-top: 28px; flex-wrap: wrap; }
+
+.screen {
+  background: #0e0e0e;
+  color: #d7d7d7;
+  border-radius: 12px;
+  overflow: hidden;
+  min-height: 280px;
+  box-shadow: 0 24px 50px rgba(0, 0, 0, 0.18);
+}
+.screen header {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: #1c1c1c;
+  color: #bbb;
+  font-size: 12px;
+}
+.dots { display: flex; gap: 5px; }
+.dots i { width: 8px; height: 8px; border-radius: 50%; background: #3a3a3a; display: block; }
+.screen .body { display: grid; grid-template-columns: 92px 1fr 110px; min-height: 244px; font-size: 12px; }
+.screen .col { padding: 12px; }
+.screen .col + .col { border-left: 1px solid #242424; }
+.screen .row { height: 26px; display: flex; align-items: center; padding: 0 8px; border-radius: 4px; }
+.screen .row.on { background: var(--blue); color: white; }
+.screen .prev { color: #9a9a9a; line-height: 1.45; }
+
+.action-head {
+  text-align: center;
+  padding: 56px 0 28px;
+}
+.action-head h2 { font-size: 32px; line-height: 40px; letter-spacing: -0.64px; }
+.reel {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(280px, 360px);
+  gap: 16px;
+  overflow-x: auto;
+  padding: 0 0 64px;
+  scroll-snap-type: x mandatory;
+}
+.reel article {
+  scroll-snap-align: start;
+  background: #1c1c1c;
+  border-radius: 8px;
+  min-height: 220px;
+  padding: 22px;
+}
+.reel h3 { margin: 0 0 8px; color: white; font-size: 20px; letter-spacing: -0.4px; }
+.reel p { margin: 0; color: rgba(255, 255, 255, 0.78); font-size: 15px; line-height: 1.6; }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  padding: 24px 0 80px;
+}
+.card { text-align: center; }
+.card .art {
+  height: 220px;
+  border-radius: 8px;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  margin-bottom: 18px;
+}
+.card h3 {
+  margin: 0;
+  color: #000;
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+}
+.card p {
+  width: min(369px, 100%);
+  margin: 12px auto 0;
+  color: #000;
+  font-size: 16px;
+  line-height: 28.8px;
+}
+.card a {
+  display: inline-block;
+  margin-top: 12px;
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: -0.32px;
+  text-decoration: none;
+  border-bottom: 1px solid var(--ink);
+}
+
+.log-head { text-align: center; padding: 72px 0 12px; }
+.log-head p { width: min(var(--measure), 100%); margin: 12px auto 0; }
+.log {
+  width: min(var(--wide), calc(100% - 48px));
+  margin: 28px auto 88px;
+  display: grid;
+  gap: 0;
+}
+.log article {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 28px;
+  padding: 28px 0;
+  border-top: 1px solid rgba(18, 18, 18, 0.15);
+}
+.log article:last-child { border-bottom: 1px solid rgba(18, 18, 18, 0.15); }
+.log h3 { margin: 0; color: var(--head); font-size: 22px; letter-spacing: -0.4px; }
+.log .ver { color: var(--ink); font-weight: 600; letter-spacing: -0.32px; }
+.log ul { margin: 10px 0 0; padding-left: 18px; }
+.log li { margin: 4px 0; }
+
+.download {
+  text-align: center;
+  padding: 88px 0;
+}
+.download h2 { font-size: 48px; line-height: 56px; letter-spacing: -0.96px; }
+.download p { width: min(640px, calc(100% - 48px)); margin: 16px auto 0; color: rgba(255,255,255,0.86); }
+.download .meta { margin-top: 10px; color: rgba(255,255,255,0.6); font-size: 14px; }
+
+.foot {
+  background: #0e0e0e;
+  color: rgba(255,255,255,0.72);
+  padding: 28px 32px 36px;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.foot a { color: white; text-decoration: none; margin-right: 18px; font-weight: 600; }
+.foot a:hover { text-decoration: underline; }
+
+@media (max-width: 980px) {
+  .center-block h2 { font-size: 40px; line-height: 48px; }
+  .lockup strong { font-size: 40px; }
+  .cats, .cards, .split { grid-template-columns: 1fr 1fr; }
+  .screen .body { grid-template-columns: 1fr; }
+  .screen .col:nth-child(3) { display: none; }
+}
+@media (max-width: 680px) {
+  .cats, .cards, .split, .log article { grid-template-columns: 1fr; }
+  .site-header { height: auto; }
+  .site-header .bar { height: auto; padding: 12px 16px; flex-wrap: wrap; }
+  .nav a { padding: 8px 10px; }
+  .hero { min-height: 520px; }
+  .btn { padding: 14px 28px; }
+}
+</style>
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 512 512" aria-hidden="true"><use href="owl.svg#owl"></use></svg>
+      <span class="word">OwlCommander<small>WINDOWS</small></span>
+    </a>
+    <nav class="nav" aria-label="页内">
+      <a href="#product">产品</a>
+      <a href="#surface">界面</a>
+      <a href="#changelog">更新日志</a>
+      <a class="pill" href="#download">下载</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero" aria-label="OwlCommander">
+    <div class="hero-stage" aria-hidden="true"></div>
+    <div class="hero-copy">
+      <div class="lockup">
+        <svg viewBox="0 0 512 512" aria-hidden="true"><use href="owl.svg#owl"></use></svg>
+        <strong>OwlCommander</strong>
+      </div>
+      <h1>把目录放回桌面。</h1>
+      <div class="cta-row">
+        <a class="btn" href="#download">下载 0.6.5</a>
+        <a class="linkish" href="#product">了解产品</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="intro">
+    <div class="center-block">
+      <h2>文件管理，重新接上。</h2>
+      <p>OwlCommander 把浏览、预览、批量操作和扩展放进同一个 Windows 窗口。鼠标是默认路径。目录、异步任务、虚拟文件系统和 Lua 仍按 Yazi 的语义工作，只是不再画成终端。</p>
+    </div>
+    <div class="wrap">
+      <div class="cats">
+        <a class="cat" href="#browse">
+          <figure>
+            <svg width="220" height="120" viewBox="0 0 220 120" aria-hidden="true">
+              <rect x="8" y="16" width="70" height="88" rx="6" fill="#1c1c1c"/>
+              <rect x="86" y="16" width="126" height="18" rx="4" fill="#0083ff"/>
+              <rect x="86" y="42" width="110" height="10" rx="3" fill="#3a3a3a"/>
+              <rect x="86" y="60" width="90" height="10" rx="3" fill="#3a3a3a"/>
+              <rect x="86" y="78" width="120" height="10" rx="3" fill="#3a3a3a"/>
+            </svg>
+          </figure>
+          <strong>浏览</strong>
+        </a>
+        <a class="cat" href="#preview">
+          <figure>
+            <svg width="220" height="120" viewBox="0 0 220 120" aria-hidden="true">
+              <rect x="18" y="18" width="184" height="84" rx="8" fill="#1c1c1c"/>
+              <circle cx="78" cy="58" r="22" fill="#0083ff"/>
+              <path d="M118 46h62M118 62h48M118 78h54" stroke="#3a3a3a" stroke-width="8" stroke-linecap="round"/>
+            </svg>
+          </figure>
+          <strong>预览</strong>
+        </a>
+        <a class="cat" href="#ops">
+          <figure>
+            <svg width="220" height="120" viewBox="0 0 220 120" aria-hidden="true">
+              <rect x="24" y="28" width="78" height="64" rx="8" fill="#2a2a2a"/>
+              <rect x="118" y="28" width="78" height="64" rx="8" fill="#0083ff"/>
+              <path d="M102 60h16" stroke="#fff" stroke-width="4"/>
+            </svg>
+          </figure>
+          <strong>操作</strong>
+        </a>
+        <a class="cat" href="#extend">
+          <figure>
+            <svg width="220" height="120" viewBox="0 0 220 120" aria-hidden="true">
+              <rect x="30" y="22" width="160" height="76" rx="8" fill="#1c1c1c"/>
+              <rect x="46" y="40" width="54" height="8" rx="2" fill="#0083ff"/>
+              <rect x="46" y="56" width="128" height="6" rx="2" fill="#333"/>
+              <rect x="46" y="70" width="96" height="6" rx="2" fill="#333"/>
+            </svg>
+          </figure>
+          <strong>扩展</strong>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section class="band white" id="product">
+    <div class="split">
+      <div>
+        <h2>完整的文件管理器。</h2>
+        <p class="prose">默认给鼠标、触控板和 Windows。多窗口、标签、侧栏、地址栏、详细信息、列表和缩略图都在桌面上。Yazi 的排序、筛选、搜索、预览、<code>file://</code>、<code>trash://</code> 和 Lua 留在引擎里，不把字符界面嵌进窗口。</p>
+        <div class="actions">
+          <a class="btn dark" href="#download">下载 0.6.5</a>
+          <a class="linkish dark" href="#changelog">查看更新</a>
+        </div>
+      </div>
+      <div class="screen" aria-hidden="true">
+        <header><span class="dots"><i></i><i></i><i></i></span><span>OwlCommander — 此电脑</span></header>
+        <div class="body">
+          <div class="col">
+            <div class="row on">此电脑</div>
+            <div class="row">文档</div>
+            <div class="row">下载</div>
+            <div class="row">回收站</div>
+          </div>
+          <div class="col">
+            <div class="row">docs</div>
+            <div class="row on">app</div>
+            <div class="row">vendor</div>
+            <div class="row">scripts</div>
+          </div>
+          <div class="col prev">预览<br>architecture.md</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band ink" id="surface">
+    <div class="wrap">
+      <div class="action-head">
+        <h2>看窗口里有什么</h2>
+      </div>
+      <div class="reel">
+        <article id="browse">
+          <h3>浏览</h3>
+          <p>收藏、历史、盘符和目录树。地址平时是可点的路径段，点进去才变成输入。标签可以拖动重排。</p>
+        </article>
+        <article id="preview">
+          <h3>查看</h3>
+          <p>详细信息、列表、缩略图网格。十万项只画看得见的行。离开目录就取消还没画出来的图。</p>
+        </article>
+        <article id="ops">
+          <h3>写入</h3>
+          <p>复制、移动、重命名、删除先变成一份计划。本地盘进回收站。没有回收站的位置会直接说明，不假装能还原。</p>
+        </article>
+        <article id="extend">
+          <h3>键位与扩展</h3>
+          <p>Windows 快捷键是默认的一套。Yazi 键位、主题和 Lua 是可以打开的另一套，两套并存。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <div class="cards">
+        <article class="card">
+          <div class="art">
+            <svg width="180" height="120" viewBox="0 0 180 120" aria-hidden="true">
+              <rect width="180" height="120" rx="8" fill="#f4f4f4"/>
+              <rect x="16" y="20" width="40" height="80" rx="4" fill="#121212"/>
+              <rect x="68" y="28" width="92" height="8" rx="2" fill="#0083ff"/>
+              <rect x="68" y="46" width="70" height="6" rx="2" fill="#ccc"/>
+              <rect x="68" y="60" width="80" height="6" rx="2" fill="#ccc"/>
+            </svg>
+          </div>
+          <h3>三栏</h3>
+          <p>左导航、文件视口、预览。每一栏都能关掉。底下按需展开任务、搜索和日志。</p>
+          <a href="#product">了解布局</a>
+        </article>
+        <article class="card">
+          <div class="art">
+            <svg width="180" height="120" viewBox="0 0 180 120" aria-hidden="true">
+              <rect width="180" height="120" rx="8" fill="#f4f4f4"/>
+              <rect x="24" y="36" width="56" height="48" rx="6" fill="#121212"/>
+              <rect x="100" y="36" width="56" height="48" rx="6" fill="#0083ff"/>
+            </svg>
+          </div>
+          <h3>一次写入</h3>
+          <p>界面提出意图，计划做预检，Dispatcher 启动唯一一次执行。本地走 Shell，远处走虚拟文件系统。</p>
+          <a href="#ops">了解操作</a>
+        </article>
+        <article class="card">
+          <div class="art">
+            <svg width="180" height="120" viewBox="0 0 180 120" aria-hidden="true">
+              <rect width="180" height="120" rx="8" fill="#f4f4f4"/>
+              <rect x="30" y="28" width="120" height="64" rx="6" fill="#121212"/>
+              <rect x="44" y="44" width="40" height="6" rx="2" fill="#0083ff"/>
+              <rect x="44" y="58" width="88" height="6" rx="2" fill="#444"/>
+            </svg>
+          </div>
+          <h3>配置留在用户目录</h3>
+          <p>主题、字体和窗格记在 %APPDATA%\OwlCommander。删掉这份设置即可回到默认，不必动程序本身。</p>
+          <a href="#download">了解安装</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="band white" id="changelog">
+    <div class="log-head">
+      <h2>更新日志</h2>
+      <p>按已经进仓库的界面变更写。版本号对齐当前便携包 0.6.5。</p>
+    </div>
+    <div class="log">
+      <article>
+        <div class="ver">0.6.5</div>
+        <div>
+          <h3>外观与字体</h3>
+          <ul>
+            <li>字体选择、西文与等宽切换、字号，以及中文筛选。</li>
+            <li>改完外观需要完全退出再打开，窗口行高才会一起生效。</li>
+          </ul>
+        </div>
+      </article>
+      <article>
+        <div class="ver">0.6.5</div>
+        <div>
+          <h3>Kami 纸主题</h3>
+          <ul>
+            <li>纸色主题换成窗口的主外观，标签、菜单、路径和侧栏跟着同一套色。</li>
+            <li>标签可以着色：整片淡色、左侧色条，关闭和窗格菜单按这套铬来画。</li>
+          </ul>
+        </div>
+      </article>
+      <article>
+        <div class="ver">0.6.5</div>
+        <div>
+          <h3>窗格、搜索、状态</h3>
+          <ul>
+            <li>多窗格和状态栏。磁盘扫描可以在树上展开。</li>
+            <li>搜索结果列表恢复滚动。路径栏按 file:// 显示。</li>
+            <li>窗口使用 Owl 标志。</li>
+          </ul>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="band ink" id="download">
+    <div class="download">
+      <h2>Windows x64</h2>
+      <p>当前便携包是 OwlCommander 0.6.5。主程序一个 exe，设置写在 %APPDATA%\OwlCommander，不跟 exe 放在一起。</p>
+      <p class="meta">搜索工具 fd / rg 可放在 exe 同目录。检查更新在设置里的关于页。</p>
+      <div class="cta-row">
+        <a class="btn" href="#changelog">阅读 0.6.5 更新</a>
+        <a class="linkish" href="#product">回到产品介绍</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>OwlCommander · Villa · 2026</span>
+  <span><a href="#product">产品</a><a href="#changelog">更新日志</a><a href="#download">下载</a></span>
+</footer>
+</body>
+</html>
