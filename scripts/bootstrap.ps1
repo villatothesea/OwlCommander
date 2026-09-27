@@ -20,7 +20,7 @@ function Invoke-Cargo([string[]]$arguments) {
 }
 
 Assert-Lock "$root/vendor/yazi" "a228e69df26b9b9a68de6805099c471af5a86719"
-Assert-Lock "$root/vendor/gpui-component" "27ab8e76bba409d969accdb9dc1cf9875ccda81f"
+Assert-Lock "$root/vendor/gpui-component" "41bdba1dc94ada58bb15ebb8bab2dc701f284eda"
 Assert-Lock "$root/vendor/zed" "68ec865bfd13752328b781c376429e6c4ef29fa5"
 
 if ($VerifyOnly) {
@@ -41,7 +41,11 @@ Remove-Item -LiteralPath "$root/.cargo/config.toml" -Force -ErrorAction Silently
 Remove-Item -LiteralPath "$root/.cargo/vendor" -Recurse -Force -ErrorAction SilentlyContinue
 Invoke-Cargo @("generate-lockfile")
 New-Item -ItemType Directory -Force -Path "$root/.cargo/vendor" | Out-Null
-& cargo +1.98.0 vendor "$root/.cargo/vendor" | Set-Content -Encoding utf8 "$root/.cargo/vendor-config.toml"
+# The vendor directory must satisfy both the root workspace (published gpui-kit
+# deps, e.g. gpui-pre 0.3.5) and the vendor/gpui-component workspace (dock
+# example, exact =0.3.6 pins). Without --sync only the root set is vendored and
+# locked offline builds of the dock fail to resolve.
+& cargo +1.98.0 vendor --sync "$root/vendor/gpui-component/Cargo.toml" "$root/.cargo/vendor" | Set-Content -Encoding utf8 "$root/.cargo/vendor-config.toml"
 if ($LASTEXITCODE -ne 0) { throw "cargo vendor failed" }
 
 @'
@@ -60,7 +64,8 @@ $lockHash = (Get-FileHash "$root/Cargo.lock" -Algorithm SHA256).Hash.ToLowerInva
 $vendorManifest = Get-ChildItem "$root/.cargo/vendor" -Recurse -File |
 	Sort-Object FullName |
 	ForEach-Object { "$(($_.FullName.Substring($root.Length)).Replace('\', '/')) $((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())" }
-$vendorHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($vendorManifest -join "`n")))).ToLowerInvariant()
+$sha256 = [Security.Cryptography.SHA256]::Create()
+$vendorHash = [BitConverter]::ToString($sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes(($vendorManifest -join "`n")))).Replace("-", "").ToLowerInvariant()
 $lock = Get-Content "$root/UPSTREAM_LOCK.json" -Raw | ConvertFrom-Json
 $lock.integrity.cargo_lock_sha256 = $lockHash
 $lock.integrity.cargo_vendor_manifest_sha256 = $vendorHash

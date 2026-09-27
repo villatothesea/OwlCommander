@@ -7,3 +7,10 @@
 # DuckCommander / local cargo builds
 /build-target/
 /build-t*.log
+
+# Local scratch and build artifacts
+/dist/
+/build-log.txt
+/docks-step1.json
+__pycache__/
+/tools/_chk.py
