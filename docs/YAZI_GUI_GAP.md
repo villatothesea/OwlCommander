@@ -55,14 +55,14 @@
 
 下列项已有较完整逻辑，但日常鼠标/工具栏路径仍绕或看不见，建议优先补显式入口：
 
-1. **内容搜索 rg**：放大镜右键才切换模式，批量改名/核对文案时容易以为「搜不到」。
-2. **批量重命名**：`BulkRename` / `yazi_ops` 有覆盖层，缺工具栏与多选右键。
-3. **路径变体复制**（父目录 / 文件名 / file URL）：仅快捷键与面板可达。
-4. **SFTP `test_connect` / `sftp_batch` / `update_bookmark`**：远程浮层已有，这三项 API 未挂按钮。
-5. **预览 toml 参数与外部工具探测**：设置高级区未暴露；依赖缺失时用户不知为何 PDF/视频预览空白。
-6. **DDS `emit_dds_refresh`**：广播刷新无任何调用方；多开实例/脚本联动无法从 GUI 触发。
-7. **Spotter / zoxide / Which-key / 可视模式**：快捷键党可用，鼠标党无稳定发现路径。
-8. **命令面板与快捷键一览**：Ctrl+P / 面板项齐全，工具栏与帮助菜单缺常驻按钮。
+1. ~~内容搜索 rg~~ 已落地：搜索框内新增「名/文」模式芯片，左键点击即切换（右键切换保留）。
+2. ~~批量重命名~~ 已落地：工具栏「批量重命名」按钮直接打开覆盖层。
+3. **路径变体复制**（父目录 / 文件名 / file URL）：经命令面板可达（工具栏已有命令面板入口）；右键菜单项枚举化留待后续。
+4. ~~SFTP `test_connect` / `sftp_batch` / `update_bookmark`~~ 已落地：远程浮层新增「测试连接」「窗格打开」按钮与 `;` 分隔批处理输入行；书签保存本为 upsert。
+5. ~~外部工具探测~~ 已落地：设置 · 操作 页底新增「依赖检测」卡片（fd/rg/poppler/ffmpeg/OpenSSH 实测可用性+安装提示）。`preview_*` toml 参数因预览渲染未消费而未暴露开关。
+6. ~~DDS `emit_dds_refresh`~~：命令面板「广播 DDS 刷新」已接线（先前批次）。
+7. ~~Spotter / zoxide / Which-key / 可视模式~~：命令面板项已全，工具栏新增「命令面板」按钮即鼠标发现路径。
+8. ~~命令面板与快捷键一览~~ 已落地：工具栏新增「命令面板」「快捷键一览」常驻按钮。
 
 ---
 
@@ -76,7 +76,7 @@
 | `yazi_ops.rs` | ~180 行 | 批量重命名、唯一子路径、回收站 stage/restore | 主程序另有本地 recycle 包装 |
 | `yazi_preview.rs` | ~1050 行 | 文本/PDF/视频/压缩包/Office/字体预览与翻页 | 预览翻页有 `[`/`]` 与预览内按钮 |
 | `yazi_search.rs` | ~430 行 | 名称搜索（fd/walker）与内容搜索（rg） | 内容搜索入口较隐蔽 |
-| `yazi_remote.rs` | ~630 行 | SFTP 会话、书签、上下传、mkdir/rm/rename | `test_connect`/`sftp_batch` 未挂 UI |
+| `yazi_remote.rs` | ~700 行 | SFTP 会话、书签、上下传、mkdir/rm/rename、窗格 provider | 已挂 UI（含窗格模式） |
 | `yazi_frecency.rs` | ~135 行 | 访问频次记录与查询 | 供 Spotter 使用 |
 | `yazi_dds.rs` | ~145 行 | 本地 DDS/ya-emit UDP hub + drop 文件夹 | 轮询有；**主动广播无按钮** |
 | `yazi_chooser.rs` | ~93 行 | `--chooser-file` / `--chooser-cwd` | CLI 模式 + 横幅，非日常 GUI |
