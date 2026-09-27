@@ -84,6 +84,8 @@ permissions = ["filesystem.read", "filesystem.write", "process.spawn"]
 
 任何 Yazi VFS provider 都以 `Location`、capabilities、async `read_dir`、metadata、copy/create/remove/rename、download/upload、stamp 和 error 进入 GUI。主视图、预览、操作计划和搜索不得假定本地 `Path`。网络断开、认证过期、文件 stale/absent 在 FileViewport 显示可操作错误节点；下载/upload 进入同一 TaskCenter。
 
+**实现状态（0028）**：`sftp://` 已是窗格级 provider——`MidColumnPanel.remote` 持有 `RemoteSession`，地址栏/面包屑/历史/CD/上级统一走 `navigate_to` 的 scheme 分支；列举异步回填不阻塞渲染；mkdir/rename/删除/上传/下载经远程执行器（独立线程，非本地 `FileOp` 队列）；远程删除为永久删除且不提供撤销。未实现：远程预览拉取缓存、远程→远程传输、远程拖拽投放、`yazi_vfs.rs` 统一 trait 抽象（窗格直持 session）。
+
 ### 6.3 官方/常用扩展验收
 
 冻结时收集 Yazi 官方 package manager 可安装的 plugin/theme 清单，写入 `docs/compatibility/plugin-inventory.md`，按上述三类记录。Git integration、mount manager、search engines、trash、archive、previewer 等功能插件必须有 GUI 验收；所有纯功能插件无 GUI 改动时应通过 Lua contract test。主题转换和 Yazi keymap import 应提供截图/动作 golden tests。
