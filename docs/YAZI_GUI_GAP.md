@@ -6,6 +6,42 @@
 
 本文把每条能力拆成「作用 + 案例场景 + GUI 现状 + 建议操作入口」，方便产品补入口时按场景验收，而不是只对着模块名打勾。
 
+---
+
+## 第二轮：完整上游源码对照（vendor/yazi 已就位后）
+
+> 完整上游（`vendor/yazi`，锁定 `a228e69…`，含全部 `yazi-*` crate）与 dock 的逐命令/子系统对照。
+> 决策依据：`docs/decisions/0026-plugin-runtime-and-argv-surface.md`。
+
+**本轮已落地**：
+
+- 选择与暂存：`unyank`（Y）、反选（I）、清除选择、粘贴冲突对话框（跳过/覆盖/重命名 = `paste --force` 等价）
+- 查找/过滤：`n`/`N` find 巡航、`escape --search` 等价取消、follow 符号链接（F）
+- 复制变体：`name_without_ext`、`dirurl`、复制父目录/文件名/file URL 下拉
+- 标签：重命名、左移/右移（`{`/`}`）、上/下页签（`[`/`]`）
+- 排序/linemode：`btime`/`natural`/`random`/`sensitive`/`translit`/`sort_fallback` 接入 `yazi_cfg`；linemode 增加 `btime`（创建时间）
+- `shell` 命令条：`;` 后台运行、`:`/`--block` 阻塞捕获输出；`$0..$9`/`$@` 占位符；命令历史（最近 5 条可点回填）
+- 任务面板：进程任务输出尾部展示（inspect）+ 取消（`w` / `tasks:inspect`）
+- DDS/argv：`OwlCommander.exe [path]`、`--reveal <file>`、`--emit <kind> [payload]`；单实例检测 + 转发；`reveal`/`cd` 事件入 `poll_dds`；周期轮询
+- Spot 详情：右栏「详情」页（名称/路径/类型/大小/时间/属性/链接目标）
+- 驱动器/位置：状态栏驱动器行（容量条 + 右键 shell 菜单）
+
+**明确缓议（不进入兼容承诺，见 0026）**：
+
+- Lua/mlua 插件运行时与 `ya pkg`/`pub`/`sub`/`cache`；内部保留 provider seam，后续如需要走外部进程插件模型
+- 完整 `ya` CLI 套件
+
+**结构项（留待下轮，需独立评估）**：
+
+- `trash:` 作为可浏览 VFS 域（回收站枚举需 IShellFolder，非仅 explorer 跳转）
+- cmp 输入补全浮层（cd/shell 输入的候选下拉）
+- opener 规则编辑器（`[open]`/`[opener]` 规则表 GUI）
+- 上游 scheduler 语义对齐（并发 worker/排队/retry 与 Intent→OperationPlan→dispatcher 融合）
+
+**TUI 专属、不适用**：`yazi-term`/`tty`/`emulator`/`adapter`（图像协议）、`suspend`、`passthrough`、终端 mouse/dnd 事件、`quit --cwd-file` 的 shell wrapper。
+
+---
+
 ## 高优先级缺口（先补入口）
 
 下列项已有较完整逻辑，但日常鼠标/工具栏路径仍绕或看不见，建议优先补显式入口：

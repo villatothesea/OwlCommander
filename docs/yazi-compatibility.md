@@ -25,16 +25,16 @@
 
 | Yazi 能力 | GUI 行为 | 引擎路径 | 状态 |
 |---|---|---|---|
-| yank / unyank / paste / force paste | Windows 剪贴板 + GUI yank 状态、冲突处理 | `Yanked`、VFS copy/rename | 提取 + 适配 |
+| yank / unyank / paste / force paste | Windows 剪贴板 + GUI yank 状态、冲突对话框（跳过/覆盖/重命名）；`unyank`/`paste --force`/反选/清除选择已接线 | `Yanked`、VFS copy/rename | 提取 + 适配 |
 | copy / move / progress / cancel / retry | TaskCenter Dock、可取消任务、错误恢复 | scheduler、`Transmit`、task actors | 复用 + 适配 |
 | create / bulk create | Dialog / Sheet | create actor、VFS create | 提取 + 适配 |
 | rename / bulk rename | inline input / rename sheet preview | rename、bulk_rename actors | 提取 + 适配 |
 | symlink / relative symlink / hardlink | link dialog，管理员/权限说明 | VFS symlink/hard_link | 复用 + 适配 |
 | trash / restore / empty / permanent remove | Recycle Bin / trash location / dangerous confirm | Yazi trash protocol + Windows Shell adapter | 适配 + 新实现 |
 | open / interactive open / opener rules | double click、Open With popover | `[open]`、`[opener]`、runner | 复用 + 适配 |
-| reveal / external shell / shell block | Explorer reveal、terminal launch、TaskCenter output | runner / Windows Shell | 复用 + 适配 |
+| reveal / external shell / shell block | `--reveal` argv/DDS 定位、`;`/`:` 命令条（`$0..$9`/`$@` 占位符，阻塞模式输出入任务面板）、Explorer reveal | runner / Windows Shell | 复用 + 适配 |
 | archive extract、download / upload | context menu + task plan，provider capability 驱动 | runner、VFS/provider、plugin action | 适配 |
-| task inspect / output / cancel | dock detail sheet、notification | scheduler / task actors | 提取 + 适配 |
+| task inspect / output / cancel | 任务面板行内输出尾部展示 + 每任务取消（`w`） | scheduler / task actors | 提取 + 适配 |
 
 ## 4. 预览与媒体
 
@@ -55,12 +55,14 @@
 | `theme.toml` | 将语义 token 映射至 GPUI Theme，不映射 terminal color escape | 适配 |
 | input / confirm / pick / which / notify / help / cmp | `Input`/`Dialog`/`Combobox`/`Command`/`Notification`/help view | 新实现，保留 action 与配置语义 |
 | mouse / DnD | GPUI pointer event + Windows OLE drop；完整 source/target semantics | 新实现 + 平台适配 |
-| DDS / pubsub / IPC | GUI bridge 转发到相同事件总线；多 instance 状态和 `ya` 互操作 | 复用 + 适配 |
+| DDS / pubsub / IPC | UDP `{kind,path}` 事件总线 + `--emit`/单实例 argv 转发 + `reveal`/`cd` 事件；不做 `ya` CLI 套件（0026） | 复用 + 适配 |
 | file chooser mode / cwd-file | `yazi-gui --chooser-*`，调用方可拿到选择结果；CLI/TUI 兼容入口保留 | 提取 + 新实现 |
 
 ## 6. Lua、插件、package manager 与 VFS
 
-### 6.1 插件层级
+> **状态更新（见 `docs/decisions/0026`）**：嵌入 Lua 插件运行时本轮**缓议/暂不接入**。上游插件价值中用户可感的部分（fd/rg/fzf/zoxide 搜索、预览、跳转）已由 GUI 原生 Rust 实现；下方 6.1/6.3 保留为"若要接插件"的设计路径，当前不作为兼容承诺。内部保留 provider seam（搜索源/预览器/Spotter 源/VFS 域），后续如要扩展性优先外部进程插件模型（manifest + JSON stdio），而非嵌入 mlua。
+
+### 6.1 插件层级（缓议，见 0026）
 
 1. **功能插件**：fetcher、preloader、previewer、spotter、entry、后台任务、pubsub、文件操作、VFS provider。保留现有 `mlua`、`yazi-plugin`、`yazi-runner` protocol；兼容承诺仅适用于通过 capability 检测、未调用 TUI-only API 的插件。冻结时生成插件清单并逐项记录通过、需 GUI entry、TUI 回退或不支持的状态。
 2. **UI 请求插件**：不再拿 Ratatui buffer。提供 `GuiView` IR：列表、表单、文本、图像、进度、按钮、菜单、dialog、sheet、notification、WebView（隔离且显式许可）。Lua 返回 UI tree 和 action id，Rust 映射到 GPUI 组件并将 event 回调 Lua。
