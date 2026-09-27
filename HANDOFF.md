@@ -1,13 +1,13 @@
 # OwlCommander 交接文档
 
-最后更新：archive provider 提交后（外层 `d565faa` / submodule `4bbf346c`）
+最后更新：归档预览缓存提交后（外层 待提交 / submodule `0b3f5176`）
 
 ## 现状
 
 - **工作区路径**：`D:\MyWords\VibeCoding\DuckCommander`（junction `OwlCommander` → `DuckCommander`，物理改名未做，见下文）
 - **应用本体**：`vendor/gpui-component/examples/dock/`（二进制名 `OwlCommander`），GPUI 原生 GUI
 - **双仓库结构**：外层仓库 + `vendor/gpui-component` submodule，每次 submodule 提交后外层要同步 gitlink、`UPSTREAM_LOCK.json`、`scripts/bootstrap.ps1` 里的期望 sha
-- 全部验证门禁绿：`bootstrap.ps1 -VerifyOnly`、`cargo +1.98.0 test/clippy/fmt --locked --offline`、`git diff --check`；**34/34 测试**
+- 全部验证门禁绿：`bootstrap.ps1 -VerifyOnly`、`cargo +1.98.0 test/clippy/fmt --locked --offline`、`git diff --check`；**37/37 测试**
 
 ## 已落地（按提交）
 
@@ -23,6 +23,7 @@
 | 应用回收站浮层、路径补全、opener 规则编辑器 | `b8d5008`+`10805c2` | — |
 | `title_format` 消费 | `b8d5008` | — |
 | **ZIP 归档浏览（PaneProvider 枚举）** | `4bbf346c` | **0029** |
+| **归档内文件预览（%TEMP% 解压缓存 + zip-slip 守卫）** | `0b3f5176` | **0030** |
 
 ## 明确不做（不要再提）
 
@@ -34,10 +35,10 @@
 
 ## 待办（建议顺序）
 
-1. **归档内文件预览**：选中 zip 内条目时预览面板走本地路径会落空；应解压到 `%TEMP%` 缓存再预览（key = zip 路径+mtime+inner path）
+1. ~~归档内文件预览~~ 已落地（0030）：`PreviewTarget` 分发，归档条目异步解压到 `%TEMP%/owl-archive-preview/`（zip 路径+len+mtime 哈希槽位，256MB 上限）；详情 footer/spot 详情页走 provider 元数据；`inner_path_safe` 同时守住粘贴解压
 2. **`yazi_vfs.rs` trait 化**：现在 `PaneProvider` 是枚举分发，trait 化可把 Local/Remote/Archive/trash: 真正统一；`trash:` 也可借机进主窗格
-3. **远程预览**（拉取缓存）、远程→远程传输、远程拖拽、侧栏位置树钉远程书签
-4. **手动 Windows 验证**：编译过 ≠ 点过。需人工过一遍：回收站浮层还原/清空、路径补全下拉、opener 编辑器、`;`/`:` 命令条、zip 双击进入+粘贴解压、sftp 地址栏进入
+3. **远程预览**（拉取缓存，可复用 0030 的 `PreviewTarget` 分发点）、远程→远程传输、远程拖拽、侧栏位置树钉远程书签
+4. **手动 Windows 验证**：编译过 ≠ 点过。需人工过一遍：回收站浮层还原/清空、路径补全下拉、opener 编辑器、`;`/`:` 命令条、zip 双击进入+粘贴解压+**归档内条目预览**、sftp 地址栏进入
 5. **物理目录改名**：关 Devin 后执行：
    ```powershell
    cd D:\MyWords\VibeCoding

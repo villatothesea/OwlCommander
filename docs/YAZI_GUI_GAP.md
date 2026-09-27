@@ -47,6 +47,7 @@
 - ~~`sftp://` 远程列表进主窗格~~ 已落地（0028）：窗格级远程模式——地址栏 `sftp://` 直接把活动窗格切到远程，`MidColumnPanel.remote` 存会话（0029 起窗格改持 `PaneProvider` 枚举）、`self.path` 存 `sftp://…` URL；列举走后台线程异步回填；进入/上级/历史/面包屑均可用；mkdir/重命名/删除（永久，远程无回收站）走远程执行器；复制+粘贴实现下载（远程→本地）与上传（本地→远程）。
 - 调度器目前是单 worker 串行；同目的地锁/并发池属后续细化（0027 已注记）。
 - 远程窗格的边角缺口：远程文件预览（需拉取缓存）、远程→远程传输、远程拖拽投放。
+- ~~归档内文件预览落空~~ 已落地（0030）：预览面板经 `PreviewTarget` 分发，归档文件异步解压到 `%TEMP%/owl-archive-preview/<hash>`（key = zip 路径+len+mtime+inner path，256MB 上限）后按本地文件预览；归档内目录/远程项显示提示而非误报读取错误；详情 footer 与 spot 详情页改走 provider 元数据。
 
 **TUI 专属、不适用**：`yazi-term`/`tty`/`emulator`/`adapter`（图像协议）、`suspend`、`passthrough`、终端 mouse/dnd 事件、`quit --cwd-file` 的 shell wrapper。
 
