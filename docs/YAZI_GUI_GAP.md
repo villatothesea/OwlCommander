@@ -38,12 +38,13 @@
 
 - ~~`trash:` 可浏览域~~ 已落地为两段式回收站浮层：应用软删除槽位 + 系统回收站（`win_recycle.rs` 经 Shell.Application COM 桥枚举/还原/彻底删除，列名按本机 locale 自适应）。`trash:` scheme 从地址栏路由到该浮层。
 - ~~shell 命令名补全~~ 已落地：`yazi_cli::command_candidates` 扫 `PATH`×`PATHEXT` 懒缓存，命令条弹候选列表。
+- ~~归档浏览 provider~~ 已落地（0029）：`PaneProvider` 枚举（Local/Remote/Archive）替换窗格裸存 `RemoteSession`；zip 双击即进入 `archive://<zip>!<inner>` 虚拟目录（`yazi_archive.rs` 真中央目录解析），面包屑/上级/历史可用，Ctrl+C 暂存归档项→本地窗格粘贴即解压；压缩包内改名/删除/新建/粘贴全部按只读拦截。
 - ~~scheduler 语义对齐~~ 已落地为 `yazi_ops` 派发队列（0027）：单 worker 串行 + `submit`/`drain_events` + 任务行取消；批量删除/彻底删除/回收站还原清空/批量改名走队列，微操作（单改名/mkdir/touch）走 `run_sync` 内联派发。
 - 已一并落地：opener 多规则匹配 + `O`/命令面板「打开方式」选择浮层；DDS `yank`/`trash`/`quit` 事件；`clippy -D warnings` 清零。
 
 **仍留待**：
 
-- ~~`sftp://` 远程列表进主窗格~~ 已落地（0028）：窗格级远程模式——地址栏 `sftp://` 直接把活动窗格切到远程，`MidColumnPanel.remote` 存会话、`self.path` 存 `sftp://…` URL；列举走后台线程异步回填；进入/上级/历史/面包屑均可用；mkdir/重命名/删除（永久，远程无回收站）走远程执行器；复制+粘贴实现下载（远程→本地）与上传（本地→远程）。
+- ~~`sftp://` 远程列表进主窗格~~ 已落地（0028）：窗格级远程模式——地址栏 `sftp://` 直接把活动窗格切到远程，`MidColumnPanel.remote` 存会话（0029 起窗格改持 `PaneProvider` 枚举）、`self.path` 存 `sftp://…` URL；列举走后台线程异步回填；进入/上级/历史/面包屑均可用；mkdir/重命名/删除（永久，远程无回收站）走远程执行器；复制+粘贴实现下载（远程→本地）与上传（本地→远程）。
 - 调度器目前是单 worker 串行；同目的地锁/并发池属后续细化（0027 已注记）。
 - 远程窗格的边角缺口：远程文件预览（需拉取缓存）、远程→远程传输、远程拖拽投放。
 
