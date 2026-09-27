@@ -25,6 +25,9 @@
 - DDS/argv：`OwlCommander.exe [path]`、`--reveal <file>`、`--emit <kind> [payload]`；单实例检测 + 转发；`reveal`/`cd` 事件入 `poll_dds`；周期轮询
 - Spot 详情：右栏「详情」页（名称/路径/类型/大小/时间/属性/链接目标）
 - 驱动器/位置：状态栏驱动器行（容量条 + 右键 shell 菜单）
+- 应用回收站浮层：枚举软删除槽位、逐项还原/彻底删除（带确认）、清空；系统回收站仍可跳转 Explorer（`trash:` 作为真正可浏览 VFS 域仍需 IShellFolder 枚举，见下）
+- 路径补全：地址栏编辑时按 `dir\prefix` 列目录候选（目录优先、封顶 12 条），点击直达
+- Opener 规则编辑：命令面板「Opener 规则」浮层 —— 列表查看、行级删除、`名称;扩展名;命令模板` 单行新增，回写 `yazi.toml` 的 `[[opener.*]]` 段
 
 **明确缓议（不进入兼容承诺，见 0026）**：
 
@@ -33,9 +36,8 @@
 
 **结构项（留待下轮，需独立评估）**：
 
-- `trash:` 作为可浏览 VFS 域（回收站枚举需 IShellFolder，非仅 explorer 跳转）
-- cmp 输入补全浮层（cd/shell 输入的候选下拉）
-- opener 规则编辑器（`[open]`/`[opener]` 规则表 GUI）
+- `trash:` 作为可浏览 VFS 域（系统回收站枚举需 IShellFolder；应用软删除域已可由浮层浏览/还原）
+- shell 命令条的命令名补全（路径补全已落地地址栏；命令 PATH 检索补全未做）
 - 上游 scheduler 语义对齐（并发 worker/排队/retry 与 Intent→OperationPlan→dispatcher 融合）
 
 **TUI 专属、不适用**：`yazi-term`/`tty`/`emulator`/`adapter`（图像协议）、`suspend`、`passthrough`、终端 mouse/dnd 事件、`quit --cwd-file` 的 shell wrapper。
