@@ -34,11 +34,17 @@
 - Lua/mlua 插件运行时与 `ya pkg`/`pub`/`sub`/`cache`；内部保留 provider seam，后续如需要走外部进程插件模型
 - 完整 `ya` CLI 套件
 
-**结构项（留待下轮，需独立评估）**：
+**结构项（2026-09-27 已落地大部分）**：
 
-- `trash:` 作为可浏览 VFS 域（系统回收站枚举需 IShellFolder；应用软删除域已可由浮层浏览/还原）
-- shell 命令条的命令名补全（路径补全已落地地址栏；命令 PATH 检索补全未做）
-- 上游 scheduler 语义对齐（并发 worker/排队/retry 与 Intent→OperationPlan→dispatcher 融合）
+- ~~`trash:` 可浏览域~~ 已落地为两段式回收站浮层：应用软删除槽位 + 系统回收站（`win_recycle.rs` 经 Shell.Application COM 桥枚举/还原/彻底删除，列名按本机 locale 自适应）。`trash:` scheme 从地址栏路由到该浮层。
+- ~~shell 命令名补全~~ 已落地：`yazi_cli::command_candidates` 扫 `PATH`×`PATHEXT` 懒缓存，命令条弹候选列表。
+- ~~scheduler 语义对齐~~ 已落地为 `yazi_ops` 派发队列（0027）：单 worker 串行 + `submit`/`drain_events` + 任务行取消；批量删除/彻底删除/回收站还原清空/批量改名走队列，微操作（单改名/mkdir/touch）走 `run_sync` 内联派发。
+- 已一并落地：opener 多规则匹配 + `O`/命令面板「打开方式」选择浮层；DDS `yank`/`trash`/`quit` 事件；`clippy -D warnings` 清零。
+
+**仍留待**：
+
+- `sftp://` 地址栏路由已解析进远程浮层，但远程列表仍未渲染进主窗格（vfs provider 层未做）。
+- 调度器目前是单 worker 串行；同目的地锁/并发池属后续细化（0027 已注记）。
 
 **TUI 专属、不适用**：`yazi-term`/`tty`/`emulator`/`adapter`（图像协议）、`suspend`、`passthrough`、终端 mouse/dnd 事件、`quit --cwd-file` 的 shell wrapper。
 

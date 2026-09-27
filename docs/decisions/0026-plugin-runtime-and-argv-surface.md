@@ -2,8 +2,9 @@
 
 ## Status
 
-Accepted — plugin runtime deferred (tentatively out of scope); argv/IPC
-command surface on the main exe accepted.
+Accepted — plugin runtime **rejected** (confirmed 2026-09-27: no embedded
+runtime, no external plugin interface; extension happens in the application
+layer only); argv/IPC command surface on the main exe accepted.
 
 ## Context
 
@@ -23,16 +24,14 @@ and a public API commitment is a large ongoing cost with a target audience
 
 ### Plugin runtime
 
-- Do **not** embed Lua/mlua or another plugin runtime now. Community plugin
-  parity is explicitly out of the current compatibility promise; update
-  `docs/yazi-compatibility.md` accordingly.
-- Keep internal **provider seams** instead of a plugin promise: search
-  sources, previewers, Spotter sources and VFS domains are written as
-  registered providers/traits in the application layer so new capabilities
-  can be added without touching navigation or list skeleton code.
-- If extensibility is ever needed, prefer the GUI-native model — external
-  executable plugins (manifest + child process, JSON over stdio) — over an
-  embedded scripting runtime. Revisit via a new decision record.
+- **Rejected.** No embedded Lua/mlua or other plugin runtime, and no
+  external-process plugin protocol either — the target audience cannot and
+  does not want to install plugins. Community plugin parity is out of the
+  compatibility promise; `docs/yazi-compatibility.md` reflects this.
+- Capability growth happens as native code in the application layer
+  (registered providers/traits for search sources, previewers, Spotter
+  sources, VFS domains) — an internal seam for our own development, not a
+  public extension surface.
 
 ### Automation surface
 
@@ -62,3 +61,20 @@ and a public API commitment is a large ongoing cost with a target audience
   `emit refresh` is the minimum useful first step.
 - `docs/yazi-compatibility.md`: plugin row marked "not planned" rather than
   "future".
+
+## Verification
+
+Automated smoke run on Windows (debug build `target\debug\OwlCommander.exe`,
+2026-09-27):
+
+| Command | Result |
+|---|---|
+| `OwlCommander.exe D:\MyWords` | Instance launched, process alive |
+| `OwlCommander.exe --emit refresh D:\MyWords` | exit 0, instance alive (event forwarded over DDS UDP) |
+| `OwlCommander.exe --emit reveal <file>` | exit 0, instance alive |
+| `OwlCommander.exe --emit quit` | exit 0, instance terminated cleanly |
+
+Implemented DDS kinds: `refresh`, `cd`, `reveal`, `yank` (push path onto the
+system clipboard), `trash` (move to app recycle bin), `quit`. GUI-level
+click-through (overlays, pickers) still requires a manual pass; the automated
+checks cover the argv → DDS → running-instance pipeline only.
