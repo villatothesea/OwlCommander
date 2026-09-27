@@ -1,6 +1,6 @@
 # OwlCommander 交接文档
 
-最后更新：归档预览缓存提交后（外层 待提交 / submodule `0b3f5176`）
+最后更新：归档预览缓存提交后（外层 `d7fa2b4` / submodule `0b3f5176`）
 
 ## 现状
 
