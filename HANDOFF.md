@@ -1,6 +1,6 @@
 # OwlCommander 交接文档
 
-最后更新：侧栏分组/列表虚拟化/版本 0.1.0 提交后（submodule `cee952dd`）
+最后更新：侧栏分组/列表虚拟化/版本 0.1.0 提交后（submodule `e5a9dc55`）
 
 ## 现状
 
@@ -36,6 +36,7 @@
 | 版本 0.1.0（example-dock 包版本 + PRODUCT_VERSION） | `570131a7` | — |
 | GitHub Releases 自更新（猫头鹰绿标+进度条、.old.exe 替换重启、session 恢复） | `be5e45b7` | — |
 | 行右键不再叠空白菜单（blank_ctx_press 门控）；shell 菜单延迟 90ms 待 GPUI 菜单消失 | `cee952dd` | — |
+| 远程文件预览（scp 下载到 %TEMP%/owl-remote-preview 缓存，按 target+path+size+mtime 哈希） | `e5a9dc55` | — |
 
 ## 明确不做（不要再提）
 
