@@ -37,6 +37,7 @@
 | GitHub Releases 自更新（猫头鹰绿标+进度条、.old.exe 替换重启、session 恢复） | `be5e45b7` | — |
 | 行右键不再叠空白菜单（blank_ctx_press 门控）；shell 菜单延迟 90ms 待 GPUI 菜单消失 | `cee952dd` | — |
 | 远程文件预览（scp 下载到 %TEMP%/owl-remote-preview 缓存，按 target+path+size+mtime 哈希） | `e5a9dc55` | — |
+| GitHub 三仓就位：源码 private `villatothesea/OwlCommander`、fork `gpui-component@owl-app`（.gitmodules 已指 fork）、发布仓 `OwlCommander-releases` 已发 v0.1.0（exe+sha256，更新器端到端可用） | `edbe11f` | — |
 
 ## 明确不做（不要再提）
 
