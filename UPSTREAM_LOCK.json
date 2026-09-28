@@ -17,7 +17,7 @@
     {
       "name": "gpui-component",
       "repository": "https://github.com/longbridge/gpui-component.git",
-      "commit": "48b96bd73944d0ca719850ba30975e3768fa2deb",
+      "commit": "570131a757d08c3d85421d8bb9cfb264b023b9e9",
       "path": "vendor/gpui-component",
       "role": "frozen UI component source and GPUI dependency graph",
       "license": "Apache-2.0"
@@ -46,7 +46,7 @@
     "gpui": "package gpui-pre, versions 0.3.5 (published gpui-kit 0.6.1, checksum 2a9ca98fdcad06276de623c2f48ebd710f1e7724eebef2f2673c583e85dc8335) + 0.3.6 (vendor/gpui-component workspace =0.3.6 pin)"
   },
   "integrity": {
-    "cargo_lock_sha256": "d769bf08273d7678cacf8115843c21832f24064ba652cc3d1f0b7087cbde4e72",
+    "cargo_lock_sha256": "7305902fb5e8980f5fca4879494e801a7b9d44fdf0ecdd27cdc1db2c56db8fc4",
     "cargo_vendor_manifest_sha256": "d8fade4c664597cdec9b3f176d7e615981a83e346ccbe70f6f2a9657e4671e79"
   }
 }
