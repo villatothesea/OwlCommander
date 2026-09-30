@@ -27,8 +27,12 @@ separate elevated process.
    default pipe ACL rejects the medium-IL client outright.
    Length-prefixed UTF-8 frames: `S`/`Q`/`X` in, `S`/`H`/`D`/`E` out.
 3. Index = per-volume slot vec `(name, name_lower, parent_idx, flags)`;
-   paths resolved lazily over the parent chain. USN-journal deltas land in a
-   later milestone; until then results are a build-time snapshot.
+   paths resolved lazily over the parent chain. USN Journal deltas
+   (`FSCTL_READ_USN_JOURNAL`, ~1.5 s poll per volume) fold
+   create/delete/rename into `Index::apply_usn` under a `RwLock`;
+   verified live: create → hit appears, rename → name follows, delete →
+   hit gone, all within one poll interval. Journal-wrap resync realigns
+   to the live head (full rebuild is a later milestone).
 4. Search results surface as a `search://<needle>` pane tab titled
    搜索结果 — one tab per query, never persisted. Entries are real local
    paths, so open/delete/drag/preview reuse the existing local executor.
@@ -47,9 +51,18 @@ non-NTFS scope → existing fd/rg/walker path. `kick_search_listing` runs
 the fallback in-process and labels the backend in the status line.
 fd/rg stay embedded until the index path ships.
 
+Scope: `search://<needle>?root=<dir>` (minimal %-encoding) restricts the
+index query to a subtree; Enter in the chrome search box passes the
+active pane path when 「搜索当前文件夹」 mode is on. While the index is
+building the pane waits for Ready (75 s cap) instead of immediately
+falling back to the slow whole-volume walker.
+
 ## Status
 
-Helper + pipe + `search://` provider committed on `search-index-poc`.
-Verified: UAC spawn, pipe ACL, `desktop.ini` → 173 hits / 176 ms across
-three volumes, unit tests for path resolution/scope/orphans, dev build
-launches. Interactive Enter→tab flow pending manual Windows validation.
+Helper + pipe + `search://` provider + USN deltas + scoped queries
+committed on `search-index-poc`. Verified on this machine (Win11 x64):
+UAC spawn, pipe ACL, `desktop.ini` → 173 hits / 176 ms across three
+volumes, live USN create/rename/delete tracking, unit tests for path
+resolution/scope/orphans/USN apply, dev build launches.
+Also fixed in passing: user keymap's `i` → forward binding dropped the
+`!Input` context and swallowed the letter while renaming.
