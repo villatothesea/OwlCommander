@@ -34,18 +34,24 @@ separate elevated process.
    hit gone, all within one poll interval. Journal-wrap resync realigns
    to the live head (full rebuild is a later milestone).
 4. Search results surface as a `search://<needle>` pane appended at the
-   right edge of the current workspace — one pane per query, never
-   persisted. Entries are real local paths, so open/delete/drag/preview
-   reuse the existing local executor. Implemented:
-   `PaneProvider::Search`, `attach_search`/`kick_search_listing` (bg thread
-   + gen counter like the remote provider), `navigate_to` and
+   right edge of the current workspace — never persisted, one reused
+   pane per workspace. There is no chrome search box: Ctrl+F (FocusFind)
+   opens/refocuses the pane, its breadcrumb slot hosts a live query
+   `Input`, and every keystroke retargets the query via
+   `apply_path_no_history` (gen counter drops stale results; search://
+   URLs never enter nav history). Matched substrings are highlighted
+   in-place via `highlight_keyword_spans`; Enter in the query box blurs
+   so row keys act on results again; `escape --search` (CancelSearch)
+   closes the pane. Entries are real local paths, so open/delete/drag/
+   preview reuse the existing local executor. Implemented:
+   `PaneProvider::Search`, `attach_search`/`kick_search_listing` (bg
+   thread + gen counter like the remote provider), `navigate_to` and
    `apply_path_no_history` accept `search://`, `persist_session` skips
-   `search://` paths. Enter in the chrome search box calls
-   `CenterShell::add_search_pane` (splits right of `rightmost_leaf_id`,
-   then activates the new pane). Row-level ops work on real paths;
-   cwd-level ops (paste target, create-in-pane, bulk rename via
-   `is_special`) are blocked with a status hint. The right dock is hidden
-   by default; `layout-toggle-right` brings it back.
+   `search://` paths, `CenterShell::add_search_pane` splits right of
+   `rightmost_leaf_id` then activates the new pane. Row-level ops work
+   on real paths; cwd-level ops (paste target, create-in-pane, bulk
+   rename via `is_special`) are blocked with a status hint. The right
+   dock is hidden by default; `layout-toggle-right` brings it back.
 
 ## Fallback ladder
 
