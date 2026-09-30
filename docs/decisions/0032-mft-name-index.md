@@ -32,15 +32,24 @@ separate elevated process.
 4. Search results surface as a `search://<needle>` pane tab titled
    搜索结果 — one tab per query, never persisted. Entries are real local
    paths, so open/delete/drag/preview reuse the existing local executor.
-   Not yet implemented — this commit only proves helper+pipe+query.
+   Implemented: `PaneProvider::Search`, `attach_search`/`kick_search_listing`
+   (bg thread + gen counter like the remote provider), `navigate_to` and
+   `apply_path_no_history` accept `search://`, `persist_session` skips tabs
+   holding a `search://` path. Enter in the chrome search box calls
+   `CenterShell::add_search_tab`. Row-level ops work on real paths; cwd-level
+   ops (paste target, create-in-pane, bulk rename via `is_special`) are
+   blocked with a status hint.
 
 ## Fallback ladder
 
-index ready → index helper; UAC declined or non-NTFS scope → existing
-fd/rg/walker path. fd/rg stay embedded until the index path ships.
+index ready → index helper; UAC declined / index still building /
+non-NTFS scope → existing fd/rg/walker path. `kick_search_listing` runs
+the fallback in-process and labels the backend in the status line.
+fd/rg stay embedded until the index path ships.
 
 ## Status
 
-POC + helper skeleton committed on `search-index-poc` (submodule
-`85fcadef`). Verified: UAC spawn, pipe ACL, `desktop.ini` → 173 hits /
-176 ms across three volumes, unit tests for path resolution/scope/orphans.
+Helper + pipe + `search://` provider committed on `search-index-poc`.
+Verified: UAC spawn, pipe ACL, `desktop.ini` → 173 hits / 176 ms across
+three volumes, unit tests for path resolution/scope/orphans, dev build
+launches. Interactive Enter→tab flow pending manual Windows validation.
