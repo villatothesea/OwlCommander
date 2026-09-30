@@ -33,16 +33,19 @@ separate elevated process.
    verified live: create → hit appears, rename → name follows, delete →
    hit gone, all within one poll interval. Journal-wrap resync realigns
    to the live head (full rebuild is a later milestone).
-4. Search results surface as a `search://<needle>` pane tab titled
-   搜索结果 — one tab per query, never persisted. Entries are real local
-   paths, so open/delete/drag/preview reuse the existing local executor.
-   Implemented: `PaneProvider::Search`, `attach_search`/`kick_search_listing`
-   (bg thread + gen counter like the remote provider), `navigate_to` and
-   `apply_path_no_history` accept `search://`, `persist_session` skips tabs
-   holding a `search://` path. Enter in the chrome search box calls
-   `CenterShell::add_search_tab`. Row-level ops work on real paths; cwd-level
-   ops (paste target, create-in-pane, bulk rename via `is_special`) are
-   blocked with a status hint.
+4. Search results surface as a `search://<needle>` pane appended at the
+   right edge of the current workspace — one pane per query, never
+   persisted. Entries are real local paths, so open/delete/drag/preview
+   reuse the existing local executor. Implemented:
+   `PaneProvider::Search`, `attach_search`/`kick_search_listing` (bg thread
+   + gen counter like the remote provider), `navigate_to` and
+   `apply_path_no_history` accept `search://`, `persist_session` skips
+   `search://` paths. Enter in the chrome search box calls
+   `CenterShell::add_search_pane` (splits right of `rightmost_leaf_id`,
+   then activates the new pane). Row-level ops work on real paths;
+   cwd-level ops (paste target, create-in-pane, bulk rename via
+   `is_special`) are blocked with a status hint. The right dock is hidden
+   by default; `layout-toggle-right` brings it back.
 
 ## Fallback ladder
 
