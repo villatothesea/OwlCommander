@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>功能总览 · OwlCommander</title>
+<meta name="description" content="OwlCommander 功能总览：双窗格、Location 与 provider、操作管线、预览与搜索、Windows 平台能力、配置与主题导入、开发状态。" />
+<link rel="icon" href="assets/images/owlcommander-mark.svg" />
+<link rel="stylesheet" href="css/tokens.css" />
+<link rel="stylesheet" href="css/site.css" />
+<link rel="stylesheet" href="css/app.css" />
+<script src="js/init.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">OwlCommander<small>Windows file commander</small></span>
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a href="index.html">首页</a>
+      <a href="features.html" aria-current="page">功能</a>
+      <a href="interface.html">界面巡览</a>
+      <a href="architecture.html">架构</a>
+      <a href="download.html">构建与下载</a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="mode-toggle" type="button" data-mode-toggle aria-label="切换明暗模式">
+        <svg data-icon="sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg data-icon="moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+      <a class="btn btn-primary" href="download.html">获取 OwlCommander</a>
+    </div>
+  </div>
+</header>
+
+<main>
+<section style="padding-bottom:36px">
+  <div class="container">
+    <p class="section-label">功能总览</p>
+    <h1 style="font-size:clamp(34px,4.6vw,58px);line-height:1.04;letter-spacing:-.05em;margin:18px 0 18px;max-width:900px">从定位到处理，<br />覆盖一个完整文件管理器的全部动作。</h1>
+    <p style="max-width:760px;color:var(--muted);font-size:16px">默认体验面向鼠标、触控板与 Windows 用户；yazi 的键盘命令、Lua 自动化、异步任务、插件机制、虚拟文件系统、预览管线与配置语义作为一等能力保留。</p>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container split" data-reveal>
+    <div class="split-copy">
+      <p class="section-label">01 / 浏览</p>
+      <h3>双窗格、多窗格，与可拖拽的标签页工作区。</h3>
+      <p>每个标签页拥有独立的 Location、返回/前进栈、选择模型、视图模式与预览状态。窗格可在四个方向任意添加、均分或关闭。</p>
+      <ul>
+        <li><b>列表</b>虚拟化渲染，滚动不丢失选择与锚点</li>
+        <li><b>多选</b>Space 单项、Shift 范围、v 可视模式</li>
+        <li><b>拖放</b>跨窗格默认复制，拖到文件夹为移动</li>
+        <li><b>状态栏</b>盘符容量条、已选数量、大小合计、目录体积</li>
+      </ul>
+    </div>
+    <div data-scene="select" data-app-mode="light" style="--app-h:520px" aria-label="多选与状态栏模拟"></div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container split reverse" data-reveal>
+    <div data-scene="archive" data-app-mode="light" style="--app-h:520px" aria-label="归档浏览模拟"></div>
+    <div class="split-copy">
+      <p class="section-label">02 / Location 与 provider</p>
+      <h3>本地、回收站、远程与归档，是同一种位置的不同能力。</h3>
+      <p>OwlCommander 不把每个位置压成一个本地路径。file://、trash://、sftp://、search:// 与归档 URI 都能表达，能力差异显式暴露给 UI。</p>
+      <ul>
+        <li><b>ZIP</b>作为只读虚拟目录，可浏览、预览、解压</li>
+        <li><b>SFTP</b>列举、上传、下载与远程操作由 VFS 执行器处理</li>
+        <li><b>搜索</b>fd / rg / MFT 名称索引，结果按 revision 应用</li>
+        <li><b>回收站</b>应用回收站可还原；系统回收站走 Shell</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container split" data-reveal>
+    <div class="split-copy">
+      <p class="section-label">03 / 操作</p>
+      <h3>复制、移动、删除、重命名，全部经过预检与冲突处理。</h3>
+      <p>批量重命名提供模板与逐行预览；批量新建可一次生成多个文件或文件夹；冲突时默认选择最安全的重命名，而不是静默覆盖。</p>
+      <ul>
+        <li><b>批量重命名</b>{name} {stem} {ext} {index}/{i} {index:03}</li>
+        <li><b>批量新建</b>输入数量或逐行名称</li>
+        <li><b>粘贴冲突</b>跳过 / 覆盖 / 重命名（默认）</li>
+        <li><b>永久删除</b>必须显式确认并列出受影响项</li>
+      </ul>
+    </div>
+    <div data-scene="bulkrename" data-app-mode="light" style="--app-h:520px" aria-label="批量重命名模拟"></div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container split reverse" data-reveal>
+    <div data-scene="quicklook" data-app-mode="light" style="--app-h:520px" aria-label="快速预览模拟"></div>
+    <div class="split-copy">
+      <p class="section-label">04 / 预览</p>
+      <h3>不离开列表的预览，和不假装拥有本地文件的诚实。</h3>
+      <p>右坞预览栏常驻；快速预览（Ctrl+Shift+P）把文本、图片信息、PDF 摘要、视频首帧与字体摘要直接浮在当前窗格之上。</p>
+      <ul>
+        <li><b>文本 / Markdown</b>按字节上限截断并标记</li>
+        <li><b>图片</b>受内存预算约束，超限给出说明而非卡死</li>
+        <li><b>PDF / 视频</b>依赖 pdftoppm / ffmpeg，缺失时回退系统缩略图</li>
+        <li><b>远程与归档</b>明确说明来源，不伪造本地文件</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container">
+    <div class="section-head" data-reveal>
+      <div>
+        <p class="section-label">05 / 配置与主题</p>
+        <h2>读得懂你的 yazi 配置，也接受图形化的调整。</h2>
+      </div>
+      <p>键位、隐藏项、排序、linemode 与菜单方案都能导入；外观设置覆盖字体、字号、明暗与强调色。</p>
+    </div>
+    <div data-reveal style="margin-top:6px">
+      <div data-scene="settings-menu" data-app-mode="light" aria-label="菜单设置模拟"></div>
+    </div>
+    <div data-reveal style="margin-top:24px">
+      <div data-scene="settings-keymap" data-app-mode="light" aria-label="快捷键设置模拟"></div>
+    </div>
+  </div>
+</section>
+
+<section id="roadmap" style="padding-top:0">
+  <div class="container">
+    <div class="section-head" data-reveal>
+      <div>
+        <p class="section-label">06 / 开发状态</p>
+        <h2>已验收的 POC，与仍在推进的部分。</h2>
+      </div>
+      <p>产品仍标注为开发中。以下状态取自 docs/decisions 与 phase 验收记录，而不是发布承诺。</p>
+    </div>
+    <div class="features-grid" data-reveal>
+      <article class="feature"><span class="fnum">已验收</span><h3>平台与操作</h3><p>COM broker、IFileOperation 本地操作、Explorer 拖放接线、Windows 目录 watcher、操作派发队列。</p><ul><li>决策 0001 · 0002 · 0003 · 0009</li><li>决策 0027 操作队列</li></ul></article>
+      <article class="feature"><span class="fnum">已验收</span><h3>视图与预览</h3><p>大列表虚拟化、桌面壳体、文件视口、预览管线与图像预算。</p><ul><li>决策 0005 · 0006 · 0010 · 0011</li><li>决策 0014 · 0015 预览</li></ul></article>
+      <article class="feature"><span class="fnum">已验收</span><h3>扩展与配置</h3><p>键位接线、配置与主题、从配置排序、chooser、插件运行时与 argv 表面。</p><ul><li>决策 0016 · 0017 · 0018 · 0019 · 0020</li><li>决策 0026 插件运行时</li></ul></article>
+      <article class="feature"><span class="fnum">进行中</span><h3>Provider 扩展</h3><p>SFTP 窗格、归档窗格与归档预览临时缓存已经落地，继续补齐远端能力边界。</p><ul><li>决策 0028 · 0029 · 0030</li><li>远端搜索与断线恢复</li></ul></article>
+      <article class="feature"><span class="fnum">进行中</span><h3>搜索索引</h3><p>MFT 名称索引与 fd / rg 内嵌搜索；索引预览目录已在 dist 中验证。</p><ul><li>决策 0032 名称索引</li><li>结果按目录 revision 应用</li></ul></article>
+      <article class="feature"><span class="fnum">边界</span><h3>不承诺的部分</h3><p>不把第三方终端 UI 插件原位绘制成 GUI；这是 GUI 重写不可规避的边界，而非可包装解决的问题。</p><ul><li>插件兼容契约见文档</li><li>Zed 仅审计，不作为依赖</li></ul></article>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <p>OwlCommander — GPUI 原生的 Windows 文件管理器。理念源自 yazi，而不是把 TUI 移植成 GUI。</p>
+      </div>
+      <div class="footer-col"><h4>产品</h4><a href="features.html">功能总览</a><a href="interface.html">界面巡览</a><a href="download.html">构建与下载</a></div>
+      <div class="footer-col"><h4>工程</h4><a href="architecture.html">最终架构</a><a href="architecture.html#decisions">决策记录</a><a href="architecture.html#gates">验证门禁</a></div>
+      <div class="footer-col"><h4>上游与许可</h4><a href="architecture.html#lock">UPSTREAM_LOCK</a><a href="architecture.html#lock">THIRD_PARTY_NOTICES</a><a href="features.html#roadmap">开发状态</a></div>
+    </div>
+    <div class="footer-base">
+      <span>© <span data-year>2026</span> OwlCommander · 界面模拟为浏览器渲染，不代表原生像素外观</span>
+      <span>Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only</span>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="js/app.js"></script>
+<script type="module" src="js/site.js"></script>
+</body>
+</html>

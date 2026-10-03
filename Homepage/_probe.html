@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8" />
+<link rel="stylesheet" href="css/tokens.css" />
+<link rel="stylesheet" href="css/site.css" />
+<link rel="stylesheet" href="css/app.css" />
+</head><body style="margin:0">
+<script type="module">
+import { renderScene } from './js/scenes.js';
+document.body.innerHTML = '<div style="--app-h:620px">' + renderScene('browse', 'light') + '</div>';
+const out = [];
+const pane = document.querySelector('.app-pane');
+const grid = document.querySelector('.app-pane-grid');
+const list = document.querySelector('.app-list');
+const crumbs = document.querySelector('.app-crumb');
+const detail = (label, el, props) => {
+  const cs = getComputedStyle(el);
+  out.push(label + ': ' + props.map((p) => p + '=' + cs[p]).join(' | '));
+};
+detail('grid', grid, ['display','gridTemplateRows','gridAutoRows','alignContent','alignItems','height']);
+detail('pane', pane, ['display','flexDirection','justifyContent','alignItems','alignSelf','height','minHeight','maxHeight','gridRowStart','gridRowEnd']);
+detail('crumb', crumbs, ['height','marginTop','flexShrink','flexBasis']);
+detail('list', list, ['height','flexBasis','flexGrow','minHeight','maxHeight','overflow']);
+out.push('frame=' + document.querySelector('.app-frame').getBoundingClientRect().height + ' body=' + document.querySelector('.app-body').getBoundingClientRect().height + ' crumbY=' + crumbs.getBoundingClientRect().y);
+out.push('list scrollHeight=' + list.scrollHeight + ' clientHeight=' + list.clientHeight);
+out.push('pane children: ' + [...pane.children].map((c) => c.className + '(' + Math.round(c.getBoundingClientRect().height) + ')').join(', '));
+const pre = document.createElement('pre');
+pre.id = 'probe-out';
+pre.style.font = '13px monospace';
+pre.style.whiteSpace = 'pre-wrap';
+pre.textContent = out.join('\n');
+document.body.insertBefore(pre, document.body.firstChild);
+</script>
+</body></html>

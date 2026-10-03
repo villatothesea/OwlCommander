@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh" data-mode="light"><head><meta charset="utf-8" />
+<link rel="stylesheet" href="css/tokens.css" />
+<link rel="stylesheet" href="css/site.css" />
+<link rel="stylesheet" href="css/app.css" />
+</head><body>
+<section class="hero"><div class="container">
+  <div class="hero-visual">
+    <span class="ribbon">真实界面还原</span>
+    <div data-scene="browse" data-app-mode="light"></div>
+  </div>
+</div></section>
+<script type="module">
+import { renderScene } from './js/scenes.js';
+document.querySelector('[data-scene]').innerHTML = renderScene('browse', 'light');
+const out = [];
+const q = (s) => document.querySelector(s);
+const box = (label, el) => { const r = el.getBoundingClientRect(); out.push(label + ' x' + Math.round(r.x) + ' y' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); };
+box('mount', q('[data-scene]'));
+box('app', q('.app'));
+box('frame', q('.app-frame'));
+box('body', q('.app-body'));
+box('panes', q('.app-panes'));
+box('grid', q('.app-pane-grid'));
+box('pane', q('.app-pane'));
+box('crumb', q('.app-crumb'));
+box('dock', q('.app-dock'));
+box('status', q('.app-status'));
+const cs = getComputedStyle(q('.app-pane-grid'));
+out.push('grid rows=' + cs.gridTemplateRows + ' alignContent=' + cs.alignContent);
+out.push('PANE CHILDREN:');
+[...q('.app-pane').children].forEach((c, i) => { const r = c.getBoundingClientRect(); out.push('  ' + i + ' ' + c.className + ' y' + Math.round(r.y) + ' h' + Math.round(r.height)); });
+const pcs = getComputedStyle(q('.app-pane'));
+out.push('PANE CSS: display=' + pcs.display + ' rows=' + pcs.gridTemplateRows + ' alignContent=' + pcs.alignContent + ' justifyContent=' + pcs.justifyContent + ' alignItems=' + pcs.alignItems + ' paddingTop=' + pcs.paddingTop + ' borderTop=' + pcs.borderTopWidth + ' rowGap=' + pcs.rowGap);
+const ccs = getComputedStyle(q('.app-crumb'));
+out.push('CRUMB CSS: display=' + ccs.display + ' gridRowStart=' + ccs.gridRowStart + ' marginTop=' + ccs.marginTop + ' height=' + ccs.height + ' alignSelf=' + ccs.alignSelf);
+const pre = document.createElement('pre');
+pre.style.cssText = 'font:12px monospace;background:#111;color:#eee;padding:8px;margin:0';
+pre.textContent = out.join('\n');
+document.body.appendChild(pre);
+</script>
+</body></html>

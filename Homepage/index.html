@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OwlCommander · Windows 上的双窗格文件指挥官</title>
+<meta name="description" content="OwlCommander 是 GPUI 原生的 Windows 文件管理器：保留 yazi 的键位、VFS、异步任务与插件语义，同时提供鼠标优先的完整图形界面。双窗格、SFTP、ZIP、搜索窗格、走回收站的安全操作。" />
+<link rel="icon" href="assets/images/owlcommander-mark.svg" />
+<link rel="stylesheet" href="css/tokens.css" />
+<link rel="stylesheet" href="css/site.css" />
+<link rel="stylesheet" href="css/app.css" />
+<script src="js/init.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">OwlCommander<small>Windows file commander</small></span>
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a href="index.html" aria-current="page">首页</a>
+      <a href="features.html">功能</a>
+      <a href="interface.html">界面巡览</a>
+      <a href="architecture.html">架构</a>
+      <a href="download.html">构建与下载</a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="mode-toggle" type="button" data-mode-toggle aria-label="切换明暗模式">
+        <svg data-icon="sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg data-icon="moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" hidden><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+      <a class="btn btn-primary" href="download.html">获取 OwlCommander</a>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<section class="hero">
+  <div class="container">
+    <div class="hero-copy">
+      <span class="hero-kicker"><i></i>GPUI 原生 · 不是 TUI 套壳</span>
+      <h1>把文件管理，<br />交回<em>双窗格</em>与<em>键盘</em>。</h1>
+      <p class="hero-lede">OwlCommander 保留 yazi 的键位、VFS、异步调度与插件语义，同时给你鼠标优先的完整 Windows 图形界面。左侧定位，右侧处理，一切写入都经过同一套受审计的操作管线。</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="interface.html">查看 27 个界面场景</a>
+        <a class="btn btn-ghost" href="features.html">功能总览</a>
+      </div>
+      <div class="hero-facts">
+        <div><b>2</b><span>并排窗格 · 可扩展到 3+</span></div>
+        <div><b>24px</b><span>文件行高 · 虚拟化列表</span></div>
+        <div><b>0</b><span>绕过调度器的写入</span></div>
+        <div><b>100%</b><span>本地删除走回收站</span></div>
+      </div>
+    </div>
+    <div class="hero-visual">
+      <span class="ribbon">真实界面还原</span>
+      <div data-scene="browse" data-app-mode="light" aria-label="OwlCommander 主界面模拟"></div>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="container">
+    <div class="section-head" data-reveal>
+      <div>
+        <p class="section-label">01 / 能力</p>
+        <h2>一个文件管理器该有的全部，<br />以正确的依赖方向实现。</h2>
+      </div>
+      <p>不是把功能堆进一个窗口，而是让每个能力都落在正确的层：UI 不碰磁盘，引擎不认识 GPUI，COM 不泄漏出适配器。</p>
+    </div>
+    <div class="features-grid" data-reveal>
+      <article class="feature">
+        <span class="fnum">01</span>
+        <h3>双窗格与前缀键工作流</h3>
+        <p>列表、可视化多选、跨窗格拖拽、标签页工作区。yazi 的单键在这里全部可用，鼠标也能做到同样的事。</p>
+        <ul><li>h / l / j / k 导航</li><li>Space 多选 · v 可视模式</li><li>拖到另一窗格默认复制</li></ul>
+      </article>
+      <article class="feature">
+        <span class="fnum">02</span>
+        <h3>Location 保留端到端</h3>
+        <p>本地、回收站、SFTP、ZIP 归档、搜索结果都是不同的 provider，而不是被压成一个 PathBuf。</p>
+        <ul><li>file:// · trash:// · sftp://</li><li>归档作为只读虚拟目录</li><li>能力差异显式暴露</li></ul>
+      </article>
+      <article class="feature">
+        <span class="fnum">03</span>
+        <h3>唯一的写入管线</h3>
+        <p>Intent → OperationPlan → OperationDispatcher → executor。预检、冲突、取消与进度都发生在同一条路径上。</p>
+        <ul><li>不与 Shell 各执行一次</li><li>同路径冲突预检</li><li>带 RequestId 的取消</li></ul>
+      </article>
+      <article class="feature">
+        <span class="fnum">04</span>
+        <h3>预览与搜索窗格</h3>
+        <p>文本、Markdown、图片、PDF 摘要与媒体首帧；Ctrl+F 直接生成最右侧搜索窗格，结果流式回填。</p>
+        <ul><li>归档项经临时缓存预览</li><li>fd / rg 内嵌</li><li>远程位置明确说明来源</li></ul>
+      </article>
+      <article class="feature">
+        <span class="fnum">05</span>
+        <h3>Windows 平台第一公民</h3>
+        <p>IFileOperation、Shell 图标与属性页、CF_HDROP 拖放、长路径、UNC、reparse point 与权限失败映射。</p>
+        <ul><li>系统右键菜单「逃生舱」</li><li>系统回收站读取/还原</li><li>UAC / 只读属性映射</li></ul>
+      </article>
+      <article class="feature">
+        <span class="fnum">06</span>
+        <h3>配置与主题可导入</h3>
+        <p>读取 yazi 配置与键位，主题令牌覆盖标题栏、页签、列表、状态栏与预览栏；外观设置即时生效。</p>
+        <ul><li>yazi.toml 开关导入</li><li>菜单方案可排序开关</li><li>自定义强调色与密度</li></ul>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container">
+    <div class="showcase">
+      <div class="showcase-copy" data-reveal>
+        <p class="section-label">02 / 键位优先</p>
+        <h3>键盘是主输入，鼠标是同一套动作的另一种表达。</h3>
+        <p>OwlCommander 没有把键位当成快捷键附表。它加载 yazi 的键位语义：单键导航、前缀键、可视模式、批量动作与 which-key 提示，全部映射到同一个 command registry。</p>
+        <div class="keychips">
+          <kbd>h</kbd><kbd>j</kbd><kbd>k</kbd><kbd>l</kbd><kbd>Space</kbd><kbd>v</kbd><kbd>y</kbd><kbd>x</kbd><kbd>p</kbd><kbd>d</kbd><kbd>r</kbd><kbd>o</kbd><kbd>;</kbd><kbd>/</kbd><kbd>Ctrl</kbd><kbd>F1</kbd>
+        </div>
+        <ul>
+          <li><b>;</b> 唤起 which-key，1.5 秒内再按一次执行</li>
+          <li><b>F1</b> 打开只读键位帮助，含原始 yazi 命令</li>
+          <li><b>Ctrl+P</b> 直接跳到「设置 · 快捷键」</li>
+        </ul>
+      </div>
+      <div class="showcase-app" data-reveal>
+        <div data-scene="whichkey" data-app-mode="light" aria-label="which-key 面板模拟"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="background:var(--night);color:var(--night-ink);border-top:1px solid var(--night-line);border-bottom:1px solid var(--night-line)">
+  <div class="container">
+    <div class="section-head" data-reveal>
+      <div>
+        <p class="section-label" style="color:var(--brand)">03 / 安全语义</p>
+        <h2 style="color:var(--night-ink)">每一次写入，都走同一条可审计的路。</h2>
+      </div>
+      <p style="color:var(--night-muted)">没有旁路，没有双重执行。删除优先回收站，非本地 provider 永远由其 VFS 执行器处理。</p>
+    </div>
+    <div class="flow" data-reveal>
+      <div class="flow-step"><div class="k">STEP 01</div><h3>Intent</h3><p>用户动作被规约为带目标的意图，附带 RequestId 与 LocationRevision。</p></div>
+      <div class="flow-step"><div class="k">STEP 02</div><h3>OperationPlan</h3><p>能力、同路径冲突、源目标相同、权限、磁盘空间与覆盖全部预检。</p></div>
+      <div class="flow-step"><div class="k">STEP 03</div><h3>OperationDispatcher</h3><p>唯一拥有写权限的模块；决定走 Shell 还是 VFS，不做两次。</p></div>
+      <div class="flow-step"><div class="k">STEP 04</div><h3>Executor</h3><p>本地走 IFileOperation；远程与归档走 Yazi VFS executor。</p><div class="arrow">→ 任务中心 · 可取消 · 可追踪</div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="container">
+    <div class="section-head" data-reveal>
+      <div>
+        <p class="section-label">04 / 平台能力</p>
+        <h2>为 Windows 写成，而不是移植过来。</h2>
+      </div>
+      <p>平台细节留在适配器里，向上只暴露稳定的 Location 与 capability。</p>
+    </div>
+    <div class="plat-grid" data-reveal>
+      <div class="plat"><div class="t">Shell</div><h3>IFileOperation</h3><p>复制、移动、重命名与删除的系统进度、冲突体验与回收站语义。</p></div>
+      <div class="plat"><div class="t">Drag &amp; Drop</div><h3>CF_HDROP</h3><p>Explorer 与应用内拖放，按 Ctrl / Shift / Alt 显示复制、移动、链接效果。</p></div>
+      <div class="plat"><div class="t">Namespace</div><h3>长路径 · UNC · reparse</h3><p>盘符、UNC、只读/隐藏/系统属性与 UAC 权限失败统一映射。</p></div>
+      <div class="plat"><div class="t">Index</div><h3>名称索引</h3><p>MFT 名称索引与 fd / rg 内嵌，搜索结果按目录 revision 应用。</p></div>
+    </div>
+    <div class="callout" style="margin-top:26px" data-reveal>
+      <b>边界即契约：</b>GUI 绝不直接访问 <code>std::fs</code> 或 Windows Shell；引擎绝不引用 GPUI 类型；COM 接口指针不跨越线程边界，STA 工作固定在文档化的 broker 线程上。
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container">
+    <div class="section-head" data-reveal>
+      <div>
+        <p class="section-label">05 / 界面巡览</p>
+        <h2>把真实界面，逐页摊开。</h2>
+      </div>
+      <p>下面三张取自官网的模拟渲染，完整 27 个场景在「界面巡览」页，可用浅色/深色与方向键切换。</p>
+    </div>
+    <div class="showcase" data-reveal>
+      <div class="showcase-app" style="margin-top:0"><div data-scene="search" data-app-mode="light" aria-label="搜索窗格模拟"></div></div>
+      <div class="showcase-app"><div data-scene="settings-appearance" data-app-mode="light" aria-label="设置外观模拟"></div></div>
+    </div>
+    <div class="hero-cta" style="margin-top:24px" data-reveal>
+      <a class="btn btn-accent" href="interface.html">进入完整界面巡览</a>
+      <a class="btn btn-ghost" href="architecture.html">阅读架构与决策</a>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container">
+    <div class="section-head" data-reveal>
+      <div>
+        <p class="section-label">06 / 架构</p>
+        <h2>依赖只能由上至下。</h2>
+      </div>
+      <p>八个 crate 组成一条清晰的路径，从 GPUI 视图一直到平台适配器。</p>
+    </div>
+    <div class="arch" data-reveal>
+      <div class="arch-layer accent"><div class="name">gpui-shell<small>GPUI</small></div><div class="pills"><span>Window</span><span>TitleBar</span><span>Tabs</span><span>Sidebar</span><span>Dock</span><span>Dialog</span><span>Notification</span></div></div>
+      <div class="arch-layer"><div class="name">yazi-gui-ui<small>views</small></div><div class="pills"><span>FileViewport</span><span>PreviewPane</span><span>Operation UI</span><span>Search</span><span>Settings</span><span>PluginHost</span></div></div>
+      <div class="arch-layer"><div class="name">yazi-gui-application<small>reducers</small></div><div class="pills"><span>Action dispatcher</span><span>Window session</span><span>Command registry</span><span>DTO</span></div></div>
+      <div class="arch-layer"><div class="name">yazi-gui-bridge<small>boundary</small></div><div class="pills"><span>Engine API</span><span>Event stream</span><span>Cancellation</span><span>Plugin UI IR</span></div></div>
+      <div class="arch-layer"><div class="name">yazi-engine<small>frozen fork</small></div><div class="pills"><span>Core</span><span>VFS</span><span>Scheduler</span><span>Watcher</span><span>Plugin</span><span>Config</span><span>DDS</span></div></div>
+      <div class="arch-layer"><div class="name">platform-windows<small>adapters</small></div><div class="pills"><span>COM Shell</span><span>IFileOperation</span><span>Recycle Bin</span><span>D&amp;D</span><span>Thumbnails</span><span>IME</span></div></div>
+    </div>
+    <p class="arch-note" data-reveal>上游源码在 <code>vendor/{yazi, gpui-component, zed}</code> 中冻结；版本与提交记录在 UPSTREAM_LOCK.json，是不可漂移的单一基线。</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <p>OwlCommander — GPUI 原生的 Windows 文件管理器。理念源自 yazi，而不是把 TUI 移植成 GUI。</p>
+      </div>
+      <div class="footer-col">
+        <h4>产品</h4>
+        <a href="features.html">功能总览</a>
+        <a href="interface.html">界面巡览</a>
+        <a href="download.html">构建与下载</a>
+      </div>
+      <div class="footer-col">
+        <h4>工程</h4>
+        <a href="architecture.html">最终架构</a>
+        <a href="architecture.html#decisions">决策记录</a>
+        <a href="architecture.html#gates">验证门禁</a>
+      </div>
+      <div class="footer-col">
+        <h4>上游与许可</h4>
+        <a href="architecture.html#lock">UPSTREAM_LOCK</a>
+        <a href="architecture.html#lock">THIRD_PARTY_NOTICES</a>
+        <a href="features.html#roadmap">开发状态</a>
+      </div>
+    </div>
+    <div class="footer-base">
+      <span>© <span data-year>2026</span> OwlCommander · 界面模拟为浏览器渲染，不代表原生像素外观</span>
+      <span>Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only</span>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="js/app.js"></script>
+<script type="module" src="js/site.js"></script>
+</body>
+</html>
