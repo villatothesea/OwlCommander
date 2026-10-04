@@ -61,10 +61,12 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 2. ~~bulk rename~~ landed: the toolbar "Bulk rename" button opens the overlay directly.
 3. **Path-variant copy** (parent dir / file name / file URL): reachable via the command palette (toolbar already has a palette entry); context-menu items left for later.
 4. ~~SFTP `test_connect` / `sftp_batch` / `update_bookmark`~~ landed: the remote overlay gained "Test connection" and "Open in pane" buttons plus a `;`-separated batch input; bookmark save was already upsert.
-5. ~~external-tool probing~~ landed: Settings · Operations gained a "Dependency check" card (fd/rg/poppler/ffmpeg/OpenSSH real availability + install hints). `preview_*` toml params are not exposed because the preview renderer doesn't consume them yet.
+5. ~~external-tool probing~~ landed: Settings · Operations gained a "Dependency check" card (fd/rg/poppler/ffmpeg/OpenSSH real availability + install hints). `preview_*` toml params landed in the settings "Advanced · yazi.toml" group (wrap/tab_size/max_width/max_height are consumed by the preview renderer; `image_filter` persists but has no renderer hook yet).
 6. ~~DDS `emit_dds_refresh`~~: the command palette "Broadcast DDS refresh" is wired (earlier batch).
 7. ~~Spotter / zoxide / Which-key / visual mode~~: command-palette items complete; the new toolbar "Command palette" button is the mouse discovery path.
 8. ~~command palette & shortcut reference~~ landed: the toolbar gained permanent "Command palette" and "Keyboard shortcuts" buttons.
+9. ~~Advanced yazi.toml settings~~ landed: `sort_sensitive`, `scrolloff`, `mouse_events` (click), `title_format`, `mgr.ratio`, theme flavors, and `preview.*` gained settings-page controls that persist through `write_user_mgr_overrides` / `write_user_theme_flavors`.
+10. ~~pane file-tree view~~ landed: each pane toggles between the flat list and a hierarchical file tree (header toggle or layout menu); tree supports expand/collapse, selection, double-click to drill into directories, and keyboard navigation.
 
 ---
 
@@ -189,10 +191,10 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 - **Suggested entry**: toolbar already
 
 ### `yazi_ops::recycle_path` / `restore_from_trash`
-- **Purpose**: the module provides stage/restore APIs that could power fine-grained "recover from staging" after deletes. Main uses its own local recycle wrapper and never calls these two functions, leaving product layer and module API on separate tracks; there's also no standalone "restore from staging" GUI entry.
+- **Purpose**: the module provides stage/restore APIs that could power fine-grained "recover from staging" after deletes. The main.rs local recycle wrapper has been removed — delete/restore now call `yazi_ops::recycle_path` / `restore_from_trash` directly, so the product layer and module API share one track; there's still no standalone "restore from staging" GUI entry.
 - **Scenario**: during a batch tidy you staged a config you shouldn't have and want to recover just two items without disturbing the whole undo stack. Today users can only rely on app undo or the system Recycle Bin, unaware a stage API exists. After unifying the wrapper: the undo-stack UI exposes "Restore from staging", consistent with the delete pipeline.
-- **GUI status**: code, no entry
-- **Suggested entry**: unify with the main local wrapper; undo-stack UI exposes "Restore from staging"
+- **GUI status**: partial entry
+- **Suggested entry**: ~~unify with the main local wrapper~~ (done); undo-stack UI exposes "Restore from staging"
 
 ### Extract zip (`ExtractArchive`)
 - **Purpose**: extracts a selected archive in place — one less round trip to external unzip software. Good for inspecting a build-artifact zip immediately.
@@ -257,10 +259,10 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 - **Suggested entry**: toolbar "Quick Look"
 
 ### `preview.wrap` / `max_width` / `max_height` / `tab_size` / `image_filter`
-- **Purpose**: the `yazi.toml` preview parameters: wrapping, max dimensions, tab width, scaling filter, etc. Improves long-line readability and big-image performance, but the advanced settings area doesn't expose them — hand-editing toml is required.
-- **Scenario**: long log lines truncated in preview, or big images stuttering: today you edit the config then Ctrl+Shift+R. After adding: a "Preview" settings group edits wrap/max_width/etc. and writes back.
-- **GUI status**: code, no entry
-- **Suggested entry**: "Preview" settings group (currently not exposed in the advanced area)
+- **Purpose**: the `yazi.toml` preview parameters: wrapping, max dimensions, tab width, scaling filter, etc. Improves long-line readability and big-image performance.
+- **Scenario**: long log lines truncated in preview, or big images stuttering: the "Advanced · yazi.toml" settings group exposes wrap/tab_size/max_width/max_height/image_filter and writes back to toml; wrap/tabs/dimensions repaint the preview live.
+- **GUI status**: partial entry
+- **Suggested entry**: settings group landed; `image_filter` persists but the preview renderer does not consume it yet (no GPUI sampling-filter hook)
 
 ### External-tool probing (pdftoppm/mutool/ffmpeg)
 - **Purpose**: detect whether PDF/video preview dependencies exist on the machine and gate capabilities accordingly. Without a status indicator, users see a blank preview and can't tell a corrupt file from a missing tool.
@@ -297,10 +299,10 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 - **Suggested entry**: layout menu already
 
 ### `mgr.ratio` (parent/current/preview proportions)
-- **Purpose**: configures the widths of yazi's three columns (parent/current/preview) for small or ultrawide screens. The field reads and writes, but the GUI only reads — no slider, so users must edit toml.
-- **Scenario**: on a laptop, widen the current list and narrow the preview: drag parent/current/preview sliders under a "Layout proportions" setting, written back to `mgr.ratio`.
-- **GUI status**: code, no entry
-- **Suggested entry**: "Layout proportions" setting; currently read-only config field
+- **Purpose**: configures the widths of yazi's three columns (parent/current/preview) for small or ultrawide screens.
+- **Scenario**: on a laptop, widen the current list and narrow the preview: the "Advanced · yazi.toml" settings group exposes a ratio input + Apply button that resizes the left/right docks live and writes back to `mgr.ratio`.
+- **GUI status**: full entry
+- **Suggested entry**: "Advanced · yazi.toml" ratio input + Apply
 
 ---
 
@@ -383,16 +385,16 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 - **Suggested entry**: status-bar DDS indicator (port/last message)
 
 ### `emit_dds_refresh`
-- **Purpose**: broadcasts a refresh over LAN, telling other instances/tools "the disk changed". **Currently has no callers** — dead code.
+- **Purpose**: broadcasts a refresh over LAN, telling other instances/tools "the disk changed".
 - **Scenario**: two OwlCommander windows on this machine; after a batch rename on one side you want the other to refresh immediately: a toolbar/palette "Broadcast DDS refresh" → the peer polls it and updates.
-- **GUI status**: code, no entry
-- **Suggested entry**: toolbar/palette "Broadcast DDS refresh"; **currently no callers**
+- **GUI status**: full entry
+- **Suggested entry**: command palette "Broadcast DDS refresh" already wired
 
 ### DDS drop-folder fallback
-- **Purpose**: when UDP fails, writes a stamp into a drop directory so the refresh signal still arrives. Troubleshooting needs a way to open that directory and check the stamp.
+- **Purpose**: when UDP fails, writes a stamp into a drop directory so the refresh signal still arrives. Both directions are now live: senders write uniquely-named `kind-*.ping` files and `poll_dds` scans the drop folder, converts raw-path or JSON payloads back into DDS messages (kind restored from the filename), routes them through the normal DDS handler, and deletes processed files.
 - **Scenario**: corporate network blocks UDP: a settings "Open DDS drop folder" shows whether the stamp is being written, confirming the fallback path works.
-- **GUI status**: code, no entry
-- **Suggested entry**: settings "Open DDS drop folder"
+- **GUI status**: partial entry
+- **Suggested entry**: receive path wired; settings "Open DDS drop folder" still missing
 
 ### Chooser CLI mode
 - **Purpose**: invoked as an external path picker, writes the path and exits; the banner provides confirm/cancel. Not a resident feature, but required for integration scenarios.
@@ -423,34 +425,34 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 - **Suggested entry**: settings cycle button exists; missing toolbar and column-header menu
 
 ### `sort_sensitive`
-- **Purpose**: controls case-sensitive sorting — affects readable ordering in directories mixing `A`/`a`. Config field exists; no settings switch.
+- **Purpose**: controls case-sensitive sorting — affects readable ordering in directories mixing `A`/`a`.
 - **Scenario**: a directory shared between Windows and Linux with mixed-case files: toggle `sort_sensitive` in settings so the order matches the team's convention.
-- **GUI status**: code, no entry
-- **Suggested entry**: settings switch
+- **GUI status**: full entry
+- **Suggested entry**: settings "Advanced · yazi.toml" toggle (synced to every pane)
 
 ### `scrolloff`
 - **Purpose**: keeps margin lines between the cursor and list edges — fewer "cursor hugging the edge with no context" moments during keyboard navigation.
 - **Scenario**: quickly walking a long list by keyboard: set `scrolloff` to 3 so the cursor always keeps three lines of context.
-- **GUI status**: code, no entry
-- **Suggested entry**: settings number input
+- **GUI status**: full entry
+- **Suggested entry**: settings "Advanced · yazi.toml" stepper (applied on every selection move, including find jumps and tree navigation)
 
 ### `mouse_events`
 - **Purpose**: configures which mouse behaviors are active (click, wheel, etc.) — reduces conflicts with system gestures and mistaps.
 - **Scenario**: touchpad mistaps keep jumping the selection: disable part of `mouse_events` in settings.
-- **GUI status**: code, no entry
-- **Suggested entry**: settings multi-select
+- **GUI status**: partial entry
+- **Suggested entry**: settings toggle gates row click/double-click on both list and tree; scrolling stays handled by the virtualized list (scroll sub-token not split out)
 
 ### `title_format`
 - **Purpose**: custom window-title template (may include cwd) — distinguishes instances in the taskbar with multiple windows.
 - **Scenario**: two side-by-side windows on production vs local: include a short path name in the title template so the taskbar stops showing the same app name twice.
-- **GUI status**: code, no entry
-- **Suggested entry**: settings text input
+- **GUI status**: full entry
+- **Suggested entry**: settings "Advanced · yazi.toml" text input (`{cwd}` / `{app}` / `{name}` substitutions, applied live)
 
 ### `theme_flavor_dark` / `light`
 - **Purpose**: hooks the `theme.toml` dark/light flavors — a different layer from the in-app theme switch. Today only the app theme is switchable; Yazi flavors can't be picked.
-- **Scenario**: you want a community flavor's icon/list colors: an appearance-page "Yazi flavor" dropdown picks the dark/light flavor and reloads.
-- **GUI status**: code, no entry
-- **Suggested entry**: appearance page "Yazi flavor"; currently only the in-app theme switch
+- **Scenario**: you want a community flavor's icon/list colors: the settings "Advanced · yazi.toml" dark/light flavor inputs write back to `theme.toml`'s `[flavor]` section.
+- **GUI status**: full entry
+- **Suggested entry**: settings "Advanced · yazi.toml" flavor inputs + `write_user_theme_flavors` section-level persistence
 
 ### Opener rules (`OpenerRule` / `open_with_opener_or_system`)
 - **Purpose**: picks the external command per extension; the open path is wired, but there's no settings-page rule editor — editing rules still means hand-writing toml.
