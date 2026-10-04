@@ -1,23 +1,19 @@
-//! App-level settings persisted to `%APPDATA%/DuckCommander/app-settings.json`.
+//! App-level settings: `%APPDATA%/OwlCommander/` (per-user) or `<exe>/Data/` (portable).
+// Settings schema + sidebar tree ops; handlers wired as features land.
+#![allow(dead_code)]
+
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaneClickMode {
     /// Single-click selects (default).
+    #[default]
     Select,
     /// Single-click opens / navigates.
     Open,
 }
-
-impl Default for PaneClickMode {
-    fn default() -> Self {
-        Self::Select
-    }
-}
-
-
 
 /// Workspace tab chrome style (default Segmented). Applied by titlebar TabBar;
 /// no live chrome chooser row (removed — was expensive: 5 TabBars).
@@ -52,21 +48,15 @@ impl WorkspaceTabStyle {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CrossPaneDragMode {
     /// Drop onto other pane background copies (default).
+    #[default]
     Copy,
     /// Drop onto other pane background moves.
     Move,
 }
-
-impl Default for CrossPaneDragMode {
-    fn default() -> Self {
-        Self::Copy
-    }
-}
-
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,41 +72,39 @@ pub enum MenuItemKind {
     GroupHeader,
 }
 
-
 /// Where a native menu verb is meant to appear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MenuScope {
-    /// 文件右键
+    /// File context menu
     File,
-    /// 文件夹右键
+    /// Folder context menu
     Folder,
-    /// 文件或文件夹右键
+    /// File-or-folder context menu
     FileAndFolder,
-    /// 空白区域右键
+    /// Blank-area context menu
     Blank,
-    /// 多处可用（工具栏/布局等）
+    /// Available in multiple places (toolbar/layout etc.)
     #[default]
     Universal,
 }
 
 impl MenuScope {
-    pub fn label_zh(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::File => "文件",
-            Self::Folder => "文件夹",
-            Self::FileAndFolder => "文件/文件夹",
-            Self::Blank => "空白",
-            Self::Universal => "通用",
+            Self::File => "File",
+            Self::Folder => "Folder",
+            Self::FileAndFolder => "File/Folder",
+            Self::Blank => "Blank",
+            Self::Universal => "All",
         }
     }
 
-    /// Settings 「适用」 column text, e.g. `适用：空白`.
+    /// Settings "Applies" column text, e.g. `Applies: Blank`.
     pub fn settings_prefix(self) -> String {
-        format!("适用：{}", self.label_zh())
+        format!("Applies: {}", self.label())
     }
 }
-
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MenuItem {
@@ -127,7 +115,7 @@ pub struct MenuItem {
     pub visible: bool,
     #[serde(default)]
     pub group: String,
-    /// Short Chinese description for settings table 「说明」 column.
+    /// Short description for the settings table "Notes" column.
     #[serde(default)]
     pub description: String,
     /// Which surface this verb applies to (folder / file / blank / universal).
@@ -150,7 +138,6 @@ pub struct MenuScheme {
     pub items: Vec<MenuItem>,
 }
 
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShortcutKind {
@@ -166,6 +153,9 @@ pub enum SidebarNode {
         name: String,
         #[serde(default = "default_true")]
         expanded: bool,
+        /// Optional hex tint for the group row and its children (None = default gray).
+        #[serde(default)]
+        color: Option<String>,
         #[serde(default)]
         children: Vec<SidebarNode>,
     },
@@ -178,30 +168,29 @@ pub enum SidebarNode {
     },
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeColors {
-    /// 顶栏
+    /// Titlebar
     pub titlebar: String,
-    /// 工具栏
+    /// Toolbar
     pub toolbar: String,
-    /// 分割线
+    /// Divider
     pub divider: String,
-    /// 背景
+    /// Background
     pub background: String,
-    /// 文字
+    /// Foreground
     pub foreground: String,
-    /// 强调色
+    /// Accent
     pub accent: String,
-    /// 选中高亮
+    /// Selection highlight
     pub selection: String,
-    /// 边框
+    /// Border
     pub border: String,
 }
 
 impl ThemeColors {
     pub fn default_dark() -> Self {
-        // Product default chrome = Kami dark (Kami 紙 / Ink Blue).
+        // Product default chrome = Kami dark (Ink Blue).
         Self::kami_dark()
     }
 
@@ -219,7 +208,7 @@ impl ThemeColors {
     }
 
     pub fn kami_dark() -> Self {
-        // Kami 紙 dark: Ink Blue #1B365D as main surface (kami.tw93.fun).
+        // Kami dark: Ink Blue #1B365D as main surface (kami.tw93.fun).
         Self {
             titlebar: "#142847".into(),
             toolbar: "#234775".into(),
@@ -233,7 +222,7 @@ impl ThemeColors {
     }
 
     pub fn kami_light() -> Self {
-        // Kami 紙 light: Ivory #FAF9F5 main + Parchment chrome + Ink Blue accent.
+        // Kami light: Ivory #FAF9F5 main + Parchment chrome + Ink Blue accent.
         Self {
             titlebar: "#F5F4ED".into(),
             toolbar: "#E8E6DC".into(),
@@ -298,16 +287,16 @@ impl ColorRole {
         Self::Border,
     ];
 
-    pub fn label_zh(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Titlebar => "顶栏",
-            Self::Toolbar => "工具栏",
-            Self::Divider => "分割线",
-            Self::Background => "背景",
-            Self::Foreground => "文字",
-            Self::Accent => "强调色",
-            Self::Selection => "选中高亮",
-            Self::Border => "边框",
+            Self::Titlebar => "Titlebar",
+            Self::Toolbar => "Toolbar",
+            Self::Divider => "Divider",
+            Self::Background => "Background",
+            Self::Foreground => "Foreground",
+            Self::Accent => "Accent",
+            Self::Selection => "Selection",
+            Self::Border => "Border",
         }
     }
 
@@ -333,11 +322,128 @@ pub struct NamedTheme {
     pub colors: ThemeColors,
 }
 
+pub const MIN_UI_FONT_SIZE: f32 = 14.0;
+pub const MAX_UI_FONT_SIZE: f32 = 22.0;
+pub const BUNDLED_MONO_FAMILY: &str = "Geist Mono";
+
+/// Roaming config folder name under `%APPDATA%` (per-user install).
+pub const APP_CONFIG_DIR: &str = "OwlCommander";
+const LEGACY_CONFIG_DIR: &str = "DuckCommander";
+const PORTABLE_FLAG_FILE: &str = "portable.flag";
+const PORTABLE_DATA_DIR: &str = "Data";
+
+/// Directory containing `OwlCommander.exe` (install root).
+pub fn install_root() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(|p| p.to_path_buf())
+}
+
+/// Portable zip / green layout: data lives next to the exe, not under APPDATA.
+pub fn is_portable_data_layout() -> bool {
+    if std::env::var("OWL_PORTABLE")
+        .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes"))
+    {
+        return true;
+    }
+    install_root().is_some_and(|root| root.join(PORTABLE_FLAG_FILE).is_file())
+}
+
+fn app_data_base() -> Option<PathBuf> {
+    std::env::var("APPDATA")
+        .ok()
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|home| PathBuf::from(home).join(".config"))
+        })
+}
+
+/// Directory used for new writes (created on save).
+pub fn config_dir() -> PathBuf {
+    if is_portable_data_layout() {
+        return install_root()
+            .map(|root| root.join(PORTABLE_DATA_DIR))
+            .unwrap_or_else(|| PathBuf::from(PORTABLE_DATA_DIR));
+    }
+    app_data_base()
+        .map(|base| base.join(APP_CONFIG_DIR))
+        .unwrap_or_else(|| PathBuf::from(APP_CONFIG_DIR))
+}
+
+/// Resolve a config file for reading (prefer OwlCommander, fall back to legacy DuckCommander).
+pub fn config_file_for_read(name: &str) -> PathBuf {
+    if is_portable_data_layout() {
+        return config_dir().join(name);
+    }
+    let Some(base) = app_data_base() else {
+        return PathBuf::from(format!("{APP_CONFIG_DIR}-{name}"));
+    };
+    let primary = base.join(APP_CONFIG_DIR).join(name);
+    if primary.exists() {
+        return primary;
+    }
+    let legacy = base.join(LEGACY_CONFIG_DIR).join(name);
+    if legacy.exists() {
+        return legacy;
+    }
+    primary
+}
+
+/// Path for writing a config file (always under OwlCommander).
+pub fn config_file_for_write(name: &str) -> PathBuf {
+    config_dir().join(name)
+}
+
+fn default_ui_font_size() -> f32 {
+    MIN_UI_FONT_SIZE
+}
+
+fn default_font_western() -> String {
+    if cfg!(target_os = "windows") {
+        "Consolas".into()
+    } else if cfg!(target_os = "macos") {
+        "Menlo".into()
+    } else {
+        "DejaVu Sans Mono".into()
+    }
+}
+
+fn default_font_cjk() -> String {
+    default_font_western()
+}
+
+fn default_font_custom() -> String {
+    BUNDLED_MONO_FAMILY.into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
     /// "dark" | "light"
     #[serde(default = "default_dark_mode")]
     pub appearance: String,
+    /// Interface rem base (px). Minimum matches legacy 14px mono UI.
+    #[serde(default = "default_ui_font_size")]
+    pub ui_font_size: f32,
+    #[serde(default = "default_font_cjk")]
+    pub font_cjk: String,
+    #[serde(default = "default_font_western")]
+    pub font_western: String,
+    /// Monospace / paths / preview (default bundled Geist Mono).
+    #[serde(default = "default_font_custom")]
+    pub font_custom: String,
+    /// When false, UI stack falls back to the platform default for this slot.
+    #[serde(default = "default_true")]
+    pub font_cjk_enabled: bool,
+    #[serde(default = "default_true")]
+    pub font_western_enabled: bool,
+    #[serde(default = "default_true")]
+    pub font_custom_enabled: bool,
+    /// When true (and western slot on), Latin UI uses the active Chinese family.
+    #[serde(default)]
+    pub font_western_follow_cjk: bool,
     #[serde(default = "ThemeColors::default_dark")]
     pub colors: ThemeColors,
     #[serde(default)]
@@ -359,15 +465,18 @@ pub struct AppSettings {
     /// Default OFF per product decision (HTML checklist historically said true — overridden).
     #[serde(default)]
     pub use_system_menu: bool,
+    /// Next launch (or immediate restart from settings) requests administrator via UAC.
+    #[serde(default = "default_false")]
+    pub run_as_administrator: bool,
     /// Optional float geometry persistence.
     #[serde(default)]
     pub settings_float: Option<FloatGeom>,
     #[serde(default)]
     pub remote_float: Option<FloatGeom>,
-    /// Left-dock 「位置」 tree (groups + shortcuts).
+    /// Left-dock Places tree (groups + shortcuts).
     #[serde(default)]
     pub places_tree: Vec<SidebarNode>,
-    /// Left-dock 「应用」 tree (groups + shortcuts).
+    /// Left-dock Apps tree (groups + shortcuts).
     #[serde(default)]
     pub apps_tree: Vec<SidebarNode>,
 }
@@ -399,6 +508,14 @@ impl Default for AppSettings {
         // light first-run is handled in load()/StoryWorkspace when GPUI is light.
         Self {
             appearance: "dark".into(),
+            ui_font_size: default_ui_font_size(),
+            font_cjk: default_font_cjk(),
+            font_western: default_font_western(),
+            font_custom: default_font_custom(),
+            font_cjk_enabled: true,
+            font_western_enabled: true,
+            font_custom_enabled: false,
+            font_western_follow_cjk: false,
             colors: ThemeColors::default_dark(),
             themes: default_builtin_themes(),
             active_theme: Some("Kami".into()),
@@ -408,6 +525,7 @@ impl Default for AppSettings {
             menu_schemes: default_menu_schemes(),
             active_menu_scheme: "custom-default".into(),
             use_system_menu: false,
+            run_as_administrator: false,
             settings_float: None,
             remote_float: None,
             places_tree: default_places_tree(),
@@ -417,6 +535,77 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    pub fn clamp_ui_font_size(size: f32) -> f32 {
+        size.clamp(MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE)
+    }
+
+    pub fn normalize_typography(&mut self) {
+        self.ui_font_size = Self::clamp_ui_font_size(self.ui_font_size);
+        if self.font_cjk.trim().is_empty() {
+            self.font_cjk = default_font_cjk();
+        }
+        if self.font_western.trim().is_empty() {
+            self.font_western = default_font_western();
+        }
+        if self.font_custom.trim().is_empty() {
+            self.font_custom = default_font_custom();
+        }
+        if self.font_western_enabled && self.font_custom_enabled {
+            self.font_custom_enabled = false;
+        }
+    }
+
+    /// Reset font family slots to shipped defaults (interface size unchanged).
+    pub fn reset_font_families(&mut self) {
+        self.font_cjk = default_font_cjk();
+        self.font_western = default_font_western();
+        self.font_custom = default_font_custom();
+        self.font_cjk_enabled = true;
+        self.font_western_enabled = true;
+        self.font_custom_enabled = false;
+        self.font_western_follow_cjk = false;
+        self.normalize_typography();
+    }
+
+    pub fn resolved_font_cjk(&self) -> String {
+        if self.font_cjk_enabled {
+            self.font_cjk.clone()
+        } else {
+            default_font_cjk()
+        }
+    }
+
+    pub fn resolved_font_western(&self) -> String {
+        if self.font_western_enabled {
+            self.font_western.clone()
+        } else {
+            default_font_western()
+        }
+    }
+
+    pub fn resolved_font_custom(&self) -> String {
+        if self.font_custom_enabled {
+            self.font_custom.clone()
+        } else {
+            default_font_custom()
+        }
+    }
+
+    /// Active Latin UI font: custom mono when that toggle is on, else western when on, else shipped default.
+    pub fn active_latin_font_family(&self) -> String {
+        if self.font_custom_enabled {
+            self.font_custom.clone()
+        } else if self.font_western_enabled {
+            if self.font_western_follow_cjk && self.font_cjk_enabled {
+                self.font_cjk.clone()
+            } else {
+                self.font_western.clone()
+            }
+        } else {
+            default_font_western()
+        }
+    }
+
     /// Ensure chrome colors match appearance / active builtin theme.
     pub fn reconcile_chrome_with_appearance(&mut self) {
         let active = self.active_theme.as_deref();
@@ -433,7 +622,10 @@ impl AppSettings {
         if active == Some("Kami") {
             let light = ThemeColors::default_light();
             let title_is_light = self.colors.titlebar.eq_ignore_ascii_case(&light.titlebar)
-                || self.colors.titlebar.eq_ignore_ascii_case(&ThemeColors::kami_light().titlebar);
+                || self
+                    .colors
+                    .titlebar
+                    .eq_ignore_ascii_case(&ThemeColors::kami_light().titlebar);
             if title_is_light {
                 self.colors = ThemeColors::kami_dark();
                 self.appearance = "dark".into();
@@ -489,7 +681,11 @@ impl AppSettings {
                     t.colors = fresh;
                     changed = true;
                 }
-                let want_mode = if t.name.contains("Light") { "light" } else { "dark" };
+                let want_mode = if t.name.contains("Light") {
+                    "light"
+                } else {
+                    "dark"
+                };
                 if t.mode != want_mode {
                     t.mode = want_mode.into();
                     changed = true;
@@ -548,13 +744,13 @@ pub fn default_menu_schemes() -> Vec<MenuScheme> {
     vec![
         MenuScheme {
             id: "system".into(),
-            name: "系统菜单".into(),
+            name: "System menu".into(),
             is_system: true,
             items: system_menu_verbs(),
         },
         MenuScheme {
             id: "custom-default".into(),
-            name: "自定义（基础）".into(),
+            name: "Custom (basic)".into(),
             is_system: false,
             items: common_menu_verbs(),
         },
@@ -562,379 +758,562 @@ pub fn default_menu_schemes() -> Vec<MenuScheme> {
 }
 
 pub fn common_menu_verbs() -> Vec<MenuItem> {
-    // Catalog for settings 「菜单」 + GPUI native menu (see duckcommander-context-menus.html §2.1–2.6 + §3).
+    // Catalog for the settings Menu tab + GPUI native menu (see duckcommander-context-menus.html §2.1–2.6 + §3).
     // Catalog verbs only; explicit Separator rows live in scheme.items (settings UI).
     vec![
         // —— Default ON (wired) ——
-        mi("open", "打开", "用默认关联打开选中项", "open", MenuItemKind::Open, true, MenuScope::FileAndFolder),
+        mi(
+            "open",
+            "Open",
+            "Open the selected item with the default association",
+            "open",
+            MenuItemKind::Open,
+            true,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "open-with",
-            "打开方式",
-            "选择其它应用打开",
+            "Open with",
+            "Choose another app to open with",
             "open",
             MenuItemKind::ShellVerb {
                 name: "openas".into(),
-            }, true, MenuScope::FileAndFolder),
-        mi("cut", "剪切", "剪切到剪贴板", "clipboard", MenuItemKind::Cut, true, MenuScope::FileAndFolder),
-        mi("copy", "复制", "复制到剪贴板", "clipboard", MenuItemKind::Copy, true, MenuScope::FileAndFolder),
-        mi("paste", "粘贴", "粘贴剪贴板中的文件", "clipboard", MenuItemKind::Paste, true, MenuScope::Blank),
-        mi("delete", "删除", "删除到回收站", "modify", MenuItemKind::Delete, true, MenuScope::FileAndFolder),
-        mi("rename", "重命名", "就地重命名", "modify", MenuItemKind::Rename, true, MenuScope::FileAndFolder),
+            },
+            true,
+            MenuScope::FileAndFolder,
+        ),
+        mi(
+            "cut",
+            "Cut",
+            "Cut to clipboard",
+            "clipboard",
+            MenuItemKind::Cut,
+            true,
+            MenuScope::FileAndFolder,
+        ),
+        mi(
+            "copy",
+            "Copy",
+            "Copy to clipboard",
+            "clipboard",
+            MenuItemKind::Copy,
+            true,
+            MenuScope::FileAndFolder,
+        ),
+        mi(
+            "paste",
+            "Paste",
+            "Paste files from clipboard",
+            "clipboard",
+            MenuItemKind::Paste,
+            true,
+            MenuScope::Blank,
+        ),
+        mi(
+            "delete",
+            "Delete",
+            "Delete to Recycle Bin",
+            "modify",
+            MenuItemKind::Delete,
+            true,
+            MenuScope::FileAndFolder,
+        ),
+        mi(
+            "rename",
+            "Rename",
+            "Rename in place",
+            "modify",
+            MenuItemKind::Rename,
+            true,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "new-folder",
-            "新建文件夹",
-            "在当前目录新建文件夹",
+            "New folder",
+            "New folder in the current directory",
             "new",
             MenuItemKind::ShellVerb {
                 name: "NewFolder".into(),
-            }, true, MenuScope::Blank),
+            },
+            true,
+            MenuScope::Blank,
+        ),
         mi(
             "refresh",
-            "刷新",
-            "重新扫描当前目录",
+            "Refresh",
+            "Rescan the current directory",
             "view",
             MenuItemKind::ShellVerb {
                 name: "refresh".into(),
-            }, true, MenuScope::Blank),
+            },
+            true,
+            MenuScope::Blank,
+        ),
         mi(
             "properties",
-            "属性",
-            "打开系统属性对话框",
+            "Properties",
+            "Open the system Properties dialog",
             "props",
             MenuItemKind::ShellVerb {
                 name: "properties".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
         mi(
             "open-system-menu",
-            "打开系统菜单…",
-            "弹出完整 Windows 右键菜单",
+            "Open system menu...",
+            "Show the full Windows context menu",
             "escape",
             MenuItemKind::ShellVerb {
                 name: "contextmenu".into(),
-            }, true, MenuScope::Blank),
-        // —— Default OFF (ShellVerb; unknown verbs fall through to shell context menu) ——
+            },
+            true,
+            MenuScope::Blank,
+        ),
+        // —— Default OFF (ShellVerb; each verb is dispatched, never the full system menu) ——
         mi(
             "edit",
-            "编辑",
-            "用关联应用编辑（部分类型）",
+            "Edit",
+            "Edit with the associated app (some types)",
             "open",
             MenuItemKind::ShellVerb {
                 name: "edit".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "preview",
-            "预览",
-            "快速预览选中项",
+            "Preview",
+            "Quick-look the selected item",
             "open",
             MenuItemKind::ShellVerb {
                 name: "preview".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "open-new-window",
-            "在新窗口中打开",
-            "在新的资源管理器窗口打开",
+            "Open in new window",
+            "Open in a new Explorer window",
             "open",
             MenuItemKind::ShellVerb {
                 name: "opennewwindow".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "run-as-admin",
-            "以管理员身份运行",
-            "可执行文件提权运行",
+            "Run as administrator",
+            "Run the executable elevated",
             "open",
             MenuItemKind::ShellVerb {
                 name: "runas".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "open-new-tab",
-            "在新标签中打开",
-            "在应用内新标签打开文件夹",
+            "Open in new tab",
+            "Open the folder in a new in-app tab",
             "nav",
             MenuItemKind::ShellVerb {
                 name: "opentab".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "open-in-terminal",
-            "在终端中打开",
-            "在 Windows Terminal 打开所在目录",
+            "Open in Terminal",
+            "Open its directory in Windows Terminal",
             "nav",
             MenuItemKind::ShellVerb {
                 name: "opencontainercmdhere".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "open-file-location",
-            "打开文件位置",
-            "快捷方式跳到目标所在文件夹",
+            "Open file location",
+            "Jump a shortcut to its target folder",
             "nav",
             MenuItemKind::ShellVerb {
                 name: "opencontaining".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "open-opposite",
-            "在对面窗格打开",
-            "在另一中间窗格打开",
+            "Open in the other pane",
+            "Open in another middle pane",
             "nav",
             MenuItemKind::ShellVerb {
                 name: "openopposite".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "pin-quick-access",
-            "固定到快速访问",
-            "固定文件夹到快速访问",
+            "Pin to Quick access",
+            "Pin the folder to Quick access",
             "nav",
             MenuItemKind::ShellVerb {
                 name: "pintohome".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "pin-start",
-            "固定到开始屏幕",
-            "固定到「开始」菜单",
+            "Pin to Start",
+            "Pin to the Start menu",
             "nav",
             MenuItemKind::ShellVerb {
                 name: "startpin".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "paste-shortcut",
-            "粘贴快捷方式",
-            "粘贴为快捷方式",
+            "Paste shortcut",
+            "Paste as shortcut",
             "clipboard",
             MenuItemKind::ShellVerb {
                 name: "pastelink".into(),
-            }, false, MenuScope::Blank),
+            },
+            false,
+            MenuScope::Blank,
+        ),
         mi(
             "create-shortcut",
-            "创建快捷方式",
-            "在同目录创建快捷方式",
+            "Create shortcut",
+            "Create a shortcut in the same directory",
             "clipboard",
             MenuItemKind::ShellVerb {
                 name: "link".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "copy-as-path",
-            "复制为路径",
-            "复制完整路径到剪贴板",
+            "Copy path",
+            "Copy the full path to clipboard",
             "clipboard",
             MenuItemKind::ShellVerb {
                 name: "copyaspath".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "send-to",
-            "发送到…",
-            "系统「发送到」子菜单",
+            "Send to...",
+            "System 'Send to' submenu",
             "clipboard",
             MenuItemKind::ShellVerb {
                 name: "sendto".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "share",
-            "共享",
-            "系统共享入口",
+            "Share",
+            "System share entry",
             "clipboard",
             MenuItemKind::ShellVerb {
                 name: "share".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "delete-permanent",
-            "永久删除",
-            "不经回收站直接删除",
+            "Delete permanently",
+            "Delete directly, bypassing the Recycle Bin",
             "modify",
             MenuItemKind::ShellVerb {
                 name: "shiftdelete".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "undo",
-            "撤消",
-            "撤消上一次文件操作",
+            "Undo",
+            "Undo the last file operation",
             "modify",
             MenuItemKind::ShellVerb {
                 name: "undo".into(),
-            }, false, MenuScope::Blank),
+            },
+            false,
+            MenuScope::Blank,
+        ),
         mi(
             "new-shortcut",
-            "新建快捷方式",
-            "向导创建快捷方式",
+            "New shortcut",
+            "Create a shortcut via wizard",
             "new",
             MenuItemKind::ShellVerb {
                 name: "NewLink".into(),
-            }, false, MenuScope::Blank),
+            },
+            false,
+            MenuScope::Blank,
+        ),
         mi(
             "new-text",
-            "新建文本文档",
-            "新建 .txt",
+            "New text document",
+            "New .txt",
             "new",
             MenuItemKind::ShellVerb {
                 name: "NewTextDocument".into(),
-            }, false, MenuScope::Blank),
+            },
+            false,
+            MenuScope::Blank,
+        ),
         mi(
             "new-zip",
-            "新建压缩文件夹",
-            "新建空 zip",
+            "New compressed folder",
+            "New empty zip",
             "new",
             MenuItemKind::ShellVerb {
                 name: "NewCompressedFolder".into(),
-            }, false, MenuScope::Blank),
+            },
+            false,
+            MenuScope::Blank,
+        ),
         mi(
             "view-mode",
-            "查看方式…",
-            "图标/列表/详细信息等",
+            "View...",
+            "Icons/list/details etc.",
             "view",
             MenuItemKind::ShellVerb {
                 name: "view".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "sort-by",
-            "排序方式…",
-            "按名称/日期/类型/大小",
+            "Sort by...",
+            "By name/date/type/size",
             "view",
             MenuItemKind::ShellVerb {
                 name: "arrange".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "group-by",
-            "分组依据…",
-            "无/名称/日期等",
+            "Group by...",
+            "None/name/date etc.",
             "view",
             MenuItemKind::ShellVerb {
                 name: "groupby".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "extract-all",
-            "全部提取",
-            "解压压缩包到文件夹",
+            "Extract all",
+            "Extract the archive to a folder",
             "typex",
             MenuItemKind::ShellVerb {
                 name: "extract".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "set-wallpaper",
-            "设为桌面背景",
-            "将图片设为壁纸",
+            "Set as desktop background",
+            "Set the picture as wallpaper",
             "typex",
             MenuItemKind::ShellVerb {
                 name: "setdesktopwallpaper".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "print",
-            "打印",
-            "打印可打印文件",
+            "Print",
+            "Print printable files",
             "typex",
             MenuItemKind::ShellVerb {
                 name: "print".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "format-disk",
-            "格式化…",
-            "格式化磁盘",
+            "Format...",
+            "Format the disk",
             "disk",
             MenuItemKind::ShellVerb {
                 name: "format".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "eject",
-            "弹出",
-            "弹出可移动设备",
+            "Eject",
+            "Eject the removable device",
             "disk",
             MenuItemKind::ShellVerb {
                 name: "eject".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "manage-disk",
-            "管理",
-            "打开计算机管理",
+            "Manage",
+            "Open Computer Management",
             "disk",
             MenuItemKind::ShellVerb {
                 name: "manage".into(),
-            }, false, MenuScope::FileAndFolder),
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "previous-versions",
-            "还原以前的版本",
-            "卷影复制以前的版本",
+            "Restore previous versions",
+            "Previous versions from shadow copies",
             "props",
             MenuItemKind::ShellVerb {
                 name: "previousversions".into(),
-            }, false, MenuScope::FileAndFolder),
-        // —— 便捷 (quick) — default ON ——
+            },
+            false,
+            MenuScope::FileAndFolder,
+        ),
+        // -- Quick -- default ON --
         mi(
             "send-to-places",
-            "发送到「位置」",
-            "右键文件夹或可打开文件时出现；写入左栏位置树",
+            "Send to Places",
+            "Shown when right-clicking a folder or openable file; writes to the left Places tree",
             "quick",
             MenuItemKind::ShellVerb {
                 name: "sendtoplaces".into(),
-            }, true, MenuScope::FileAndFolder),
+            },
+            true,
+            MenuScope::FileAndFolder,
+        ),
         mi(
             "send-to-apps",
-            "发送到「应用」",
-            "右键程序时出现；写入左栏应用树",
+            "Send to Apps",
+            "Shown when right-clicking a program; writes to the left Apps tree",
             "quick",
             MenuItemKind::ShellVerb {
                 name: "sendtoapps".into(),
-            }, true, MenuScope::FileAndFolder),
-        // —— 布局 (layout) — mirror toolbar layout dropdown; default ON ——
+            },
+            true,
+            MenuScope::FileAndFolder,
+        ),
+        // -- Layout -- mirrors the toolbar layout dropdown; default ON --
         mi(
             "layout-add-left",
-            "左侧添加窗格",
-            "在活动窗格左侧拆分",
+            "Add pane to the left",
+            "Split left of the active pane",
             "layout",
             MenuItemKind::ShellVerb {
                 name: "layout-add-left".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
         mi(
             "layout-add-right",
-            "右侧添加窗格",
-            "在活动窗格右侧拆分",
+            "Add pane to the right",
+            "Split right of the active pane",
             "layout",
             MenuItemKind::ShellVerb {
                 name: "layout-add-right".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
         mi(
             "layout-add-up",
-            "上方添加窗格",
-            "在活动窗格上方拆分",
+            "Add pane above",
+            "Split above the active pane",
             "layout",
             MenuItemKind::ShellVerb {
                 name: "layout-add-up".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
         mi(
             "layout-add-down",
-            "下方添加窗格",
-            "在活动窗格下方拆分",
+            "Add pane below",
+            "Split below the active pane",
             "layout",
             MenuItemKind::ShellVerb {
                 name: "layout-add-down".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
         mi(
             "layout-close",
-            "关闭窗格",
-            "关闭当前活动窗格",
+            "Close pane",
+            "Close the active pane",
             "layout",
             MenuItemKind::ShellVerb {
                 name: "layout-close".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
         mi(
             "layout-equalize",
-            "均分窗格",
-            "均分所有窗格尺寸",
+            "Equalize panes",
+            "Equalize all pane sizes",
             "layout",
             MenuItemKind::ShellVerb {
                 name: "layout-equalize".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
         mi(
             "layout-toggle-left",
-            "切换左侧栏",
-            "显示或隐藏左侧停靠栏",
+            "Toggle left dock",
+            "Show or hide the left dock",
             "layout",
             MenuItemKind::ShellVerb {
                 name: "layout-toggle-left".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
         mi(
             "layout-toggle-right",
-            "切换右侧预览",
-            "显示或隐藏右侧预览栏",
+            "Toggle right preview",
+            "Show or hide the right preview dock",
             "layout",
             MenuItemKind::ShellVerb {
                 name: "layout-toggle-right".into(),
-            }, true, MenuScope::Universal),
+            },
+            true,
+            MenuScope::Universal,
+        ),
     ]
 }
 
@@ -976,18 +1355,18 @@ pub fn menu_item_scope_for_id(id: &str) -> MenuScope {
 /// Settings UI category order (id, Chinese title, unused desc placeholder).
 pub fn native_menu_categories() -> &'static [(&'static str, &'static str, &'static str)] {
     &[
-        ("open", "打开", ""),
-        ("nav", "导航", ""),
-        ("clipboard", "剪贴板", ""),
-        ("modify", "修改", ""),
-        ("new", "新建", ""),
-        ("view", "视图", ""),
-        ("typex", "类型", ""),
-        ("disk", "磁盘", ""),
-        ("props", "属性", ""),
-        ("escape", "逃生舱", ""),
-        ("quick", "便捷", ""),
-        ("layout", "布局", ""),
+        ("open", "Open", ""),
+        ("nav", "Navigation", ""),
+        ("clipboard", "Clipboard", ""),
+        ("modify", "Modify", ""),
+        ("new", "New", ""),
+        ("view", "View", ""),
+        ("typex", "Type", ""),
+        ("disk", "Disk", ""),
+        ("props", "Properties", ""),
+        ("escape", "Escape", ""),
+        ("quick", "Quick", ""),
+        ("layout", "Layout", ""),
     ]
 }
 
@@ -998,7 +1377,7 @@ pub fn menu_group_label(group: &str) -> &'static str {
             return title;
         }
     }
-    "其它"
+    "Other"
 }
 
 /// Explorer-like verb list for the built-in system scheme (editable in settings UI).
@@ -1007,7 +1386,7 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
     vec![
         MenuItem {
             id: "sys-open".into(),
-            label: "打开".into(),
+            label: "Open".into(),
             kind: MenuItemKind::Open,
             visible: true,
             group: "file".into(),
@@ -1017,8 +1396,10 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         MenuItem {
             scope: MenuScope::Universal,
             id: "sys-open-with".into(),
-            label: "打开方式".into(),
-            kind: MenuItemKind::ShellVerb { name: "openas".into() },
+            label: "Open with".into(),
+            kind: MenuItemKind::ShellVerb {
+                name: "openas".into(),
+            },
             visible: true,
             group: "file".into(),
             description: "".into(),
@@ -1034,7 +1415,7 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         },
         MenuItem {
             id: "sys-cut".into(),
-            label: "剪切".into(),
+            label: "Cut".into(),
             kind: MenuItemKind::Cut,
             visible: true,
             group: "edit".into(),
@@ -1043,7 +1424,7 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         },
         MenuItem {
             id: "sys-copy".into(),
-            label: "复制".into(),
+            label: "Copy".into(),
             kind: MenuItemKind::Copy,
             visible: true,
             group: "edit".into(),
@@ -1052,7 +1433,7 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         },
         MenuItem {
             id: "sys-paste".into(),
-            label: "粘贴".into(),
+            label: "Paste".into(),
             kind: MenuItemKind::Paste,
             visible: true,
             group: "edit".into(),
@@ -1070,7 +1451,7 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         },
         MenuItem {
             id: "sys-delete".into(),
-            label: "删除".into(),
+            label: "Delete".into(),
             kind: MenuItemKind::Delete,
             visible: true,
             group: "file".into(),
@@ -1079,7 +1460,7 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         },
         MenuItem {
             id: "sys-rename".into(),
-            label: "重命名".into(),
+            label: "Rename".into(),
             kind: MenuItemKind::Rename,
             visible: true,
             group: "file".into(),
@@ -1098,8 +1479,10 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         MenuItem {
             scope: MenuScope::Universal,
             id: "sys-new-folder".into(),
-            label: "新建文件夹".into(),
-            kind: MenuItemKind::ShellVerb { name: "NewFolder".into() },
+            label: "New folder".into(),
+            kind: MenuItemKind::ShellVerb {
+                name: "NewFolder".into(),
+            },
             visible: true,
             group: "new".into(),
             description: "".into(),
@@ -1116,8 +1499,10 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         MenuItem {
             scope: MenuScope::Universal,
             id: "sys-properties".into(),
-            label: "属性".into(),
-            kind: MenuItemKind::ShellVerb { name: "properties".into() },
+            label: "Properties".into(),
+            kind: MenuItemKind::ShellVerb {
+                name: "properties".into(),
+            },
             visible: true,
             group: "file".into(),
             description: "".into(),
@@ -1125,8 +1510,10 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
         MenuItem {
             scope: MenuScope::Universal,
             id: "sys-refresh".into(),
-            label: "刷新".into(),
-            kind: MenuItemKind::ShellVerb { name: "refresh".into() },
+            label: "Refresh".into(),
+            kind: MenuItemKind::ShellVerb {
+                name: "refresh".into(),
+            },
             visible: true,
             group: "view".into(),
             description: "".into(),
@@ -1135,26 +1522,18 @@ pub fn system_menu_verbs() -> Vec<MenuItem> {
 }
 
 pub fn settings_path() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join("DuckCommander").join("app-settings.json");
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home)
-            .join(".config")
-            .join("DuckCommander")
-            .join("app-settings.json");
-    }
-    PathBuf::from("DuckCommander-app-settings.json")
+    config_file_for_read("app-settings.json")
 }
-
 
 /// Rewrite legacy VS Code–style blue selection (#cce8ff / #264f78) to pane greys
 /// so %APPDATA% config cannot re-inject blue into mid panes. Returns true if changed.
 pub fn migrate_cool_kami_light_selection(settings: &mut AppSettings) -> bool {
-    let cool = |h: &str| h.trim().eq_ignore_ascii_case("#E4ECF5")
-        || h.trim().eq_ignore_ascii_case("#1B365D18")
-        || h.trim().eq_ignore_ascii_case("#cce8ff")
-        || h.trim().eq_ignore_ascii_case("#bfdbfe");
+    let cool = |h: &str| {
+        h.trim().eq_ignore_ascii_case("#E4ECF5")
+            || h.trim().eq_ignore_ascii_case("#1B365D18")
+            || h.trim().eq_ignore_ascii_case("#cce8ff")
+            || h.trim().eq_ignore_ascii_case("#bfdbfe")
+    };
     let mut changed = false;
     let is_kami_light = settings
         .active_theme
@@ -1185,8 +1564,8 @@ pub fn migrate_legacy_selection_blue(settings: &mut AppSettings) -> bool {
         let s = hex.trim().trim_start_matches('#').to_ascii_lowercase();
         s == "cce8ff" || s == "264f78"
     }
-    let light = settings.appearance == "light"
-        || settings.active_theme.as_deref() == Some("Default Light");
+    let light =
+        settings.appearance == "light" || settings.active_theme.as_deref() == Some("Default Light");
     let target = if light { "#e8e8e8" } else { "#454545" };
     let mut changed = false;
     if is_legacy_blue(&settings.colors.selection) {
@@ -1233,11 +1612,12 @@ pub fn load() -> AppSettings {
             if !s.themes.iter().any(|th| th.name == "Kami") {
                 let mut head = default_builtin_themes();
                 head.retain(|th| th.name == "Kami" || th.name == "Kami Light");
-                head.extend(s.themes.drain(..));
+                head.append(&mut s.themes);
                 s.themes = head;
             }
             // Drop leftover Night Owl entries if any survived rename edge cases.
-            s.themes.retain(|th| th.name != "Night Owl" && th.name != "Night Owl Light");
+            s.themes
+                .retain(|th| th.name != "Night Owl" && th.name != "Night Owl Light");
             if s.menu_schemes.is_empty() {
                 s.menu_schemes = default_menu_schemes();
             }
@@ -1246,7 +1626,7 @@ pub fn load() -> AppSettings {
                     0,
                     MenuScheme {
                         id: "system".into(),
-                        name: "系统菜单".into(),
+                        name: "System menu".into(),
                         is_system: true,
                         items: system_menu_verbs(),
                     },
@@ -1279,13 +1659,16 @@ pub fn load() -> AppSettings {
             if s.refresh_builtin_theme_colors() {
                 need_save = true;
             }
-            if migrate_cool_kami_light_selection(&mut s) { let _ = save_preserving_sidebar(&mut s); }
+            if migrate_cool_kami_light_selection(&mut s) {
+                let _ = save_preserving_sidebar(&mut s);
+            }
             if migrate_legacy_selection_blue(&mut s) {
                 need_save = true;
             }
             if need_save {
                 let _ = save(&s);
             }
+            s.normalize_typography();
             s
         }
         Err(_) => AppSettings::default(),
@@ -1293,14 +1676,13 @@ pub fn load() -> AppSettings {
 }
 
 pub fn save(settings: &AppSettings) -> Result<(), String> {
-    let path = settings_path();
+    let path = config_file_for_write("app-settings.json");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
     std::fs::write(&path, json).map_err(|e| e.to_string())
 }
-
 
 /// Re-read places/apps trees from disk into `settings` so a StoryWorkspace UI save
 /// does not clobber LeftDockShell mutations that already flushed to JSON.
@@ -1321,7 +1703,6 @@ pub fn save_preserving_sidebar(settings: &mut AppSettings) -> Result<(), String>
     pull_sidebar_trees_from_disk(settings);
     save(settings)
 }
-
 
 /// Parse `#rgb` / `#rrggbb` / `#rrggbbaa` into 0xRRGGBB (alpha ignored).
 pub fn parse_hex_u32(hex: &str) -> Option<u32> {
@@ -1386,7 +1767,11 @@ impl AppSettings {
     }
 
     pub fn native_scheme_mut(&mut self) -> Option<&mut MenuScheme> {
-        if let Some(i) = self.menu_schemes.iter().position(|s| s.id == "custom-default") {
+        if let Some(i) = self
+            .menu_schemes
+            .iter()
+            .position(|s| s.id == "custom-default")
+        {
             return self.menu_schemes.get_mut(i);
         }
         if let Some(i) = self.menu_schemes.iter().position(|s| !s.is_system) {
@@ -1403,7 +1788,7 @@ impl AppSettings {
         let Some(scheme) = self.native_scheme_mut() else {
             self.menu_schemes.push(MenuScheme {
                 id: "custom-default".into(),
-                name: "自定义（基础）".into(),
+                name: "Custom (basic)".into(),
                 is_system: false,
                 items: catalog,
             });
@@ -1415,7 +1800,9 @@ impl AppSettings {
         let mut changed = false;
         // Strip GroupHeader only — separators are first-class editable rows.
         let before = scheme.items.len();
-        scheme.items.retain(|i| !matches!(i.kind, MenuItemKind::GroupHeader));
+        scheme
+            .items
+            .retain(|i| !matches!(i.kind, MenuItemKind::GroupHeader));
         if scheme.items.len() != before {
             changed = true;
         }
@@ -1448,7 +1835,6 @@ impl AppSettings {
         changed
     }
 
-
     /// Insert before `before_id` (or append if None). Used by settings drag-reorder.
     pub fn move_native_item_before(&mut self, id: &str, before_id: Option<&str>) -> bool {
         if before_id == Some(id) {
@@ -1472,7 +1858,6 @@ impl AppSettings {
         scheme.items.insert(insert_at, item);
         true
     }
-
 
     /// Move a native scheme item (verb or separator) by `delta` slots (−1 up / +1 down).
     pub fn move_native_item(&mut self, id: &str, delta: isize) -> bool {
@@ -1561,7 +1946,6 @@ impl AppSettings {
     }
 }
 
-
 fn new_sidebar_id() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let t = SystemTime::now()
@@ -1588,21 +1972,21 @@ pub fn make_separator_item() -> MenuItem {
         kind: MenuItemKind::Separator,
         visible: true,
         group: String::new(),
-        description: "菜单分割线".into(),
+        description: "menu separator".into(),
         scope: MenuScope::Universal,
     }
 }
 
-/// Default 「位置」 shortcuts: Desktop / Documents / Downloads (same paths as favorite_places).
+/// Default Places shortcuts: Desktop / Documents / Downloads (same paths as favorite_places).
 pub fn default_places_tree() -> Vec<SidebarNode> {
     let mut out = Vec::new();
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .unwrap_or_default();
     let candidates: &[(&str, &str)] = &[
-        ("桌面", "Desktop"),
-        ("文档", "Documents"),
-        ("下载", "Downloads"),
+        ("Desktop", "Desktop"),
+        ("Documents", "Documents"),
+        ("Downloads", "Downloads"),
     ];
     for (label, folder) in candidates {
         if home.is_empty() {
@@ -1693,7 +2077,6 @@ fn rename_node_recursive(nodes: &mut [SidebarNode], id: &str, name: &str) -> boo
     false
 }
 
-
 fn node_id(n: &SidebarNode) -> &str {
     match n {
         SidebarNode::Group { id, .. } | SidebarNode::Shortcut { id, .. } => id.as_str(),
@@ -1703,9 +2086,9 @@ fn node_id(n: &SidebarNode) -> &str {
 /// True if `node` is `id` or contains `id` anywhere in its subtree.
 fn contains_id(node: &SidebarNode, id: &str) -> bool {
     match node {
-        SidebarNode::Group { id: gid, children, .. } => {
-            gid == id || children.iter().any(|c| contains_id(c, id))
-        }
+        SidebarNode::Group {
+            id: gid, children, ..
+        } => gid == id || children.iter().any(|c| contains_id(c, id)),
         SidebarNode::Shortcut { id: sid, .. } => sid == id,
     }
 }
@@ -1741,11 +2124,7 @@ fn take_node(nodes: &mut Vec<SidebarNode>, id: &str) -> Option<SidebarNode> {
 
 /// Move node `id` to root (`parent_group_id = None`) or under a group.
 /// Rejects missing id, drop into self, or drop into a descendant of the moved group.
-pub fn move_in_tree(
-    tree: &mut Vec<SidebarNode>,
-    id: &str,
-    parent_group_id: Option<&str>,
-) -> bool {
+pub fn move_in_tree(tree: &mut Vec<SidebarNode>, id: &str, parent_group_id: Option<&str>) -> bool {
     if parent_group_id == Some(id) {
         return false;
     }
@@ -1775,9 +2154,7 @@ pub fn move_in_tree(
         }
         Some(gid) => {
             if let Some(SidebarNode::Group {
-                children,
-                expanded,
-                ..
+                children, expanded, ..
             }) = find_group_mut(tree, gid)
             {
                 *expanded = true;
@@ -1792,12 +2169,12 @@ pub fn move_in_tree(
     }
 }
 
-
-
-
 fn find_group_path(nodes: &[SidebarNode], id: &str) -> Option<Vec<usize>> {
     for (i, n) in nodes.iter().enumerate() {
-        if let SidebarNode::Group { id: gid, children, .. } = n {
+        if let SidebarNode::Group {
+            id: gid, children, ..
+        } = n
+        {
             if gid == id {
                 return Some(vec![i]);
             }
@@ -1808,6 +2185,15 @@ fn find_group_path(nodes: &[SidebarNode], id: &str) -> Option<Vec<usize>> {
         }
     }
     None
+}
+
+/// Set (or clear) a group's hex tint inside an in-memory tree.
+pub fn set_group_color_in(nodes: &mut [SidebarNode], id: &str, color: Option<String>) -> bool {
+    if let Some(SidebarNode::Group { color: c, .. }) = find_group_mut(nodes, id) {
+        *c = color;
+        return true;
+    }
+    false
 }
 
 fn find_group_mut<'a>(nodes: &'a mut [SidebarNode], id: &str) -> Option<&'a mut SidebarNode> {
@@ -1836,13 +2222,13 @@ impl AppSettings {
     }
 
     /// Add a group under places (tab=0) or apps (tab=1). Returns new group id.
-    /// Default name 「新建分组」 when `name` is empty.
+    /// Default name "New group" when `name` is empty.
     pub fn add_group(&mut self, tab: u8, name: &str) -> String {
         let id = new_sidebar_id();
         let name = {
             let t = name.trim();
             if t.is_empty() {
-                "新建分组".into()
+                "New group".into()
             } else {
                 t.to_string()
             }
@@ -1851,6 +2237,7 @@ impl AppSettings {
             id: id.clone(),
             name,
             expanded: true,
+            color: None,
             children: Vec::new(),
         };
         tree_mut(self, tab).push(node);
@@ -1869,17 +2256,15 @@ impl AppSettings {
         let _ = remove_node_recursive(tree_mut(self, tab), id);
     }
 
+    /// Set (or clear) a group's hex tint. `None` falls back to the default gray.
+    pub fn set_group_color(&mut self, tab: u8, id: &str, color: Option<String>) {
+        let _ = set_group_color_in(tree_mut(self, tab), id, color);
+    }
+
     /// Add a shortcut at root (`parent_group_id = None`) or under a group.
-    pub fn add_shortcut(
-        &mut self,
-        tab: u8,
-        parent_group_id: Option<&str>,
-        path: &str,
-        name: &str,
-    ) {
-        let is_dir = std::path::Path::new(path).is_dir()
-            || path.ends_with('\\')
-            || path.ends_with('/');
+    pub fn add_shortcut(&mut self, tab: u8, parent_group_id: Option<&str>, path: &str, name: &str) {
+        let is_dir =
+            std::path::Path::new(path).is_dir() || path.ends_with('\\') || path.ends_with('/');
         let node = SidebarNode::Shortcut {
             id: new_sidebar_id(),
             name: {
@@ -1917,9 +2302,7 @@ impl AppSettings {
     pub fn move_node(&mut self, tab: u8, id: &str, parent_group_id: Option<&str>) -> bool {
         move_in_tree(tree_mut(self, tab), id, parent_group_id)
     }
-
 }
-
 
 /// Safer active menu lookup.
 pub fn active_menu_scheme(settings: &AppSettings) -> MenuScheme {
@@ -1930,7 +2313,7 @@ pub fn active_menu_scheme(settings: &AppSettings) -> MenuScheme {
         .cloned()
         .unwrap_or_else(|| MenuScheme {
             id: "system".into(),
-            name: "系统菜单".into(),
+            name: "System menu".into(),
             is_system: true,
             items: system_menu_verbs(),
         })

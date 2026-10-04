@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OwlCommander / DuckCommander 设计令牌 · Night Owl</title>
+<title>OwlCommander / DuckCommander design tokens · Night Owl</title>
 <style>
 
 :root { color-scheme: dark light; --page-bg:#0a0a0b; --page-fg:#e8e8ea; --card:#121214; --line:#ffffff1a; --muted:#8a8a90; --accent:#82aaff; }
@@ -107,347 +107,347 @@ body.light-page h3 { color:#666; }
 </head>
 <body>
 <div class="topbar">
-  <h1>OwlCommander 设计令牌</h1>
-  <span class="sub">DuckCommander / gpui-component · 展示色板：Night Owl 深浅两色</span>
+  <h1>OwlCommander design tokens</h1>
+  <span class="sub">DuckCommander / gpui-component · display palette: Night Owl dark & light</span>
   <span class="spacer"></span>
-  <button class="btn-tog" id="pageMode" aria-pressed="false" type="button">文档页：暗色</button>
+  <button class="btn-tog" id="pageMode" aria-pressed="false" type="button">Page: dark</button>
 </div>
 <main>
-  <p class="lead">本文档说明本软件两套颜色令牌如何分工、覆盖哪些 UI 区域、以及 Night Owl（Zeron 色板权威值）在深/浅模式下的着色规则。数值来自 <code>palette.json</code>、<code>themes/night-owl.json</code> 与 dock <code>ThemeColors</code>。</p>
+  <p class="lead">This document explains how the app's two layers of color tokens divide their work, which UI regions they cover, and how Night Owl (the authoritative Zeron palette values) colors dark/light modes. Values come from <code>palette.json</code>, <code>themes/night-owl.json</code> and the dock <code>ThemeColors</code>.</p>
   <nav class="toc">
-    <a href="#overview">1. 总览</a>
-    <a href="#map">2. 令牌映射</a>
-    <a href="#swatches">3. 色板色样</a>
-    <a href="#app-chrome">4. 应用层 ThemeColors</a>
-    <a href="#mock">5. 迷你外壳示意</a>
-    <a href="#sources">来源</a>
+    <a href="#overview">1. Overview</a>
+    <a href="#map">2. Token map</a>
+    <a href="#swatches">3. Palette swatches</a>
+    <a href="#app-chrome">4. App-level ThemeColors</a>
+    <a href="#mock">5. Mini shell mock</a>
+    <a href="#sources">Sources</a>
   </nav>
 
   <section id="overview">
-    <h2>1. 总览：两层令牌</h2>
+    <h2>1. Overview: two token layers</h2>
     <div class="cards2">
       <div class="card">
-        <h3>A. gpui <code>ThemeColor</code>（组件主题）</h3>
+        <h3>A. gpui <code>ThemeColor</code> (component theme)</h3>
         <ul>
-          <li>定义在 <code>gpui-component</code> 的 theme schema / <code>ThemeColor</code>，由主题 JSON（如 <code>night-owl.json</code>）加载。</li>
-          <li>覆盖：标题栏、页签栏/页签、面板、列表、菜单/Popover、输入边框、主/次按钮、链接、焦点环、滚动条、语义色（danger/success/warning）等。</li>
-          <li>深浅切换：主题条目带 <code>mode: "dark" | "light"</code>；应用切换 <code>ThemeMode</code> 时整表替换。</li>
+          <li>Defined by the <code>gpui-component</code> theme schema / <code>ThemeColor</code>, loaded from a theme JSON (e.g. <code>night-owl.json</code>).</li>
+          <li>Covers: title bar, tab bar/tabs, panels, lists, menus/Popovers, input borders, primary/secondary buttons, links, focus rings, scrollbars, semantic colors (danger/success/warning), etc.</li>
+          <li>Dark/light switching: theme entries carry <code>mode: "dark" | "light"</code>; switching <code>ThemeMode</code> replaces the whole table.</li>
         </ul>
       </div>
       <div class="card">
-        <h3>B. 应用层 <code>ThemeColors</code>（Dock 外壳）</h3>
+        <h3>B. App-level <code>ThemeColors</code> (Dock shell)</h3>
         <ul>
-          <li>定义在 dock <code>app_settings.rs</code>：仅 8 个角色 —— titlebar / toolbar / divider / background / foreground / accent / selection / border。</li>
-          <li>产品默认暗色 = <code>night_owl_dark()</code>；另有 <code>night_owl_light()</code> 与通用 <code>default_light()</code>。</li>
-          <li>用于自定义外壳着色（顶栏、工具栏、分割、选中），可与 gpui 主题并行；Zeron 色板是权威色值来源。</li>
+          <li>Defined in the dock <code>app_settings.rs</code>: only 8 roles — titlebar / toolbar / divider / background / foreground / accent / selection / border.</li>
+          <li>Product default dark = <code>night_owl_dark()</code>; also <code>night_owl_light()</code> and a generic <code>default_light()</code>.</li>
+          <li>Colors the custom shell (top bar, toolbar, dividers, selection) and can run alongside the gpui theme; the Zeron palette is the authoritative source of values.</li>
         </ul>
       </div>
     </div>
     <div class="card" style="margin-top:12px">
-      <h3>着色规则（简图）</h3>
+      <h3>Coloring rules (summary)</h3>
       <ul>
-        <li><b>壳层</b>（标题栏、页签栏、状态栏）→ <code>shell</code> / <code>title_bar</code> / <code>tab_bar</code> / app <code>titlebar</code></li>
-        <li><b>工具栏</b> → app <code>toolbar</code> ≈ palette <code>raised</code></li>
-        <li><b>主内容 / 活动页签</b> → <code>background</code>（比壳层略「抬起」）</li>
-        <li><b>侧栏 / 面板</b> → <code>panel.background</code> ≈ <code>card</code></li>
-        <li><b>选中</b> → accent 半透明或 app <code>selection</code>；描边用 accent 实色</li>
-        <li><b>强调 / 链接 / 焦点</b> → <code>accent.primary</code> / <code>ring</code> / <code>link.foreground</code></li>
-        <li><b>危险 / 成功 / 警告</b> → palette <code>danger</code> / <code>success</code> / <code>warning</code>（映射 base.red/green/yellow）</li>
+        <li><b>Shell</b> (title bar, tab bar, status bar) → <code>shell</code> / <code>title_bar</code> / <code>tab_bar</code> / app <code>titlebar</code></li>
+        <li><b>Toolbar</b> → app <code>toolbar</code> ≈ palette <code>raised</code></li>
+        <li><b>Main content / active tab</b> → <code>background</code> (slightly "raised" above the shell)</li>
+        <li><b>Sidebar / panels</b> → <code>panel.background</code> ≈ <code>card</code></li>
+        <li><b>Selection</b> → translucent accent or app <code>selection</code>; the outline uses solid accent</li>
+        <li><b>Accent / links / focus</b> → <code>accent.primary</code> / <code>ring</code> / <code>link.foreground</code></li>
+        <li><b>Danger / success / warning</b> → palette <code>danger</code> / <code>success</code> / <code>warning</code>(mapped to base.red/green/yellow)</li>
       </ul>
     </div>
   </section>
 
   <section id="map">
-    <h2>2. 令牌映射表</h2>
-    <p class="lead">令牌名 → UI 区域 → 角色/规则；右侧为 Night Owl 深 / 浅色样。</p>
+    <h2>2. Token map</h2>
+    <p class="lead">Token → UI region → role/rule; Night Owl dark/light swatches on the right.</p>
     <div style="overflow-x:auto">
     <table class="map">
-      <thead><tr><th>令牌</th><th>UI 区域</th><th>角色 / 规则</th><th>Night Owl 暗</th><th>Night Owl 浅</th></tr></thead>
+      <thead><tr><th>Token</th><th>UI region</th><th>Role / rule</th><th>Night Owl dark</th><th>Night Owl light</th></tr></thead>
       <tbody>
 <tr>
-  <td><code>titlebar</code><div class="badge">应用层</div></td>
-  <td>标题栏 / Title Bar</td>
-  <td class="rule">窗口顶栏背景；产品默认 = Night Owl shell / title_bar<div class="psrc">色板来源：shell</div></td>
+  <td><code>titlebar</code><div class="badge">app</div></td>
+  <td>Title bar</td>
+  <td class="rule">Window top-bar background; product default = Night Owl shell / title_bar<div class="psrc">Palette source: shell</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#01111d"></div><div class="meta"><span class="lab">Dark</span><code>#01111d</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#f0f0f0"></div><div class="meta"><span class="lab">Light</span><code>#f0f0f0</code></div></div></td>
 </tr>
 <tr>
-  <td><code>toolbar</code><div class="badge">应用层</div></td>
-  <td>工具栏 / Toolbar</td>
-  <td class="rule">标题栏下方工具条背景；对应 palette.raised<div class="psrc">色板来源：raised</div></td>
+  <td><code>toolbar</code><div class="badge">app</div></td>
+  <td>Toolbar</td>
+  <td class="rule">Toolbar strip background below the title bar; corresponds to palette.raised<div class="psrc">Palette source: raised</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#0b253a"></div><div class="meta"><span class="lab">Dark</span><code>#0b253a</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d3e8f8"></div><div class="meta"><span class="lab">Light</span><code>#d3e8f8</code></div></div></td>
 </tr>
 <tr>
-  <td><code>divider</code><div class="badge">应用层</div></td>
-  <td>分割线 / Divider</td>
-  <td class="rule">区域分隔线、面板分割；常用加强边框色<div class="psrc">色板来源：borderStrong</div></td>
+  <td><code>divider</code><div class="badge">app</div></td>
+  <td>Divider</td>
+  <td class="rule">Region separators and panel splits; often the stronger border color<div class="psrc">Palette source: borderStrong</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#1d3b53"></div><div class="meta"><span class="lab">Dark</span><code>#1d3b53</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#c0c8d4"></div><div class="meta"><span class="lab">Light</span><code>#c0c8d4</code></div></div></td>
 </tr>
 <tr>
-  <td><code>background</code><div class="badge">应用层</div></td>
-  <td>主内容区背景</td>
-  <td class="rule">窗格/编辑区默认底色 = palette.background<div class="psrc">色板来源：background</div></td>
+  <td><code>background</code><div class="badge">app</div></td>
+  <td>Main content background</td>
+  <td class="rule">Default pane/editor base color = palette.background<div class="psrc">Palette source: background</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#011627"></div><div class="meta"><span class="lab">Dark</span><code>#011627</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#fbfbfb"></div><div class="meta"><span class="lab">Light</span><code>#fbfbfb</code></div></div></td>
 </tr>
 <tr>
-  <td><code>foreground</code><div class="badge">应用层</div></td>
-  <td>主文字</td>
-  <td class="rule">默认前景文字 = palette.text<div class="psrc">色板来源：text</div></td>
+  <td><code>foreground</code><div class="badge">app</div></td>
+  <td>Primary text</td>
+  <td class="rule">Default foreground text = palette.text<div class="psrc">Palette source: text</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d6deeb"></div><div class="meta"><span class="lab">Dark</span><code>#d6deeb</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#403f53"></div><div class="meta"><span class="lab">Light</span><code>#403f53</code></div></div></td>
 </tr>
 <tr>
-  <td><code>accent</code><div class="badge">应用层</div></td>
-  <td>强调色</td>
-  <td class="rule">选中指示、链接、焦点、主操作；= accent.primary<div class="psrc">色板来源：accent.primary</div></td>
+  <td><code>accent</code><div class="badge">app</div></td>
+  <td>Accent</td>
+  <td class="rule">Selection indicators, links, focus, primary actions; = accent.primary<div class="psrc">Palette source: accent.primary</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#82aaff"></div><div class="meta"><span class="lab">Dark</span><code>#82aaff</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#4876d6"></div><div class="meta"><span class="lab">Light</span><code>#4876d6</code></div></div></td>
 </tr>
 <tr>
-  <td><code>selection</code><div class="badge">应用层</div></td>
-  <td>选中高亮</td>
-  <td class="rule">列表/树选中底；暗色 #1d3b53，浅色用 raised<div class="psrc">色板来源：raised</div></td>
+  <td><code>selection</code><div class="badge">app</div></td>
+  <td>Selection highlight</td>
+  <td class="rule">List/tree selection background; dark #1d3b53, light uses raised<div class="psrc">Palette source: raised</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#1d3b53"></div><div class="meta"><span class="lab">Dark</span><code>#1d3b53</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d3e8f8"></div><div class="meta"><span class="lab">Light</span><code>#d3e8f8</code></div></div></td>
 </tr>
 <tr>
-  <td><code>border</code><div class="badge">应用层</div></td>
-  <td>边框</td>
-  <td class="rule">面板与控件边框<div class="psrc">色板来源：borderStrong</div></td>
+  <td><code>border</code><div class="badge">app</div></td>
+  <td>Borders</td>
+  <td class="rule">Panel and control borders<div class="psrc">Palette source: borderStrong</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#1d3b53"></div><div class="meta"><span class="lab">Dark</span><code>#1d3b53</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#c0c8d4"></div><div class="meta"><span class="lab">Light</span><code>#c0c8d4</code></div></div></td>
 </tr>
 <tr>
   <td><code>title_bar.background</code><div class="badge">gpui</div></td>
-  <td>标题栏</td>
-  <td class="rule">gpui TitleBar 背景；对应 Zeron shell<div class="psrc">色板来源：shell</div></td>
+  <td>Title bar</td>
+  <td class="rule">gpui TitleBar background; corresponds to Zeron shell<div class="psrc">Palette source: shell</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#01111d"></div><div class="meta"><span class="lab">Dark</span><code>#01111d</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#f0f0f0"></div><div class="meta"><span class="lab">Light</span><code>#f0f0f0</code></div></div></td>
 </tr>
 <tr>
   <td><code>title_bar.border</code><div class="badge">gpui</div></td>
-  <td>标题栏底边</td>
-  <td class="rule">TitleBar 底部分隔线<div class="psrc">色板来源：border</div></td>
+  <td>Title-bar bottom edge</td>
+  <td class="rule">Bottom separator line of the TitleBar<div class="psrc">Palette source: border</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ffffff1a"></div><div class="meta"><span class="lab">Dark</span><code>#ffffff1a</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#0000001f"></div><div class="meta"><span class="lab">Light</span><code>#0000001f</code></div></div></td>
 </tr>
 <tr>
   <td><code>tab_bar.background</code><div class="badge">gpui</div></td>
-  <td>页签栏</td>
-  <td class="rule">页签栏整条背景；与 shell 同色系<div class="psrc">色板来源：shell</div></td>
+  <td>Tab strip</td>
+  <td class="rule">Whole tab-strip background; same family as shell<div class="psrc">Palette source: shell</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#01111d"></div><div class="meta"><span class="lab">Dark</span><code>#01111d</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#f0f0f0"></div><div class="meta"><span class="lab">Light</span><code>#f0f0f0</code></div></div></td>
 </tr>
 <tr>
   <td><code>tab.background</code><div class="badge">gpui</div></td>
-  <td>未选中页签</td>
-  <td class="rule">非活动 Tab 底（可透明）<div class="psrc">色板来源：shell</div></td>
+  <td>Inactive tab</td>
+  <td class="rule">Inactive tab background (may be transparent)<div class="psrc">Palette source: shell</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#01111d00"></div><div class="meta"><span class="lab">Dark</span><code>#01111d00</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#f0f0f000"></div><div class="meta"><span class="lab">Light</span><code>#f0f0f000</code></div></div></td>
 </tr>
 <tr>
   <td><code>tab.foreground</code><div class="badge">gpui</div></td>
-  <td>未选中页签文字</td>
-  <td class="rule">非活动 Tab 文字 = textMuted<div class="psrc">色板来源：textMuted</div></td>
+  <td>Inactive tab text</td>
+  <td class="rule">Inactive tab text = textMuted<div class="psrc">Palette source: textMuted</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#8ca6ba"></div><div class="meta"><span class="lab">Dark</span><code>#8ca6ba</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#66657a"></div><div class="meta"><span class="lab">Light</span><code>#66657a</code></div></div></td>
 </tr>
 <tr>
   <td><code>tab.active.background</code><div class="badge">gpui</div></td>
-  <td>活动页签</td>
-  <td class="rule">活动 Tab 底 = 主背景，看起来「抬起」<div class="psrc">色板来源：background</div></td>
+  <td>Active tab</td>
+  <td class="rule">Active tab background = main background, looking "raised"<div class="psrc">Palette source: background</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#011627"></div><div class="meta"><span class="lab">Dark</span><code>#011627</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#fbfbfb"></div><div class="meta"><span class="lab">Light</span><code>#fbfbfb</code></div></div></td>
 </tr>
 <tr>
   <td><code>tab.active.foreground</code><div class="badge">gpui</div></td>
-  <td>活动页签文字</td>
-  <td class="rule">活动 Tab 文字 = text<div class="psrc">色板来源：text</div></td>
+  <td>Active tab text</td>
+  <td class="rule">Active tab text = text<div class="psrc">Palette source: text</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d6deeb"></div><div class="meta"><span class="lab">Dark</span><code>#d6deeb</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#403f53"></div><div class="meta"><span class="lab">Light</span><code>#403f53</code></div></div></td>
 </tr>
 <tr>
   <td><code>panel.background</code><div class="badge">gpui</div></td>
-  <td>侧栏 / 面板</td>
-  <td class="rule">左 Dock、侧栏、面板底 = card<div class="psrc">色板来源：card</div></td>
+  <td>Sidebar / panels</td>
+  <td class="rule">Left Dock, sidebar and panel background = card<div class="psrc">Palette source: card</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#071d2e"></div><div class="meta"><span class="lab">Dark</span><code>#071d2e</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ffffff"></div><div class="meta"><span class="lab">Light</span><code>#ffffff</code></div></div></td>
 </tr>
 <tr>
   <td><code>muted.background</code><div class="badge">gpui</div></td>
-  <td>弱化区域</td>
-  <td class="rule">工具条段、骨架、次级条<div class="psrc">色板来源：shell</div></td>
+  <td>Muted surfaces</td>
+  <td class="rule">Toolbar segments, skeletons, secondary strips<div class="psrc">Palette source: shell</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#0b253a"></div><div class="meta"><span class="lab">Dark</span><code>#0b253a</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#f0f0f0"></div><div class="meta"><span class="lab">Light</span><code>#f0f0f0</code></div></div></td>
 </tr>
 <tr>
   <td><code>muted.foreground</code><div class="badge">gpui</div></td>
-  <td>弱化文字</td>
-  <td class="rule">次要说明、禁用态文字<div class="psrc">色板来源：textMuted</div></td>
+  <td>Muted text</td>
+  <td class="rule">Secondary captions and disabled-state text<div class="psrc">Palette source: textMuted</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#8ca6ba"></div><div class="meta"><span class="lab">Dark</span><code>#8ca6ba</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#66657a"></div><div class="meta"><span class="lab">Light</span><code>#66657a</code></div></div></td>
 </tr>
 <tr>
   <td><code>background</code><div class="badge">gpui</div></td>
-  <td>窗格主区</td>
-  <td class="rule">Pane / 编辑器底<div class="psrc">色板来源：background</div></td>
+  <td>Pane main area</td>
+  <td class="rule">Pane / editor base<div class="psrc">Palette source: background</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#011627"></div><div class="meta"><span class="lab">Dark</span><code>#011627</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#fbfbfb"></div><div class="meta"><span class="lab">Light</span><code>#fbfbfb</code></div></div></td>
 </tr>
 <tr>
   <td><code>foreground</code><div class="badge">gpui</div></td>
-  <td>主文字</td>
-  <td class="rule">默认控件与正文<div class="psrc">色板来源：text</div></td>
+  <td>Primary text</td>
+  <td class="rule">Default controls and body text<div class="psrc">Palette source: text</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d6deeb"></div><div class="meta"><span class="lab">Dark</span><code>#d6deeb</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#403f53"></div><div class="meta"><span class="lab">Light</span><code>#403f53</code></div></div></td>
 </tr>
 <tr>
   <td><code>border</code><div class="badge">gpui</div></td>
-  <td>通用边框</td>
-  <td class="rule">分隔线、卡片边<div class="psrc">色板来源：border</div></td>
+  <td>Generic borders</td>
+  <td class="rule">Separators and card edges<div class="psrc">Palette source: border</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ffffff1a"></div><div class="meta"><span class="lab">Dark</span><code>#ffffff1a</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#0000001f"></div><div class="meta"><span class="lab">Light</span><code>#0000001f</code></div></div></td>
 </tr>
 <tr>
   <td><code>window_border</code><div class="badge">gpui</div></td>
-  <td>窗口边框</td>
-  <td class="rule">Linux 窗口边；= borderStrong<div class="psrc">色板来源：borderStrong</div></td>
+  <td>Window border</td>
+  <td class="rule">Linux window edge; = borderStrong<div class="psrc">Palette source: borderStrong</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ffffff2e"></div><div class="meta"><span class="lab">Dark</span><code>#ffffff2e</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#00000038"></div><div class="meta"><span class="lab">Light</span><code>#00000038</code></div></div></td>
 </tr>
 <tr>
   <td><code>primary.background</code><div class="badge">gpui</div></td>
-  <td>主按钮 / 强调块</td>
-  <td class="rule">Primary 按钮底 = accent.primary<div class="psrc">色板来源：accent.primary</div></td>
+  <td>Primary button / accent block</td>
+  <td class="rule">Primary button background = accent.primary<div class="psrc">Palette source: accent.primary</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#82aaff"></div><div class="meta"><span class="lab">Dark</span><code>#82aaff</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#4876d6"></div><div class="meta"><span class="lab">Light</span><code>#4876d6</code></div></div></td>
 </tr>
 <tr>
   <td><code>primary.foreground</code><div class="badge">gpui</div></td>
-  <td>主按钮文字</td>
-  <td class="rule">强调块上的文字<div class="psrc">色板来源：onSolid/bg</div></td>
+  <td>Primary button text</td>
+  <td class="rule">Text on the accent block<div class="psrc">Palette source: onSolid/bg</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#011627"></div><div class="meta"><span class="lab">Dark</span><code>#011627</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ffffff"></div><div class="meta"><span class="lab">Light</span><code>#ffffff</code></div></div></td>
 </tr>
 <tr>
   <td><code>accent.background</code><div class="badge">gpui</div></td>
-  <td>悬停强调底</td>
-  <td class="rule">MenuItem/ListItem 强调底<div class="psrc">色板来源：raised</div></td>
+  <td>Hover accent surface</td>
+  <td class="rule">MenuItem/ListItem accent surface<div class="psrc">Palette source: raised</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#0b253a"></div><div class="meta"><span class="lab">Dark</span><code>#0b253a</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#f0f0f0"></div><div class="meta"><span class="lab">Light</span><code>#f0f0f0</code></div></div></td>
 </tr>
 <tr>
   <td><code>accent.foreground</code><div class="badge">gpui</div></td>
-  <td>强调文字</td>
-  <td class="rule">强调态文字<div class="psrc">色板来源：text</div></td>
+  <td>Accent text</td>
+  <td class="rule">Accent-state text<div class="psrc">Palette source: text</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d6deeb"></div><div class="meta"><span class="lab">Dark</span><code>#d6deeb</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#403f53"></div><div class="meta"><span class="lab">Light</span><code>#403f53</code></div></div></td>
 </tr>
 <tr>
   <td><code>list.active.background</code><div class="badge">gpui</div></td>
-  <td>列表选中</td>
-  <td class="rule">活动列表项底（半透明 accent）<div class="psrc">色板来源：accent.wash</div></td>
+  <td>List selection</td>
+  <td class="rule">Active list-item background (translucent accent)<div class="psrc">Palette source: accent.wash</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#82aaff22"></div><div class="meta"><span class="lab">Dark</span><code>#82aaff22</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#4876d622"></div><div class="meta"><span class="lab">Light</span><code>#4876d622</code></div></div></td>
 </tr>
 <tr>
   <td><code>list.active.border</code><div class="badge">gpui</div></td>
-  <td>列表选中边</td>
-  <td class="rule">活动列表项描边 = accent<div class="psrc">色板来源：accent.primary</div></td>
+  <td>List-selection edge</td>
+  <td class="rule">Active list-item outline = accent<div class="psrc">Palette source: accent.primary</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#82aaff"></div><div class="meta"><span class="lab">Dark</span><code>#82aaff</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#4876d6"></div><div class="meta"><span class="lab">Light</span><code>#4876d6</code></div></div></td>
 </tr>
 <tr>
   <td><code>list.even.background</code><div class="badge">gpui</div></td>
-  <td>列表斑马纹</td>
-  <td class="rule">偶数行条纹<div class="psrc">色板来源：raised</div></td>
+  <td>List zebra stripes</td>
+  <td class="rule">Even-row stripes<div class="psrc">Palette source: raised</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#0b253a99"></div><div class="meta"><span class="lab">Dark</span><code>#0b253a99</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d3e8f8"></div><div class="meta"><span class="lab">Light</span><code>#d3e8f8</code></div></div></td>
 </tr>
 <tr>
   <td><code>secondary.background</code><div class="badge">gpui</div></td>
-  <td>次级底</td>
-  <td class="rule">次级按钮/标签底<div class="psrc">色板来源：raised</div></td>
+  <td>Secondary surface</td>
+  <td class="rule">Secondary button/tag background<div class="psrc">Palette source: raised</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#0b253a"></div><div class="meta"><span class="lab">Dark</span><code>#0b253a</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d3e8f8"></div><div class="meta"><span class="lab">Light</span><code>#d3e8f8</code></div></div></td>
 </tr>
 <tr>
   <td><code>secondary.hover.background</code><div class="badge">gpui</div></td>
-  <td>次级悬停</td>
-  <td class="rule">次级悬停态<div class="psrc">色板来源：hover</div></td>
+  <td>Secondary hover</td>
+  <td class="rule">Secondary hover state<div class="psrc">Palette source: hover</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ffffff1c"></div><div class="meta"><span class="lab">Dark</span><code>#ffffff1c</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#0000000f"></div><div class="meta"><span class="lab">Light</span><code>#0000000f</code></div></div></td>
 </tr>
 <tr>
   <td><code>popover.background</code><div class="badge">gpui</div></td>
-  <td>菜单 / 弹出层</td>
-  <td class="rule">菜单、Popover、下拉<div class="psrc">色板来源：dialog</div></td>
+  <td>Menus / popovers</td>
+  <td class="rule">Menus, Popovers, dropdowns<div class="psrc">Palette source: dialog</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#081e30"></div><div class="meta"><span class="lab">Dark</span><code>#081e30</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#fdfeff"></div><div class="meta"><span class="lab">Light</span><code>#fdfeff</code></div></div></td>
 </tr>
 <tr>
   <td><code>popover.foreground</code><div class="badge">gpui</div></td>
-  <td>菜单文字</td>
-  <td class="rule">弹出层文字<div class="psrc">色板来源：text</div></td>
+  <td>Menu text</td>
+  <td class="rule">Popover text<div class="psrc">Palette source: text</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#d6deeb"></div><div class="meta"><span class="lab">Dark</span><code>#d6deeb</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#403f53"></div><div class="meta"><span class="lab">Light</span><code>#403f53</code></div></div></td>
 </tr>
 <tr>
   <td><code>input.border</code><div class="badge">gpui</div></td>
-  <td>输入框边框</td>
-  <td class="rule">Input/Select 边框<div class="psrc">色板来源：borderStrong</div></td>
+  <td>Input border</td>
+  <td class="rule">Input/Select border<div class="psrc">Palette source: borderStrong</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ffffff2e"></div><div class="meta"><span class="lab">Dark</span><code>#ffffff2e</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#00000038"></div><div class="meta"><span class="lab">Light</span><code>#00000038</code></div></div></td>
 </tr>
 <tr>
   <td><code>link.foreground</code><div class="badge">gpui</div></td>
-  <td>链接</td>
-  <td class="rule">超链接文字 = accent<div class="psrc">色板来源：accent.primary</div></td>
+  <td>Links</td>
+  <td class="rule">Hyperlink text = accent<div class="psrc">Palette source: accent.primary</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#82aaff"></div><div class="meta"><span class="lab">Dark</span><code>#82aaff</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#4876d6"></div><div class="meta"><span class="lab">Light</span><code>#4876d6</code></div></div></td>
 </tr>
 <tr>
   <td><code>ring</code><div class="badge">gpui</div></td>
-  <td>焦点环</td>
-  <td class="rule">键盘焦点 ring<div class="psrc">色板来源：accent.primary</div></td>
+  <td>Focus ring</td>
+  <td class="rule">Keyboard-focus ring<div class="psrc">Palette source: accent.primary</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#82aaff"></div><div class="meta"><span class="lab">Dark</span><code>#82aaff</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#4876d6"></div><div class="meta"><span class="lab">Light</span><code>#4876d6</code></div></div></td>
 </tr>
 <tr>
   <td><code>scrollbar.thumb.background</code><div class="badge">gpui</div></td>
-  <td>滚动条滑块</td>
-  <td class="rule">滚动条拇指<div class="psrc">色板来源：textMuted</div></td>
+  <td>Scrollbar thumb</td>
+  <td class="rule">Scrollbar thumb<div class="psrc">Palette source: textMuted</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#8ca6ba99"></div><div class="meta"><span class="lab">Dark</span><code>#8ca6ba99</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#66657a99"></div><div class="meta"><span class="lab">Light</span><code>#66657a99</code></div></div></td>
 </tr>
 <tr>
-  <td><code>base.red / danger</code><div class="badge">gpui+色板</div></td>
-  <td>危险 / 错误</td>
-  <td class="rule">错误、删除、冲突<div class="psrc">色板来源：danger</div></td>
+  <td><code>base.red / danger</code><div class="badge">gpui+palette</div></td>
+  <td>Danger / error</td>
+  <td class="rule">Errors, deletes, conflicts<div class="psrc">Palette source: danger</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ef5350"></div><div class="meta"><span class="lab">Dark</span><code>#ef5350</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#de3d3b"></div><div class="meta"><span class="lab">Light</span><code>#de3d3b</code></div></div></td>
 </tr>
 <tr>
-  <td><code>base.green / success</code><div class="badge">gpui+色板</div></td>
-  <td>成功</td>
-  <td class="rule">成功、新增、diff add<div class="psrc">色板来源：success</div></td>
+  <td><code>base.green / success</code><div class="badge">gpui+palette</div></td>
+  <td>Success</td>
+  <td class="rule">Success, additions, diff add<div class="psrc">Palette source: success</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#22da6e"></div><div class="meta"><span class="lab">Dark</span><code>#22da6e</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#08916a"></div><div class="meta"><span class="lab">Light</span><code>#08916a</code></div></div></td>
 </tr>
 <tr>
-  <td><code>base.yellow / warning</code><div class="badge">gpui+色板</div></td>
-  <td>警告</td>
-  <td class="rule">警告、已修改<div class="psrc">色板来源：warning</div></td>
+  <td><code>base.yellow / warning</code><div class="badge">gpui+palette</div></td>
+  <td>Warning</td>
+  <td class="rule">Warnings, modifications<div class="psrc">Palette source: warning</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#ffeb95"></div><div class="meta"><span class="lab">Dark</span><code>#ffeb95</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#a67d00"></div><div class="meta"><span class="lab">Light</span><code>#a67d00</code></div></div></td>
 </tr>
 <tr>
   <td><code>base.blue</code><div class="badge">gpui</div></td>
-  <td>信息 / 蓝</td>
-  <td class="rule">info、提示<div class="psrc">色板来源：accent.primary</div></td>
+  <td>Info / blue</td>
+  <td class="rule">info and hints<div class="psrc">Palette source: accent.primary</div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#82aaff"></div><div class="meta"><span class="lab">Dark</span><code>#82aaff</code></div></div></td>
   <td class="swcell"><div class="sw"><div class="chip" style="background:#4876d6"></div><div class="meta"><span class="lab">Light</span><code>#4876d6</code></div></div></td>
 </tr>
@@ -457,117 +457,117 @@ body.light-page h3 { color:#666; }
   </section>
 
   <section id="swatches">
-    <h2>3. Zeron 色板色样（Night Owl）</h2>
-    <p class="lead">权威值来自 <code>.villa/palette.json</code> 家族 <code>night-owl</code> 的 light / dark 变体。</p>
-<div class="group"><h3>表面 / Surfaces</h3><div class="pcards"><div class="pcard"><div class="pname">shell</div><div class="pair"><div class="half"><div class="chip" style="background:#01111d"></div><code>暗 #01111d</code></div><div class="half"><div class="chip" style="background:#f0f0f0"></div><code>浅 #f0f0f0</code></div></div></div><div class="pcard"><div class="pname">background</div><div class="pair"><div class="half"><div class="chip" style="background:#011627"></div><code>暗 #011627</code></div><div class="half"><div class="chip" style="background:#fbfbfb"></div><code>浅 #fbfbfb</code></div></div></div><div class="pcard"><div class="pname">raised</div><div class="pair"><div class="half"><div class="chip" style="background:#0b253a"></div><code>暗 #0b253a</code></div><div class="half"><div class="chip" style="background:#d3e8f8"></div><code>浅 #d3e8f8</code></div></div></div><div class="pcard"><div class="pname">card</div><div class="pair"><div class="half"><div class="chip" style="background:#071d2e"></div><code>暗 #071d2e</code></div><div class="half"><div class="chip" style="background:#ffffff"></div><code>浅 #ffffff</code></div></div></div><div class="pcard"><div class="pname">dialog</div><div class="pair"><div class="half"><div class="chip" style="background:#081e30"></div><code>暗 #081e30</code></div><div class="half"><div class="chip" style="background:#fdfeff"></div><code>浅 #fdfeff</code></div></div></div><div class="pcard"><div class="pname">overlay</div><div class="pair"><div class="half"><div class="chip" style="background:#082032"></div><code>暗 #082032</code></div><div class="half"><div class="chip" style="background:#feffff"></div><code>浅 #feffff</code></div></div></div><div class="pcard"><div class="pname">input</div><div class="pair"><div class="half"><div class="chip" style="background:#0b253ab8"></div><code>暗 #0b253ab8</code></div><div class="half"><div class="chip" style="background:#ffffff"></div><code>浅 #ffffff</code></div></div></div><div class="pcard"><div class="pname">solid</div><div class="pair"><div class="half"><div class="chip" style="background:#ebebef"></div><code>暗 #ebebef</code></div><div class="half"><div class="chip" style="background:#232328"></div><code>浅 #232328</code></div></div></div></div></div><div class="group"><h3>文字 / Text</h3><div class="pcards"><div class="pcard"><div class="pname">text</div><div class="pair"><div class="half"><div class="chip" style="background:#d6deeb"></div><code>暗 #d6deeb</code></div><div class="half"><div class="chip" style="background:#403f53"></div><code>浅 #403f53</code></div></div></div><div class="pcard"><div class="pname">textMuted</div><div class="pair"><div class="half"><div class="chip" style="background:#8ca6ba"></div><code>暗 #8ca6ba</code></div><div class="half"><div class="chip" style="background:#66657a"></div><code>浅 #66657a</code></div></div></div><div class="pcard"><div class="pname">textFaint</div><div class="pair"><div class="half"><div class="chip" style="background:#637777"></div><code>暗 #637777</code></div><div class="half"><div class="chip" style="background:#7a8297"></div><code>浅 #7a8297</code></div></div></div><div class="pcard"><div class="pname">onSolid</div><div class="pair"><div class="half"><div class="chip" style="background:#000000"></div><code>暗 #000000</code></div><div class="half"><div class="chip" style="background:#ffffff"></div><code>浅 #ffffff</code></div></div></div></div></div><div class="group"><h3>边框与交互 / Border & Interaction</h3><div class="pcards"><div class="pcard"><div class="pname">border</div><div class="pair"><div class="half"><div class="chip" style="background:#ffffff1a"></div><code>暗 #ffffff1a</code></div><div class="half"><div class="chip" style="background:#0000001f"></div><code>浅 #0000001f</code></div></div></div><div class="pcard"><div class="pname">borderStrong</div><div class="pair"><div class="half"><div class="chip" style="background:#ffffff2e"></div><code>暗 #ffffff2e</code></div><div class="half"><div class="chip" style="background:#00000038"></div><code>浅 #00000038</code></div></div></div><div class="pcard"><div class="pname">hover</div><div class="pair"><div class="half"><div class="chip" style="background:#ffffff1c"></div><code>暗 #ffffff1c</code></div><div class="half"><div class="chip" style="background:#0000000f"></div><code>浅 #0000000f</code></div></div></div><div class="pcard"><div class="pname">active</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff2e"></div><code>暗 #82aaff2e</code></div><div class="half"><div class="chip" style="background:#4876d61a"></div><code>浅 #4876d61a</code></div></div></div><div class="pcard"><div class="pname">cursor</div><div class="pair"><div class="half"><div class="chip" style="background:#d6deeb66"></div><code>暗 #d6deeb66</code></div><div class="half"><div class="chip" style="background:#403f538c"></div><code>浅 #403f538c</code></div></div></div></div></div><div class="group"><h3>语义色 / Semantic</h3><div class="pcards"><div class="pcard"><div class="pname">danger</div><div class="pair"><div class="half"><div class="chip" style="background:#ef5350"></div><code>暗 #ef5350</code></div><div class="half"><div class="chip" style="background:#de3d3b"></div><code>浅 #de3d3b</code></div></div></div><div class="pcard"><div class="pname">dangerMuted</div><div class="pair"><div class="half"><div class="chip" style="background:#e87a7b"></div><code>暗 #e87a7b</code></div><div class="half"><div class="chip" style="background:#b23e42"></div><code>浅 #b23e42</code></div></div></div><div class="pcard"><div class="pname">success</div><div class="pair"><div class="half"><div class="chip" style="background:#22da6e"></div><code>暗 #22da6e</code></div><div class="half"><div class="chip" style="background:#08916a"></div><code>浅 #08916a</code></div></div></div><div class="pcard"><div class="pname">successMuted</div><div class="pair"><div class="half"><div class="chip" style="background:#4fdb8d"></div><code>暗 #4fdb8d</code></div><div class="half"><div class="chip" style="background:#167d64"></div><code>浅 #167d64</code></div></div></div><div class="pcard"><div class="pname">warning</div><div class="pair"><div class="half"><div class="chip" style="background:#ffeb95"></div><code>暗 #ffeb95</code></div><div class="half"><div class="chip" style="background:#a67d00"></div><code>浅 #a67d00</code></div></div></div><div class="pcard"><div class="pname">warningMuted</div><div class="pair"><div class="half"><div class="chip" style="background:#f5e8ab"></div><code>暗 #f5e8ab</code></div><div class="half"><div class="chip" style="background:#8d6e15"></div><code>浅 #8d6e15</code></div></div></div><div class="pcard"><div class="pname">diffAdd</div><div class="pair"><div class="half"><div class="chip" style="background:#22da6e"></div><code>暗 #22da6e</code></div><div class="half"><div class="chip" style="background:#08916a"></div><code>浅 #08916a</code></div></div></div><div class="pcard"><div class="pname">diffDelete</div><div class="pair"><div class="half"><div class="chip" style="background:#ef5350"></div><code>暗 #ef5350</code></div><div class="half"><div class="chip" style="background:#de3d3b"></div><code>浅 #de3d3b</code></div></div></div><div class="pcard"><div class="pname">diffHunk</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff14"></div><code>暗 #82aaff14</code></div><div class="half"><div class="chip" style="background:#4876d612"></div><code>浅 #4876d612</code></div></div></div></div></div>
-    <div class="group"><h3>强调色 / Accent</h3><div class="pcards"><div class="pcard"><div class="pname">accent.primary</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>暗 #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>浅 #4876d6</code></div></div></div><div class="pcard"><div class="pname">accent.selection</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff59"></div><code>暗 #82aaff59</code></div><div class="half"><div class="chip" style="background:#4876d63d"></div><code>浅 #4876d63d</code></div></div></div><div class="pcard"><div class="pname">accent.wash</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff38"></div><code>暗 #82aaff38</code></div><div class="half"><div class="chip" style="background:#4876d61f"></div><code>浅 #4876d61f</code></div></div></div><div class="pcard"><div class="pname">accent.strong</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>暗 #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>浅 #4876d6</code></div></div></div><div class="pcard"><div class="pname">accent.caret</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>暗 #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>浅 #4876d6</code></div></div></div><div class="pcard"><div class="pname">accent.activity</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>暗 #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>浅 #4876d6</code></div></div></div><div class="pcard"><div class="pname">accent.on</div><div class="pair"><div class="half"><div class="chip" style="background:#000000"></div><code>暗 #000000</code></div><div class="half"><div class="chip" style="background:#000000"></div><code>浅 #000000</code></div></div></div></div></div>
+    <h2>3. Zeron palette swatches (Night Owl)</h2>
+    <p class="lead">Authoritative values from the light/dark variants of the <code>night-owl</code> family in <code>.villa/palette.json</code>.</p>
+<div class="group"><h3>Surfaces</h3><div class="pcards"><div class="pcard"><div class="pname">shell</div><div class="pair"><div class="half"><div class="chip" style="background:#01111d"></div><code>dark #01111d</code></div><div class="half"><div class="chip" style="background:#f0f0f0"></div><code>light #f0f0f0</code></div></div></div><div class="pcard"><div class="pname">background</div><div class="pair"><div class="half"><div class="chip" style="background:#011627"></div><code>dark #011627</code></div><div class="half"><div class="chip" style="background:#fbfbfb"></div><code>light #fbfbfb</code></div></div></div><div class="pcard"><div class="pname">raised</div><div class="pair"><div class="half"><div class="chip" style="background:#0b253a"></div><code>dark #0b253a</code></div><div class="half"><div class="chip" style="background:#d3e8f8"></div><code>light #d3e8f8</code></div></div></div><div class="pcard"><div class="pname">card</div><div class="pair"><div class="half"><div class="chip" style="background:#071d2e"></div><code>dark #071d2e</code></div><div class="half"><div class="chip" style="background:#ffffff"></div><code>light #ffffff</code></div></div></div><div class="pcard"><div class="pname">dialog</div><div class="pair"><div class="half"><div class="chip" style="background:#081e30"></div><code>dark #081e30</code></div><div class="half"><div class="chip" style="background:#fdfeff"></div><code>light #fdfeff</code></div></div></div><div class="pcard"><div class="pname">overlay</div><div class="pair"><div class="half"><div class="chip" style="background:#082032"></div><code>dark #082032</code></div><div class="half"><div class="chip" style="background:#feffff"></div><code>light #feffff</code></div></div></div><div class="pcard"><div class="pname">input</div><div class="pair"><div class="half"><div class="chip" style="background:#0b253ab8"></div><code>dark #0b253ab8</code></div><div class="half"><div class="chip" style="background:#ffffff"></div><code>light #ffffff</code></div></div></div><div class="pcard"><div class="pname">solid</div><div class="pair"><div class="half"><div class="chip" style="background:#ebebef"></div><code>dark #ebebef</code></div><div class="half"><div class="chip" style="background:#232328"></div><code>light #232328</code></div></div></div></div></div><div class="group"><h3>Text</h3><div class="pcards"><div class="pcard"><div class="pname">text</div><div class="pair"><div class="half"><div class="chip" style="background:#d6deeb"></div><code>dark #d6deeb</code></div><div class="half"><div class="chip" style="background:#403f53"></div><code>light #403f53</code></div></div></div><div class="pcard"><div class="pname">textMuted</div><div class="pair"><div class="half"><div class="chip" style="background:#8ca6ba"></div><code>dark #8ca6ba</code></div><div class="half"><div class="chip" style="background:#66657a"></div><code>light #66657a</code></div></div></div><div class="pcard"><div class="pname">textFaint</div><div class="pair"><div class="half"><div class="chip" style="background:#637777"></div><code>dark #637777</code></div><div class="half"><div class="chip" style="background:#7a8297"></div><code>light #7a8297</code></div></div></div><div class="pcard"><div class="pname">onSolid</div><div class="pair"><div class="half"><div class="chip" style="background:#000000"></div><code>dark #000000</code></div><div class="half"><div class="chip" style="background:#ffffff"></div><code>light #ffffff</code></div></div></div></div></div><div class="group"><h3>Border &amp; Interaction</h3><div class="pcards"><div class="pcard"><div class="pname">border</div><div class="pair"><div class="half"><div class="chip" style="background:#ffffff1a"></div><code>dark #ffffff1a</code></div><div class="half"><div class="chip" style="background:#0000001f"></div><code>light #0000001f</code></div></div></div><div class="pcard"><div class="pname">borderStrong</div><div class="pair"><div class="half"><div class="chip" style="background:#ffffff2e"></div><code>dark #ffffff2e</code></div><div class="half"><div class="chip" style="background:#00000038"></div><code>light #00000038</code></div></div></div><div class="pcard"><div class="pname">hover</div><div class="pair"><div class="half"><div class="chip" style="background:#ffffff1c"></div><code>dark #ffffff1c</code></div><div class="half"><div class="chip" style="background:#0000000f"></div><code>light #0000000f</code></div></div></div><div class="pcard"><div class="pname">active</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff2e"></div><code>dark #82aaff2e</code></div><div class="half"><div class="chip" style="background:#4876d61a"></div><code>light #4876d61a</code></div></div></div><div class="pcard"><div class="pname">cursor</div><div class="pair"><div class="half"><div class="chip" style="background:#d6deeb66"></div><code>dark #d6deeb66</code></div><div class="half"><div class="chip" style="background:#403f538c"></div><code>light #403f538c</code></div></div></div></div></div><div class="group"><h3>Semantic</h3><div class="pcards"><div class="pcard"><div class="pname">danger</div><div class="pair"><div class="half"><div class="chip" style="background:#ef5350"></div><code>dark #ef5350</code></div><div class="half"><div class="chip" style="background:#de3d3b"></div><code>light #de3d3b</code></div></div></div><div class="pcard"><div class="pname">dangerMuted</div><div class="pair"><div class="half"><div class="chip" style="background:#e87a7b"></div><code>dark #e87a7b</code></div><div class="half"><div class="chip" style="background:#b23e42"></div><code>light #b23e42</code></div></div></div><div class="pcard"><div class="pname">success</div><div class="pair"><div class="half"><div class="chip" style="background:#22da6e"></div><code>dark #22da6e</code></div><div class="half"><div class="chip" style="background:#08916a"></div><code>light #08916a</code></div></div></div><div class="pcard"><div class="pname">successMuted</div><div class="pair"><div class="half"><div class="chip" style="background:#4fdb8d"></div><code>dark #4fdb8d</code></div><div class="half"><div class="chip" style="background:#167d64"></div><code>light #167d64</code></div></div></div><div class="pcard"><div class="pname">warning</div><div class="pair"><div class="half"><div class="chip" style="background:#ffeb95"></div><code>dark #ffeb95</code></div><div class="half"><div class="chip" style="background:#a67d00"></div><code>light #a67d00</code></div></div></div><div class="pcard"><div class="pname">warningMuted</div><div class="pair"><div class="half"><div class="chip" style="background:#f5e8ab"></div><code>dark #f5e8ab</code></div><div class="half"><div class="chip" style="background:#8d6e15"></div><code>light #8d6e15</code></div></div></div><div class="pcard"><div class="pname">diffAdd</div><div class="pair"><div class="half"><div class="chip" style="background:#22da6e"></div><code>dark #22da6e</code></div><div class="half"><div class="chip" style="background:#08916a"></div><code>light #08916a</code></div></div></div><div class="pcard"><div class="pname">diffDelete</div><div class="pair"><div class="half"><div class="chip" style="background:#ef5350"></div><code>dark #ef5350</code></div><div class="half"><div class="chip" style="background:#de3d3b"></div><code>light #de3d3b</code></div></div></div><div class="pcard"><div class="pname">diffHunk</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff14"></div><code>dark #82aaff14</code></div><div class="half"><div class="chip" style="background:#4876d612"></div><code>light #4876d612</code></div></div></div></div></div>
+    <div class="group"><h3>Accent</h3><div class="pcards"><div class="pcard"><div class="pname">accent.primary</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>dark #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>light #4876d6</code></div></div></div><div class="pcard"><div class="pname">accent.selection</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff59"></div><code>dark #82aaff59</code></div><div class="half"><div class="chip" style="background:#4876d63d"></div><code>light #4876d63d</code></div></div></div><div class="pcard"><div class="pname">accent.wash</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff38"></div><code>dark #82aaff38</code></div><div class="half"><div class="chip" style="background:#4876d61f"></div><code>light #4876d61f</code></div></div></div><div class="pcard"><div class="pname">accent.strong</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>dark #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>light #4876d6</code></div></div></div><div class="pcard"><div class="pname">accent.caret</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>dark #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>light #4876d6</code></div></div></div><div class="pcard"><div class="pname">accent.activity</div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>dark #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>light #4876d6</code></div></div></div><div class="pcard"><div class="pname">accent.on</div><div class="pair"><div class="half"><div class="chip" style="background:#000000"></div><code>dark #000000</code></div><div class="half"><div class="chip" style="background:#000000"></div><code>light #000000</code></div></div></div></div></div>
   </section>
 
   <section id="app-chrome">
-    <h2>4. 应用层 ThemeColors（Night Owl 产品默认）</h2>
-    <p class="lead">来自 <code>examples/dock/src/app_settings.rs</code> 的 <code>night_owl_dark()</code> / <code>night_owl_light()</code>。</p>
-    <div class="pcards"><div class="pcard"><div class="pname">顶栏 <code>ThemeColors.titlebar</code></div><div class="pair"><div class="half"><div class="chip" style="background:#01111d"></div><code>暗 #01111d</code></div><div class="half"><div class="chip" style="background:#f0f0f0"></div><code>浅 #f0f0f0</code></div></div></div><div class="pcard"><div class="pname">工具栏 <code>ThemeColors.toolbar</code></div><div class="pair"><div class="half"><div class="chip" style="background:#0b253a"></div><code>暗 #0b253a</code></div><div class="half"><div class="chip" style="background:#d3e8f8"></div><code>浅 #d3e8f8</code></div></div></div><div class="pcard"><div class="pname">分割线 <code>ThemeColors.divider</code></div><div class="pair"><div class="half"><div class="chip" style="background:#1d3b53"></div><code>暗 #1d3b53</code></div><div class="half"><div class="chip" style="background:#c0c8d4"></div><code>浅 #c0c8d4</code></div></div></div><div class="pcard"><div class="pname">背景 <code>ThemeColors.background</code></div><div class="pair"><div class="half"><div class="chip" style="background:#011627"></div><code>暗 #011627</code></div><div class="half"><div class="chip" style="background:#fbfbfb"></div><code>浅 #fbfbfb</code></div></div></div><div class="pcard"><div class="pname">文字 <code>ThemeColors.foreground</code></div><div class="pair"><div class="half"><div class="chip" style="background:#d6deeb"></div><code>暗 #d6deeb</code></div><div class="half"><div class="chip" style="background:#403f53"></div><code>浅 #403f53</code></div></div></div><div class="pcard"><div class="pname">强调色 <code>ThemeColors.accent</code></div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>暗 #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>浅 #4876d6</code></div></div></div><div class="pcard"><div class="pname">选中 <code>ThemeColors.selection</code></div><div class="pair"><div class="half"><div class="chip" style="background:#1d3b53"></div><code>暗 #1d3b53</code></div><div class="half"><div class="chip" style="background:#d3e8f8"></div><code>浅 #d3e8f8</code></div></div></div><div class="pcard"><div class="pname">边框 <code>ThemeColors.border</code></div><div class="pair"><div class="half"><div class="chip" style="background:#1d3b53"></div><code>暗 #1d3b53</code></div><div class="half"><div class="chip" style="background:#c0c8d4"></div><code>浅 #c0c8d4</code></div></div></div></div>
+    <h2>4. App-level ThemeColors (Night Owl product default)</h2>
+    <p class="lead">From <code>night_owl_dark()</code> / <code>night_owl_light()</code> in <code>examples/dock/src/app_settings.rs</code>.</p>
+    <div class="pcards"><div class="pcard"><div class="pname">Title bar <code>ThemeColors.titlebar</code></div><div class="pair"><div class="half"><div class="chip" style="background:#01111d"></div><code>dark #01111d</code></div><div class="half"><div class="chip" style="background:#f0f0f0"></div><code>light #f0f0f0</code></div></div></div><div class="pcard"><div class="pname">Toolbar <code>ThemeColors.toolbar</code></div><div class="pair"><div class="half"><div class="chip" style="background:#0b253a"></div><code>dark #0b253a</code></div><div class="half"><div class="chip" style="background:#d3e8f8"></div><code>light #d3e8f8</code></div></div></div><div class="pcard"><div class="pname">Divider <code>ThemeColors.divider</code></div><div class="pair"><div class="half"><div class="chip" style="background:#1d3b53"></div><code>dark #1d3b53</code></div><div class="half"><div class="chip" style="background:#c0c8d4"></div><code>light #c0c8d4</code></div></div></div><div class="pcard"><div class="pname">Background <code>ThemeColors.background</code></div><div class="pair"><div class="half"><div class="chip" style="background:#011627"></div><code>dark #011627</code></div><div class="half"><div class="chip" style="background:#fbfbfb"></div><code>light #fbfbfb</code></div></div></div><div class="pcard"><div class="pname">Text <code>ThemeColors.foreground</code></div><div class="pair"><div class="half"><div class="chip" style="background:#d6deeb"></div><code>dark #d6deeb</code></div><div class="half"><div class="chip" style="background:#403f53"></div><code>light #403f53</code></div></div></div><div class="pcard"><div class="pname">Accent <code>ThemeColors.accent</code></div><div class="pair"><div class="half"><div class="chip" style="background:#82aaff"></div><code>dark #82aaff</code></div><div class="half"><div class="chip" style="background:#4876d6"></div><code>light #4876d6</code></div></div></div><div class="pcard"><div class="pname">Selection <code>ThemeColors.selection</code></div><div class="pair"><div class="half"><div class="chip" style="background:#1d3b53"></div><code>dark #1d3b53</code></div><div class="half"><div class="chip" style="background:#d3e8f8"></div><code>light #d3e8f8</code></div></div></div><div class="pcard"><div class="pname">Border <code>ThemeColors.border</code></div><div class="pair"><div class="half"><div class="chip" style="background:#1d3b53"></div><code>dark #1d3b53</code></div><div class="half"><div class="chip" style="background:#c0c8d4"></div><code>light #c0c8d4</code></div></div></div></div>
   </section>
 
   <section id="mock">
-    <h2>5. 迷你外壳示意</h2>
-    <p class="lead">用上述令牌绘制标题栏 / 页签 / 工具栏 / 侧栏 / 窗格 / 状态栏，便于一眼对照区域。</p>
+    <h2>5. Mini shell mock</h2>
+    <p class="lead">The tokens above drawn as title bar / tabs / toolbar / sidebar / pane / status bar, for a quick region-by-region comparison.</p>
     <div class="mocks">
   <div class="mock" data-mode="dark" style="--title:#01111d; --toolbar:#0b253a; --div:#1d3b53; --bg:#011627; --fg:#d6deeb; --acc:#82aaff; --sel:#1d3b53; --bd:#1d3b53; --tabbar:#01111d; --tab-active-bg:#011627; --tab-active-fg:#d6deeb; --tab-fg:#8ca6ba; --panel:#071d2e; --muted-fg:#8ca6ba; --pop:#081e30; --danger:#ef5350; --ok:#22da6e; --warn:#ffeb95;">
-    <div class="mock-label">Night Owl 暗色</div>
+    <div class="mock-label">Night Owl dark</div>
     <div class="chrome">
       <div class="titlebar">
         <span class="dots"><i></i><i></i><i></i></span>
-        <span class="ttl">OwlCommander — 示例窗口</span>
+        <span class="ttl">OwlCommander — mock window</span>
         <span class="tb-actions">— □ ×</span>
       </div>
       <div class="tabbar">
-        <div class="tab">未选中</div>
-        <div class="tab active">活动页签</div>
-        <div class="tab">另一页签</div>
+        <div class="tab">Inactive</div>
+        <div class="tab active">Active tab</div>
+        <div class="tab">Another tab</div>
         <div class="tab-spacer"></div>
       </div>
       <div class="toolbar">
-        <span class="btn">打开</span>
-        <span class="btn">保存</span>
+        <span class="btn">Open</span>
+        <span class="btn">Save</span>
         <span class="sep"></span>
-        <span class="btn acc">强调操作</span>
+        <span class="btn acc">Accent</span>
         <span class="spacer"></span>
         <span class="hint">toolbar / raised</span>
       </div>
       <div class="body">
         <div class="sidebar">
-          <div class="side-h">侧栏 / panel</div>
-          <div class="side-item">文件夹 A</div>
-          <div class="side-item sel">选中项</div>
-          <div class="side-item">文件 B</div>
+          <div class="side-h">Sidebar / panel</div>
+          <div class="side-item">Folder A</div>
+          <div class="side-item sel">Selected</div>
+          <div class="side-item">File B</div>
         </div>
         <div class="pane">
-          <div class="pane-h">窗格列表 / pane</div>
-          <div class="row">普通行</div>
-          <div class="row even">斑马纹行</div>
-          <div class="row sel">选中行（list.active）</div>
-          <div class="row">链接色 <a href="#">example.link</a></div>
+          <div class="pane-h">Pane list / pane</div>
+          <div class="row">Normal row</div>
+          <div class="row even">Zebra row</div>
+          <div class="row sel">Selected row (list.active)</div>
+          <div class="row">Link color <a href="#">example.link</a></div>
           <div class="status-pills">
             <span class="pill ok">success</span>
             <span class="pill warn">warning</span>
             <span class="pill danger">danger</span>
           </div>
-          <div class="input-demo"><span class="caret">|</span> 输入框示意（input.border）</div>
+          <div class="input-demo"><span class="caret">|</span> Input sample (input.border)</div>
         </div>
       </div>
       <div class="statusbar">
-        <span>状态栏</span>
+        <span>Status bar</span>
         <span class="muted">UTF-8 · Night Owl</span>
         <span class="acc-t">accent</span>
       </div>
     </div>
   </div>
   <div class="mock" data-mode="light" style="--title:#f0f0f0; --toolbar:#d3e8f8; --div:#c0c8d4; --bg:#fbfbfb; --fg:#403f53; --acc:#4876d6; --sel:#d3e8f8; --bd:#c0c8d4; --tabbar:#f0f0f0; --tab-active-bg:#fbfbfb; --tab-active-fg:#403f53; --tab-fg:#66657a; --panel:#ffffff; --muted-fg:#66657a; --pop:#fdfeff; --danger:#de3d3b; --ok:#08916a; --warn:#a67d00;">
-    <div class="mock-label">Night Owl 浅色</div>
+    <div class="mock-label">Night Owl light</div>
     <div class="chrome">
       <div class="titlebar">
         <span class="dots"><i></i><i></i><i></i></span>
-        <span class="ttl">OwlCommander — 示例窗口</span>
+        <span class="ttl">OwlCommander — mock window</span>
         <span class="tb-actions">— □ ×</span>
       </div>
       <div class="tabbar">
-        <div class="tab">未选中</div>
-        <div class="tab active">活动页签</div>
-        <div class="tab">另一页签</div>
+        <div class="tab">Inactive</div>
+        <div class="tab active">Active tab</div>
+        <div class="tab">Another tab</div>
         <div class="tab-spacer"></div>
       </div>
       <div class="toolbar">
-        <span class="btn">打开</span>
-        <span class="btn">保存</span>
+        <span class="btn">Open</span>
+        <span class="btn">Save</span>
         <span class="sep"></span>
-        <span class="btn acc">强调操作</span>
+        <span class="btn acc">Accent</span>
         <span class="spacer"></span>
         <span class="hint">toolbar / raised</span>
       </div>
       <div class="body">
         <div class="sidebar">
-          <div class="side-h">侧栏 / panel</div>
-          <div class="side-item">文件夹 A</div>
-          <div class="side-item sel">选中项</div>
-          <div class="side-item">文件 B</div>
+          <div class="side-h">Sidebar / panel</div>
+          <div class="side-item">Folder A</div>
+          <div class="side-item sel">Selected</div>
+          <div class="side-item">File B</div>
         </div>
         <div class="pane">
-          <div class="pane-h">窗格列表 / pane</div>
-          <div class="row">普通行</div>
-          <div class="row even">斑马纹行</div>
-          <div class="row sel">选中行（list.active）</div>
-          <div class="row">链接色 <a href="#">example.link</a></div>
+          <div class="pane-h">Pane list / pane</div>
+          <div class="row">Normal row</div>
+          <div class="row even">Zebra row</div>
+          <div class="row sel">Selected row (list.active)</div>
+          <div class="row">Link color <a href="#">example.link</a></div>
           <div class="status-pills">
             <span class="pill ok">success</span>
             <span class="pill warn">warning</span>
             <span class="pill danger">danger</span>
           </div>
-          <div class="input-demo"><span class="caret">|</span> 输入框示意（input.border）</div>
+          <div class="input-demo"><span class="caret">|</span> Input sample (input.border)</div>
         </div>
       </div>
       <div class="statusbar">
-        <span>状态栏</span>
+        <span>Status bar</span>
         <span class="muted">UTF-8 · Night Owl</span>
         <span class="acc-t">accent</span>
       </div>
@@ -576,14 +576,14 @@ body.light-page h3 { color:#666; }
   </section>
 
   <section id="sources" class="footer sources">
-    <h2>来源</h2>
+    <h2>Sources</h2>
     <ul>
-      <li>Zeron 色板：<code>D:\MyWords\VibeCoding\Zeron_Villa\Zeron-Agent\.villa\palette.json</code>（家族 Night Owl）</li>
-      <li>样式参考：<code>...\.villa\theme-gallery.html</code></li>
-      <li>gpui 主题：<code>...\gpui-component-061-run\themes\night-owl.json</code> + <code>crates\component\src\theme\</code></li>
-      <li>应用外壳：<code>...\examples\dock\src\app_settings.rs</code> → <code>ThemeColors</code></li>
+      <li>Zeron palette: <code>D:\MyWords\VibeCoding\Zeron_Villa\Zeron-Agent\.villa\palette.json</code> (the Night Owl family)</li>
+      <li>Style reference: <code>...\.villa\theme-gallery.html</code></li>
+      <li>gpui theme: <code>...\gpui-component-061-run\themes\night-owl.json</code> + <code>crates\component\src\theme\</code></li>
+      <li>App shell: <code>...\examples\dock\src\app_settings.rs</code> → <code>ThemeColors</code></li>
     </ul>
-    <p>生成说明：单文件内联 CSS/JS，无 CDN。展示色板固定为 Night Owl 深浅两色。</p>
+    <p>Generation note: single file with inline CSS/JS, no CDN. The displayed palette is fixed to Night Owl dark/light.</p>
   </section>
 </main>
 <script>
@@ -592,7 +592,7 @@ body.light-page h3 { color:#666; }
   btn.addEventListener('click', function(){
     var on = document.body.classList.toggle('light-page');
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.textContent = on ? '文档页：浅色' : '文档页：暗色';
+    btn.textContent = on ? 'Page: light' : 'Page: dark';
   });
 })();
 </script>

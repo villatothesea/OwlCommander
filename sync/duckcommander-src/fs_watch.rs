@@ -7,10 +7,7 @@ use std::time::SystemTime;
 pub fn dir_fingerprint(path: &str) -> u64 {
     let pb = Path::new(path);
     let self_fp = fingerprint_one(pb);
-    let parent_fp = pb
-        .parent()
-        .map(|p| fingerprint_one(p))
-        .unwrap_or(0);
+    let parent_fp = pb.parent().map(|p| fingerprint_one(p)).unwrap_or(0);
     // Mix parent lightly so renames of cwd (parent listing change) refresh.
     self_fp
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)

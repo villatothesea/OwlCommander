@@ -4,8 +4,43 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
 pub const MAX_SCAN_BYTES: usize = 8 * 1024 * 1024;
+/// Soft cap for inline image decode / display in the preview pane.
+pub const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+/// Max concurrent preview helper jobs (CLI raster / ffmpeg). Soft advisory.
+#[allow(dead_code)]
+pub const MAX_PREVIEW_JOBS: usize = 2;
+/// Lines per “page” when seeking text previews with [ ].
+pub const TEXT_PAGE_LINES: usize = 80;
+
+/// True if file size exceeds image_bound (skip / placeholder).
+pub fn image_exceeds_bound(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|m| m.len() > MAX_IMAGE_BYTES)
+        .unwrap_or(false)
+}
+
+pub fn image_bound_message(path: &Path) -> String {
+    let sz = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    format!(
+        "image too large ({} > {}); inline decoding skipped. Use Open to view.",
+        format_bytes(sz),
+        format_bytes(MAX_IMAGE_BYTES)
+    )
+}
+
+/// Slice text into a page window for seek.
+pub fn text_page_slice(body: &str, page: u32) -> (String, u32) {
+    let lines: Vec<&str> = body.lines().collect();
+    let total_pages = lines.len().max(1).div_ceil(TEXT_PAGE_LINES) as u32;
+    let page = page.clamp(1, total_pages.max(1));
+    let start = ((page - 1) as usize) * TEXT_PAGE_LINES;
+    let end = (start + TEXT_PAGE_LINES).min(lines.len());
+    let chunk = lines[start..end].join("\n");
+    (chunk, total_pages.max(1))
+}
 
 #[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
 pub enum PreviewState {
     #[default]
     Idle,
@@ -57,8 +92,8 @@ pub fn classify_name(name: &str) -> PreviewClass {
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "avif" | "bmp" | "dds" | "exr" | "gif" | "hdr" | "ico" | "jpeg" | "jpg" | "png"
-        | "qoi" | "svg" | "tga" | "tif" | "tiff" | "webp" => PreviewClass::Image,
+        "avif" | "bmp" | "dds" | "exr" | "gif" | "hdr" | "ico" | "jpeg" | "jpg" | "png" | "qoi"
+        | "svg" | "tga" | "tif" | "tiff" | "webp" => PreviewClass::Image,
         "pdf" => PreviewClass::Pdf,
         "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "wmv" | "mp3" | "wav" | "flac" | "aac"
         | "ogg" | "m4a" => PreviewClass::Video,
@@ -79,21 +114,60 @@ pub fn classify_name(name: &str) -> PreviewClass {
     }
 }
 
+pub fn is_markdown_name(name: &str) -> bool {
+    matches!(
+        Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref(),
+        Some("md") | Some("markdown")
+    )
+}
+
 pub fn read_text_preview(path: &Path, max_bytes: usize) -> Result<(String, bool), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("无法读取：{e}"))?;
+    use std::sync::Mutex;
+    use std::time::SystemTime;
+    struct Hit {
+        path: PathBuf,
+        mtime: Option<SystemTime>,
+        max_bytes: usize,
+        text: String,
+        truncated: bool,
+    }
+    static LAST: Mutex<Option<Hit>> = Mutex::new(None);
+    let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    if let Ok(g) = LAST.lock() {
+        if let Some(h) = g.as_ref() {
+            if h.path == path && h.mtime == mtime && h.max_bytes == max_bytes {
+                return Ok((h.text.clone(), h.truncated));
+            }
+        }
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read: {e}"))?;
     let truncated = bytes.len() > max_bytes;
     let slice = if truncated {
         &bytes[..max_bytes]
     } else {
         bytes.as_slice()
     };
-    Ok((String::from_utf8_lossy(slice).into_owned(), truncated))
+    let text = String::from_utf8_lossy(slice).into_owned();
+    if let Ok(mut g) = LAST.lock() {
+        *g = Some(Hit {
+            path: path.to_path_buf(),
+            mtime,
+            max_bytes,
+            text: text.clone(),
+            truncated,
+        });
+    }
+    Ok((text, truncated))
 }
 
 pub fn read_pdf_summary(path: &Path) -> Result<String, String> {
     let (buf, size, truncated) = read_prefix(path, MAX_SCAN_BYTES)?;
     if !buf.starts_with(b"%PDF-") {
-        return Err("不是有效的 PDF（缺少 %PDF- 头）".into());
+        return Err("not a valid PDF (missing %PDF- header)".into());
     }
     let header = buf
         .get(5..8)
@@ -101,24 +175,27 @@ pub fn read_pdf_summary(path: &Path) -> Result<String, String> {
         .unwrap_or("?");
     let latin = String::from_utf8_lossy(&buf);
     let mut lines = vec![
-        format!("PDF · 版本约 {header}"),
-        format!("大小：{}", format_bytes(size)),
+        format!("PDF - version ~{header}"),
+        format!("Size: {}", format_bytes(size)),
     ];
     match count_pdf_pages(&latin) {
-        Some(n) => lines.push(format!("页数（估算）：{n}")),
-        None => lines.push("页数（估算）：未能从目录对象可靠解析".into()),
+        Some(n) => lines.push(format!("pages (est.): {n}")),
+        None => lines.push("pages (est.): could not parse reliably from catalog".into()),
     }
     if let Some(title) = find_pdf_info_string(&latin, "/Title") {
-        lines.push(format!("标题：{title}"));
+        lines.push(format!("Title: {title}"));
     }
     if let Some(author) = find_pdf_info_string(&latin, "/Author") {
-        lines.push(format!("作者：{author}"));
+        lines.push(format!("Author: {author}"));
     }
     if truncated {
-        lines.push(format!("（仅扫描前 {}）", format_bytes(MAX_SCAN_BYTES as u64)));
+        lines.push(format!(
+            "(first {} scanned)",
+            format_bytes(MAX_SCAN_BYTES as u64)
+        ));
     }
     lines.push(String::new());
-    lines.push("Enter /「打开」可用系统阅读器查看。".into());
+    lines.push("Enter / Open views it in the system reader.".into());
     Ok(lines.join("\n"))
 }
 
@@ -128,18 +205,18 @@ pub fn read_pdf_summary_for_preview(path: &Path, thumb_ok: bool) -> Result<Strin
     if thumb_ok {
         s = s
             .lines()
-            .filter(|l| !l.contains("首版不渲染") && !l.contains("不渲染页面"))
+            .filter(|l| !l.contains("first page not rendered") && !l.contains("page not rendered"))
             .collect::<Vec<_>>()
             .join("\n");
-        if !s.contains("缩略图") {
-            s.push_str("\n\n已显示系统缩略图预览。");
+        if !s.contains("thumbnail") {
+            s.push_str("\n\nSystem thumbnail preview shown.");
         }
     }
     if !(pdftoppm_available() || mutool_available()) {
         s.push_str(
             "
 
-需要安装 Poppler（`pdftoppm`）或 MuPDF（`mutool`）并加入 PATH；Yazi 同样依赖外部预览器。",
+ Install Poppler (`pdftoppm`) or MuPDF (`mutool`) and add it to PATH; Yazi relies on external previewers too.",
         );
     }
     Ok(s)
@@ -152,13 +229,13 @@ pub fn read_video_summary(path: &Path) -> Result<String, String> {
         .and_then(|e| e.to_str())
         .unwrap_or("?")
         .to_ascii_lowercase();
-    let kind = detect_media_container(&buf).unwrap_or("未知/未识别容器");
+    let kind = detect_media_container(&buf).unwrap_or("unknown/unrecognized container");
     let mut lines = vec![
-        format!("媒体 · 扩展名 .{ext}"),
-        format!("容器探测：{kind}"),
-        format!("大小：{}", format_bytes(size)),
+        format!("media - .{ext}"),
+        format!("container probe: {kind}"),
+        format!("Size: {}", format_bytes(size)),
         String::new(),
-        "Enter /「打开」可用系统播放器查看。".into(),
+        "Enter / Open plays it in the system player.".into(),
     ];
     let _ = &mut lines;
     Ok(lines.join("\n"))
@@ -169,17 +246,19 @@ pub fn read_video_summary_for_preview(path: &Path, thumb_ok: bool) -> Result<Str
     if thumb_ok {
         s = s
             .lines()
-            .filter(|l| !l.contains("首版不") && !l.contains("不解码"))
+            .filter(|l| !l.contains("first page") && !l.contains("not decoded"))
             .collect::<Vec<_>>()
             .join("\n");
-        if !s.contains("缩略图") {
-            s.push_str("\n\n已显示系统缩略图预览。");
+        if !s.contains("thumbnail") {
+            s.push_str("\n\nSystem thumbnail preview shown.");
         }
     }
     if !ffmpeg_available() {
-        s.push_str("
+        s.push_str(
+            "
 
-需要安装 `ffmpeg` 并加入 PATH 才能抽帧预览。");
+ Install `ffmpeg` and add it to PATH for frame-grab previews.",
+        );
     }
     Ok(s)
 }
@@ -193,48 +272,54 @@ pub fn read_archive_tree(path: &Path) -> Result<(String, Vec<String>), String> {
         .unwrap_or("?")
         .to_ascii_lowercase();
     let mut header = vec![
-        format!("归档 · .{ext}"),
-        format!("大小：{}", format_bytes(size)),
+        format!("archive - .{ext}"),
+        format!("Size: {}", format_bytes(size)),
     ];
     let mut entries = Vec::new();
-    if buf.starts_with(b"PK\x03\x04") || buf.starts_with(b"PK\x05\x06") || buf.starts_with(b"PK\x07\x08")
+    if buf.starts_with(b"PK\x03\x04")
+        || buf.starts_with(b"PK\x05\x06")
+        || buf.starts_with(b"PK\x07\x08")
     {
         let (count, names) = scan_zip_central_directory(&buf);
-        header.push("格式：ZIP 族（jar/apk 等）".to_string());
-        header.push(format!("中央目录条目（扫描到）：{count}"));
+        header.push("format: ZIP family (jar/apk etc.)".to_string());
+        header.push(format!("central directory entries (scanned): {count}"));
         let shown = names.len();
         if count > shown {
-            header.push(format!("下列显示前 {shown} 项（共约 {count}）"));
+            header.push(format!("showing first {shown} of ~{count} entries"));
         }
         entries = names;
     } else if buf.starts_with(b"7z\xBC\xAF\x27\x1C") {
-        header.push("格式：7z".into());
-        header.push("（7z 内部目录需专用解析；当前仅元数据）".into());
+        header.push("format: 7z".into());
+        header.push("(7z listing needs a dedicated parser; metadata only)".into());
     } else if buf.starts_with(b"Rar!\x1A\x07") {
-        header.push("格式：RAR".into());
-        header.push("（RAR 内部目录需专用解析；当前仅元数据）".into());
+        header.push("format: RAR".into());
+        header.push("(RAR listing needs a dedicated parser; metadata only)".into());
     } else if buf.len() >= 262 && &buf[257..262] == b"ustar" {
-        header.push("格式：tar".into());
-        header.push("（tar 完整列举后置；当前仅元数据）".into());
+        header.push("format: tar".into());
+        header.push("(full tar listing deferred; metadata only)".into());
     } else if buf.starts_with(&[0x1f, 0x8b]) {
-        header.push("格式：gzip".into());
+        header.push("format: gzip".into());
     } else {
-        header.push("格式：未能从文件头识别（仍可系统打开）".into());
+        header.push("format: not recognized from header (can still open with system)".into());
     }
     if truncated {
-        header.push(format!("（仅扫描前 {}）", format_bytes(MAX_SCAN_BYTES as u64)));
+        header.push(format!(
+            "(first {} scanned)",
+            format_bytes(MAX_SCAN_BYTES as u64)
+        ));
     }
     header.push(String::new());
-    header.push("Enter /「打开」交给系统关联程序。".into());
+    header.push("Enter / Open hands off to the system association.".into());
     Ok((header.join("\n"), entries))
 }
 
+#[allow(dead_code)]
 pub fn read_archive_summary(path: &Path) -> Result<String, String> {
     let (header, entries) = read_archive_tree(path)?;
     if entries.is_empty() {
         return Ok(header);
     }
-    let mut lines = vec![header, String::new(), "—— 内部文件 ——".into()];
+    let mut lines = vec![header, String::new(), "-- Contents --".into()];
     for name in entries {
         lines.push(name);
     }
@@ -242,16 +327,16 @@ pub fn read_archive_summary(path: &Path) -> Result<String, String> {
 }
 
 fn read_prefix(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, u64, bool), String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("无法读取：{e}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read: {e}"))?;
     let size = meta.len();
     if size == 0 {
-        return Err("空文件".into());
+        return Err("empty file".into());
     }
     let to_read = (size as usize).min(max_bytes);
-    let mut file = std::fs::File::open(path).map_err(|e| format!("无法打开：{e}"))?;
+    let mut file = std::fs::File::open(path).map_err(|e| format!("cannot open: {e}"))?;
     use std::io::Read as _;
     let mut buf = vec![0u8; to_read];
-    let n = file.read(&mut buf).map_err(|e| format!("无法读取：{e}"))?;
+    let n = file.read(&mut buf).map_err(|e| format!("cannot read: {e}"))?;
     buf.truncate(n);
     Ok((buf, size, size as usize > max_bytes))
 }
@@ -270,7 +355,7 @@ fn format_bytes(n: u64) -> String {
 
 fn detect_media_container(buf: &[u8]) -> Option<&'static str> {
     if buf.len() >= 12 && &buf[4..8] == b"ftyp" {
-        return Some("ISO BMFF (mp4/mov/m4a 等)");
+        return Some("ISO BMFF (mp4/mov/m4a etc.)");
     }
     if buf.starts_with(b"RIFF") && buf.len() >= 12 && &buf[8..12] == b"AVI " {
         return Some("AVI");
@@ -398,21 +483,19 @@ fn find_pdf_info_string(latin: &str, key: &str) -> Option<String> {
     }
 }
 
-
-
 pub fn read_office_summary(path: &Path) -> Result<String, String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("?")
         .to_ascii_lowercase();
-    let meta = std::fs::metadata(path).map_err(|e| format!("无法读取：{e}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read: {e}"))?;
     let size = meta.len();
 
     // Legacy binary Office (doc/xls/ppt) — no OOXML ZIP.
     if matches!(ext.as_str(), "doc" | "xls" | "ppt") {
         return Ok(format!(
-            "Office · 旧版二进制 (.{ext})\n大小：{}\n\n当前为元数据预览，无正文抽取。\nEnter / 双击用系统应用打开。",
+            "Office - legacy binary (.{ext})\nSize: {}\n\nMetadata preview only; no text extraction.\nEnter / double-click opens it with the system app.",
             format_bytes(size)
         ));
     }
@@ -428,47 +511,52 @@ pub fn read_office_summary(path: &Path) -> Result<String, String> {
     };
 
     let kind = match ext.as_str() {
-        "docx" | "odt" => "Word / 文稿",
-        "xlsx" | "ods" => "Excel / 表格",
-        "pptx" | "odp" => "PowerPoint / 演示",
+        "docx" | "odt" => "Word / document",
+        "xlsx" | "ods" => "Excel / spreadsheet",
+        "pptx" | "odp" => "PowerPoint / presentation",
         _ => "Office",
     };
 
     let mut lines = vec![
         format!("Office · {kind} (.{ext})"),
-        format!("大小：{}", format_bytes(size)),
+        format!("Size: {}", format_bytes(size)),
     ];
     if is_zip {
-        lines.push("容器：OOXML / ODF（ZIP）".into());
+        lines.push("container: OOXML / ODF (ZIP)".into());
     } else {
-        lines.push("容器：未能识别为 ZIP（仍可系统打开）".into());
+        lines.push("container: not recognized as ZIP (can still open with system)".into());
     }
 
     match ext.as_str() {
-        "docx" | "odt" => {
-            match extract_docx_plain_preview(path) {
-                Ok((text, note)) => {
-                    lines.push(String::new());
-                    lines.push("—— 正文预览 ——".into());
-                    if !note.is_empty() {
-                        lines.push(note);
-                    }
-                    lines.push(text);
+        "docx" | "odt" => match extract_docx_plain_preview(path) {
+            Ok((text, note)) => {
+                lines.push(String::new());
+                lines.push("-- Text preview --".into());
+                if !note.is_empty() {
+                    lines.push(note);
                 }
-                Err(e) => {
-                    lines.push(format!("正文预览：{e}"));
-                    if names.iter().any(|n| n.contains("word/document.xml") || n.contains("content.xml")) {
-                        lines.push("（已检测到文档 XML 部件；当前无 zip/flate2，DEFLATE 条目无法解出）".into());
-                    }
+                lines.push(text);
+            }
+            Err(e) => {
+                lines.push(format!("text preview: {e}"));
+                if names
+                    .iter()
+                    .any(|n| n.contains("word/document.xml") || n.contains("content.xml"))
+                {
+                    lines.push(
+                        "(document XML parts detected; without zip/flate2, DEFLATE entries cannot be extracted)".into(),
+                    );
                 }
             }
-        }
+        },
         "xlsx" | "ods" => {
             let sheets: Vec<_> = names
                 .iter()
                 .filter(|n| {
                     let l = n.to_ascii_lowercase();
-                    l.contains("xl/worksheets/sheet") || l.contains("content.xml") || l.contains("styles.xml")
+                    l.contains("xl/worksheets/sheet")
+                        || l.contains("content.xml")
+                        || l.contains("styles.xml")
                 })
                 .cloned()
                 .collect();
@@ -480,16 +568,16 @@ pub fn read_office_summary(path: &Path) -> Result<String, String> {
                 })
                 .count();
             if sheet_count > 0 {
-                lines.push(format!("工作表（扫描到）：{sheet_count}"));
+                lines.push(format!("worksheets (scanned): {sheet_count}"));
             }
             if !sheets.is_empty() {
-                lines.push("样例部件：".into());
+                lines.push("sample parts:".into());
                 for n in sheets.into_iter().take(8) {
                     lines.push(format!("  - {n}"));
                 }
             }
             lines.push(String::new());
-            lines.push("表格单元格正文未渲染；此为结构/元数据预览。".into());
+            lines.push("cell text not rendered; this is a structure/metadata preview.".into());
         }
         "pptx" | "odp" => {
             let slide_count = names
@@ -501,9 +589,9 @@ pub fn read_office_summary(path: &Path) -> Result<String, String> {
                 })
                 .count();
             if slide_count > 0 {
-                lines.push(format!("幻灯片（扫描到）：{slide_count}"));
+                lines.push(format!("slides (scanned): {slide_count}"));
             } else if !names.is_empty() {
-                lines.push("幻灯片：未能从中央目录可靠计数".into());
+                lines.push("slides: could not count reliably from central directory".into());
             }
             let samples: Vec<_> = names
                 .iter()
@@ -512,22 +600,25 @@ pub fn read_office_summary(path: &Path) -> Result<String, String> {
                 .cloned()
                 .collect();
             if !samples.is_empty() {
-                lines.push("样例部件：".into());
+                lines.push("sample parts:".into());
                 for n in samples {
                     lines.push(format!("  - {n}"));
                 }
             }
             lines.push(String::new());
-            lines.push("幻灯片画面未渲染；此为结构/元数据预览。".into());
+            lines.push("slide content not rendered; this is a structure/metadata preview.".into());
         }
         _ => {}
     }
 
     if truncated {
-        lines.push(format!("（仅扫描前 {}）", format_bytes(MAX_SCAN_BYTES as u64)));
+        lines.push(format!(
+            "(first {} scanned)",
+            format_bytes(MAX_SCAN_BYTES as u64)
+        ));
     }
     lines.push(String::new());
-    lines.push("文本/元数据预览。Enter / 双击用系统应用打开。".into());
+    lines.push("text/metadata preview. Enter / double-click opens with the system app.".into());
     Ok(lines.join("\n"))
 }
 
@@ -535,7 +626,7 @@ pub fn read_office_summary(path: &Path) -> Result<String, String> {
 /// No `zip`/`flate2` crate in example-dock — DEFLATE entries return an error note.
 fn extract_docx_plain_preview(path: &Path) -> Result<(String, String), String> {
     let target_names = ["word/document.xml", "content.xml"];
-    let data = std::fs::read(path).map_err(|e| format!("无法读取：{e}"))?;
+    let data = std::fs::read(path).map_err(|e| format!("cannot read: {e}"))?;
     let mut i = 0usize;
     while i + 30 <= data.len() {
         if &data[i..i + 4] != b"PK\x03\x04" {
@@ -543,7 +634,8 @@ fn extract_docx_plain_preview(path: &Path) -> Result<(String, String), String> {
             continue;
         }
         let method = u16::from_le_bytes([data[i + 8], data[i + 9]]);
-        let comp_size = u32::from_le_bytes([data[i + 18], data[i + 19], data[i + 20], data[i + 21]]) as usize;
+        let comp_size =
+            u32::from_le_bytes([data[i + 18], data[i + 19], data[i + 20], data[i + 21]]) as usize;
         let name_len = u16::from_le_bytes([data[i + 26], data[i + 27]]) as usize;
         let extra_len = u16::from_le_bytes([data[i + 28], data[i + 29]]) as usize;
         let name_start = i + 30;
@@ -571,23 +663,24 @@ fn extract_docx_plain_preview(path: &Path) -> Result<(String, String), String> {
                     plain
                 };
                 let note = if truncated {
-                    "（已截断至约 4KB）".into()
+                    "(truncated to ~4KB)".into()
                 } else {
                     String::new()
                 };
                 return Ok((body, note));
             } else if method == 8 {
                 return Err(
-                    "document.xml 为 DEFLATE 压缩；example-dock 未依赖 zip/flate2，无法解压正文".into(),
+                    "document.xml is DEFLATE-compressed; example-dock does not depend on zip/flate2, cannot inflate text"
+                        .into(),
                 );
             } else {
-                return Err(format!("不支持的 ZIP 压缩方法：{method}"));
+                return Err(format!("unsupported ZIP compression method: {method}"));
             }
         }
         // Advance: local header + name + extra + data (stored/deflate payload).
         i = data_end;
     }
-    Err("未在 ZIP 本地头中找到 word/document.xml（可能中央目录在文件尾部且前缀未覆盖）".into())
+    Err("word/document.xml not found in the ZIP local header (central directory may be at EOF beyond the scanned prefix)".into())
 }
 
 fn strip_xml_to_text(xml: &str) -> String {
@@ -658,10 +751,97 @@ pub fn read_font_summary(path: &Path) -> Result<String, String> {
         .and_then(|e| e.to_str())
         .unwrap_or("?")
         .to_ascii_lowercase();
-    Ok(format!(
-        "字体 · .{ext} · {} bytes\n（字形光栅化后置；可用「打开」交给系统预览）",
-        meta.len()
-    ))
+    let mut lines = vec![format!("font - .{ext} - {}", format_bytes(meta.len()))];
+    if let Some(name) = peek_ttf_family_name(path) {
+        lines.push(format!("family name (heuristic): {name}"));
+    } else {
+        lines.push("family name: could not parse name table (not TTF/OTF or corrupt)".into());
+    }
+    lines.push("sample: ABCDEFG abcdefg 0123456789 AaBb".into());
+    lines.push("(full glyph rasterization deferred; Open hands off to the system font viewer)".into());
+    Ok(lines.join("\n"))
+}
+
+/// Best-effort NameID=1 (Font Family) from TTF/OTF name table.
+fn peek_ttf_family_name(path: &Path) -> Option<String> {
+    let data = std::fs::read(path).ok()?;
+    if data.len() < 12 {
+        return None;
+    }
+    let tag = &data[0..4];
+    if tag != b"\x00\x01\x00\x00" && tag != b"OTTO" && tag != b"true" && tag != b"ttcf" {
+        // also allow 'typ1' etc — still try scanning
+    }
+    // Scan for 'name' table tag
+    let num_tables = u16::from_be_bytes([data[4], data[5]]) as usize;
+    let mut name_off = None;
+    let mut name_len = 0usize;
+    let mut pos = 12usize;
+    for _ in 0..num_tables.min(64) {
+        if pos + 16 > data.len() {
+            break;
+        }
+        let t = &data[pos..pos + 4];
+        let off = u32::from_be_bytes([data[pos + 8], data[pos + 9], data[pos + 10], data[pos + 11]])
+            as usize;
+        let len = u32::from_be_bytes([
+            data[pos + 12],
+            data[pos + 13],
+            data[pos + 14],
+            data[pos + 15],
+        ]) as usize;
+        if t == b"name" {
+            name_off = Some(off);
+            name_len = len;
+            break;
+        }
+        pos += 16;
+    }
+    let off = name_off?;
+    if off + 6 > data.len() {
+        return None;
+    }
+    let count = u16::from_be_bytes([data[off + 2], data[off + 3]]) as usize;
+    let string_off = u16::from_be_bytes([data[off + 4], data[off + 5]]) as usize;
+    let mut rec = off + 6;
+    for _ in 0..count.min(128) {
+        if rec + 12 > data.len() {
+            break;
+        }
+        let platform = u16::from_be_bytes([data[rec], data[rec + 1]]);
+        let name_id = u16::from_be_bytes([data[rec + 6], data[rec + 7]]);
+        let length = u16::from_be_bytes([data[rec + 8], data[rec + 9]]) as usize;
+        let so = u16::from_be_bytes([data[rec + 10], data[rec + 11]]) as usize;
+        rec += 12;
+        if name_id != 1 {
+            continue;
+        }
+        let start = off + string_off + so;
+        let end = start.saturating_add(length);
+        if end > data.len() || end > off + name_len {
+            continue;
+        }
+        let raw = &data[start..end];
+        if platform == 3 || platform == 0 {
+            // UTF-16BE
+            if raw.len() >= 2 && raw.len() % 2 == 0 {
+                let mut u16s = Vec::with_capacity(raw.len() / 2);
+                for c in raw.chunks(2) {
+                    u16s.push(u16::from_be_bytes([c[0], c[1]]));
+                }
+                let s = String::from_utf16_lossy(&u16s).trim().to_string();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        } else if platform == 1 {
+            let s = String::from_utf8_lossy(raw).trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -676,13 +856,16 @@ mod tests {
         assert_eq!(classify_name("clip.mp4"), PreviewClass::Video);
         assert_eq!(classify_name("pack.ZIP"), PreviewClass::Archive);
         assert_eq!(classify_name("notes.md"), PreviewClass::Text);
+        assert!(is_markdown_name("notes.md"));
+        assert!(is_markdown_name("README.MARKDOWN"));
+        assert!(!is_markdown_name("notes.txt"));
         assert_eq!(classify_name("report.DOCX"), PreviewClass::Office);
         assert_eq!(classify_name("sheet.xlsx"), PreviewClass::Office);
     }
 
     #[test]
     fn zip_summary_lists_local_names() {
-        let dir = std::env::temp_dir().join(format!("yazigpui-zip-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("duckcommander-zip-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("demo.zip");
@@ -708,7 +891,7 @@ mod tests {
 
     #[test]
     fn pdf_summary_reads_count_and_title() {
-        let dir = std::env::temp_dir().join(format!("yazigpui-pdf2-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("duckcommander-pdf2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.pdf");
@@ -719,14 +902,14 @@ mod tests {
              1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n\
              2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n\
              3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] >>endobj\n\
-             4 0 obj<< /Title (YaziGPUI Sample) /Author (Villa) >>endobj\n\
+             4 0 obj<< /Title (DuckCommander Sample) /Author (Villa) >>endobj\n\
              trailer<< /Root 1 0 R /Info 4 0 R >>\n\
              %%EOF\n"
         )
         .unwrap();
         let summary = read_pdf_summary(&path).unwrap();
-        assert!(summary.contains("页数（估算）：1"), "{summary}");
-        assert!(summary.contains("YaziGPUI Sample"), "{summary}");
+        assert!(summary.contains("pages (est.): 1"), "{summary}");
+        assert!(summary.contains("DuckCommander Sample"), "{summary}");
         let _ = fs::remove_dir_all(&dir);
     }
 }
@@ -763,7 +946,7 @@ pub fn ffmpeg_available() -> bool {
 }
 
 fn media_cache_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("yazigpui-media-preview");
+    let dir = std::env::temp_dir().join("duckcommander-media-preview");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -779,7 +962,7 @@ fn file_mtime_secs(path: &Path) -> u64 {
 
 fn cache_png_path(kind: &str, path: &Path, page_or_secs: u32) -> PathBuf {
     let mt = file_mtime_secs(path);
-    let key = format!(
+    let _key = format!(
         "{}-{}-{}-{mt}",
         kind,
         path.to_string_lossy()
@@ -818,27 +1001,31 @@ pub fn render_pdf_page(path: &Path, page: u32) -> Result<PathBuf, String> {
     if let Some(_bin) = which_cmd("pdftoppm") {
         // pdftoppm writes out-1.png when given -singlefile or prefix
         let prefix = out.with_extension("");
-        let status = Command::new("pdftoppm")
-            .args([
-                "-f",
-                &page.to_string(),
-                "-l",
-                &page.to_string(),
-                "-png",
-                "-singlefile",
-                "-r",
-                "110",
-            ])
-            .arg(path)
-            .arg(&prefix)
-            .status()
-            .map_err(|e| format!("pdftoppm: {e}"))?;
+        let status = crate::win_spawn::quiet(
+            Command::new("pdftoppm")
+                .args([
+                    "-f",
+                    &page.to_string(),
+                    "-l",
+                    &page.to_string(),
+                    "-png",
+                    "-singlefile",
+                    "-r",
+                    "110",
+                ])
+                .arg(path)
+                .arg(&prefix),
+        )
+        .status()
+        .map_err(|e| format!("pdftoppm: {e}"))?;
         // -singlefile → prefix.png
         let produced = prefix.with_extension("png");
         if status.success() && produced.is_file() {
             if produced != out {
                 let _ = std::fs::rename(&produced, &out).or_else(|_| {
-                    std::fs::copy(&produced, &out).map(|_| ()).map_err(|e| e.to_string())
+                    std::fs::copy(&produced, &out)
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
                 });
             }
             if out.is_file() {
@@ -847,25 +1034,25 @@ pub fn render_pdf_page(path: &Path, page: u32) -> Result<PathBuf, String> {
         }
     }
     if let Some(_bin) = which_cmd("mutool") {
-        let status = Command::new("mutool")
-            .args(["draw", "-o"])
-            .arg(&out)
-            .args(["-r", "110", "-F", "png"])
-            .arg(path)
-            .arg(page.to_string())
-            .status()
-            .map_err(|e| format!("mutool: {e}"))?;
+        let status = crate::win_spawn::quiet(
+            Command::new("mutool")
+                .args(["draw", "-o"])
+                .arg(&out)
+                .args(["-r", "110", "-F", "png"])
+                .arg(path)
+                .arg(page.to_string()),
+        )
+        .status()
+        .map_err(|e| format!("mutool: {e}"))?;
         if status.success() && out.is_file() {
             return Ok(out);
         }
     }
-    Err(
-        if pdftoppm_available() || mutool_available() {
-            "PDF 页面渲染失败".into()
-        } else {
-            "需要安装 Poppler（pdftoppm）或 MuPDF（mutool）并加入 PATH；Yazi 同样依赖外部预览器。仅第 1 页可用系统缩略图。".into()
-        },
-    )
+    Err(if pdftoppm_available() || mutool_available() {
+        "PDF page render failed".into()
+    } else {
+        "Install Poppler (pdftoppm) or MuPDF (mutool) and add to PATH; Yazi relies on external previewers too. Only page 1 falls back to the system thumbnail.".into()
+    })
 }
 
 /// Extract a video frame at `secs` via ffmpeg → cached PNG.
@@ -875,7 +1062,7 @@ pub fn render_video_frame(path: &Path, secs: u32) -> Result<PathBuf, String> {
         return Ok(out);
     }
     if which_cmd("ffmpeg").is_none() {
-        return Err("需要安装 ffmpeg 并加入 PATH 才能抽帧预览；当前回退系统缩略图。".into());
+        return Err("Install ffmpeg and add it to PATH for frame-grab previews; falling back to system thumbnail.".into());
     }
     let ss = format!(
         "{:02}:{:02}:{:02}",
@@ -883,29 +1070,26 @@ pub fn render_video_frame(path: &Path, secs: u32) -> Result<PathBuf, String> {
         (secs % 3600) / 60,
         secs % 60
     );
-    let status = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-ss",
-            &ss,
-            "-i",
-        ])
-        .arg(path)
-        .args(["-vframes", "1", "-q:v", "2"])
-        .arg(&out)
-        .status()
-        .map_err(|e| format!("ffmpeg: {e}"))?;
+    let status = crate::win_spawn::quiet(
+        Command::new("ffmpeg")
+            .args(["-y", "-ss", &ss, "-i"])
+            .arg(path)
+            .args(["-vframes", "1", "-q:v", "2"])
+            .arg(&out),
+    )
+    .status()
+    .map_err(|e| format!("ffmpeg: {e}"))?;
     if status.success() && out.is_file() {
         Ok(out)
     } else {
-        Err("ffmpeg 抽帧失败".into())
+        Err("ffmpeg frame grab failed".into())
     }
 }
 
 /// Prefer CLI render; else None (caller uses shell thumb).
 pub fn pdf_preview_image(path: &Path, page: u32) -> (Option<PathBuf>, String) {
     match render_pdf_page(path, page) {
-        Ok(p) => (Some(p), format!("页 {page}")),
+        Ok(p) => (Some(p), format!("page {page}")),
         Err(e) => {
             if page <= 1 {
                 (None, e)
@@ -918,7 +1102,7 @@ pub fn pdf_preview_image(path: &Path, page: u32) -> (Option<PathBuf>, String) {
 
 pub fn video_preview_image(path: &Path, secs: u32) -> (Option<PathBuf>, String) {
     match render_video_frame(path, secs) {
-        Ok(p) => (Some(p), format!("时间 {secs}s")),
+        Ok(p) => (Some(p), format!("time {secs}s")),
         Err(e) => (None, e),
     }
 }

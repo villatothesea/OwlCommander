@@ -1,4 +1,8 @@
-//! Tab/path session persistence (`%APPDATA%/DuckCommander/session.json`).
+//! Tab/path session persistence (`%APPDATA%/OwlCommander/session.json`).
+// Session (de)serialization surface; helpers kept for restore paths.
+#![allow(dead_code)]
+
+use crate::app_settings;
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -8,7 +12,7 @@ pub struct SessionTab {
     pub title: String,
     #[serde(default)]
     pub pinned: bool,
-    /// Per-tab accent from 「调色」 (hex like "#82aaff").
+    /// Per-tab accent from the color palette (hex like "#82aaff").
     #[serde(default)]
     pub color: Option<String>,
     pub left_path: String,
@@ -26,16 +30,11 @@ pub struct SessionState {
 }
 
 pub fn session_file() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join("DuckCommander").join("session.json");
-    }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        return PathBuf::from(xdg).join("DuckCommander").join("session.json");
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".config").join("DuckCommander").join("session.json");
-    }
-    PathBuf::from("DuckCommander-session.json")
+    app_settings::config_file_for_read("session.json")
+}
+
+fn session_file_write() -> PathBuf {
+    app_settings::config_file_for_write("session.json")
 }
 
 pub fn load_session() -> Option<SessionState> {
@@ -45,7 +44,7 @@ pub fn load_session() -> Option<SessionState> {
 }
 
 pub fn save_session(state: &SessionState) -> Result<(), String> {
-    let path = session_file();
+    let path = session_file_write();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -53,19 +52,17 @@ pub fn save_session(state: &SessionState) -> Result<(), String> {
         .tabs
         .iter()
         .map(|t| {
-            {
-                let mut m = serde_json::json!({
-                    "id": t.id,
-                    "title": t.title,
-                    "pinned": t.pinned,
-                    "left_path": t.left_path,
-                    "right_path": t.right_path,
-                });
-                if let Some(c) = &t.color {
-                    m["color"] = serde_json::Value::String(c.clone());
-                }
-                m
+            let mut m = serde_json::json!({
+                "id": t.id,
+                "title": t.title,
+                "pinned": t.pinned,
+                "left_path": t.left_path,
+                "right_path": t.right_path,
+            });
+            if let Some(c) = &t.color {
+                m["color"] = serde_json::Value::String(c.clone());
             }
+            m
         })
         .collect();
     let mut v = serde_json::json!({
@@ -81,11 +78,7 @@ pub fn save_session(state: &SessionState) -> Result<(), String> {
 }
 
 /// Build a SessionState (for save) without requiring Serialize on the struct.
-pub fn make_state(
-    active_tab: usize,
-    next_tab_id: usize,
-    tabs: Vec<SessionTab>,
-) -> SessionState {
+pub fn make_state(active_tab: usize, next_tab_id: usize, tabs: Vec<SessionTab>) -> SessionState {
     SessionState {
         active_tab,
         next_tab_id,

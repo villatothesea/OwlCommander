@@ -1,85 +1,85 @@
-# DuckCommander UI/能力计划（Villa HTML 反馈 · 含 0023）
+# DuckCommander UI/capability plan (Villa HTML feedback · incl. 0023)
 
-日期：2026-09-19
+Date: 2026-09-19
 
-## 总原则
+## Ground rules
 
-1. **先改 HTML 定稿，再落 GPUI。**  
-2. **0021 布局条款作废，以 0023（Tab × PaneGrid）为准。**  
-3. 能接系统/开源现成能力的，不自研协议栈（壳菜单、rclone、弹出占用等）。  
-4. 阶段 H 仍后置。磁盘扫描按你要求 **最后做**。
-
----
-
-## 筛选 vs 搜索（第 3 点）
-
-- **删独立「筛选」框。**  
-- 标题栏一个搜索框：默认 = 当前目录名匹配；右侧开关「递归」= 子树搜索。
+1. **Finalize the HTML first, then port to GPUI.**
+2. **0021's layout clauses are void; 0023 (Tab × PaneGrid) governs.**
+3. Where system or open-source capability already exists, don't invent our own stack (shell menus, rclone, eject-occupancy, etc.).
+4. Phase H stays deferred. Disk scanning is done **last**, per your request.
 
 ---
 
-## 需求对照
+## Filter vs search (item 3)
 
-| # | 需求 | 计划 |
+- **Drop the standalone "filter" box.**
+- One search box in the title bar: default = name match in the current directory; a "recursive" switch on its right = subtree search.
+
+---
+
+## Requirement mapping
+
+| # | Requirement | Plan |
 |---|---|---|
-| 1 | 去掉重命名/递归搜索那一行，并入上一排；删放大镜 | P0 HTML + P1 GPUI |
-| 2 | 搜索进标题栏；右侧递归开关 | 同上 |
-| 3 | 筛选与搜索：没区别就删筛选 | 已采纳：删筛选 |
-| 4 | Parent/Preview 开关 → 底栏两侧 | P0 / P1 |
-| 5 | 页签：拖排序、固定、×、双击关 | P0 示意 / P1 |
-| 6 | 多 pane 布局 1×2/1×3/2×2…；一页签多 pane | **0023**；P0 示意 / P2 实现 |
-| 6+ | pane 间拖拽，默认复制，设置可改剪切 | 写入 0023；P2 |
-| 7 | 列表顶行永远 `…` + 向上图标 = 上层 | P0 / P1 |
-| 8 | 设置：主题、单击/双击打开 | P0 / P1 |
-| 9 | 右键：未做则用系统菜单 | P1：Windows Shell 菜单 |
-| 10 | 收藏侧栏；Parent 区子页签默认收藏 | P0 / P1 |
-| 11 | 移动盘 + 安全移除 + 占用查看 | P3 |
-| 12 | 主列表显示大小 | P0 / P1 |
-| 13 | 磁盘空间扫描 | **P5 最后** |
-| 14 | FTP、映射磁盘 | P4：rclone + WinFsp |
+| 1 | Remove the rename/recursive-search row, merge into the row above; delete the magnifier | P0 HTML + P1 GPUI |
+| 2 | Search moves into the title bar; recursive switch on the right | same as above |
+| 3 | Filter vs search: if no difference, delete filter | accepted: filter deleted |
+| 4 | Parent/Preview toggles → both ends of the bottom bar | P0 / P1 |
+| 5 | Tabs: drag reorder, pin, ×, double-click close | P0 mock / P1 |
+| 6 | Multi-pane layouts 1×2/1×3/2×2…; several panes per tab | **0023**; P0 mock / P2 implement |
+| 6+ | Drag between panes, copy by default, setting switches to cut | written into 0023; P2 |
+| 7 | Top row of the list is always `…` + up icon = parent | P0 / P1 |
+| 8 | Settings: theme, single/double-click open | P0 / P1 |
+| 9 | Right-click: use the system menu when ours isn't built | P1: Windows Shell menu |
+| 10 | Favorites sidebar; the Parent area's sub-tab defaults to Favorites | P0 / P1 |
+| 11 | Removable drives + safe eject + occupancy viewer | P3 |
+| 12 | Show size in the main list | P0 / P1 |
+| 13 | Disk-space scan | **P5, last** |
+| 14 | FTP, mapped drives | P4: rclone + WinFsp |
 
 ---
 
-## 开源 / 系统能力
+## Open-source / system capabilities
 
-| 能力 | 方案 |
+| Capability | Approach |
 |---|---|
-| 系统右键 | Shell `IContextMenu` |
-| 安全弹出 + 占用 | 弹出 API + Restart Manager / 占用进程列表 |
-| FTP/SFTP/WebDAV/盘符挂载 | **rclone** + **WinFsp**（外部依赖，检测未装则提示） |
-| 图标 | Tabler SVG（MIT） |
-| 空间扫描 | 自研异步遍历 + 占比 UI（参考 WinDirStat/WizTree；P5） |
-| 收藏 | 自研配置文件；可选以后导入快速访问 |
+| System context menu | Shell `IContextMenu` |
+| Safe eject + occupancy | eject API + Restart Manager / occupying-process list |
+| FTP/SFTP/WebDAV/drive-letter mounts | **rclone** + **WinFsp** (external dependencies; prompt if not installed) |
+| Icons | Tabler SVG (MIT) |
+| Space scan | custom async walk + proportion UI (cf. WinDirStat/WizTree; P5) |
+| Favorites | custom config file; optionally import Quick Access later |
 
 ---
 
-## 阶段
+## Phases
 
-### P0 — HTML 定稿（下一步立刻做）
-- 单行工具栏；标题栏搜索+递归；无筛选、无常驻重命名框  
-- 底栏：左收藏/Parent 相关，右 Preview  
-- 页签交互示意；`…` 上行；大小列  
-- 左栏「收藏 | Parent」  
-- **PaneGrid 布局切换** + 跨 pane 拖拽示意（默认复制）  
-- 设置抽屉：主题、打开手势、拖拽=复制/剪切  
+### P0 — HTML finalization (do immediately next)
+- Single-row toolbar; title-bar search + recursive switch; no filter, no permanent rename box
+- Bottom bar: favorites/Parent-related on the left, Preview on the right
+- Tab interaction mock; `…` up row; size column
+- Left rail "Favorites | Parent"
+- **PaneGrid layout switching** + cross-pane drag mock (copy by default)
+- Settings drawer: theme, open gesture, drag = copy/cut
 
-### P1 — GPUI 壳（无远程/扫描）
-工具栏、搜索、底栏、…、大小、设置、收藏、系统右键、页签拖固定关闭  
+### P1 — GPUI shell (no remote/scan)
+Toolbar, search, bottom bar, `…`, size, settings, favorites, system context menu, tab drag/pin/close
 
 ### P2 — PaneGrid
-布局模板；焦点 pane；跨 pane 复制/拖拽；Yazi 经典作预设之一  
+Layout templates; focused pane; cross-pane copy/drag; Yazi classic as one preset
 
-### P3 — 卷与安全移除  
-### P4 — rclone 远程/映射  
-### P5 — 磁盘扫描（最后）  
+### P3 — Volumes & safe eject
+### P4 — rclone remotes/mounts
+### P5 — Disk scan (last)
 
-### 后置
-H；完整 mlua / 跨实例 DDS / PDF 真光栅  
+### Deferred
+H; full mlua / cross-instance DDS / real PDF rasterization
 
 ---
 
-## 默认建议（可改）
+## Suggested defaults (changeable)
 
-- 打开：单击选中、双击打开（设置可改单击打开）  
-- 跨 pane 拖拽：默认复制（设置可改剪切）  
-- 远程：只做 rclone 客户端挂载，不做应用内 FTP 服务端  
+- Open: single-click selects, double-click opens (setting can switch to single-click open)
+- Cross-pane drag: copy by default (setting can switch to cut)
+- Remote: rclone client mounts only — no in-app FTP server

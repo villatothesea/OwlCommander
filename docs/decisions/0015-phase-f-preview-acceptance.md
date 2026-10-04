@@ -1,41 +1,41 @@
-# 0015：阶段 F 预览与搜索 — 设备验收
+# 0015: Phase F — preview and search, device acceptance
 
-日期：2026-09-18
+Date: 2026-09-18
 
-## 状态
+## Status
 
-**阶段 F 有条件退出（2026-09-18 Villa）**：F0 文本/图片预览、F1 递归名称搜索、PDF/视频/归档元信息预览已手测通过；页面光栅化、视频解码预览、字体、Yazi preview adapter 后置，不阻塞阶段 G。
+**Phase F conditional exit (2026-09-18 Villa)**: F0 text/image preview, F1 recursive name search, and PDF/video/archive metadata previews passed manual testing; page rasterization, video decode preview, fonts and the Yazi preview adapter are deferred — none block phase G.
 
-相关：开干范围见 [0014](0014-phase-f-preview-kickoff.md)。
+Related: kickoff scope in [0014](0014-phase-f-preview-kickoff.md).
 
-## 已交付并验收
+## Delivered and accepted
 
-| 项 | 结果 | 说明 |
+| Item | Result | Notes |
 |---|---|---|
-| 选中联动预览 | 通过 | 单选展示；空/多选提示 |
-| 文本预览 | 通过 | 后台读，上限 64 KiB，generation 丢弃陈旧 |
-| 图片预览 | 通过 | ThumbnailCache + `img`；不在 render 同步解码 |
-| 递归名称搜索 | 通过 | 工具栏「搜索」≠「筛选」；有界深度/访问/结果 |
-| PDF 元信息 | 通过 | 无光栅化；Enter 可走系统打开 |
-| 视频/归档元信息 | 通过 | mp4 容器探测；zip 样例条目；不解码/不解压 |
-| 预览面板滚动 | 通过 | |
-| 列表在工具栏变高后可滚 | 通过 | flex + `min_h_0` 视口链 |
+| Selection-coupled preview | Pass | shows on single-select; hint on empty/multi |
+| Text preview | Pass | background read, 64 KiB cap, generation drops stale results |
+| Image preview | Pass | ThumbnailCache + `img`; no synchronous decode in render |
+| Recursive name search | Pass | toolbar "search" ≠ "filter"; bounded depth/visits/results |
+| PDF metadata | Pass | no rasterization; Enter opens via the system |
+| Video/archive metadata | Pass | mp4 container probing; zip sample entries; no decode/extract |
+| Preview panel scrolling | Pass | |
+| List scrolls after taller toolbar | Pass | flex + `min_h_0` viewport chain |
 
-## 明确后补（不阻塞 G）
+## Explicitly deferred (does not block G)
 
-1. PDF 页面光栅化 / 多页 seek
-2. 视频关键帧或解码预览
-3. 字体 glyph 预览
-4. 与上游对齐的 Yazi preview adapter / preload 协议
-5. 独立预览缓存预算（与缩略图分账）
-6. VFS / 全局搜索 provider
+1. PDF page rasterization / multi-page seek
+2. Video keyframe or decoded preview
+3. Font glyph preview
+4. Upstream-aligned Yazi preview adapter / preload protocol
+5. Dedicated preview cache budget (separate from thumbnails)
+6. VFS / global search provider
 
-## 手测环境
+## Manual test environment
 
-* 构建：`cargo +1.98.0 build --locked --offline -p yazi-gui-app`
-* 建议样例：`%TEMP%\yazigpui-phase-e`（含 sample.pdf / sample.mp4 / sample.zip）
-* 约束：不改 `vendor/`；无新的重型原生 PDF/视频栈
+* Build: `cargo +1.98.0 build --locked --offline -p yazi-gui-app`
+* Suggested samples: `%TEMP%\yazigpui-phase-e` (contains sample.pdf / sample.mp4 / sample.zip)
+* Constraints: do not touch `vendor/`; no new heavy native PDF/video stack
 
-## 下一步
+## Next
 
-阶段 G：config/keymap/theme import 与扩展面。见 [0016](0016-phase-g-extensions-kickoff.md)。
+Phase G: config/keymap/theme import and the extension surface. See [0016](0016-phase-g-extensions-kickoff.md).

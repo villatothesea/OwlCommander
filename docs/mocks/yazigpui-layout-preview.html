@@ -75,53 +75,53 @@ h1{margin:0;font-size:17px}.lead{color:var(--dim);margin:6px 0 0;max-width:78ch}
 </head>
 <body>
 <div class="page">
-  <div class="head"><div><h1>DuckCommander · P0 布局定稿（0023）</h1>
-  <p class="lead">标题栏搜索+递归；单行工具栏；底栏左右开关侧栏/Preview；页签拖排序·钉住·关闭；一页签多 pane；跨 pane 拖拽默认复制；收藏|Parent；列表 … 上行与大小列。</p></div>
+  <div class="head"><div><h1>DuckCommander · P0 layout finalization (0023)</h1>
+  <p class="lead">Title-bar search + recursive; single-row toolbar; bottom-bar toggles for sidebar/Preview; tab drag-reorder, pin, close; multiple panes per tab; cross-pane drag copies by default; Favorites|Parent; … up-row and size column in the list.</p></div>
   <span class="badge">P0 HTML</span></div>
   <div class="stage">
     <div class="win" id="win">
       <div class="titlebar">
         <div class="dots"><i class="r"></i><i class="y"></i><i class="g"></i></div>
         <span class="title-lab">DuckCommander</span>
-        <div class="search-wrap"><input id="q" type="search" placeholder="搜索当前目录…"/><button type="button" class="tog" id="rec">递归</button></div>
-        <button class="ibtn" type="button" id="btn-settings" data-tip="设置"></button>
+        <div class="search-wrap"><input id="q" type="search" placeholder="Search current folder…"/><button type="button" class="tog" id="rec">Recursive</button></div>
+        <button class="ibtn" type="button" id="btn-settings" data-tip="Settings"></button>
       </div>
       <div class="tabs" id="tabs"></div>
       <div class="toolbar" id="toolbar"></div>
       <div class="main" id="main">
         <aside class="side" id="side">
-          <div class="side-tabs"><button type="button" class="on" data-side="fav">收藏</button><button type="button" data-side="parent">Parent</button></div>
+          <div class="side-tabs"><button type="button" class="on" data-side="fav">Favorites</button><button type="button" data-side="parent">Parent</button></div>
           <div class="side-body" id="side-body"></div>
         </aside>
         <div class="work-wrap" id="work-wrap">
           <div class="work">
-            <div class="layout-bar"><span>布局</span>
+            <div class="layout-bar"><span>Layout</span>
               <select id="layout"><option value="l11">1×1</option><option value="l12" selected>1×2</option><option value="l13">1×3</option><option value="l22">2×2</option></select>
-              <span>拖到另一 pane = 复制（设置可改剪切）</span>
+              <span>Drag to another pane = copy (can switch to cut in Settings)</span>
             </div>
             <div class="grid l12" id="grid"></div>
           </div>
-          <aside class="preview" id="preview"><div class="ph">Preview</div><div class="pb" id="preview-body"><pre>选中文件以预览</pre></div></aside>
+          <aside class="preview" id="preview"><div class="ph">Preview</div><div class="pb" id="preview-body"><pre>Select a file to preview</pre></div></aside>
         </div>
       </div>
       <div class="status">
-        <div><button class="ibtn on" type="button" id="btn-side" data-tip="侧栏 收藏/Parent"></button></div>
+        <div><button class="ibtn on" type="button" id="btn-side" data-tip="Sidebar Favorites/Parent"></button></div>
         <div class="mid" id="status">ready</div>
         <div><button class="ibtn on" type="button" id="btn-preview" data-tip="Preview"></button></div>
       </div>
       <div class="drawer" id="drawer">
-        <h3>设置</h3>
-        <label>主题<select id="set-theme"><option>深色</option><option>浅色</option></select></label>
-        <label>打开方式<select id="set-open"><option value="dbl" selected>单击选中 / 双击打开</option><option value="sgl">单击打开</option></select></label>
-        <label>跨 pane 拖拽<select id="set-drag"><option value="copy" selected>复制</option><option value="cut">剪切</option></select></label>
-        <p style="color:var(--warn);font-size:12px;margin:12px 0 6px">远程/FTP → P4 rclone+WinFsp</p>
-        <button type="button" class="tog" style="width:100%" id="btn-rclone">添加远程（占位）</button>
-        <p style="color:var(--dim);font-size:12px;margin:12px 0 6px">磁盘扫描 → P5 最后</p>
-        <button type="button" class="tog" style="width:100%" disabled>扫描（后置）</button>
-        <button type="button" class="tog" style="width:100%;margin-top:14px" id="drawer-close">关闭</button>
+        <h3>Settings</h3>
+        <label>Theme<select id="set-theme"><option>Dark</option><option>Light</option></select></label>
+        <label>Open with<select id="set-open"><option value="dbl" selected>Single-click select / double-click open</option><option value="sgl">Single-click open</option></select></label>
+        <label>Cross-pane drag<select id="set-drag"><option value="copy" selected>Copy</option><option value="cut">Cut</option></select></label>
+        <p style="color:var(--warn);font-size:12px;margin:12px 0 6px">Remote/FTP → P4 rclone+WinFsp</p>
+        <button type="button" class="tog" style="width:100%" id="btn-rclone">Add remote (placeholder)</button>
+        <p style="color:var(--dim);font-size:12px;margin:12px 0 6px">Disk scan → P5, last</p>
+        <button type="button" class="tog" style="width:100%" disabled>Scan (deferred)</button>
+        <button type="button" class="tog" style="width:100%;margin-top:14px" id="drawer-close">Close</button>
       </div>
     </div>
-    <div class="callout">右键：落地接系统壳菜单。移动盘安全弹出与占用 → P3。</div>
+    <div class="callout">Right-click: the implementation hooks the system shell menu. Removable-drive safe eject and occupancy → P3.</div>
   </div>
 </div>
 <script>
@@ -158,16 +158,16 @@ const ICO = {
 function svg(n,s=15){return '<svg class="ico" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="'+(ICO[n]||'')+'"/></svg>'}
 function ibtn(n,t,id){return '<button class="ibtn" type="button"'+(id?' id="'+id+'"':'')+' data-tip="'+t+'">'+svg(n)+'</button>'}
 document.getElementById('toolbar').innerHTML=[
-  ibtn('arrow-left','后退'),ibtn('arrow-right','前进'),ibtn('arrow-up','上级'),ibtn('refresh','刷新'),'<span class="sep"></span>',
-  ibtn('copy','复制'),ibtn('cut','剪切'),ibtn('clipboard','粘贴'),ibtn('trash','删除'),ibtn('pencil','重命名'),ibtn('external-link','打开'),ibtn('select-all','全选'),'<span class="sep"></span>',
-  ibtn('link','链接'),ibtn('recycle','回收站'),'<span class="sep"></span>',
-  ibtn('layout','布局见下拉'),ibtn('device-usb','磁盘/弹出 P3'),ibtn('cloud','远程 P4'),ibtn('chart','扫描 P5'),ibtn('sun-moon','主题')
+  ibtn('arrow-left','Back'),ibtn('arrow-right','Forward'),ibtn('arrow-up','Up'),ibtn('refresh','Refresh'),'<span class="sep"></span>',
+  ibtn('copy','Copy'),ibtn('cut','Cut'),ibtn('clipboard','Paste'),ibtn('trash','Delete'),ibtn('pencil','Rename'),ibtn('external-link','Open'),ibtn('select-all','Select all'),'<span class="sep"></span>',
+  ibtn('link','Link'),ibtn('recycle','Recycle Bin'),'<span class="sep"></span>',
+  ibtn('layout','Layouts, see dropdown'),ibtn('device-usb','Drives/eject P3'),ibtn('cloud','Remote P4'),ibtn('chart','Scan P5'),ibtn('sun-moon','Theme')
 ].join('');
 document.getElementById('btn-settings').innerHTML=svg('settings');
 document.getElementById('btn-side').innerHTML=svg('layout-sidebar');
 document.getElementById('btn-preview').innerHTML=svg('layout-sidebar-right');
 
-const favs=[{name:'桌面',path:'C:\\Users\\Villa\\Desktop',ico:'folder'},{name:'文档',path:'C:\\Users\\Villa\\Documents',ico:'folder'},{name:'下载',path:'C:\\Users\\Villa\\Downloads',ico:'folder'},{name:'readme.md',path:'D:\\samples\\readme.md',ico:'file-text'}];
+const favs=[{name:'Desktop',path:'C:\\Users\\Villa\\Desktop',ico:'folder'},{name:'Documents',path:'C:\\Users\\Villa\\Documents',ico:'folder'},{name:'Downloads',path:'C:\\Users\\Villa\\Downloads',ico:'folder'},{name:'readme.md',path:'D:\\samples\\readme.md',ico:'file-text'}];
 const parentMap={'D:\\samples':[{name:'app',ico:'folder'},{name:'samples',ico:'folder',on:1},{name:'docs',ico:'folder'}],'D:\\docs':[{name:'DuckCommander',ico:'folder',on:1},{name:'VibeCoding',ico:'folder'}],'D:\\other':[{name:'Temp',ico:'folder',on:1}]};
 let tabs=[{id:'t1',title:'work',pinned:false,layout:'l12',focus:0,panes:[
   {path:'D:\\samples',files:[{name:'images',ico:'folder',sz:'—',dir:1},{name:'readme.md',ico:'file-text',sz:'2.1 KB',preview:'# Samples'},{name:'sample.pdf',ico:'file',sz:'180 KB'},{name:'clip.mp4',ico:'file',sz:'12.4 MB'}]},
@@ -177,15 +177,15 @@ let activeTab=0,sideMode='fav',sideOn=true,previewOn=true,openMode='dbl',dragMod
 const count={l11:1,l12:2,l13:3,l22:4};
 function status(t){document.getElementById('status').textContent=t}
 function ensure(){const t=tabs[activeTab];const n=count[t.layout]||1;while(t.panes.length<n)t.panes.push({path:'D:\\other',files:[{name:'empty.txt',ico:'file-text',sz:'0'}]});if(t.focus>=n)t.focus=0}
-function closeTab(i){if(tabs[i].pinned){status('已固定');return}if(tabs.length===1){status('至少保留一个页签');return}tabs.splice(i,1);if(activeTab>=tabs.length)activeTab=tabs.length-1;else if(i<activeTab)activeTab--;renderAll()}
+function closeTab(i){if(tabs[i].pinned){status('Pinned');return}if(tabs.length===1){status('Keep at least one tab');return}tabs.splice(i,1);if(activeTab>=tabs.length)activeTab=tabs.length-1;else if(i<activeTab)activeTab--;renderAll()}
 function renderTabs(){
   const el=document.getElementById('tabs');
-  el.innerHTML=tabs.map((t,i)=>`<div class="tab ${i===activeTab?'active':''} ${t.pinned?'pinned':''}" data-i="${i}" draggable="true"><button type="button" class="pin" title="固定">${svg('pin',12)}</button><span>${t.title}</span><button type="button" class="x" title="关闭">${svg('x',12)}</button></div>`).join('')+`<button type="button" class="tab-add" id="tab-add">${svg('plus',14)}</button>`;
+  el.innerHTML=tabs.map((t,i)=>`<div class="tab ${i===activeTab?'active':''} ${t.pinned?'pinned':''}" data-i="${i}" draggable="true"><button type="button" class="pin" title="Pin">${svg('pin',12)}</button><span>${t.title}</span><button type="button" class="x" title="Close">${svg('x',12)}</button></div>`).join('')+`<button type="button" class="tab-add" id="tab-add">${svg('plus',14)}</button>`;
   el.querySelectorAll('.tab').forEach(tab=>{
     const i=+tab.dataset.i;
     tab.addEventListener('click',e=>{if(e.target.closest('.x')||e.target.closest('.pin'))return;activeTab=i;renderAll()});
     tab.addEventListener('dblclick',()=>closeTab(i));
-    tab.querySelector('.pin').onclick=e=>{e.stopPropagation();tabs[i].pinned=!tabs[i].pinned;renderTabs();status(tabs[i].pinned?'已固定':'取消固定')};
+    tab.querySelector('.pin').onclick=e=>{e.stopPropagation();tabs[i].pinned=!tabs[i].pinned;renderTabs();status(tabs[i].pinned?'Pinned':'Unpinned')};
     tab.querySelector('.x').onclick=e=>{e.stopPropagation();closeTab(i)};
     tab.addEventListener('dragstart',e=>{dragTabIx=i;e.dataTransfer.effectAllowed='move'});
     tab.addEventListener('dragover',e=>e.preventDefault());
@@ -196,8 +196,8 @@ function renderTabs(){
 function renderSide(){
   const body=document.getElementById('side-body');
   if(sideMode==='fav'){body.innerHTML=favs.map(f=>`<button type="button" class="row">${svg(f.ico)}<span>${f.name}</span><span class="sz"></span></button>`).join('');
-    [...body.children].forEach((b,i)=>b.onclick=()=>{const t=tabs[activeTab];t.panes[t.focus].path=favs[i].path;status('收藏 → '+favs[i].path);renderGrid()});
-  }else{const path=tabs[activeTab].panes[tabs[activeTab].focus].path;const rows=parentMap[path]||[{name:'(无上级示意)',ico:'folder'}];
+    [...body.children].forEach((b,i)=>b.onclick=()=>{const t=tabs[activeTab];t.panes[t.focus].path=favs[i].path;status('Favorite → '+favs[i].path);renderGrid()});
+  }else{const path=tabs[activeTab].panes[tabs[activeTab].focus].path;const rows=parentMap[path]||[{name:'(no parent mock)',ico:'folder'}];
     body.innerHTML=rows.map(r=>`<button type="button" class="row ${r.on?'on':''}">${svg(r.ico)}<span>${r.name}</span><span class="sz"></span></button>`).join('');
   }
 }
@@ -208,27 +208,27 @@ function renderGrid(){
     const pane=t.panes[i];const el=document.createElement('section');el.className='pane'+(i===t.focus?' focus':'');
     el.innerHTML=`<div class="pane-h"><span class="path">${pane.path}</span><span>#${i+1}</span></div><div class="pane-b"></div>`;
     const box=el.querySelector('.pane-b');
-    const up=document.createElement('button');up.type='button';up.className='row up';up.innerHTML=svg('arrow-up')+'<span>…</span><span class="sz"></span>';up.title='返回上一层';
-    up.onclick=e=>{e.stopPropagation();status('返回上层 ← '+pane.path)};box.appendChild(up);
+    const up=document.createElement('button');up.type='button';up.className='row up';up.innerHTML=svg('arrow-up')+'<span>…</span><span class="sz"></span>';up.title='Go up';
+    up.onclick=e=>{e.stopPropagation();status('Up ← '+pane.path)};box.appendChild(up);
     pane.files.forEach(f=>{
       const row=document.createElement('button');row.type='button';row.className='row';row.draggable=true;
       row.innerHTML=svg(f.ico||'file')+'<span>'+f.name+'</span><span class="sz">'+(f.sz||'')+'</span>';
       row.onclick=e=>{t.focus=i;box.querySelectorAll('.row').forEach(x=>x.classList.remove('on'));row.classList.add('on');document.querySelectorAll('.pane').forEach((p,j)=>p.classList.toggle('focus',j===i));
-        document.getElementById('preview-body').innerHTML='<pre>'+(f.preview||(f.name+'\n大小 '+(f.sz||'')))+'</pre>';
-        if(openMode==='sgl')status('单击打开 '+f.name);renderSide()};
-      row.ondblclick=()=>{if(openMode==='dbl')status('双击打开 '+f.name)};
+        document.getElementById('preview-body').innerHTML='<pre>'+(f.preview||(f.name+'\nSize '+(f.sz||'')))+'</pre>';
+        if(openMode==='sgl')status('Single-click open '+f.name);renderSide()};
+      row.ondblclick=()=>{if(openMode==='dbl')status('Double-click open '+f.name)};
       row.addEventListener('dragstart',e=>{dragPayload={from:i,name:f.name};e.dataTransfer.effectAllowed=dragMode==='copy'?'copy':'move';row.classList.add('drag-ghost')});
       row.addEventListener('dragend',()=>row.classList.remove('drag-ghost'));
       box.appendChild(row);
     });
     el.onclick=()=>{t.focus=i;document.querySelectorAll('.pane').forEach((p,j)=>p.classList.toggle('focus',j===i));renderSide()};
     el.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect=dragMode==='copy'?'copy':'move'});
-    el.addEventListener('drop',e=>{e.preventDefault();if(!dragPayload||dragPayload.from===i)return;const mode=dragMode==='copy'?'复制':'剪切';
+    el.addEventListener('drop',e=>{e.preventDefault();if(!dragPayload||dragPayload.from===i)return;const mode=dragMode==='copy'?'Copy':'Cut';
       status(mode+'「'+dragPayload.name+'」: pane '+(dragPayload.from+1)+' → '+(i+1));
       if(dragMode==='copy')t.panes[i].files.push({name:dragPayload.name+' (copy)',ico:'file',sz:'?'});
       else{const src=t.panes[dragPayload.from].files;const ix=src.findIndex(x=>x.name===dragPayload.name);if(ix>=0){const[m]=src.splice(ix,1);t.panes[i].files.push(m)}}
       dragPayload=null;t.focus=i;renderGrid()});
-    el.addEventListener('contextmenu',e=>{e.preventDefault();status('右键：落地将调用系统壳菜单')});
+    el.addEventListener('contextmenu',e=>{e.preventDefault();status('Right-click: the implementation will call the system shell menu')});
     grid.appendChild(el);
   }
 }
@@ -236,7 +236,7 @@ function renderAll(){const t=tabs[activeTab];document.getElementById('layout').v
   document.getElementById('side').classList.toggle('hidden',!sideOn);document.getElementById('main').classList.toggle('no-side',!sideOn);
   document.getElementById('preview').classList.toggle('hidden',!previewOn);document.getElementById('work-wrap').classList.toggle('no-preview',!previewOn);
   document.getElementById('btn-side').classList.toggle('on',sideOn);document.getElementById('btn-preview').classList.toggle('on',previewOn);
-  status('页签「'+t.title+'」· '+t.layout+' · 拖拽='+(dragMode==='copy'?'复制':'剪切'))}
+  status('Tab "'+t.title+'」· '+t.layout+' · drag='+(dragMode==='copy'?'Copy':'Cut'))}
 document.getElementById('layout').onchange=e=>{tabs[activeTab].layout=e.target.value;ensure();renderGrid()};
 document.querySelectorAll('.side-tabs button').forEach(b=>b.onclick=()=>{sideMode=b.dataset.side;document.querySelectorAll('.side-tabs button').forEach(x=>x.classList.toggle('on',x===b));renderSide()});
 document.getElementById('btn-side').onclick=()=>{sideOn=!sideOn;renderAll()};
@@ -244,10 +244,10 @@ document.getElementById('btn-preview').onclick=()=>{previewOn=!previewOn;renderA
 document.getElementById('btn-settings').onclick=()=>document.getElementById('drawer').classList.add('open');
 document.getElementById('drawer-close').onclick=()=>document.getElementById('drawer').classList.remove('open');
 document.getElementById('set-open').onchange=e=>{openMode=e.target.value};
-document.getElementById('set-drag').onchange=e=>{dragMode=e.target.value;status('拖拽='+(dragMode==='copy'?'复制':'剪切'))};
-document.getElementById('rec').onclick=function(){this.classList.toggle('on');document.getElementById('q').placeholder=this.classList.contains('on')?'递归搜索…':'搜索当前目录…'};
-document.getElementById('q').oninput=e=>status('搜索: '+e.target.value);
-document.getElementById('btn-rclone').onclick=()=>status('P4 rclone 占位');
+document.getElementById('set-drag').onchange=e=>{dragMode=e.target.value;status('drag='+(dragMode==='copy'?'Copy':'Cut'))};
+document.getElementById('rec').onclick=function(){this.classList.toggle('on');document.getElementById('q').placeholder=this.classList.contains('on')?'Recursive search…':'Search current folder…'};
+document.getElementById('q').oninput=e=>status('Search: '+e.target.value);
+document.getElementById('btn-rclone').onclick=()=>status('P4 rclone placeholder');
 renderAll();
 </script>
 </body>

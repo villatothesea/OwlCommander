@@ -50,5 +50,5 @@ APPDATA sweep required.
 - `app_settings::config_dir()` portable branch; `install_manage.rs` for manifest/registry/CLI.
 - `OwlCommander.exe --register-install | --uninstall [--remove-user-data] | --finish-relocate=OLD`.
 - `installer/OwlCommander.iss` + `scripts/build-installer.ps1` / `install-owlcommander.ps1`.
-- Settings → About: **移动安装目录**, **卸载**.
+- Settings → About: **Move install directory**, **Uninstall**.
 - Upgrade: re-run installer over same `InstallLocation` or replace portable exe (keep `Data/`).

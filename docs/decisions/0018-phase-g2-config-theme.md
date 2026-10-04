@@ -1,28 +1,28 @@
-# 0018：阶段 G2 — yazi.toml / theme 薄导入
+# 0018: Phase G2 — thin import of yazi.toml / theme
 
-日期：2026-09-18
+Date: 2026-09-18
 
-## 状态
+## Status
 
-**G2 进行中**。G1 有条件通过（Villa）：单键接线可用；**快捷键统一清单后置**，本阶段不扩 keymap。
+**G2 in progress**. G1 conditionally accepted (Villa): single-key wiring works; **the unified shortcut list is deferred** — do not expand the keymap in this phase.
 
-## 本切片必须交付
+## This slice must deliver
 
-1. 嵌入默认 `yazi-default.toml`，叠加 `%APPDATA%\yazi\config\yazi.toml`（若存在）。
-2. 读取并展示 `[mgr]` / `[preview]` 摘要；`theme.toml` 的 `[flavor]` dark/light 名称（完整 token→GPUI 后置）。
-3. **应用** `show_hidden`：为 false 时列表隐藏以 `.` 开头的项（Windows 隐藏属性后置）。
-4. 配置面板 `Ctrl+Shift+,`：查看摘要、切换 show_hidden、重新加载、切换深浅色（复用现有 Theme）。
-5. 命令面板增加对应项。
+1. Embed a default `yazi-default.toml`, layered under `%APPDATA%\yazi\config\yazi.toml` (if present).
+2. Read and display `[mgr]` / `[preview]` summaries; the `[flavor]` dark/light names from `theme.toml` (full token→GPUI mapping deferred).
+3. **Apply** `show_hidden`: when false, the list hides items starting with `.` (the Windows hidden attribute is deferred).
+4. Settings panel `Ctrl+Shift+,`: view the summary, toggle show_hidden, reload, switch light/dark (reusing the existing Theme).
+5. Add the corresponding entries to the command palette.
 
-## 明确不做
+## Explicitly out of scope
 
-* 完整 `yazi-config` / 排序算法对齐 / opener 规则执行
-* theme 语义色全量映射到 GPUI
-* 快捷键表扩展（Villa：统一清单后再改）
+* Full `yazi-config` / sort algorithm parity / opener rule execution
+* Full mapping of theme semantic colors to GPUI
+* Keymap table expansion (Villa: revisit after the unified list)
 
-## 手测
+## Manual test
 
-1. `Ctrl+Shift+,` 打开配置面板，能看到 show_hidden / sort 等
-2. 切换「显示隐藏」后 `.` 开头项显隐变化（可在手测目录建 `.hidden-test`）
-3. 「重新加载」在改用户 yazi.toml 后刷新摘要
-4. 深浅色按钮仍可用
+1. `Ctrl+Shift+,` opens the settings panel showing show_hidden / sort etc.
+2. Toggling "show hidden" shows/hides `.`-prefixed items (create `.hidden-test` in a test directory)
+3. "Reload" refreshes the summary after editing the user yazi.toml
+4. The light/dark button still works

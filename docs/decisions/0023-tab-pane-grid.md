@@ -1,56 +1,56 @@
-# 0023：Tab × PaneGrid（修订 0021）
+# 0023: Tab × PaneGrid (revises 0021)
 
-日期：2026-09-19  
-状态：现行（取代 0021 中「仅 ratio 三列」的布局约束）
+Date: 2026-09-19
+Status: current (replaces the "ratio three columns only" layout constraint in 0021)
 
-## 动机
+## Motivation
 
-0021 疏漏：只按 Yazi `mgr.ratio` 做 parent/current/preview，跨目录操作依赖切 Tab，GUI 下难用。  
-需要：**一个页签下多个 pane**、可选布局（1×2 / 1×3 / 2×2…），pane 之间可拖文件。
+0021's gap: modeling only Yazi's `mgr.ratio` as parent/current/preview forces cross-directory work through tab switching — painful in a GUI.
+Needed: **multiple panes inside one tab**, selectable layouts (1×2 / 1×3 / 2×2…), and file drag between panes.
 
-## 模型
+## Model
 
-### Tab（页签）
+### Tab
 
-- 一个工作区会话。  
-- **拥有**自己的 PaneGrid（布局模板 + pane 列表）。  
-- 页签之间视图独立。  
-- 页签能力：拖动排序、固定、自带关闭、双击关闭。
+- One workspace session.
+- **Owns** its PaneGrid (layout template + pane list).
+- Tabs' views are independent of each other.
+- Tab capabilities: drag to reorder, pin, per-tab close, double-click close.
 
 ### Pane
 
-- 独立：`Location`（cwd）、selection、history、列表滚动位置。  
-- 同一 Tab 内可有多个 pane。  
-- **跨 pane 拖拽**：默认 **复制**；设置可改为 **剪切（移动）**。  
-- 键盘复制/粘贴仍可用（yank → 焦点 pane → paste）。
+- Independent: `Location` (cwd), selection, history, list scroll position.
+- A tab can hold several panes.
+- **Cross-pane drag**: defaults to **copy**; a setting switches it to **cut (move)**.
+- Keyboard copy/paste still works (yank → focused pane → paste).
 
-### 布局模板
+### Layout templates
 
-- 至少：`1×1`、`1×2`、`1×3`、`2×2`（后续可扩展）。  
-- 「Yazi 经典」= `1×1` 主列表 + 可选 **Parent 模式侧栏** + **Preview**（近似旧 ratio，作为预设，不是唯一布局）。
+- At minimum: `1×1`, `1×2`, `1×3`, `2×2` (extensible later).
+- "Yazi classic" = `1×1` main list + optional **Parent-mode sidebar** + **Preview** (approximates the old ratio as a preset, not the only layout).
 
-### 左栏（侧栏）
+### Left rail (sidebar)
 
-- 子页签：**收藏（默认）| Parent**。  
-- **收藏**：快速访问文件夹/文件（类 Windows 快速访问）。  
-- **Parent**：相对**当前焦点 pane** 的上级目录导航（兄弟项、高亮当前位置）；不是第二个复制目标盘。  
-- Parent / Preview 的开关放在 **底栏两侧**（产品反馈）。
+- Sub-tabs: **Favorites (default) | Parent**.
+- **Favorites**: quick access to folders/files (Windows Quick Access style).
+- **Parent**: navigates the parent directory relative to the **focused pane** (siblings, highlighting the current spot); it is not a second copy-target drive.
+- Parent / Preview toggles sit at **both ends of the bottom bar** (product feedback).
 
-### 与顶栏 Tab 如何不混
+### Keeping it distinct from the top tabs
 
-- 顶栏 Tab = 工作区列表（可很多个）。  
-- 多 pane = **该 Tab 内部的布局**，左右格显示 **路径**，不画第二套迷你 Tab 条。  
-- 文案用「并排窗格 / 布局」，不叫「再开一种 Tab」。
+- Top tabs = the workspace list (there can be many).
+- Multi-pane = **a layout inside that tab**; left/right cells show **paths** — no second mini tab strip.
+- The copy says "side-by-side panes / layout", not "another kind of tab".
 
-## 与 Yazi 的对齐边界
+## Alignment boundary with Yazi
 
-| 层 | 策略 |
+| Layer | Policy |
 |---|---|
-| 操作语义（打开、yank/paste、排序、隐藏、keymap 习惯） | 尽量兼容 Yazi |
-| 窗口布局（多 pane / 收藏侧栏） | **DuckCommander 增强**；不声称与终端像素级一致 |
-| DDS / 插件 / Lua | 仍按既有冻结与分期，不因布局翻案一次做完 |
+| Operation semantics (open, yank/paste, sorting, hidden, keymap habits) | Stay compatible with Yazi where possible |
+| Window layout (multi-pane / favorites rail) | **OwlCommander enhancement**; no claim of pixel parity with the terminal |
+| DDS / plugins / Lua | Still frozen and phased as before; the layout change does not reopen them |
 
-## 明确不做（本决策范围外）
+## Explicitly out of scope (for this decision)
 
-- 与页签无关的随意 IDE tiling（无所属 Tab 的游离窗格）。  
-- 阶段 H（安装器/签名等）仍后置。
+- IDE-style free tiling detached from tabs (orphaned panes with no owning tab).
+- Phase H (installer/signing etc.) stays deferred.

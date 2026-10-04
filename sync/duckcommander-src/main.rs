@@ -1,66 +1,88 @@
-//! DuckCommander — file manager UI (GPUI dock step1 wire).
-//! Official product name: DuckCommander (deploy as DuckCommander.exe).
+//! OwlCommander — file manager UI (GPUI dock step1 wire).
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+//! Official product name: OwlCommander (deploy as OwlCommander.exe).
 //! Left/right docks under toolbar; center has workspace tabs + two panes.
 //! Path bar: tab_bar gray; root `>` drive picker (no 50px slot). UI 14px mono.
-//! Left dock: 收藏 only. Right dock tabs: 预览 / 父级 / 磁盘.
+//! Left dock: Places only. Right dock tabs: Preview / Parent / Disk.
 
+mod app_settings;
+mod app_update;
+mod embedded_tools;
+mod fs_watch;
+mod install_manage;
+mod left_dock;
+mod menu_icons;
+mod session;
+mod settings_about;
+mod settings_menu;
+mod tab_color_palette;
+mod typography;
+mod ui_float_win;
+mod win_clipboard;
+mod win_dir_watch;
+mod win_disk_scan;
+mod win_elevation;
+mod win_index;
+mod win_index_client;
+mod win_indexer;
+mod win_owner;
+mod win_recycle;
 pub mod win_shell_icon;
 mod win_shell_menu;
-mod win_clipboard;
+mod win_spawn;
 mod win_thumb;
-mod win_owner;
 mod yazi_cfg;
 mod yazi_chooser;
+mod yazi_cli;
+
+static PENDING_OPEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+mod yazi_archive;
+mod yazi_dds;
+mod yazi_frecency;
 mod yazi_keymap;
 mod yazi_ops;
 mod yazi_palette;
 mod yazi_preview;
 mod yazi_remote;
 mod yazi_search;
-mod yazi_frecency;
-mod yazi_dds;
 mod yazi_vfs;
-mod session;
-mod fs_watch;
-mod win_dir_watch;
-mod ui_float_win;
-mod app_settings;
-mod settings_gallery;
-mod settings_menu;
-mod menu_icons;
-mod left_dock;
-mod tab_color_palette;
 use left_dock::LeftDockShell;
 
 use anyhow::{Context as _, Result};
+use gpui_kit::MouseButton;
+use gpui_kit::assets::Assets;
+use gpui_kit::base::{FocusableExt as _, InteractiveElementExt as _};
+use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar};
 use gpui_kit::component::tab::{Tab, TabBar, TabVariant};
 use gpui_kit::component::{
-    ActiveTheme as _, Colorize as _, Icon, IconName, Root, Selectable as _, Sizable, Size, Theme, ThemeMode, ThemeRegistry, TitleBar,
-    color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
-    input::{Input, InputEvent, InputState},
+    ActiveTheme as _, Colorize as _, Icon, IconName, Root, Selectable as _, Sizable, Size, Theme,
+    ThemeMode, ThemeRegistry, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState},
     dock::{
-        BasePanel, ClosePanel, DockArea, DockAreaState, DockLayout, DockPlacement,
-        DockSkin, Panel, PanelEvent, PanelInfo, ToggleZoom, panel_handle,
+        BasePanel, ClosePanel, DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel,
+        PanelEvent, PanelInfo, ToggleZoom, panel_handle,
     },
+    input::{Input, InputEvent, InputState},
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
+    select::{SearchableVec, Select, SelectEvent, SelectState},
     separator::Separator,
     status_bar::StatusBar,
     text::TextView,
     tooltip::Tooltip,
 };
-use gpui_kit::base::InteractiveElementExt as _;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use gpui_kit::MouseButton;
-use gpui_kit::{Animation, MouseMoveEvent, MouseUpEvent, radians, relative};
-use gpui_component_story::Open;
-use gpui_kit::assets::Assets;
+use gpui_kit::{Animation, MouseMoveEvent, MouseUpEvent, radians, relative, rems};
 use serde::Deserialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::{path::{Path, PathBuf}, rc::Rc, time::{Duration, Instant}};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = story, no_json)]
@@ -152,10 +174,12 @@ const MAIN_DOCK_AREA: DockAreaTab = DockAreaTab {
     version: 23,
 };
 
-#[cfg(debug_assertions)]
-const STATE_FILE: &str = "target/docks-step1.json";
-#[cfg(not(debug_assertions))]
-const STATE_FILE: &str = "docks-step1.json";
+fn dock_state_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("docks-step1.json")))
+        .unwrap_or_else(|| PathBuf::from("docks-step1.json"))
+}
 
 const PATH_BAR_HEIGHT: Pixels = px(30.);
 /// Narrow file-list / column-header row height (not path bar).
@@ -180,12 +204,14 @@ pub(crate) fn tab_underline_color(cx: &App) -> Hsla {
     }
 }
 
-
 /// App chrome surfaces — preferred over ActiveTheme so story's Default Light
 /// watch (#f5f5f5 / #171717) cannot paint over Kami after titlebar is correct.
 struct ChromeSurfaces {
     background: Hsla,
     toolbar: Hsla,
+    /// Segmented workspace tab track — dark: slightly lighter than toolbar so the
+    /// raised indicator (tokens.background) reads against the strip.
+    tab_track: Hsla,
     titlebar: Hsla,
     border: Hsla,
     divider: Hsla,
@@ -193,6 +219,9 @@ struct ChromeSurfaces {
     selection: Hsla,
     /// ThemeColors.accent — list_active_border; dark-mode tab underline parchment fallback.
     accent: Hsla,
+    /// File-list / body text — ThemeColors.foreground (must be pinned; chrome
+    /// used to rewrite backgrounds and leave Kami-dark parchment fg on light panes).
+    foreground: Hsla,
     /// When set, theme-registry reloads must re-pin Kami (dark|light).
     kami_mode: Option<SharedString>,
 }
@@ -219,24 +248,35 @@ pub(crate) fn sync_chrome_surfaces(settings: &app_settings::AppSettings, cx: &mu
         }
         _ => None,
     };
+    let toolbar = parse(&settings.colors.toolbar, th.tab_bar);
+    let dark_chrome = settings.appearance == "dark" || th.mode.is_dark();
+    // Dark segmented track is pure black so the selected chip (pane background,
+    // Default Dark `#1e1e1e`) reads against the strip. Light themes keep toolbar.
+    let tab_track = if dark_chrome {
+        rgb(0x000000).into()
+    } else {
+        toolbar
+    };
+    let fg = parse(&settings.colors.foreground, th.foreground);
     let surfaces = ChromeSurfaces {
         background: parse(&settings.colors.background, th.background),
-        toolbar: parse(&settings.colors.toolbar, th.tab_bar),
+        toolbar,
+        tab_track,
         titlebar: parse(&settings.colors.titlebar, th.title_bar),
         border: parse(&settings.colors.border, th.border),
         divider: parse(&settings.colors.divider, th.border),
         selection: parse(&settings.colors.selection, th.list_active),
         accent: parse(&settings.colors.accent, th.accent),
+        foreground: fg,
         kami_mode,
     };
     // Push into ActiveTheme so kit TabBar (Segmented track / raised), dock
     // TabPanel chrome, and preview shell follow app_settings even when story
     // themes watch leaves Default Light tokens. Keep left accent tint elsewhere.
-    let th_fg = th.foreground;
     {
         let theme = Theme::global_mut(cx);
         theme.tab_bar = surfaces.toolbar;
-        theme.tab_bar_segmented = surfaces.toolbar;
+        theme.tab_bar_segmented = surfaces.tab_track;
         theme.secondary = surfaces.toolbar;
         theme.background = surfaces.background;
         theme.tab_active = surfaces.background;
@@ -255,15 +295,24 @@ pub(crate) fn sync_chrome_surfaces(settings: &app_settings::AppSettings, cx: &mu
         // surface), NOT ThemeColors.accent underline ink (#1B365D). Prior wiring
         // painted solid blue close × squares and loud menu hovers.
         let hover_wash = surfaces.selection;
-        let fg = parse(&settings.colors.foreground, th_fg);
+        // File list column header — same wash as pane body (not toolbar / selection).
+        theme.foreground = fg;
+        theme.tokens.foreground = fg.into();
+        theme.table_head = surfaces.background;
+        theme.table_head_foreground = fg;
         theme.accent = hover_wash;
         theme.accent_foreground = fg;
         theme.popover = surfaces.background;
         theme.popover_foreground = fg;
         theme.muted = surfaces.titlebar;
+        // Status bar / preview footer read muted_foreground. If GPUI mode is
+        // still Dark while chrome is light, parchment-on-white makes them vanish
+        // until the user clicks Theme (Theme::change). Pin to settings fg.
+        theme.muted_foreground = fg;
+        theme.tokens.muted_foreground = fg.into();
         theme.secondary_hover = surfaces.divider;
         theme.tokens.tab_bar = surfaces.toolbar.into();
-        theme.tokens.tab_bar_segmented = surfaces.toolbar.into();
+        theme.tokens.tab_bar_segmented = surfaces.tab_track.into();
         theme.tokens.secondary = surfaces.toolbar.into();
         theme.tokens.background = surfaces.background.into();
         theme.tokens.tab_active = surfaces.background.into();
@@ -273,6 +322,8 @@ pub(crate) fn sync_chrome_surfaces(settings: &app_settings::AppSettings, cx: &mu
         theme.tokens.border = surfaces.border.into();
         theme.tokens.list_active = surfaces.selection.into();
         theme.tokens.list_hover = surfaces.toolbar.into();
+        theme.tokens.table_head = surfaces.background.into();
+        theme.tokens.table_head_foreground = fg.into();
         theme.tokens.secondary_active = surfaces.selection.into();
         theme.tokens.selection = surfaces.selection.into();
         theme.tokens.accent = hover_wash.into();
@@ -299,11 +350,45 @@ pub(crate) fn tab_bar_bg(cx: &App) -> Hsla {
         .unwrap_or_else(|| cx.theme().tab_bar)
 }
 
+/// Workspace Segmented tab strip on the title bar — dark track is slightly lifted
+/// vs toolbar; selected segment still uses pane `background` (kit indicator).
+pub(crate) fn workspace_tab_track_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.tab_track)
+        .unwrap_or_else(|| cx.theme().tab_bar_segmented)
+}
+
+/// File names and other pane body text. Chrome pin used to rewrite the pane
+/// background to light while leaving ActiveTheme.foreground on Kami-dark
+/// parchment — Chinese fallback glyphs then painted near-white on white.
+pub(crate) fn pane_label_fg(cx: &App) -> Hsla {
+    let bg = pane_surface_bg(cx);
+    let fg = chrome_surfaces(cx)
+        .map(|s| s.foreground)
+        .unwrap_or_else(|| cx.theme().foreground);
+    if (fg.l - bg.l).abs() < 0.28 {
+        if bg.l > 0.5 {
+            rgb(0x141413).into()
+        } else {
+            rgb(0xfaf9f5).into()
+        }
+    } else {
+        fg
+    }
+}
+
 /// Pane / list / preview / left-dock body — app_settings.background.
 pub(crate) fn pane_surface_bg(cx: &App) -> Hsla {
     chrome_surfaces(cx)
         .map(|s| s.background)
         .unwrap_or_else(|| cx.theme().background)
+}
+
+/// File list column header — `ThemeColor.table_head` (synced to pane background).
+pub(crate) fn list_header_bg(cx: &App) -> Hsla {
+    chrome_surfaces(cx)
+        .map(|s| s.background)
+        .unwrap_or_else(|| cx.theme().table_head)
 }
 
 /// Pane / list row hover — toolbar / list_hover family via ChromeSurfaces.
@@ -321,8 +406,24 @@ pub(crate) fn pane_selected_bg(cx: &App) -> Hsla {
         .unwrap_or_else(|| cx.theme().list_active)
 }
 
-pub(crate) fn pane_selected_pulse_bg(cx: &App) -> Hsla {
-    cx.theme().secondary_active
+/// Text color over the row-selection fill. The selection color is
+/// user-configurable, so derive contrast from its lightness instead of
+/// assuming a light sand fill.
+pub(crate) fn pane_selected_fg(cx: &App) -> Hsla {
+    if pane_selected_bg(cx).l < 0.55 {
+        rgb(0xfaf9f5).into()
+    } else {
+        pane_label_fg(cx)
+    }
+}
+
+/// Secondary (size/date/kind) text over the row-selection fill.
+pub(crate) fn pane_selected_muted_fg(cx: &App) -> Hsla {
+    if pane_selected_bg(cx).l < 0.55 {
+        rgb(0xd6d3cb).into()
+    } else {
+        cx.theme().muted_foreground
+    }
 }
 
 /// Side-dock appendix selected fill — pane ivory/ink vs toolbar (selection==toolbar was invisible).
@@ -360,7 +461,6 @@ pub(crate) fn chrome_active_bg(cx: &App) -> Hsla {
 /// Light horizontal pad for breadcrumb segment hover chrome (adjacent hover rects abut via gap 0).
 const CRUMB_PAD_X: f32 = 2.;
 
-
 /// Shell: open Windows properties dialog for a path (system integration).
 fn open_shell_properties(path: &str) {
     #[cfg(windows)]
@@ -390,13 +490,12 @@ fn reveal_in_explorer(path: &str) {
     }
 }
 
-
-const STOPWATCH_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2h4"/><path d="M12 14v-4"/><path d="M12 14l2.5 2.5"/><circle cx="12" cy="14" r="7"/><path d="m19.5 6.5-1.5 1.5"/></svg>"#;
+const STOPWATCH_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2h4"/><path d="M12 14v-4"/><path d="M12 14l2.5 2.5"/><circle cx="12" cy="14" r="7"/><path d="m19.5 6.5-1.5 1.5"/></svg>"#;
 
 /// Tabler outline pin (pinned.svg) — stroke currentColor; matches tab label color.
-const PINNED_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M9 4v6l-2 4v2h10v-2l-2 -4v-6"/><path d="M12 16l0 5"/><path d="M8 4l8 0"/></svg>"#;
+const PINNED_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M9 4v6l-2 4v2h10v-2l-2 -4v-6"/><path d="M12 16l0 5"/><path d="M8 4l8 0"/></svg>"#;
 
-const DEVICE_DESKTOP_SEARCH_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M11.5 16h-7.5a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v6.5"/><path d="M7 20h4"/><path d="M9 16v4"/><path d="M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/><path d="M20.2 20.2l1.8 1.8"/></svg>"#;
+const DEVICE_DESKTOP_SEARCH_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M11.5 16h-7.5a1 1 0 0 1 -1 -1v-10a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v6.5"/><path d="M7 20h4"/><path d="M9 16v4"/><path d="M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/><path d="M20.2 20.2l1.8 1.8"/></svg>"#;
 
 /// Official owl mark for titlebar (SVG `currentColor` → theme fg).
 /// Light theme → dark glyph; dark theme → light glyph via `text_color(icon_fg)`.
@@ -412,13 +511,7 @@ fn titlebar_owl_logo(icon_fg: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-
-
-
-
-
 const KAMI_THEME_JSON: &str = include_str!("../../../themes/kami.json");
-
 
 /// Ensure Kami / Kami Light sit in Theme.dark_theme / light_theme and ActiveTheme
 /// colors match. Re-embeds the pack if a themes-dir reload wiped the registry.
@@ -437,7 +530,11 @@ fn ensure_registry_kami(mode: &str, cx: &mut App) {
         .themes()
         .get(&SharedString::from("Kami Light"))
         .cloned();
-    let want = if mode == "dark" { dark.clone() } else { light.clone() };
+    let want = if mode == "dark" {
+        dark.clone()
+    } else {
+        light.clone()
+    };
     // Apply via global_mut + sync_base + refresh_windows (Assets Theme has no Theme::update).
     // Story themes::init can still race with Default Light; ChromeSurfaces + delayed repin cover that.
     {
@@ -457,11 +554,10 @@ fn ensure_registry_kami(mode: &str, cx: &mut App) {
 }
 
 pub fn init(cx: &mut App) {
-    cx.on_action(|_action: &Open, _cx: &mut App| {});
     cx.set_menus(vec![]);
-    gpui_component_story::init(cx);
+    gpui_kit::init(cx);
 
-    // Kami 紙 pack: embed so Desktop exe works without CWD ./themes.
+    // Kami pack: embed so Desktop exe works without CWD ./themes.
     {
         if let Err(err) = ThemeRegistry::global_mut(cx).load_themes_from_str(KAMI_THEME_JSON) {
             eprintln!("Kami embed load failed: {err}");
@@ -482,7 +578,11 @@ pub fn init(cx: &mut App) {
                 .get(&SharedString::from("Kami Light"))
                 .cloned()
             {
-                Theme::global_mut(cx).light_theme = light;
+                let theme = Theme::global_mut(cx);
+                theme.light_theme = light.clone();
+                if !theme.mode.is_dark() {
+                    theme.apply_config(&light);
+                }
             }
         }
         if let Ok(exe) = std::env::current_exe() {
@@ -490,28 +590,29 @@ pub fn init(cx: &mut App) {
                 let themes_dir = dir.join("themes");
                 if themes_dir.is_dir() {
                     let _ = ThemeRegistry::watch_dir(themes_dir, cx, |cx| {
-                    // Disk reload clears embedded packs — re-inject Kami and re-select.
-                    let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(KAMI_THEME_JSON);
-                    let mode = if let Some(s) = chrome_surfaces(cx).and_then(|c| c.kami_mode.clone()) {
-                        s.to_string()
-                    } else if Theme::global(cx).mode.is_dark() {
-                        "dark".into()
-                    } else {
-                        "light".into()
-                    };
-                    ensure_registry_kami(&mode, cx);
-                });
+                        // Disk reload clears embedded packs — re-inject Kami and re-select.
+                        let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(KAMI_THEME_JSON);
+                        let mode = if let Some(s) =
+                            chrome_surfaces(cx).and_then(|c| c.kami_mode.clone())
+                        {
+                            s.to_string()
+                        } else if Theme::global(cx).mode.is_dark() {
+                            "dark".into()
+                        } else {
+                            "light".into()
+                        };
+                        ensure_registry_kami(&mode, cx);
+                    });
                 }
             }
         }
     }
 
+    typography::register_bundled_fonts(cx);
     {
-        let mono = Theme::global(cx).mono_font_family.clone();
+        let settings = app_settings::load();
+        typography::apply_theme_globals(&settings, cx);
         let theme = Theme::global_mut(cx);
-        theme.font_size = px(14.);
-        theme.mono_font_size = px(14.);
-        theme.font_family = mono;
         // Sharp corners for PopupMenu / kit chrome (menus read theme.radius).
         theme.radius = px(0.);
         Theme::sync_base(cx);
@@ -530,6 +631,11 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("f2", RenameFile, None),
         KeyBinding::new("enter", OpenSelected, Some("!Input")),
         KeyBinding::new("ctrl-f", FocusFind, None),
+        // gpui Input binds ctrl-f to its own inline `Search` in the "Input"
+        // context; without this entry a focused input swallows Ctrl+F and the
+        // search pane never opens. Later bindings win the same keystroke, so
+        // Ctrl+F stays global even while typing in a field.
+        KeyBinding::new("ctrl-f", FocusFind, Some("Input")),
         KeyBinding::new("ctrl-z", UndoEdit, None),
         KeyBinding::new("ctrl-y", RedoEdit, None),
         KeyBinding::new("h", LeaveDir, Some("!Input")),
@@ -622,15 +728,27 @@ pub fn init(cx: &mut App) {
                 true
             }
             yazi_keymap::WiredCommand::ToggleVisual => {
-                keys.push(KeyBinding::new(chord.as_str(), WiredToggleVisual, Some("!Input")));
+                keys.push(KeyBinding::new(
+                    chord.as_str(),
+                    WiredToggleVisual,
+                    Some("!Input"),
+                ));
                 true
             }
             yazi_keymap::WiredCommand::ToggleSelect => {
-                keys.push(KeyBinding::new(chord.as_str(), WiredToggleSelect, Some("!Input")));
+                keys.push(KeyBinding::new(
+                    chord.as_str(),
+                    WiredToggleSelect,
+                    Some("!Input"),
+                ));
                 true
             }
             yazi_keymap::WiredCommand::ToggleHidden => {
-                keys.push(KeyBinding::new(chord.as_str(), WiredToggleHidden, Some("!Input")));
+                keys.push(KeyBinding::new(
+                    chord.as_str(),
+                    WiredToggleHidden,
+                    Some("!Input"),
+                ));
                 true
             }
             yazi_keymap::WiredCommand::Back => {
@@ -638,7 +756,7 @@ pub fn init(cx: &mut App) {
                 true
             }
             yazi_keymap::WiredCommand::Forward => {
-                keys.push(KeyBinding::new(chord.as_str(), NavForward, None));
+                keys.push(KeyBinding::new(chord.as_str(), NavForward, Some("!Input")));
                 true
             }
             _ => false,
@@ -647,20 +765,73 @@ pub fn init(cx: &mut App) {
     }
     cx.bind_keys(keys);
 
+    // Debug: log every keystroke + resolved action + context stack so key
+    // routing bugs (e.g. Ctrl+F being swallowed) are diagnosable.
+    cx.intercept_keystrokes(|event, _window, _cx| {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(std::env::temp_dir().join("owl-keys.log"))
+        {
+            use std::io::Write;
+            let ks = &event.keystroke;
+            let ctxs: Vec<String> = event
+                .context_stack
+                .iter()
+                .map(|c| format!("{c:?}"))
+                .collect();
+            let _ = writeln!(
+                f,
+                "key={:?} char={:?} ctrl={} shift={} alt={} ctx=[{}]",
+                ks.key,
+                ks.key_char,
+                ks.modifiers.control,
+                ks.modifiers.shift,
+                ks.modifiers.alt,
+                ctxs.join(", ")
+            );
+        }
+    })
+    .detach();
+
+    // Post-dispatch view: resolved action + final context stack.
+    cx.observe_keystrokes(|event, _window, _cx| {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(std::env::temp_dir().join("owl-keys.log"))
+        {
+            use std::io::Write;
+            let action = event
+                .action
+                .as_ref()
+                .map(|a| a.name().to_string())
+                .unwrap_or_else(|| "<none>".into());
+            let ctxs: Vec<String> = event
+                .context_stack
+                .iter()
+                .map(|c| format!("{c:?}"))
+                .collect();
+            let _ = writeln!(f, "  resolved action={} ctx=[{}]", action, ctxs.join(", "));
+        }
+    })
+    .detach();
+
     // Do not steal focus from the user's foreground window.
     cx.activate(false);
 }
 
+#[allow(dead_code)]
 fn favorite_places() -> Vec<(SharedString, SharedString)> {
     let mut out = Vec::new();
     if let Some(d) = dirs_desktop() {
-        out.push((SharedString::from("桌面"), SharedString::from(d)));
+        out.push((SharedString::from("Desktop"), SharedString::from(d)));
     }
     if let Some(d) = dirs_documents() {
-        out.push((SharedString::from("文档"), SharedString::from(d)));
+        out.push((SharedString::from("Documents"), SharedString::from(d)));
     }
     if let Some(d) = dirs_downloads() {
-        out.push((SharedString::from("下载"), SharedString::from(d)));
+        out.push((SharedString::from("Downloads"), SharedString::from(d)));
     }
     if out.is_empty() {
         out.push((SharedString::from("C:\\"), SharedString::from("C:\\")));
@@ -668,6 +839,7 @@ fn favorite_places() -> Vec<(SharedString, SharedString)> {
     out
 }
 
+#[allow(dead_code)]
 fn dirs_desktop() -> Option<String> {
     std::env::var("USERPROFILE")
         .ok()
@@ -675,6 +847,7 @@ fn dirs_desktop() -> Option<String> {
         .filter(|p| PathBuf::from(p).exists())
 }
 
+#[allow(dead_code)]
 fn dirs_documents() -> Option<String> {
     std::env::var("USERPROFILE")
         .ok()
@@ -682,6 +855,7 @@ fn dirs_documents() -> Option<String> {
         .filter(|p| PathBuf::from(p).exists())
 }
 
+#[allow(dead_code)]
 fn dirs_downloads() -> Option<String> {
     std::env::var("USERPROFILE")
         .ok()
@@ -689,18 +863,19 @@ fn dirs_downloads() -> Option<String> {
         .filter(|p| PathBuf::from(p).exists())
 }
 
+#[allow(dead_code)]
 fn copy_dir_recursive(
     src: &PathBuf,
     dest: &PathBuf,
     cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
     if cancel.map(|c| c.load(Ordering::Relaxed)).unwrap_or(false) {
-        return Err("已取消".into());
+        return Err("cancelled".into());
     }
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     for ent in std::fs::read_dir(src).map_err(|e| e.to_string())? {
         if cancel.map(|c| c.load(Ordering::Relaxed)).unwrap_or(false) {
-            return Err("已取消".into());
+            return Err("cancelled".into());
         }
         let ent = ent.map_err(|e| e.to_string())?;
         let to = dest.join(ent.file_name());
@@ -720,6 +895,8 @@ struct DirEntry {
     is_dir: bool,
     size: u64,
     modified: Option<std::time::SystemTime>,
+    /// Birth/creation time (btime), used by sort_by=btime and linemode=btime.
+    created: Option<std::time::SystemTime>,
     /// Dotfile and/or Windows FILE_ATTRIBUTE_HIDDEN.
     is_hidden: bool,
 }
@@ -780,17 +957,10 @@ fn is_drive_root(path: &str) -> bool {
     t.len() == 2 && t.as_bytes().get(1) == Some(&b':')
 }
 
-
-
-
-
-
-
-
 /// Simple markdown subset for the preview pane (headings / quote / ul only).
 fn file_row_icon(path: &str, is_dir: bool) -> AnyElement {
-    if let Some(png) = win_shell_icon::shell_icon_png(path, is_dir) {
-        img(png)
+    if let Some(icon) = win_shell_icon::shell_icon(path, is_dir) {
+        img(icon)
             .w(px(16.))
             .h(px(16.))
             .flex_shrink_0()
@@ -808,8 +978,12 @@ fn file_row_icon(path: &str, is_dir: bool) -> AnyElement {
     }
 }
 
-
-fn list_dir_entries(path: &str, filter: &str, show_hidden: bool, sort_dir_first: bool) -> Vec<DirEntry> {
+fn list_dir_entries(
+    path: &str,
+    filter: &str,
+    show_hidden: bool,
+    sort_dir_first: bool,
+) -> Vec<DirEntry> {
     let mut entries = Vec::new();
     let Ok(rd) = std::fs::read_dir(path) else {
         return entries;
@@ -845,6 +1019,7 @@ fn list_dir_entries(path: &str, filter: &str, show_hidden: bool, sort_dir_first:
             is_dir: meta.is_dir(),
             size: meta.len(),
             modified: meta.modified().ok(),
+            created: meta.created().ok(),
             is_hidden,
         });
     }
@@ -862,36 +1037,103 @@ fn list_dir_entries(path: &str, filter: &str, show_hidden: bool, sort_dir_first:
     entries
 }
 
-/// Apply MidColumnPanel column sort (0=name 1=size 2=mtime 3=kind) + dir-first.
+/// Natural-order compare: digit runs compare by value ("file2" < "file10").
+fn natural_name_cmp(a: &str, b: &str, sensitive: bool) -> std::cmp::Ordering {
+    let (a, b) = if sensitive {
+        (a.to_string(), b.to_string())
+    } else {
+        (a.to_lowercase(), b.to_lowercase())
+    };
+    let (mut ca, mut cb) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (ca.peek().copied(), cb.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let (mut na, mut nb) = (0u64, 0u64);
+                while let Some(d) = ca.peek().and_then(|c| c.to_digit(10)) {
+                    na = na.saturating_mul(10).saturating_add(d as u64);
+                    ca.next();
+                }
+                while let Some(d) = cb.peek().and_then(|c| c.to_digit(10)) {
+                    nb = nb.saturating_mul(10).saturating_add(d as u64);
+                    cb.next();
+                }
+                let ord = na.cmp(&nb);
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let ord = x.cmp(&y);
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+                ca.next();
+                cb.next();
+            }
+        }
+    }
+}
+
+/// Stable pseudo-random key per entry name; reseeds every reload so `random`
+/// sort reshuffles on each refresh.
+fn random_sort_key(name: &str, seed: u64) -> u64 {
+    let mut h = seed ^ 0x9E3779B97F4A7C15;
+    for b in name.as_bytes() {
+        h = (h ^ *b as u64).wrapping_mul(0x100000001B3);
+    }
+    h
+}
+
+/// Apply MidColumnPanel column sort (0=name 1=size 2=mtime 3=kind
+/// 4=btime 5=natural 6=random) + dir-first.
 fn sort_entries(
     entries: &mut Vec<DirEntry>,
     sort_col: u8,
     sort_asc: bool,
     sort_dir_first: bool,
+    sort_sensitive: bool,
 ) {
+    let rand_seed = if sort_col == 6 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() as u64 ^ (d.as_secs() << 20))
+            .unwrap_or(0xA5A5_5A5A)
+    } else {
+        0
+    };
     entries.sort_by(|a, b| {
         let dir_ord = if sort_dir_first {
             b.is_dir.cmp(&a.is_dir)
         } else {
             std::cmp::Ordering::Equal
         };
-        let name_ord = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        let name_ord = if sort_sensitive {
+            a.name.cmp(&b.name)
+        } else {
+            a.name.to_lowercase().cmp(&b.name.to_lowercase())
+        };
         let primary = match sort_col {
             1 => a.size.cmp(&b.size).then(name_ord),
             2 => a.modified.cmp(&b.modified).then(name_ord),
             3 => {
                 let ka = if a.is_dir {
-                    "文件夹"
+                    "Folder"
                 } else {
                     a.name.rsplit('.').next().unwrap_or("")
                 };
                 let kb = if b.is_dir {
-                    "文件夹"
+                    "Folder"
                 } else {
                     b.name.rsplit('.').next().unwrap_or("")
                 };
                 ka.cmp(kb).then(name_ord)
             }
+            4 => a.created.cmp(&b.created).then(name_ord),
+            5 => natural_name_cmp(&a.name, &b.name, sort_sensitive),
+            6 => random_sort_key(&a.name, rand_seed).cmp(&random_sort_key(&b.name, rand_seed)),
             _ => name_ord,
         };
         let primary = if sort_asc { primary } else { primary.reverse() };
@@ -899,12 +1141,13 @@ fn sort_entries(
     });
 }
 
-
 #[cfg(windows)]
+#[allow(dead_code)]
 fn win_message_box(title: &str, body: &str) {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "user32")]
     unsafe extern "system" {
+        #[allow(dead_code)]
         fn MessageBoxW(
             h_wnd: *mut core::ffi::c_void,
             lp_text: *const u16,
@@ -929,11 +1172,16 @@ fn win_message_box(title: &str, body: &str) {
 fn win_message_box(_title: &str, _body: &str) {}
 
 fn path_key_eq(a: &Path, b: &Path) -> bool {
-    let aa = a.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
-    let bb = b.to_string_lossy().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    let aa = a
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_ascii_lowercase();
+    let bb = b
+        .to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .to_ascii_lowercase();
     aa == bb
 }
-
 
 /// Percent-decode a path fragment from a file: URL (best-effort UTF-8).
 fn percent_decode_path(s: &str) -> String {
@@ -1075,6 +1323,8 @@ struct PaneSelection {
     pending_refresh_mids: bool,
     /// One-shot: StoryWorkspace should commit tab rename (pane click).
     pending_tab_rename_commit: bool,
+    /// One-shot: `trash:`/`sftp://` typed into a path bar — route at workspace level.
+    pending_location: Option<String>,
 }
 
 impl PaneSelection {
@@ -1096,6 +1346,7 @@ impl PaneSelection {
             shell_op_status: None,
             pending_refresh_mids: false,
             pending_tab_rename_commit: false,
+            pending_location: None,
         })
     }
 
@@ -1130,7 +1381,14 @@ impl PaneSelection {
         cx.emit(());
     }
 
-    fn begin_file_drag(&mut self, from: impl Into<SharedString>, paths: Vec<PathBuf>, x: f32, y: f32, cx: &mut Context<Self>) {
+    fn begin_file_drag(
+        &mut self,
+        from: impl Into<SharedString>,
+        paths: Vec<PathBuf>,
+        x: f32,
+        y: f32,
+        cx: &mut Context<Self>,
+    ) {
         let from = from.into();
         if paths.is_empty() {
             return;
@@ -1140,14 +1398,14 @@ impl PaneSelection {
             let name = p
                 .file_name()
                 .map(|n| SharedString::from(n.to_string_lossy().into_owned()))
-                .unwrap_or_else(|| SharedString::from("文件"));
+                .unwrap_or_else(|| SharedString::from("File"));
             let is_dir = p.is_dir();
             items.push((name, p.to_string_lossy().into_owned(), is_dir));
         }
         let label = if items.len() == 1 {
             items[0].0.clone()
         } else {
-            SharedString::from(format!("{} 等 {} 项", items[0].0, items.len()))
+            SharedString::from(format!("{} and {} items", items[0].0, items.len()))
         };
         let (icon_path, icon_is_dir) = items
             .first()
@@ -1162,7 +1420,11 @@ impl PaneSelection {
         self.drag_start = Some((x, y));
         self.drag_cursor = Some((x, y));
         self.drag_label = Some(label);
-        self.drag_icon_path = if icon_path.is_empty() { None } else { Some(icon_path) };
+        self.drag_icon_path = if icon_path.is_empty() {
+            None
+        } else {
+            Some(icon_path)
+        };
         self.drag_icon_is_dir = icon_is_dir;
         self.drag_copy = false;
         self.drop_target = Some(DropTarget::PaneBg { pane: from });
@@ -1243,9 +1505,9 @@ impl PaneSelection {
         match target {
             Some(DropTarget::Folder { path, .. }) => {
                 // Reject: dest is one of the dragged items, or dest lies inside a dragged folder.
-                let invalid = paths.iter().any(|p| {
-                    path_key_eq(p, &path) || is_strict_subpath(&path, p)
-                });
+                let invalid = paths
+                    .iter()
+                    .any(|p| path_key_eq(p, &path) || is_strict_subpath(&path, p));
                 if invalid {
                     None
                 } else {
@@ -1315,8 +1577,8 @@ fn list_drives_labeled() -> Vec<(SharedString, SharedString)> {
 fn volume_label_for(drive: &str) -> String {
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
         use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
         let root = if drive.ends_with(':') {
             format!("{}\\", drive)
         } else {
@@ -1379,6 +1641,14 @@ fn format_bytes_compact(n: u64) -> String {
     }
 }
 
+fn format_scan_elapsed(ms: u64) -> String {
+    if ms < 100 {
+        format!("{ms} ms")
+    } else {
+        format!("{:.1} s", ms as f64 / 1000.0)
+    }
+}
+
 /// Used/total style `n/m` with one unit (`275.1/400.0 GB`).
 fn format_bytes_ratio(numer: u64, denom: u64) -> String {
     const KB: f64 = 1024.0;
@@ -1394,6 +1664,64 @@ fn format_bytes_ratio(numer: u64, denom: u64) -> String {
     } else {
         format!("{numer}/{denom} B")
     }
+}
+
+#[derive(Clone, Copy)]
+enum SizeUnitTint {
+    Mb,
+    Gb,
+    None,
+}
+
+fn split_byte_unit(s: &str) -> (&str, &str, SizeUnitTint) {
+    if let Some(n) = s.strip_suffix(" GB") {
+        (n, "GB", SizeUnitTint::Gb)
+    } else if let Some(n) = s.strip_suffix(" MB") {
+        (n, "MB", SizeUnitTint::Mb)
+    } else if let Some(n) = s.strip_suffix(" KB") {
+        (n, "KB", SizeUnitTint::None)
+    } else if let Some(n) = s.strip_suffix(" B") {
+        (n, "B", SizeUnitTint::None)
+    } else if let Some(n) = s.strip_suffix(" B") {
+        (n, "B", SizeUnitTint::None)
+    } else {
+        (s, "", SizeUnitTint::None)
+    }
+}
+
+/// Size text with `MB` in theme blue and `GB` in theme red; digits stay uncolored.
+fn colored_size_label(formatted: &str, cx: &App) -> AnyElement {
+    if formatted.is_empty() {
+        return div().into_any_element();
+    }
+    let (num, unit, tint) = split_byte_unit(formatted);
+    let unit_color = match tint {
+        SizeUnitTint::Mb => Some(cx.theme().blue),
+        SizeUnitTint::Gb => Some(cx.theme().red),
+        SizeUnitTint::None => None,
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_end()
+        .justify_end()
+        .gap(px(3.))
+        .when(!num.is_empty(), |d| {
+            d.child(
+                div()
+                    .whitespace_nowrap()
+                    .child(SharedString::from(num.to_string())),
+            )
+        })
+        .when(!unit.is_empty(), |d| {
+            d.child(
+                div()
+                    .whitespace_nowrap()
+                    .when_some(unit_color, |el, c| el.text_color(c))
+                    .child(SharedString::from(unit.to_string())),
+            )
+        })
+        .into_any_element()
 }
 
 /// (total_bytes, free_bytes) via GetDiskFreeSpaceExW.
@@ -1421,19 +1749,8 @@ fn disk_space_for(drive: &str) -> Option<(u64, u64)> {
                 lpTotalNumberOfFreeBytes: *mut u64,
             ) -> i32;
         }
-        let ok = unsafe {
-            GetDiskFreeSpaceExW(
-                wide.as_ptr(),
-                &mut avail,
-                &mut total,
-                &mut free,
-            )
-        };
-        if ok != 0 {
-            Some((total, free))
-        } else {
-            None
-        }
+        let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+        if ok != 0 { Some((total, free)) } else { None }
     }
     #[cfg(not(windows))]
     {
@@ -1443,6 +1760,7 @@ fn disk_space_for(drive: &str) -> Option<(u64, u64)> {
 }
 
 /// Status-bar right: `c:\ 12.3 GB/238 GB, 5% | d:\ ...`
+#[allow(dead_code)]
 fn disk_capacity_status_line() -> String {
     #[cfg(windows)]
     {
@@ -1459,11 +1777,7 @@ fn disk_capacity_status_line() -> String {
         for letter in list_drive_letters() {
             if let Some((total, free)) = disk_space_for(letter.as_ref()) {
                 let used = total.saturating_sub(free);
-                let pct = if total == 0 {
-                    0u64
-                } else {
-                    used.saturating_mul(100) / total
-                };
+                let pct = used.saturating_mul(100).checked_div(total).unwrap_or(0);
                 let ch = letter
                     .as_ref()
                     .chars()
@@ -1496,9 +1810,7 @@ fn disk_space_cached(letter: &str) -> Option<(u64, u64)> {
     use std::collections::HashMap;
     use std::sync::Mutex;
     static CACHE: Mutex<Option<(Instant, HashMap<String, (u64, u64)>)>> = Mutex::new(None);
-    let key = letter
-        .trim_end_matches(['\\', '/'])
-        .to_ascii_uppercase();
+    let key = letter.trim_end_matches(['\\', '/']).to_ascii_uppercase();
     if let Ok(guard) = CACHE.lock() {
         if let Some((t, ref map)) = *guard {
             if t.elapsed() < Duration::from_secs(15) {
@@ -1546,23 +1858,17 @@ fn normalize_scan_path(p: &Path) -> String {
     }
 }
 
-
-/// Skip Windows roots that hang or add little value in a space scan.
-fn is_disk_scan_skip_name(name: &str) -> bool {
-    let n = name.trim_end_matches(['\\', '/']);
-    let base = Path::new(n)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(n);
-    base.eq_ignore_ascii_case("$Recycle.Bin")
-        || base.eq_ignore_ascii_case("System Volume Information")
-        || base.eq_ignore_ascii_case("Recovery")
-        || base.eq_ignore_ascii_case("Documents and Settings")
-        || base.eq_ignore_ascii_case("OneDriveTemp")
-        || base.starts_with('$')
+fn scan_node_into_disk(n: win_disk_scan::ScanNode) -> DiskScanNode {
+    DiskScanNode {
+        name: n.name,
+        path: n.path,
+        size: n.size,
+        is_dir: n.is_dir,
+        children: n.children.into_iter().map(scan_node_into_disk).collect(),
+    }
 }
 
-
+#[allow(dead_code)]
 fn scan_disk_tree(root: &Path) -> DiskScanNode {
     let mut visited = 0u64;
     scan_disk_tree_inner(root, &mut visited)
@@ -1628,13 +1934,13 @@ fn scan_disk_tree_inner(root: &Path, visited: &mut u64) -> DiskScanNode {
         }
     }
 
-    children.sort_by(|a, b| b.size.cmp(&a.size));
+    children.sort_by_key(|a| std::cmp::Reverse(a.size));
     if children.len() > 400 {
         let rest: Vec<DiskScanNode> = children.drain(300..).collect();
         let n_rest = rest.len();
         let rest_size: u64 = rest.iter().map(|c| c.size).sum();
         children.push(DiskScanNode {
-            name: format!("…及其他 {n_rest} 项"),
+            name: format!("...and {n_rest} more"),
             path: format!("{path}__others__"),
             size: rest_size,
             is_dir: false,
@@ -1651,7 +1957,6 @@ fn scan_disk_tree_inner(root: &Path, visited: &mut u64) -> DiskScanNode {
     }
 }
 
-
 fn scan_disk_shallow(root: &Path) -> DiskScanNode {
     let name = root
         .file_name()
@@ -1659,7 +1964,6 @@ fn scan_disk_shallow(root: &Path) -> DiskScanNode {
         .unwrap_or_else(|| normalize_scan_path(root));
     let path = normalize_scan_path(root);
     let mut children: Vec<DiskScanNode> = Vec::new();
-    let mut size = 0u64;
 
     let Ok(rd) = std::fs::read_dir(root) else {
         return DiskScanNode {
@@ -1687,13 +1991,11 @@ fn scan_disk_shallow(root: &Path) -> DiskScanNode {
                 children: Vec::new(),
             });
         } else if ft.is_file() && !ft.is_symlink() {
-            let len = ent.metadata().map(|m| m.len()).unwrap_or(0);
-            size = size.saturating_add(len);
             let n = ent.file_name().to_string_lossy().into_owned();
             children.push(DiskScanNode {
                 name: n,
                 path: normalize_scan_path(&ent_path),
-                size: len,
+                size: 0,
                 is_dir: false,
                 children: Vec::new(),
             });
@@ -1712,7 +2014,7 @@ fn scan_disk_shallow(root: &Path) -> DiskScanNode {
     DiskScanNode {
         name,
         path,
-        size,
+        size: 0,
         is_dir: true,
         children,
     }
@@ -1789,33 +2091,35 @@ fn disk_scan_lookup_size(node: &DiskScanNode, target: &str) -> Option<u64> {
     None
 }
 
-
-/// Flat visible rows: (depth, path, name, size, is_dir, parent_size).
-/// Root size is the **scanned** tree sum so percentages and children always add up.
-/// OS volume used/total stays on the status bar only (do not override the tree root).
+/// Size = occupied bytes. Root row uses OS used space (same as the status bar)
+/// so the drive total matches `used/total`; children keep scanned sizes.
+/// Root % = vs whole disk; child % = vs parent folder size.
 fn disk_scan_visible_rows(
     root: &DiskScanNode,
     expanded: &std::collections::HashSet<String>,
+    volume: Option<(u64, u64)>,
 ) -> Vec<(usize, String, String, u64, bool, u64)> {
     let mut out = Vec::new();
-    // Prefer recomputed sum of children when present (guards against stale root.size).
     let scanned_children: u64 = root.children.iter().map(|c| c.size).sum();
-    let root_size = if root.children.is_empty() {
+    let scanned = if root.children.is_empty() {
         root.size
     } else {
         scanned_children.max(root.size)
     };
+    let (used, total) = volume.unwrap_or((0, 0));
+    let disk_total = if total > 0 { total } else { scanned.max(1) };
+    let root_size = if used > 0 { used } else { scanned };
     out.push((
         0,
         root.path.clone(),
         root.name.clone(),
         root_size,
         true,
-        root_size.max(1),
+        disk_total.max(1),
     ));
-    let ps = root_size.max(1);
+    let within_root = root_size.max(1);
     for c in &root.children {
-        disk_scan_push_visible(c, 1, ps, expanded, &mut out);
+        disk_scan_push_visible(c, 1, within_root, expanded, &mut out);
     }
     out
 }
@@ -1823,7 +2127,7 @@ fn disk_scan_visible_rows(
 fn disk_scan_push_visible(
     node: &DiskScanNode,
     depth: usize,
-    parent_size: u64,
+    pct_parent: u64,
     expanded: &std::collections::HashSet<String>,
     out: &mut Vec<(usize, String, String, u64, bool, u64)>,
 ) {
@@ -1833,28 +2137,39 @@ fn disk_scan_push_visible(
         node.name.clone(),
         node.size,
         node.is_dir,
-        parent_size,
+        pct_parent.max(1),
     ));
     if node.is_dir && expanded.contains(&node.path) {
-        let ps = node.size.max(1);
+        let child_parent = node.size.max(1);
         for c in &node.children {
-            disk_scan_push_visible(c, depth + 1, ps, expanded, out);
+            disk_scan_push_visible(c, depth + 1, child_parent, expanded, out);
         }
     }
 }
 
+fn disk_scan_volume_capacity(drive: &str) -> Option<(u64, u64)> {
+    disk_space_cached(drive.trim_end_matches(['\\', '/']))
+        .map(|(total, free)| (total.saturating_sub(free), total))
+}
+
 /// Recursive folder size (files only); skips symlink/junction dirs; caps entries.
-fn dir_size_recursive(path: &Path) -> u64 {
+fn dir_size_recursive(path: &Path, cancel: &AtomicBool) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![path.to_path_buf()];
     let mut n = 0u64;
     while let Some(p) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return total;
+        }
         let Ok(rd) = std::fs::read_dir(&p) else {
             continue;
         };
         for ent in rd.flatten() {
             n += 1;
             if n > 500_000 {
+                return total;
+            }
+            if n & 0x3FF == 0 && cancel.load(Ordering::Relaxed) {
                 return total;
             }
             let Ok(ft) = ent.file_type() else {
@@ -1886,16 +2201,35 @@ fn dir_size_recursive(path: &Path) -> u64 {
     total
 }
 
+/// What a finished queued op should do on the UI side (decision 0027).
+#[derive(Clone, Debug)]
+enum PendingOpKind {
+    /// TrashBatch finished: payload lines `orig\u{1f}staged` -> EditOp::Recycle.
+    Recycle,
+    /// PurgeBatch/PurgeSlot finished: refresh only. Never undoable.
+    Purge,
+    /// RestoreSlot finished: refresh trash list.
+    Restore,
+    /// RenameBatch finished: payload `from\u{1f}to` lines -> EditOp::Move undo.
+    RenameBatch,
+}
 
 /// Reversible edit for Ctrl+Z / Ctrl+Y (delete↔restore, rename, move).
 #[derive(Clone, Debug)]
 enum EditOp {
     /// Soft-delete: items moved to app trash; undo restores to original paths.
-    Recycle { items: Vec<(PathBuf, PathBuf)> },
-    Rename { from: PathBuf, to: PathBuf },
-    Move { pairs: Vec<(PathBuf, PathBuf)> },
+    Recycle {
+        items: Vec<(PathBuf, PathBuf)>,
+    },
+    #[allow(dead_code)]
+    Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    Move {
+        pairs: Vec<(PathBuf, PathBuf)>,
+    },
 }
-
 
 fn format_byte_size(n: u64) -> String {
     const KB: f64 = 1024.0;
@@ -1908,7 +2242,7 @@ fn format_byte_size(n: u64) -> String {
     } else if n >= KB as u64 {
         format!("{:.1} KB", n as f64 / KB)
     } else {
-        format!("{n} 字节")
+        format!("{n} B")
     }
 }
 
@@ -1941,7 +2275,7 @@ fn format_system_time(t: std::time::SystemTime) -> String {
 
 fn file_type_zh(path: &std::path::Path, is_dir: bool) -> String {
     if is_dir {
-        return "文件夹".into();
+        return "Folder".into();
     }
     let ext = path
         .extension()
@@ -1949,22 +2283,23 @@ fn file_type_zh(path: &std::path::Path, is_dir: bool) -> String {
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "" => "文件".into(),
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico" | "svg" | "avif"
-            => format!("图像 (.{ext})"),
-        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => format!("视频 (.{ext})"),
-        "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" => format!("音频 (.{ext})"),
-        "pdf" => "PDF 文档".into(),
-        "txt" | "md" | "log" | "csv" => format!("文本 (.{ext})"),
-        "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "cpp" | "h" | "go" | "java" | "cs"
-            => format!("源代码 (.{ext})"),
-        "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" => format!("压缩包 (.{ext})"),
-        "exe" | "msi" | "bat" | "cmd" | "ps1" => format!("应用程序 (.{ext})"),
-        "docx" | "doc" => "Word 文档".into(),
-        "xlsx" | "xls" => "Excel 表格".into(),
+        "" => "File".into(),
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico" | "svg"
+        | "avif" => format!("Image (.{ext})"),
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => format!("Video (.{ext})"),
+        "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" => format!("Audio (.{ext})"),
+        "pdf" => "PDF document".into(),
+        "txt" | "md" | "log" | "csv" => format!("Text (.{ext})"),
+        "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "cpp" | "h" | "go" | "java" | "cs" => {
+            format!("Source code (.{ext})")
+        }
+        "zip" | "7z" | "rar" | "tar" | "gz" | "tgz" => format!("Archive (.{ext})"),
+        "exe" | "msi" | "bat" | "cmd" | "ps1" => format!("Application (.{ext})"),
+        "docx" | "doc" => "Word document".into(),
+        "xlsx" | "xls" => "Excel spreadsheet".into(),
         "pptx" | "ppt" => "PowerPoint".into(),
-        "json" | "toml" | "yaml" | "yml" | "xml" | "ini" => format!("配置 (.{ext})"),
-        _ => format!(".{ext} 文件"),
+        "json" | "toml" | "yaml" | "yml" | "xml" | "ini" => format!("Config (.{ext})"),
+        _ => format!(".{ext} file"),
     }
 }
 
@@ -2011,7 +2346,12 @@ fn probe_image_dims(path: &std::path::Path) -> Option<(u32, u32)> {
                 break;
             }
             let len = u16::from_be_bytes([data[i + 2], data[i + 3]]) as usize;
-            if marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC {
+            if marker >= 0xC0
+                && marker <= 0xCF
+                && marker != 0xC4
+                && marker != 0xC8
+                && marker != 0xCC
+            {
                 if i + 9 < data.len() {
                     let h = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
                     let w = u16::from_be_bytes([data[i + 7], data[i + 8]]) as u32;
@@ -2059,23 +2399,43 @@ fn probe_image_dims(path: &std::path::Path) -> Option<(u32, u32)> {
 
 fn preview_details_footer(
     path_s: Option<&str>,
+    over: Option<&DetailsOverride>,
     muted: Hsla,
     mono: SharedString,
     border: Hsla,
+    height: f32,
+    cx: &App,
 ) -> AnyElement {
+    let path_for_props = path_s.map(str::to_string);
     let header = div()
         .w_full()
         .px_2()
         .pt_1()
         .pb_1()
+        .flex()
+        .items_center()
         .text_xs()
-        .child("详细信息");
+        .child("Details")
+        .child(div().flex_1())
+        .when(over.is_none() && path_for_props.is_some(), |el| {
+            let path = path_for_props.unwrap_or_default();
+            el.child(
+                Button::new("preview-details-props")
+                    .ghost()
+                    .xsmall()
+                    .label("Properties")
+                    .on_click(move |_, _, _cx| {
+                        open_shell_properties(&path);
+                    }),
+            )
+        });
 
     let Some(path_s) = path_s.filter(|s| !s.is_empty()) else {
         return div()
             .id("preview-details")
             .w_full()
             .flex_shrink_0()
+            .h(px(height))
             .border_t_1()
             .border_color(border)
             .flex()
@@ -2087,66 +2447,157 @@ fn preview_details_footer(
                     .pb_2()
                     .text_xs()
                     .text_color(muted)
-                    .child("未选择文件"),
+                    .child("No file selected"),
             )
             .into_any_element();
     };
 
     let path = PathBuf::from(path_s);
-    let meta = std::fs::metadata(&path).ok();
-    let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or_else(|| path.is_dir());
+    #[derive(Clone)]
+    struct FooterBits {
+        path: String,
+        is_dir: bool,
+        typ: String,
+        size: String,
+        location: String,
+        mtime: String,
+        ctime: Option<String>,
+        dims: Option<(u32, u32)>,
+        attrs: String,
+        link: Option<String>,
+    }
+    static FOOTER: std::sync::Mutex<Option<FooterBits>> = std::sync::Mutex::new(None);
+    let bits = if let Some(o) = over {
+        let mut attrs = o.note.to_string();
+        if o.is_dir {
+            attrs.push_str(" · dir");
+        }
+        FooterBits {
+            path: path_s.to_string(),
+            is_dir: o.is_dir,
+            typ: o.typ.clone(),
+            size: o.size.clone(),
+            location: o.location.clone(),
+            mtime: o.mtime.clone(),
+            ctime: None,
+            dims: None,
+            attrs,
+            link: None,
+        }
+    } else {
+        let hit = FOOTER
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().filter(|b| b.path == path_s).cloned());
+        if let Some(b) = hit {
+            b
+        } else {
+            let meta = std::fs::metadata(&path).ok();
+            let is_dir = meta
+                .as_ref()
+                .map(|m| m.is_dir())
+                .unwrap_or_else(|| path.is_dir());
+            let typ = file_type_zh(&path, is_dir);
+            let size = meta
+                .as_ref()
+                .map(|m| {
+                    if m.is_dir() {
+                        "—".into()
+                    } else {
+                        format_byte_size(m.len())
+                    }
+                })
+                .unwrap_or_else(|| "—".into());
+            let location = path
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| path_s.to_string());
+            let mtime = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .map(format_system_time)
+                .unwrap_or_else(|| "—".into());
+            let ctime = meta
+                .as_ref()
+                .and_then(|m| m.created().ok())
+                .map(format_system_time);
+            let dims = if !is_dir
+                && matches!(
+                    yazi_preview::classify_name(path_s),
+                    yazi_preview::PreviewClass::Image
+                ) {
+                probe_image_dims(&path)
+            } else {
+                None
+            };
+            let mut attr_list: Vec<&str> = Vec::new();
+            if is_dir {
+                attr_list.push("dir");
+            }
+            if meta.as_ref().is_some_and(|m| m.permissions().readonly()) {
+                attr_list.push("read-only");
+            }
+            if std::fs::symlink_metadata(&path)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+            {
+                attr_list.push("symlink");
+            }
+            let link = std::fs::read_link(&path)
+                .ok()
+                .map(|t| t.to_string_lossy().to_string());
+            let b = FooterBits {
+                path: path_s.to_string(),
+                is_dir,
+                typ,
+                size,
+                location,
+                mtime,
+                ctime,
+                dims,
+                attrs: attr_list.join(" · "),
+                link,
+            };
+            if let Ok(mut g) = FOOTER.lock() {
+                *g = Some(b.clone());
+            }
+            b
+        }
+    };
+    let is_dir = bits.is_dir;
     let name = path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| path_s.to_string());
-    let typ = file_type_zh(&path, is_dir);
-    let size = meta
-        .as_ref()
-        .map(|m| {
-            if m.is_dir() {
-                "—".into()
-            } else {
-                format_byte_size(m.len())
-            }
-        })
-        .unwrap_or_else(|| "—".into());
-    let location = path
-        .parent()
-        .map(|p| p.to_string_lossy().to_string())
+    let display_path = over
+        .map(|o| o.url.clone())
         .unwrap_or_else(|| path_s.to_string());
-    let mtime = meta
-        .as_ref()
-        .and_then(|m| m.modified().ok())
-        .map(format_system_time)
-        .unwrap_or_else(|| "—".into());
-    let ctime = meta
-        .as_ref()
-        .and_then(|m| m.created().ok())
-        .map(format_system_time);
-    let dims = if !is_dir && matches!(yazi_preview::classify_name(path_s), yazi_preview::PreviewClass::Image) {
-        probe_image_dims(&path)
-    } else {
-        None
-    };
 
     let mut rows: Vec<(SharedString, SharedString)> = vec![
-        ("类型".into(), typ.into()),
-        ("大小".into(), size.into()),
-        ("文件位置".into(), location.into()),
-        ("修改日期".into(), mtime.into()),
+        ("Path".into(), display_path.into()),
+        ("Type".into(), bits.typ.into()),
+        ("Size".into(), bits.size.into()),
+        ("Location".into(), bits.location.into()),
+        ("Modified".into(), bits.mtime.into()),
     ];
-    if let Some(c) = ctime {
-        rows.push(("创建日期".into(), c.into()));
+    if let Some(c) = bits.ctime {
+        rows.push(("Created".into(), c.into()));
     }
-    if let Some((w, h)) = dims {
-        rows.push(("分辨率".into(), format!("{w} × {h}").into()));
+    if let Some((w, h)) = bits.dims {
+        rows.push(("Dimensions".into(), format!("{w} x {h}").into()));
+    }
+    if !bits.attrs.is_empty() {
+        rows.push(("Attributes".into(), bits.attrs.into()));
+    }
+    if let Some(t) = bits.link {
+        rows.push(("Link target".into(), t.into()));
     }
 
-    let path_for_props = path_s.to_string();
     div()
         .id("preview-details")
         .w_full()
         .flex_shrink_0()
+        .h(px(height))
         .border_t_1()
         .border_color(border)
         .flex()
@@ -2160,29 +2611,28 @@ fn preview_details_footer(
                 .items_center()
                 .gap_2()
                 .child(file_row_icon(path_s, is_dir))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .truncate()
-                        .child(name),
-                ),
+                .child(div().flex_1().min_w_0().text_sm().truncate().child(name)),
         )
         .child(
             div()
+                .id("preview-details-rows")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
                 .px_2()
                 .pb_1()
                 .flex()
                 .flex_col()
                 .gap_0()
                 .children(rows.into_iter().map(|(k, v)| {
+                    let is_size = k.as_ref() == "Size";
                     div()
                         .w_full()
                         .flex()
                         .items_start()
                         .gap_2()
                         .py(px(1.))
+                        .flex_shrink_0()
                         .child(
                             div()
                                 .w(px(72.))
@@ -2197,29 +2647,50 @@ fn preview_details_footer(
                                 .min_w_0()
                                 .text_xs()
                                 .font_family(mono.clone())
-                                .child(v),
+                                .child(if is_size {
+                                    colored_size_label(v.as_ref(), cx)
+                                } else {
+                                    div().child(v).into_any_element()
+                                }),
                         )
                 })),
-        )
-        .child(
-            div()
-                .px_2()
-                .pb_2()
-                .flex()
-                .justify_end()
-                .child(
-                    Button::new("preview-details-props")
-                        .ghost()
-                        .xsmall()
-                        .label("属性")
-                        .on_click(move |_, _, _cx| {
-                            open_shell_properties(&path_for_props);
-                        }),
-                ),
         )
         .into_any_element()
 }
 
+/// What the Preview tab should render for the active pane's selection.
+enum PreviewTarget {
+    Empty,
+    /// Local directory — plain folder hint.
+    Dir(String),
+    /// A real local file path; for archive entries this is the %TEMP%
+    /// extraction while `display` stays the user-facing archive URL.
+    File {
+        display: String,
+        path: PathBuf,
+    },
+    /// Message body (remote hint, archive dir, extraction pending/failed).
+    Note {
+        title: &'static str,
+        detail: String,
+    },
+}
+
+/// Footer metadata for non-local selections, where `std::fs::metadata`
+/// on the display path is meaningless.
+struct DetailsOverride {
+    is_dir: bool,
+    typ: String,
+    size: String,
+    /// The item's own location URL (archive://zip!/inner, sftp://…/path).
+    url: String,
+    /// Container location shown in the Location row.
+    location: String,
+    /// Best-effort mtime label; "—" when the provider does not expose one.
+    mtime: String,
+    /// Source note shown in the Attributes row (e.g. archive · read-only).
+    note: &'static str,
+}
 
 struct PreviewPanel {
     pane_sel: Entity<PaneSelection>,
@@ -2227,7 +2698,7 @@ struct PreviewPanel {
     mid_left: WeakEntity<MidColumnPanel>,
     mid_right: WeakEntity<MidColumnPanel>,
     focus_handle: FocusHandle,
-    /// 0=预览 1=父级 2=磁盘
+    /// 0=Preview 1=Parent 2=Disk 3=Details
     tab: u8,
     tab_anim_from: u8,
     tab_anim_epoch: u64,
@@ -2245,11 +2716,26 @@ struct PreviewPanel {
     scan_busy: bool,
     scan_progress: SharedString,
     scan_root: Option<Arc<DiskScanNode>>,
+    /// True only after a real scan result (not the name-only first listing).
+    scan_sizes_ready: bool,
+    scan_elapsed_ms: u64,
     scan_expanded: std::collections::HashSet<String>,
     /// Generation counter for stale scan results (avoid Rust keyword `gen`).
     scan_gen: u64,
     scan_cancel: Arc<AtomicBool>,
     _scan_task: Option<Task<()>>,
+    /// In-flight archive preview extractions (yazi_archive::preview_cache_key).
+    archive_pending: std::collections::HashSet<String>,
+    /// Extraction failures memoized so render does not respawn forever.
+    archive_failed: std::collections::HashMap<String, String>,
+    /// In-flight remote preview downloads (yazi_remote::remote_preview_cache_key).
+    remote_pending: std::collections::HashSet<String>,
+    /// Download failures memoized so render does not respawn forever.
+    remote_failed: std::collections::HashMap<String, String>,
+    /// Details block height (px); the top divider is draggable.
+    details_h: f32,
+    /// (start_y, start_h) while dragging.
+    details_drag: Option<(f32, f32)>,
 }
 
 impl PreviewPanel {
@@ -2289,10 +2775,18 @@ impl PreviewPanel {
                 scan_busy: false,
                 scan_progress: SharedString::from(""),
                 scan_root: None,
+                scan_sizes_ready: false,
+                scan_elapsed_ms: 0,
                 scan_expanded: std::collections::HashSet::new(),
                 scan_gen: 0,
                 scan_cancel: Arc::new(AtomicBool::new(false)),
                 _scan_task: None,
+                archive_pending: std::collections::HashSet::new(),
+                archive_failed: std::collections::HashMap::new(),
+                remote_pending: std::collections::HashSet::new(),
+                remote_failed: std::collections::HashMap::new(),
+                details_h: 170.,
+                details_drag: None,
             }
         })
     }
@@ -2306,19 +2800,554 @@ impl PreviewPanel {
         } else {
             self.mid_left.upgrade()
         };
-        mid.and_then(|m| m.read(cx).selected.clone())
+        mid.and_then(|m| m.read(cx).selected.as_ref().map(|s| s.path.clone()))
     }
 
-    fn sync_track(&mut self, path_s: &str) {
-        if self.track_path.as_deref() != Some(path_s) {
-            self.track_path = Some(path_s.to_string());
+    fn sync_track(&mut self, key: &str, path: &Path) {
+        if self.track_path.as_deref() != Some(key) {
+            self.track_path = Some(key.to_string());
             self.pdf_page = 1;
             self.video_secs = 1;
             self.text_page = 1;
             self.text_pages = 1;
             self.media_note.clear();
-            let pb = PathBuf::from(path_s);
-            self.pdf_pages = yazi_preview::pdf_page_count(&pb).unwrap_or(1).max(1);
+            self.pdf_pages = yazi_preview::pdf_page_count(path).unwrap_or(1).max(1);
+        }
+    }
+
+    /// Resolve the active pane's selection into something renderable.
+    /// Archive files are extracted to the %TEMP% preview cache (async —
+    /// render reports progress until `cached_preview_path` hits).
+    fn preview_target(&mut self, cx: &mut Context<Self>) -> PreviewTarget {
+        enum Sel {
+            Local(String),
+            Remote {
+                path: String,
+                is_dir: bool,
+                session: yazi_remote::RemoteSession,
+                size: u64,
+                mtime: String,
+            },
+            Archive {
+                zip: PathBuf,
+                inner: String,
+                is_dir: bool,
+            },
+        }
+        let sel = {
+            let Some(mid) = self.active_mid_weak(cx).upgrade() else {
+                return PreviewTarget::Empty;
+            };
+            let m = mid.read(cx);
+            let Some(s) = m.selected.clone() else {
+                return PreviewTarget::Empty;
+            };
+            match &m.provider {
+                // Search rows are real local paths (decision 0032).
+                PaneProvider::Local | PaneProvider::Search { .. } => Sel::Local(s.path.to_string()),
+                PaneProvider::Remote(sess) => {
+                    let row = m.remote_rows.iter().find(|r| r.path == s.path.as_ref());
+                    Sel::Remote {
+                        path: s.path.to_string(),
+                        is_dir: s.is_dir,
+                        session: sess.clone(),
+                        size: row.map(|r| r.size).unwrap_or(0),
+                        mtime: row.map(|r| r.mtime.clone()).unwrap_or_default(),
+                    }
+                }
+                PaneProvider::Archive { zip, .. } => Sel::Archive {
+                    zip: zip.clone(),
+                    inner: s.path.to_string(),
+                    is_dir: s.is_dir,
+                },
+            }
+        };
+        match sel {
+            Sel::Local(path_s) => {
+                let path = {
+                    let p = PathBuf::from(&path_s);
+                    std::fs::canonicalize(&p).unwrap_or(p)
+                };
+                if path.is_dir() {
+                    PreviewTarget::Dir(path_s)
+                } else {
+                    PreviewTarget::File {
+                        display: path_s,
+                        path,
+                    }
+                }
+            }
+            Sel::Remote {
+                path,
+                is_dir,
+                session,
+                size,
+                mtime,
+            } => {
+                let display = {
+                    let user = if session.user.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}@", session.user)
+                    };
+                    format!("sftp://{user}{}:{}{}", session.host, session.port, path)
+                };
+                if is_dir {
+                    return PreviewTarget::Note {
+                        title: "Remote directory",
+                        detail: format!("{display}\n\nRemote directories cannot be previewed."),
+                    };
+                }
+                if let Some(p) =
+                    yazi_remote::remote_cached_preview_path(&session, &path, size, &mtime)
+                {
+                    return PreviewTarget::File { display, path: p };
+                }
+                let key = yazi_remote::remote_preview_cache_key(&session, &path, size, &mtime);
+                if let Some(e) = self.remote_failed.get(&key) {
+                    return PreviewTarget::Note {
+                        title: "Remote preview",
+                        detail: format!("{display}\n\n{e}"),
+                    };
+                }
+                if self.remote_pending.insert(key.clone()) {
+                    self.kick_remote_download(session, path, size, mtime, key, cx);
+                }
+                PreviewTarget::Note {
+                    title: "Remote preview",
+                    detail: format!("{display}\n\nDownloading to temporary cache..."),
+                }
+            }
+            Sel::Archive { zip, inner, is_dir } => {
+                let display = yazi_archive::archive_url(&zip, &inner);
+                if is_dir {
+                    return PreviewTarget::Note {
+                        title: "Archive directory",
+                        detail: format!("{display}\n\nArchives are a read-only view; Enter opens the directory."),
+                    };
+                }
+                if let Some(path) = yazi_archive::cached_preview_path(&zip, &inner) {
+                    return PreviewTarget::File { display, path };
+                }
+                let key = yazi_archive::preview_cache_key(&zip, &inner);
+                if let Some(e) = self.archive_failed.get(&key) {
+                    return PreviewTarget::Note {
+                        title: "Archive preview",
+                        detail: format!("{display}\n\n{e}"),
+                    };
+                }
+                if self.archive_pending.insert(key.clone()) {
+                    self.kick_archive_extract(zip, inner, key, cx);
+                }
+                PreviewTarget::Note {
+                    title: "Archive preview",
+                    detail: format!("{display}\n\nExtracting to temporary cache..."),
+                }
+            }
+        }
+    }
+
+    /// Extract an archive entry to the %TEMP% preview cache off-thread,
+    /// then notify so the next render picks up `cached_preview_path`.
+    fn kick_archive_extract(
+        &mut self,
+        zip: PathBuf,
+        inner: String,
+        key: String,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new()
+                .name("archive-preview".into())
+                .spawn(move || {
+                    let _ = tx.send(yazi_archive::extract_entry_for_preview(&zip, &inner));
+                });
+            let res = loop {
+                match rx.try_recv() {
+                    Ok(r) => break r,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(60))
+                            .await;
+                    }
+                    Err(_) => break Err("extract thread interrupted".to_string()),
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.archive_pending.remove(&key);
+                if let Err(e) = res {
+                    this.archive_failed.insert(key, e);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Download a remote file into the %TEMP% preview cache off-thread,
+    /// then notify so the next render picks up `remote_cached_preview_path`.
+    fn kick_remote_download(
+        &mut self,
+        session: yazi_remote::RemoteSession,
+        remote_file: String,
+        size: u64,
+        mtime: String,
+        key: String,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new()
+                .name("remote-preview".into())
+                .spawn(move || {
+                    let _ = tx.send(yazi_remote::download_preview(
+                        &session,
+                        &remote_file,
+                        size,
+                        &mtime,
+                    ));
+                });
+            let res = loop {
+                match rx.try_recv() {
+                    Ok(r) => break r,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(60))
+                            .await;
+                    }
+                    Err(_) => break Err("download thread interrupted".to_string()),
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.remote_pending.remove(&key);
+                if let Err(e) = res {
+                    this.remote_failed.insert(key, e);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Footer metadata for archive/remote selections (fs metadata is
+    /// meaningless for those rows).
+    fn details_override(&self, cx: &App) -> Option<DetailsOverride> {
+        let mid = self.active_mid_weak(cx).upgrade()?;
+        let m = mid.read(cx);
+        let sel = m.selected.clone()?;
+        let sel_p = sel.path.as_ref();
+        match &m.provider {
+            // Search rows are real local paths — fs metadata applies.
+            PaneProvider::Local | PaneProvider::Search { .. } => None,
+            PaneProvider::Remote(sess) => {
+                let row = m.remote_rows.iter().find(|r| r.path == sel_p);
+                let is_dir = sel.is_dir;
+                let user = if sess.user.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}@", sess.user)
+                };
+                Some(DetailsOverride {
+                    is_dir,
+                    typ: file_type_zh(Path::new(sel_p), is_dir),
+                    size: row
+                        .filter(|r| !r.is_dir)
+                        .map(|r| format_byte_size(r.size))
+                        .unwrap_or_else(|| "—".into()),
+                    url: format!("sftp://{user}{}:{}{}", sess.host, sess.port, sel_p),
+                    location: MidColumnPanel::remote_display_url(sess),
+                    mtime: row
+                        .map(|r| r.mtime.clone())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "—".into()),
+                    note: "remote (no recycle bin)",
+                })
+            }
+            PaneProvider::Archive { zip, .. } => {
+                let row = m.archive_rows.iter().find(|r| r.inner == sel_p);
+                let is_dir = sel.is_dir;
+                Some(DetailsOverride {
+                    is_dir,
+                    typ: file_type_zh(Path::new(sel_p), is_dir),
+                    size: row
+                        .filter(|r| !r.is_dir)
+                        .map(|r| format_byte_size(r.size))
+                        .unwrap_or_else(|| "—".into()),
+                    url: yazi_archive::archive_url(zip, sel_p),
+                    location: yazi_archive::archive_url(
+                        zip,
+                        &yazi_archive::parent_inner(sel_p).unwrap_or_default(),
+                    ),
+                    mtime: "—".into(),
+                    note: "archive · read-only",
+                })
+            }
+        }
+    }
+
+    /// Per-file preview body for a real local path — for archive entries
+    /// this is the %TEMP% extraction while `path_s` stays the display URL.
+    fn preview_file_body(
+        &mut self,
+        path_s: &str,
+        path: &Path,
+        muted: Hsla,
+        mono: SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let class = yazi_preview::classify_name(path_s);
+        match class {
+            yazi_preview::PreviewClass::Image => {
+                if yazi_preview::image_exceeds_bound(path) {
+                    summary_preview(
+                        "Image",
+                        path_s,
+                        &yazi_preview::image_bound_message(path),
+                        muted,
+                        mono,
+                    )
+                } else {
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .p_2()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .truncate()
+                                .child(path_s.to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    img(path)
+                                        .object_fit(ObjectFit::Contain)
+                                        .max_w_full()
+                                        .max_h_full(),
+                                ),
+                        )
+                        .into_any_element()
+                }
+            }
+            yazi_preview::PreviewClass::Text => {
+                self.sync_track(path_s, path);
+                let is_md = yazi_preview::is_markdown_name(path_s);
+                let full = match yazi_preview::read_text_preview(path, yazi_preview::MAX_TEXT_BYTES)
+                {
+                    Ok((text, trunc)) => {
+                        if trunc {
+                            format!("{text}\n\n...(truncated)")
+                        } else {
+                            text
+                        }
+                    }
+                    Err(e) => e,
+                };
+                let (page_body, total) = yazi_preview::text_page_slice(&full, self.text_page);
+                self.text_pages = total;
+                if self.text_page > total {
+                    self.text_page = total;
+                }
+                let page = self.text_page;
+                let body_el = if is_md {
+                    // Full CommonMark-ish render via kit TextView (bold, hr, lists, …).
+                    TextView::markdown(
+                        SharedString::from(format!("preview-md-{path_s}")),
+                        SharedString::from(page_body.clone()),
+                    )
+                    .into_any_element()
+                } else {
+                    div().child(page_body).into_any_element()
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .p_2()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .truncate()
+                                    .child(path_s.to_string()),
+                            )
+                            .child(div().text_xs().text_color(muted).child(format!(
+                                "{} page {page}/{total}  ([/])",
+                                if is_md { "Markdown" } else { "Text" }
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .id("preview-text")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .text_xs()
+                            .when(!is_md, |d| d.font_family(mono))
+                            .child(body_el),
+                    )
+                    .into_any_element()
+            }
+            yazi_preview::PreviewClass::Pdf => {
+                self.sync_track(path_s, path);
+                let page = self.pdf_page;
+                let pages = self.pdf_pages;
+                let (cli_img, note) = yazi_preview::pdf_preview_image(path, page);
+                self.media_note = note.clone();
+                let thumb = cli_img.or_else(|| {
+                    if page <= 1 {
+                        win_thumb::shell_thumb_png_opt(path)
+                    } else {
+                        None
+                    }
+                });
+                let thumb_ok = thumb.is_some();
+                let mut summary = yazi_preview::read_pdf_summary_for_preview(path, thumb_ok)
+                    .unwrap_or_else(|e| e);
+                if !note.is_empty() {
+                    summary.push_str(&format!("\n{note}"));
+                }
+                let has_cli =
+                    yazi_preview::pdftoppm_available() || yazi_preview::mutool_available();
+                media_preview_with_toolbar(
+                    "PDF",
+                    path_s,
+                    &summary,
+                    thumb,
+                    muted,
+                    mono.clone(),
+                    format!("page {page}/{pages}"),
+                    page > 1,
+                    has_cli,
+                    cx,
+                )
+            }
+            yazi_preview::PreviewClass::Video => {
+                self.sync_track(path_s, path);
+                let secs = self.video_secs;
+                let (cli_img, note) = yazi_preview::video_preview_image(path, secs);
+                self.media_note = note.clone();
+                let thumb = cli_img.or_else(|| win_thumb::shell_thumb_png_opt(path));
+                let thumb_ok = thumb.is_some();
+                let mut summary = yazi_preview::read_video_summary_for_preview(path, thumb_ok)
+                    .unwrap_or_else(|e| e);
+                if !note.is_empty() {
+                    summary.push_str(&format!("\n{note}"));
+                }
+                let has_cli = yazi_preview::ffmpeg_available();
+                media_preview_with_toolbar(
+                    "Media",
+                    path_s,
+                    &summary,
+                    thumb,
+                    muted,
+                    mono.clone(),
+                    format!("time {secs}s"),
+                    secs > 0,
+                    has_cli,
+                    cx,
+                )
+            }
+            yazi_preview::PreviewClass::Archive => match yazi_preview::read_archive_tree(path) {
+                Ok((header, entries)) => {
+                    let entry_rows: Vec<_> = entries
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, name)| {
+                            let trunc = if name.chars().count() > 72 {
+                                format!("{}…", name.chars().take(72).collect::<String>())
+                            } else {
+                                name
+                            };
+                            div()
+                                .id(format!("zip-ent-{i}"))
+                                .w_full()
+                                .text_xs()
+                                .font_family(mono.clone())
+                                .text_color(muted)
+                                .child(trunc)
+                        })
+                        .collect();
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .p_2()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .truncate()
+                                .child(path_s.to_string()),
+                        )
+                        .child(div().text_xs().font_family(mono.clone()).child(header))
+                        .child(
+                            div()
+                                .id("preview-archive-tree")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scrollbar()
+                                .flex()
+                                .flex_col()
+                                .gap_0()
+                                .children(entry_rows),
+                        )
+                        .into_any_element()
+                }
+                Err(e) => summary_preview("archive", path_s, &e, muted, mono),
+            },
+            yazi_preview::PreviewClass::Office => {
+                let thumb = win_thumb::shell_thumb_png_opt(path);
+                let mut summary = yazi_preview::read_office_summary(path).unwrap_or_else(|e| e);
+                if thumb.is_some() {
+                    summary.push_str("\n\nSystem thumbnail preview shown.");
+                }
+                thumb_or_summary_preview("Office", path, path_s, &summary, thumb, muted, mono)
+            }
+            yazi_preview::PreviewClass::Font => {
+                let summary = yazi_preview::read_font_summary(path).unwrap_or_else(|e| e);
+                summary_preview("font", path_s, &summary, muted, mono)
+            }
+            yazi_preview::PreviewClass::Other => {
+                let thumb = win_thumb::shell_thumb_png_opt(path);
+                if let Some(thumb_path) = thumb {
+                    thumb_or_summary_preview(
+                        "Other",
+                        path,
+                        path_s,
+                        "System thumbnail preview. Enter / Open views with the associated app.",
+                        Some(thumb_path),
+                        muted,
+                        mono,
+                    )
+                } else {
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .p_2()
+                        .gap_2()
+                        .child(div().text_sm().text_color(muted).child("No preview"))
+                        .child(div().text_xs().font_family(mono).child(path_s.to_string()))
+                        .into_any_element()
+                }
+            }
         }
     }
 
@@ -2392,17 +3421,18 @@ impl PreviewPanel {
         self.scan_root = Some(Arc::new(shallow));
         self.scan_expanded.clear();
         self.scan_progress = SharedString::from("");
+        self.scan_sizes_ready = false;
+        self.scan_elapsed_ms = 0;
         if notify {
             cx.notify();
         }
     }
 
-
     fn start_disk_scan(&mut self, cx: &mut Context<Self>) {
         if self.scan_busy {
             self.scan_cancel.store(true, Ordering::SeqCst);
             self.scan_busy = false;
-            self.scan_progress = SharedString::from("已取消");
+            self.scan_progress = SharedString::from("cancelled");
             self._scan_task = None;
             self.scan_gen = self.scan_gen.wrapping_add(1);
             cx.notify();
@@ -2416,57 +3446,55 @@ impl PreviewPanel {
             PathBuf::from(format!("{d}\\"))
         };
         let shallow = scan_disk_shallow(&root_path);
-        let dir_paths: Vec<PathBuf> = shallow
-            .children
-            .iter()
-            .filter(|c| c.is_dir && !is_disk_scan_skip_name(&c.name) && !is_disk_scan_skip_name(&c.path))
-            .map(|c| PathBuf::from(&c.path))
-            .collect();
-        let total_dirs = dir_paths.len();
         self.scan_root = Some(Arc::new(shallow));
+        self.scan_sizes_ready = false;
+        self.scan_elapsed_ms = 0;
         self.scan_busy = true;
-        self.scan_progress = SharedString::from(format!("扫描中 0/{total_dirs}…"));
+        self.scan_progress = SharedString::from("scanning...");
         self.scan_expanded.clear();
         self.scan_gen = self.scan_gen.wrapping_add(1);
         let scan_gen = self.scan_gen;
         cx.notify();
 
         enum DiskScanMsg {
-            Progress { label: String },
-            Update { path: String, node: DiskScanNode },
+            Progress {
+                label: String,
+            },
+            Replace {
+                node: DiskScanNode,
+                #[allow(dead_code)]
+                by_ext: Vec<(String, u64, u32)>,
+                #[allow(dead_code)]
+                files: u64,
+                #[allow(dead_code)]
+                folders: u64,
+                elapsed_ms: u64,
+            },
             Done,
         }
 
-        self._scan_task = Some(cx.spawn(async move |this, mut cx| {
+        self._scan_task = Some(cx.spawn(async move |this, cx| {
             let (tx, rx) = std::sync::mpsc::channel::<DiskScanMsg>();
             let cancel_w = cancel.clone();
+            let drive_s = drive.to_string();
             let _ = std::thread::Builder::new()
                 .name("disk-scan-tree".into())
                 .spawn(move || {
-                    let n = dir_paths.len();
-                    for (i, dir_path) in dir_paths.into_iter().enumerate() {
-                        if cancel_w.load(Ordering::SeqCst) {
-                            break;
+                    let tx_up = tx.clone();
+                    let cancel_up = cancel_w.clone();
+                    let on_update = move |snap: win_disk_scan::ScanSnapshot| {
+                        if !cancel_up.load(Ordering::SeqCst) {
+                            let _ = tx_up.send(DiskScanMsg::Replace {
+                                node: scan_node_into_disk(snap.tree),
+                                by_ext: snap.by_ext,
+                                files: snap.files,
+                                folders: snap.folders,
+                                elapsed_ms: snap.elapsed_ms,
+                            });
                         }
-                        let name = dir_path
-                            .file_name()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| dir_path.to_string_lossy().into_owned());
-                        let _ = tx.send(DiskScanMsg::Progress {
-                            label: format!("扫描 {name} ({}/{n})…", i + 1),
-                        });
-                        let mut visited = 0u64;
-                        let deep = scan_disk_tree_inner(&dir_path, &mut visited);
-                        let path_s = normalize_scan_path(&dir_path);
-                        if tx
-                            .send(DiskScanMsg::Update {
-                                path: path_s,
-                                node: deep,
-                            })
-                            .is_err()
-                        {
-                            return;
-                        }
+                    };
+                    if let Err(err) = win_disk_scan::scan_drive(&drive_s, &cancel_w, &on_update) {
+                        let _ = tx.send(DiskScanMsg::Progress { label: err });
                     }
                     let _ = tx.send(DiskScanMsg::Done);
                 });
@@ -2481,21 +3509,18 @@ impl PreviewPanel {
                         })
                         .ok();
                     }
-                    Ok(DiskScanMsg::Update { path, node }) => {
+                    Ok(DiskScanMsg::Replace {
+                        node, elapsed_ms, ..
+                    }) => {
                         this.update(cx, |this, cx| {
                             if this.scan_gen != scan_gen {
                                 return;
                             }
-                            let Some(root) = this.scan_root.as_ref() else {
-                                return;
-                            };
-                            let mut tree = (**root).clone();
-                            if disk_scan_replace_child(&mut tree, &path, node) {
-                                disk_scan_recompute(&mut tree);
-                                this.scan_root = Some(Arc::new(tree));
-                                this.apply_scan_size_to_mids(cx);
-                                cx.notify();
-                            }
+                            this.scan_root = Some(Arc::new(node));
+                            this.scan_elapsed_ms = elapsed_ms;
+                            this.scan_sizes_ready = true;
+                            this.apply_scan_size_to_mids(cx);
+                            cx.notify();
                         })
                         .ok();
                     }
@@ -2504,7 +3529,15 @@ impl PreviewPanel {
                             if this.scan_gen == scan_gen {
                                 this.scan_busy = false;
                                 if !this.scan_cancel.load(Ordering::SeqCst) {
-                                    this.scan_progress = SharedString::from("完成");
+                                    this.scan_progress =
+                                        SharedString::from(if this.scan_elapsed_ms > 0 {
+                                            format!(
+                                                "done · {}",
+                                                format_scan_elapsed(this.scan_elapsed_ms)
+                                            )
+                                        } else {
+                                            "done".into()
+                                        });
                                 }
                                 this._scan_task = None;
                                 this.apply_scan_size_to_mids(cx);
@@ -2519,7 +3552,7 @@ impl PreviewPanel {
                             this.update(cx, |this, cx| {
                                 if this.scan_gen == scan_gen {
                                     this.scan_busy = false;
-                                    this.scan_progress = SharedString::from("已取消");
+                                    this.scan_progress = SharedString::from("cancelled");
                                     this._scan_task = None;
                                     cx.notify();
                                 }
@@ -2608,13 +3641,14 @@ impl PreviewPanel {
             let path_deep = path.clone();
             let cancel = self.scan_cancel.clone();
             let scan_gen = self.scan_gen;
-            cx.spawn(async move |this, mut cx| {
+            cx.spawn(async move |this, cx| {
                 let (tx, rx) = std::sync::mpsc::channel::<Option<DiskScanNode>>();
                 let path_t = path_deep.clone();
                 let cancel_w = cancel.clone();
                 let _ = std::thread::Builder::new()
                     .name("disk-scan-expand".into())
                     .spawn(move || {
+                        let _backup = win_disk_scan::enable_backup_privilege();
                         if cancel_w.load(Ordering::SeqCst) {
                             let _ = tx.send(None);
                             return;
@@ -2645,6 +3679,14 @@ impl PreviewPanel {
                         return;
                     };
                     let mut tree = (**root).clone();
+                    // A finished MFT tree already has children; don't let a slower
+                    // directory walk overwrite it.
+                    if disk_scan_find(&tree, &path_deep)
+                        .map(|n| !n.children.is_empty())
+                        .unwrap_or(false)
+                    {
+                        return;
+                    }
                     if disk_scan_replace_child(&mut tree, &path_deep, deep) {
                         disk_scan_recompute(&mut tree);
                         this.scan_root = Some(Arc::new(tree));
@@ -2685,298 +3727,85 @@ impl BasePanel for PreviewPanel {
     fn panel_name(&self) -> &'static str {
         "preview"
     }
-    fn closable(&self, _: &App) -> bool { false }
-    fn zoomable(&self, _: &App) -> bool { false }
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
+    fn zoomable(&self, _: &App) -> bool {
+        false
+    }
 }
 impl Panel for PreviewPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        SharedString::from("预览")
+        SharedString::from("Preview")
     }
     fn zoom_control(&self, _: &App) -> Option<gpui_kit::component::dock::PanelControl> {
         None
     }
-    fn inner_padding(&self, _: &App) -> bool { false }
-    fn title_bar(&self, _: &App) -> bool { false }
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+    fn title_bar(&self, _: &App) -> bool {
+        false
+    }
 }
 impl Render for PreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tab = self.tab;
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;
         let mono = cx.theme().mono_font_family.clone();
         let mono_details = mono.clone();
-        let selected = self.active_selected(cx).map(|s| s.to_string());
-        let body: AnyElement = if let Some(path_s) = selected {
-            let path = {
-                let p = PathBuf::from(&path_s);
-                std::fs::canonicalize(&p).unwrap_or(p)
-            };
-            if path.is_dir() {
-                div()
+        let body: AnyElement = if tab != 0 {
+            div().into_any_element()
+        } else {
+            match self.preview_target(cx) {
+                PreviewTarget::Dir(path_s) => div()
                     .size_full()
                     .flex()
                     .flex_col()
                     .p_2()
                     .gap_2()
-                    .child(div().text_sm().text_color(muted).child("文件夹"))
+                    .child(div().text_sm().text_color(muted).child("Folder"))
                     .child(div().text_xs().font_family(mono).child(path_s))
-                    .into_any_element()
-            } else {
-                let class = yazi_preview::classify_name(&path_s);
-                match class {
-                    yazi_preview::PreviewClass::Image => {
-                        if yazi_preview::image_exceeds_bound(&path) {
-                            summary_preview(
-                                "图片",
-                                &path_s,
-                                &yazi_preview::image_bound_message(&path),
-                                muted,
-                                mono,
-                            )
-                        } else {
-                            div()
-                                .size_full()
-                                .flex()
-                                .flex_col()
-                                .p_2()
-                                .gap_2()
-                                .child(div().text_xs().text_color(muted).truncate().child(path_s.clone()))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(img(path).object_fit(ObjectFit::Contain).max_w_full().max_h_full()),
-                                )
-                                .into_any_element()
-                        }
-                    }
-                    yazi_preview::PreviewClass::Text => {
-                        self.sync_track(&path_s);
-                        let is_md = yazi_preview::is_markdown_name(&path_s);
-                        let full = match yazi_preview::read_text_preview(&path, yazi_preview::MAX_TEXT_BYTES) {
-                            Ok((text, trunc)) => {
-                                if trunc { format!("{text}\n\n…(已截断)") } else { text }
-                            }
-                            Err(e) => e,
-                        };
-                        let (page_body, total) = yazi_preview::text_page_slice(&full, self.text_page);
-                        self.text_pages = total;
-                        if self.text_page > total {
-                            self.text_page = total;
-                        }
-                        let page = self.text_page;
-                        let body_el = if is_md {
-                            // Full CommonMark-ish render via kit TextView (bold, hr, lists, …).
-                            TextView::markdown(
-                                SharedString::from(format!("preview-md-{path_s}")),
-                                SharedString::from(page_body.clone()),
-                            )
-                            .into_any_element()
-                        } else {
-                            div().child(page_body).into_any_element()
-                        };
+                    .into_any_element(),
+                PreviewTarget::Note { title, detail } => div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .p_2()
+                    .gap_2()
+                    .child(div().text_sm().text_color(muted).child(title))
+                    .child(
                         div()
-                            .size_full()
-                            .flex()
-                            .flex_col()
-                            .p_2()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(div().text_xs().text_color(muted).truncate().child(path_s))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child(format!(
-                                                "{}页 {page}/{total}  ([/])",
-                                                if is_md { "Markdown" } else { "文本" }
-                                            )),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("preview-text")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scrollbar()
-                                    .text_xs()
-                                    .when(!is_md, |d| d.font_family(mono))
-                                    .child(body_el),
-                            )
-                            .into_any_element()
-                    }
-                    yazi_preview::PreviewClass::Pdf => {
-                        self.sync_track(&path_s);
-                        let page = self.pdf_page;
-                        let pages = self.pdf_pages;
-                        let (cli_img, note) = yazi_preview::pdf_preview_image(&path, page);
-                        self.media_note = note.clone();
-                        let thumb = cli_img.or_else(|| {
-                            if page <= 1 {
-                                win_thumb::shell_thumb_png_opt(&path)
-                            } else {
-                                None
-                            }
-                        });
-                        let thumb_ok = thumb.is_some();
-                        let mut summary = yazi_preview::read_pdf_summary_for_preview(&path, thumb_ok)
-                            .unwrap_or_else(|e| e);
-                        if !note.is_empty() {
-                            summary.push_str(&format!("\n{note}"));
-                        }
-                        let has_cli = yazi_preview::pdftoppm_available() || yazi_preview::mutool_available();
-                        media_preview_with_toolbar(
-                            "PDF",
-                            &path_s,
-                            &summary,
-                            thumb,
-                            muted,
-                            mono.clone(),
-                            format!("页 {page}/{pages}"),
-                            page > 1,
-                            has_cli,
-                            cx,
-                        )
-                    }
-                    yazi_preview::PreviewClass::Video => {
-                        self.sync_track(&path_s);
-                        let secs = self.video_secs;
-                        let (cli_img, note) = yazi_preview::video_preview_image(&path, secs);
-                        self.media_note = note.clone();
-                        let thumb = cli_img.or_else(|| win_thumb::shell_thumb_png_opt(&path));
-                        let thumb_ok = thumb.is_some();
-                        let mut summary = yazi_preview::read_video_summary_for_preview(&path, thumb_ok)
-                            .unwrap_or_else(|e| e);
-                        if !note.is_empty() {
-                            summary.push_str(&format!("\n{note}"));
-                        }
-                        let has_cli = yazi_preview::ffmpeg_available();
-                        media_preview_with_toolbar(
-                            "媒体",
-                            &path_s,
-                            &summary,
-                            thumb,
-                            muted,
-                            mono.clone(),
-                            format!("时间 {secs}s"),
-                            secs > 0,
-                            has_cli,
-                            cx,
-                        )
-                    }
-                    yazi_preview::PreviewClass::Archive => {
-                        match yazi_preview::read_archive_tree(&path) {
-                            Ok((header, entries)) => {
-                                let entry_rows: Vec<_> = entries
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(i, name)| {
-                                        let trunc = if name.chars().count() > 72 {
-                                            format!("{}…", name.chars().take(72).collect::<String>())
-                                        } else {
-                                            name
-                                        };
-                                        div()
-                                            .id(format!("zip-ent-{i}"))
-                                            .w_full()
-                                            .text_xs()
-                                            .font_family(mono.clone())
-                                            .text_color(muted)
-                                            .child(trunc)
-                                    })
-                                    .collect();
-                                div()
-                                    .size_full()
-                                    .flex()
-                                    .flex_col()
-                                    .p_2()
-                                    .gap_1()
-                                    .child(div().text_xs().text_color(muted).truncate().child(path_s))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_family(mono.clone())
-                                            .child(header),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("preview-archive-tree")
-                                            .flex_1()
-                                            .min_h_0()
-                                            .overflow_y_scrollbar()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_0()
-                                            .children(entry_rows),
-                                    )
-                                    .into_any_element()
-                            }
-                            Err(e) => summary_preview("压缩包", &path_s, &e, muted, mono),
-                        }
-                    }
-                    yazi_preview::PreviewClass::Office => {
-                        let thumb = win_thumb::shell_thumb_png_opt(&path);
-                        let mut summary = yazi_preview::read_office_summary(&path).unwrap_or_else(|e| e);
-                        if thumb.is_some() {
-                            summary.push_str("\n\n已显示系统缩略图预览。");
-                        }
-                        thumb_or_summary_preview("Office", &path, &path_s, &summary, thumb, muted, mono)
-                    }
-                    yazi_preview::PreviewClass::Font => {
-                        let summary = yazi_preview::read_font_summary(&path).unwrap_or_else(|e| e);
-                        summary_preview("字体", &path_s, &summary, muted, mono)
-                    }
-                    yazi_preview::PreviewClass::Other => {
-                        let thumb = win_thumb::shell_thumb_png_opt(&path);
-                        if let Some(thumb_path) = thumb {
-                            thumb_or_summary_preview(
-                                "其他",
-                                &path,
-                                &path_s,
-                                "系统缩略图预览。Enter /「打开」可用关联程序查看。",
-                                Some(thumb_path),
-                                muted,
-                                mono,
-                            )
-                        } else {
-                            div()
-                                .size_full()
-                                .flex()
-                                .flex_col()
-                                .p_2()
-                                .gap_2()
-                                .child(div().text_sm().text_color(muted).child("暂无预览"))
-                                .child(div().text_xs().font_family(mono).child(path_s))
-                                .into_any_element()
-                        }
-                    },
-                }
+                            .text_xs()
+                            .font_family(mono)
+                            .whitespace_normal()
+                            .child(detail),
+                    )
+                    .into_any_element(),
+                PreviewTarget::Empty => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_2()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("select a file")
+                    .into_any_element(),
+                PreviewTarget::File {
+                    display: path_s,
+                    path,
+                } => self.preview_file_body(&path_s, &path, muted, mono, cx),
             }
-        } else {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_2()
-                .text_sm()
-                .text_color(muted)
-                .child("选择一个文件")
-                .into_any_element()
         };
 
-
-        let tab = self.tab;
         let tab_bg = tab_bar_bg(cx);
         let preview_body: AnyElement = body;
 
-        let parent_body: AnyElement = {
+        let parent_body: AnyElement = if tab != 1 {
+            div().into_any_element()
+        } else {
             let mid = self.active_mid_weak(cx);
             let current = mid
                 .upgrade()
@@ -2998,16 +3827,13 @@ impl Render for PreviewPanel {
                 .flex_col()
                 .items_start()
                 .w_full()
-                .on_mouse_down(
-                    MouseButton::Right,
-                    {
-                        let parent_dir = parent.clone();
-                        move |_, _, _cx| {
-                            let (sx, sy) = win_shell_menu::cursor_pos();
-                            let _ = win_shell_menu::show_shell_background_menu(&parent_dir, sx, sy);
-                        }
-                    },
-                )
+                .on_mouse_down(MouseButton::Right, {
+                    let parent_dir = parent.clone();
+                    move |_, _, _cx| {
+                        let (sx, sy) = win_shell_menu::cursor_pos();
+                        let _ = win_shell_menu::show_shell_background_menu(&parent_dir, sx, sy);
+                    }
+                })
                 .children(entries.into_iter().enumerate().map(|(i, e)| {
                     let full = e.full.clone();
                     let full_icon = e.full.clone();
@@ -3026,14 +3852,7 @@ impl Render for PreviewPanel {
                         .hover(|s| s.bg(pane_hover_bg(cx)))
                         .cursor_default()
                         .child(file_row_icon(&full_icon, is_dir))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .truncate()
-                                .child(e.name),
-                        )
+                        .child(div().flex_1().min_w_0().text_sm().truncate().child(e.name))
                         .on_mouse_down(MouseButton::Right, |_, _, cx| {
                             cx.stop_propagation();
                         })
@@ -3052,15 +3871,19 @@ impl Render for PreviewPanel {
             self.ensure_disk_shallow(cx, false);
         }
 
-        let disk_body: AnyElement = {
+        let disk_body: AnyElement = if tab != 2 {
+            div().into_any_element()
+        } else {
             let _ = window; // dropdown_menu captures window via listener_for below
             let entity = cx.entity();
             let labeled = list_drives_labeled();
             let scan_drive = self.scan_drive.clone();
             let scan_busy = self.scan_busy;
-            let scan_progress = self.scan_progress.clone();
+            let scan_sizes_ready = self.scan_sizes_ready;
             let scan_root = self.scan_root.clone();
             let scan_expanded = self.scan_expanded.clone();
+            let scan_progress = self.scan_progress.clone();
+            let scan_elapsed_ms = self.scan_elapsed_ms;
             let drive_display = labeled
                 .iter()
                 .find(|(l, _)| l.as_ref() == scan_drive.as_ref())
@@ -3136,23 +3959,21 @@ impl Render for PreviewPanel {
                                             ))
                                             .child(div().text_sm().child(display2.clone()))
                                     })
-                                    .on_click(window.listener_for(&entity, move |this, _, _, cx| {
-                                        this.scan_drive = letter2.clone();
-                                        this.scan_root = None;
-                                        this.ensure_disk_shallow(cx, true);
-                                        cx.notify();
-                                    })),
+                                    .on_click(
+                                        window.listener_for(&entity, move |this, _, _, cx| {
+                                            this.scan_drive = letter2.clone();
+                                            this.scan_root = None;
+                                            this.ensure_disk_shallow(cx, true);
+                                            cx.notify();
+                                        }),
+                                    ),
                                 );
                             }
                             menu
                         }),
                 );
 
-            let scan_tip = if scan_busy {
-                "点击取消扫描"
-            } else {
-                "扫描磁盘空间构成"
-            };
+            let scan_tip = if scan_busy { "cancel" } else { "scan sizes" };
             // Plain div hit target — Button was squeezing the SVG into a flat strip.
             let scan_btn = div()
                 .id("disk-scan-start")
@@ -3190,9 +4011,19 @@ impl Render for PreviewPanel {
                         }),
                 );
 
+            let status_text = if scan_busy {
+                SharedString::from("Scanning...")
+            } else if !scan_progress.is_empty() {
+                scan_progress
+            } else if scan_sizes_ready && scan_elapsed_ms > 0 {
+                SharedString::from(format!("done · {}", format_scan_elapsed(scan_elapsed_ms)))
+            } else {
+                SharedString::from("")
+            };
 
             let tree_body: AnyElement = if let Some(root) = scan_root {
-                let rows = disk_scan_visible_rows(root.as_ref(), &scan_expanded);
+                let volume = disk_scan_volume_capacity(&scan_drive);
+                let rows = disk_scan_visible_rows(root.as_ref(), &scan_expanded, volume);
                 div()
                     .id("disk-scan-tree")
                     .flex_1()
@@ -3201,102 +4032,114 @@ impl Render for PreviewPanel {
                     .overflow_y_scrollbar()
                     .flex()
                     .flex_col()
-                    .children(rows.into_iter().enumerate().map(|(ri, (depth, path_k, name, size, is_dir, parent_size))| {
-                        let pct = (size as f64 / parent_size.max(1) as f64) * 100.0;
-                        let expanded = scan_expanded.contains(&path_k);
-                        let path_toggle = path_k.clone();
-                        // Depth 0 (root) and depth 1 (first level) flush left like pane rows;
-                        // deeper levels indent from there.
-                        let indent = px(14.0 * depth.saturating_sub(1) as f32);
-                        let chev = if is_dir && depth > 0 {
-                            let mut ic = Icon::new(IconName::ChevronRight)
-                                .w(px(12.))
-                                .h(px(12.))
-                                .text_color(muted);
-                            if expanded {
-                                ic = ic.rotate(radians(std::f32::consts::FRAC_PI_2));
-                            }
-                            div()
-                                .w(px(16.))
+                    .children(rows.into_iter().enumerate().map(
+                        |(ri, (depth, path_k, name, size, is_dir, parent_size))| {
+                            let size_s = if scan_sizes_ready {
+                                format_bytes_compact(size)
+                            } else {
+                                String::new()
+                            };
+                            let pct_s = if scan_sizes_ready {
+                                let pct = (size as f64 / parent_size.max(1) as f64) * 100.0;
+                                format!("{pct:.0}%")
+                            } else {
+                                String::new()
+                            };
+                            let expanded = scan_expanded.contains(&path_k);
+                            let path_toggle = path_k.clone();
+                            // Depth 0 (root) and depth 1 (first level) flush left like pane rows;
+                            // deeper levels indent from there.
+                            let indent = px(14.0 * depth.saturating_sub(1) as f32);
+                            let chev = if is_dir && depth > 0 {
+                                let mut ic = Icon::new(IconName::ChevronRight)
+                                    .w(px(12.))
+                                    .h(px(12.))
+                                    .text_color(muted);
+                                if expanded {
+                                    ic = ic.rotate(radians(std::f32::consts::FRAC_PI_2));
+                                }
+                                div()
+                                    .w(px(16.))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(ic)
+                                    .into_any_element()
+                            } else if depth > 0 {
+                                div().w(px(16.)).flex_shrink_0().into_any_element()
+                            } else {
+                                // Root: no chevron gutter so first level lines up with pane padding.
+                                div().w(px(0.)).flex_shrink_0().into_any_element()
+                            };
+                            let row = div()
+                                .id(format!("disk-scan-row-{ri}"))
+                                .w_full()
+                                .h(px(27.))
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
-                                .justify_center()
-                                .child(ic)
+                                .gap_1()
+                                .px_1()
+                                .hover(|s| s.bg(pane_hover_bg(cx)))
+                                .cursor_default()
+                                .child(div().w(indent).flex_shrink_0())
+                                .child(chev)
+                                .child(file_row_icon(&path_k, is_dir))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .truncate()
+                                        .child(SharedString::from(name)),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(72.))
+                                        .min_w(px(56.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_end()
+                                        .pr(px(4.))
+                                        .text_xs()
+                                        .font_family(mono_details.clone())
+                                        .text_color(muted)
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .whitespace_nowrap()
+                                                .child(colored_size_label(&size_s, cx)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(40.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_end()
+                                        .pr(px(4.))
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .whitespace_nowrap()
+                                                .child(SharedString::from(pct_s)),
+                                        ),
+                                );
+                            if is_dir {
+                                row.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_scan_expand(path_toggle.clone(), cx);
+                                }))
                                 .into_any_element()
-                        } else if depth > 0 {
-                            div().w(px(16.)).flex_shrink_0().into_any_element()
-                        } else {
-                            // Root: no chevron gutter so first level lines up with pane padding.
-                            div().w(px(0.)).flex_shrink_0().into_any_element()
-                        };
-                        let row = div()
-                            .id(format!("disk-scan-row-{ri}"))
-                            .w_full()
-                            .h(px(27.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .px_1()
-                            .hover(|s| s.bg(pane_hover_bg(cx)))
-                            .cursor_default()
-                            .child(div().w(indent).flex_shrink_0())
-                            .child(chev)
-                            .child(file_row_icon(&path_k, is_dir))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .truncate()
-                                    .child(SharedString::from(name)),
-                            )
-                            .child(
-                                div()
-                                    .w(px(72.))
-                                    .min_w(px(56.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_end()
-                                    .pr(px(4.))
-                                    .text_xs()
-                                    .font_family(mono_details.clone())
-                                    .text_color(muted)
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .whitespace_nowrap()
-                                            .child(SharedString::from(format_bytes_compact(size))),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w(px(40.))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_end()
-                                    .pr(px(4.))
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .whitespace_nowrap()
-                                            .child(SharedString::from(format!("{pct:.0}%"))),
-                                    ),
-                            );
-                        if is_dir {
-                            row.on_click(cx.listener(move |this, _, _, cx| {
-                                this.toggle_scan_expand(path_toggle.clone(), cx);
-                            }))
-                            .into_any_element()
-                        } else {
-                            row.into_any_element()
-                        }
-                    }))
+                            } else {
+                                row.into_any_element()
+                            }
+                        },
+                    ))
                     .into_any_element()
             } else if scan_busy {
                 div()
@@ -3307,11 +4150,7 @@ impl Render for PreviewPanel {
                     .p_2()
                     .text_xs()
                     .text_color(muted)
-                    .child(if scan_progress.is_empty() {
-                        SharedString::from("扫描中…")
-                    } else {
-                        scan_progress.clone()
-                    })
+                    .child(SharedString::from("Scanning..."))
                     .into_any_element()
             } else {
                 div()
@@ -3322,7 +4161,7 @@ impl Render for PreviewPanel {
                     .p_2()
                     .text_xs()
                     .text_color(muted)
-                    .child("选盘后应列出第一层目录；若为空请换盘或检查权限。点右侧图标扫描大小")
+                    .child("Pick a drive to list its top-level folders; if empty, try another drive or check permissions. Click the right icon to scan sizes")
                     .into_any_element()
             };
 
@@ -3346,7 +4185,7 @@ impl Render for PreviewPanel {
                         .child(picker)
                         .child(scan_btn),
                 )
-                .when(!scan_progress.is_empty(), |col| {
+                .when(!status_text.is_empty(), |col| {
                     col.child(
                         div()
                             .id("disk-scan-progress")
@@ -3356,7 +4195,7 @@ impl Render for PreviewPanel {
                             .pb_1()
                             .text_xs()
                             .text_color(muted)
-                            .child(scan_progress.clone()),
+                            .child(status_text.clone()),
                     )
                 })
                 .child(tree_body)
@@ -3378,6 +4217,22 @@ impl Render for PreviewPanel {
             .size_full()
             .flex()
             .flex_col()
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                let Some((start_y, start_h)) = this.details_drag else {
+                    return;
+                };
+                let dy = start_y - f32::from(ev.position.y);
+                this.details_h = (start_h + dy).clamp(64., 560.);
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.details_drag.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(
                 div()
                     .id("right-dock-tabs")
@@ -3399,7 +4254,7 @@ impl Render for PreviewPanel {
                             .flex()
                             .items_center()
                             .children(
-                                [("预览", 0u8), ("父级", 1u8), ("磁盘", 2u8)]
+                                [("Preview", 0u8), ("Parent", 1u8), ("Disk", 2u8)]
                                     .into_iter()
                                     .map(|(lab, ix)| {
                                         div()
@@ -3424,7 +4279,7 @@ impl Render for PreviewPanel {
                                     }),
                             ),
                     )
-.child(
+                    .child(
                         div()
                             .id(("right-ul", epoch))
                             .absolute()
@@ -3451,8 +4306,9 @@ impl Render for PreviewPanel {
                             ),
                     ),
             )
-                        .child({
+            .child({
                 let details_path = self.active_selected(cx).map(|s| s.to_string());
+                let details_over = self.details_override(cx);
                 if tab == 0 {
                     div()
                         .flex_1()
@@ -3460,11 +4316,31 @@ impl Render for PreviewPanel {
                         .flex()
                         .flex_col()
                         .child(div().flex_1().min_h_0().child(body_el))
+                        .child(
+                            div()
+                                .id("details-resizer")
+                                .w_full()
+                                .h(px(5.))
+                                .flex_shrink_0()
+                                .cursor(CursorStyle::ResizeUpDown)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.details_drag =
+                                            Some((f32::from(ev.position.y), this.details_h));
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
                         .child(preview_details_footer(
                             details_path.as_deref(),
+                            details_over.as_ref(),
                             muted,
                             mono_details,
                             border,
+                            self.details_h,
+                            cx,
                         ))
                         .into_any_element()
                 } else {
@@ -3482,9 +4358,7 @@ impl Render for PreviewPanel {
     }
 }
 
-
-
-
+#[allow(clippy::too_many_arguments)]
 fn media_preview_with_toolbar(
     kind: &str,
     path_s: &str,
@@ -3503,13 +4377,18 @@ fn media_preview_with_toolbar(
         .items_center()
         .gap_1()
         .flex_shrink_0()
-        .child(div().text_xs().text_color(muted).child(format!("{kind} · {label}")))
+        .child(
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child(format!("{kind} · {label}")),
+        )
         .child(div().flex_1())
         .child(
             Button::new("preview-page-prev")
                 .ghost()
                 .xsmall()
-                .label("上一页")
+                .label("Prev page")
                 .when(!can_prev, |b| b.text_color(muted))
                 .when(can_prev, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.page_prev(cx)))
@@ -3519,7 +4398,7 @@ fn media_preview_with_toolbar(
             Button::new("preview-page-next")
                 .ghost()
                 .xsmall()
-                .label("下一页")
+                .label("Next page")
                 .when(!can_next, |b| b.text_color(muted))
                 .when(can_next, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| this.page_next(cx)))
@@ -3532,7 +4411,13 @@ fn media_preview_with_toolbar(
             .flex_col()
             .p_2()
             .gap_1()
-            .child(div().text_xs().text_color(muted).truncate().child(path_s.to_string()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .truncate()
+                    .child(path_s.to_string()),
+            )
             .child(toolbar)
             .child(
                 div()
@@ -3541,7 +4426,12 @@ fn media_preview_with_toolbar(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(img(thumb_path).object_fit(ObjectFit::Contain).max_w_full().max_h_full()),
+                    .child(
+                        img(thumb_path)
+                            .object_fit(ObjectFit::Contain)
+                            .max_w_full()
+                            .max_h_full(),
+                    ),
             )
             .child(
                 div()
@@ -3561,7 +4451,13 @@ fn media_preview_with_toolbar(
             .flex_col()
             .p_2()
             .gap_1()
-            .child(div().text_xs().text_color(muted).truncate().child(path_s.to_string()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .truncate()
+                    .child(path_s.to_string()),
+            )
             .child(toolbar)
             .child(
                 div()
@@ -3593,7 +4489,13 @@ fn thumb_or_summary_preview(
             .flex_col()
             .p_2()
             .gap_2()
-            .child(div().text_xs().text_color(muted).truncate().child(path_s.to_string()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .truncate()
+                    .child(path_s.to_string()),
+            )
             .child(
                 div()
                     .flex_1()
@@ -3636,8 +4538,14 @@ fn summary_preview(
         .flex_col()
         .p_2()
         .gap_2()
-        .child(div().text_sm().child(format!("{kind} 摘要")))
-        .child(div().text_xs().text_color(muted).truncate().child(path.to_string()))
+        .child(div().text_sm().child(format!("{kind} summary")))
+        .child(
+            div()
+                .text_xs()
+                .text_color(muted)
+                .truncate()
+                .child(path.to_string()),
+        )
         .child(
             div()
                 .id(format!("preview-summary-{kind}"))
@@ -3651,6 +4559,31 @@ fn summary_preview(
         .into_any_element()
 }
 
+/// Sibling dirs for an archive:// crumb: directories at the same level
+/// inside the zip. `target` is `archive://<zip>!<inner>`; the archive root
+/// lists the zip's top-level dirs.
+fn archive_sibling_dirs(target: &str) -> Vec<(SharedString, String)> {
+    let Some((zip, inner)) = yazi_archive::parse_archive_url(target) else {
+        return Vec::new();
+    };
+    let level = if inner.is_empty() {
+        inner
+    } else {
+        yazi_archive::parent_inner(&inner).unwrap_or_default()
+    };
+    let Ok(rows) = yazi_archive::list_zip_dir(&zip, &level) else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .filter(|r| r.is_dir)
+        .map(|r| {
+            (
+                SharedString::from(r.name),
+                yazi_archive::archive_url(&zip, &r.inner),
+            )
+        })
+        .collect()
+}
 
 /// Sibling folders under the parent of `segment_target` (Windows path ending with `\`).
 fn list_sibling_dirs(segment_target: &str) -> Vec<(SharedString, String)> {
@@ -3678,8 +4611,45 @@ fn list_sibling_dirs(segment_target: &str) -> Vec<(SharedString, String)> {
         }
         out.push((SharedString::from(name), target));
     }
-    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out.sort_by_key(|a| a.0.to_lowercase());
     out
+}
+
+/// Filesystem completion for the path-edit bar: split `dir\prefix`, list the
+/// dir's children matching `prefix` (case-insensitive), dirs first, capped.
+fn complete_path_prefix(draft: &str, cap: usize) -> Vec<PathBuf> {
+    let raw = draft.trim().trim_matches(|c| c == '"' || c == '\'');
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    let Some(sep) = raw.rfind(['\\', '/']) else {
+        return Vec::new();
+    };
+    let (dir_part, prefix) = raw.split_at(sep + 1);
+    let dir_pb = PathBuf::from(dir_part.replace('/', "\\"));
+    let Ok(rd) = std::fs::read_dir(&dir_pb) else {
+        return Vec::new();
+    };
+    let low = prefix.to_lowercase();
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for ent in rd.flatten() {
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if !low.is_empty() && !name.to_lowercase().starts_with(&low) {
+            continue;
+        }
+        let p = dir_pb.join(&name);
+        if p.is_dir() {
+            dirs.push(p);
+        } else {
+            files.push(p);
+        }
+    }
+    dirs.sort();
+    files.sort();
+    dirs.extend(files);
+    dirs.truncate(cap);
+    dirs
 }
 
 fn path_breadcrumb_segments(path: &str) -> Vec<(SharedString, String)> {
@@ -3708,7 +4678,6 @@ fn path_breadcrumb_segments(path: &str) -> Vec<(SharedString, String)> {
     out
 }
 
-
 /// Split file name into stem + ext for F2 rename MVP.
 /// Dirs and dotfile-only names (`.gitignore`) keep full name (no ext).
 fn split_rename_stem_ext(name: &str, is_dir: bool) -> (String, Option<String>) {
@@ -3731,7 +4700,9 @@ fn split_rename_stem_ext(name: &str, is_dir: bool) -> (String, Option<String>) {
 struct ColResizeDrag {
     entity: EntityId,
     ix: u8,
+    #[allow(dead_code)]
     start_x: f32,
+    #[allow(dead_code)]
     start_w: f32,
 }
 
@@ -3741,22 +4712,67 @@ impl Render for ColResizeDrag {
     }
 }
 
+/// Provider backing a pane's `path` display URL (decisions 0028/0029).
+#[derive(Clone)]
+enum PaneProvider {
+    Local,
+    Remote(yazi_remote::RemoteSession),
+    /// Inside a zip archive; `inner` is the "/" -separated dir within.
+    Archive {
+        zip: PathBuf,
+        inner: String,
+    },
+    /// MFT-index search results (decision 0032). Rows hold real local paths;
+    /// the pane itself has no writable cwd. `scope` limits hits to a subtree.
+    Search {
+        needle: String,
+        scope: Option<String>,
+    },
+}
+
+/// Selection identity: a same-named file and dir must not collide
+/// (zip `vibex-main/` vs `vibex-main`, NTFS `foo` file vs `foo\` dir).
+#[derive(Clone, PartialEq, Eq)]
+struct SelKey {
+    /// The row's path/inner-path — always a real path, no sentinel.
+    path: SharedString,
+    is_dir: bool,
+}
+
+impl SelKey {
+    fn new(path: impl Into<SharedString>, is_dir: bool) -> Self {
+        Self {
+            path: path.into(),
+            is_dir,
+        }
+    }
+
+    fn of(e: &DirEntry) -> Self {
+        Self::new(e.full.clone(), e.is_dir)
+    }
+
+    fn is(&self, e: &DirEntry) -> bool {
+        self.path.as_ref() == e.full.as_str() && self.is_dir == e.is_dir
+    }
+}
+
 pub struct MidColumnPanel {
     name: SharedString,
     drive: SharedString,
     path: SharedString,
     drives: Vec<SharedString>,
-    selected: Option<SharedString>,
-    selected_set: Vec<SharedString>,
-    range_anchor: Option<SharedString>,
+    selected: Option<SelKey>,
+    selected_set: Vec<SelKey>,
+    range_anchor: Option<SelKey>,
     filter: String,
     show_hidden: bool,
     sort_dir_first: bool,
     /// yazi linemode: none/size/mtime/permissions/owner/all
     linemode: String,
-    /// 0=name 1=size 2=mtime 3=kind
+    /// 0=name 1=size 2=mtime 3=kind 4=btime 5=natural 6=random
     sort_col: u8,
     sort_asc: bool,
+    sort_sensitive: bool,
     /// Browser-like folder history for Back/Forward toolbar.
     nav_back: Vec<SharedString>,
     nav_fwd: Vec<SharedString>,
@@ -3783,9 +4799,13 @@ pub struct MidColumnPanel {
     focus_handle: FocusHandle,
     /// Poll fingerprint for auto-refresh.
     fs_fingerprint: u64,
+    /// Last watcher-driven refresh. Native directory events arrive faster
+    /// than repainting makes sense, so bursts fold into `watch_pending`.
+    last_fs_refresh: Instant,
+    watch_pending: bool,
     /// Visual mode (v): j/k extends selection from visual_anchor.
     visual_mode: bool,
-    visual_anchor: Option<SharedString>,
+    visual_anchor: Option<SelKey>,
     /// Inline filter bar focused ( / or Ctrl+G ).
     filter_focused: bool,
     /// Find needle (separate from filter); n/N / F3 jump selection.
@@ -3793,10 +4813,19 @@ pub struct MidColumnPanel {
     find_focused: bool,
     /// Native dir watch generation (Windows) — optional.
     dir_watch_gen: u64,
+    /// Virtualized file-list scroll position (uniform_list).
+    list_scroll: UniformListScrollHandle,
+    /// Location of the last rendered listing — scroll resets only when this changes.
+    listed_loc: String,
     /// Single-click opens (from app settings).
     single_click_open: bool,
     /// Use Windows shell context menu (true) or custom PopupMenu.
     menu_system: bool,
+    /// Set by the files-scroll Right mouse-down listener, which only runs when
+    /// the press landed on blank space (file rows stop propagation). The blank
+    /// ContextMenu's window listener fires before rows can stop the event, so
+    /// its builder consults this flag and returns an empty menu on row presses.
+    blank_ctx_press: std::cell::Cell<bool>,
     /// When settings float is open — skip row tooltips (bleed).
     suppress_tooltips: bool,
     /// Weak handle so send-to-* can reload the left dock after writing settings.
@@ -3816,23 +4845,192 @@ pub struct MidColumnPanel {
     path_edit_submitting: bool,
     path_edit_backup: String,
     path_edit_input: Option<Entity<InputState>>,
-    /// Selection "breathe" flash after jumping from search hit.
-    selection_pulse: bool,
-    selection_pulse_gen: u64,
-    _selection_pulse_task: Option<Task<()>>,
+    /// Live query box shown in the breadcrumb slot on search:// panes.
+    search_input: Option<Entity<InputState>>,
+    /// Ctrl+F requests focus+select on the query box (consumed in render).
+    search_input_focus: bool,
+    /// Enter in the query box requests window blur so row keys take over.
+    search_input_blur: bool,
+    /// Set when Ctrl+F just armed the input: drafts inside the grace window
+    /// are the same keystroke's stray char (e.g. a leaked `f`), not typing.
+    search_armed_at: Option<Instant>,
+    /// Path-edit completion candidates (dirs first, capped).
+    path_completions: Vec<PathBuf>,
     /// Explorer-style: click already-selected item → select_one on mouse_up if no drag.
-    pending_sel_click: Option<SharedString>,
+    pending_sel_click: Option<SelKey>,
     /// Cached recursive folder size — status bar must not re-list.
     folder_bytes: u64,
     sel_bytes: u64,
     /// Path that `folder_bytes` / scan corresponds to.
     folder_bytes_path: String,
     folder_bytes_gen: u64,
+    /// Completed size scan stays fresh this long — refreshes before the
+    /// deadline reuse it instead of restarting the recursive walk.
+    folder_bytes_fresh_until: Instant,
+    /// Cooperative cancel for an in-flight `dir_size_recursive` thread;
+    /// navigation supersedes it so stale scans cannot pile up.
+    folder_bytes_cancel: Arc<AtomicBool>,
     _folder_bytes_task: Option<Task<()>>,
+    /// Last `list_dir_entries` result. Paint must not re-read the directory.
+    listed: Vec<DirEntry>,
+    listed_key: String,
+    /// Which provider backs this pane's `path` (decisions 0028/0029).
+    provider: PaneProvider,
+    /// Cached remote listing rows; converted to `listed` without blocking render.
+    remote_rows: Vec<yazi_remote::RemoteEntry>,
+    /// Cached archive listing rows (provider = Archive).
+    archive_rows: Vec<yazi_archive::ArchiveEntry>,
+    /// Cached index-search hits (provider = Search).
+    search_rows: Vec<win_index_client::IndexHit>,
+    search_loading: bool,
+    search_gen: u64,
+    /// Backend label for the status line ("index" / "fd" / "walker" / …).
+    search_backend: Option<SharedString>,
+    remote_loading: bool,
+    remote_error: Option<SharedString>,
+    remote_gen: u64,
+    _remote_task: Option<Task<()>>,
+    _search_task: Option<Task<()>>,
+}
+
+/// `search://` URL: minimal percent-encoding for `?`, `&`, `%` in the
+/// needle, `?root=<scope>` suffix for a subtree-scoped query.
+fn search_url(needle: &str, scope: Option<&str>) -> String {
+    fn enc(s: &str) -> String {
+        s.replace('%', "%25")
+            .replace('?', "%3F")
+            .replace('&', "%26")
+    }
+    match scope {
+        Some(sc) if !sc.is_empty() => format!("search://{}?root={}", enc(needle), enc(sc)),
+        _ => format!("search://{}", enc(needle)),
+    }
+}
+
+fn parse_search_url(url: &str) -> Option<(String, Option<String>)> {
+    fn dec(s: &str) -> String {
+        s.replace("%3F", "?")
+            .replace("%3f", "?")
+            .replace("%26", "&")
+            .replace("%25", "%")
+    }
+    let body = url.strip_prefix("search://")?;
+    let (n, scope) = match body.split_once("?root=") {
+        Some((n, s)) => (n, Some(dec(s))),
+        None => (body, None),
+    };
+    let needle = dec(n).trim().to_string();
+    // Empty needle is valid: the search pane opens with a blank query box
+    // (Ctrl+F) and kick_search_listing treats it as "no results".
+    Some((needle, scope))
+}
+
+fn owl_log(msg: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("owl-keys.log"))
+    {
+        use std::io::Write;
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+/// Blocking filename search shared by the search pane and the Ctrl+F popup:
+/// elevated MFT index first (waiting out a one-time build), fd/walker fallback.
+/// Returns (backend label, hits). Call off the UI thread.
+fn run_name_query(
+    needle: &str,
+    scope: Option<&str>,
+) -> Result<(String, Vec<win_index_client::IndexHit>), String> {
+    // Fast path: elevated MFT index helper. While it is still building, poll
+    // until Ready — a one-time tens-of-seconds wait beats a multi-minute
+    // full-volume walker pass.
+    let deadline = Instant::now() + Duration::from_secs(75);
+    let mut state = win_index_client::ensure_indexer(30_000);
+    owl_log(&format!("ensure_indexer -> {state:?}"));
+    while matches!(state, Some(win_index_client::IndexerState::Building)) {
+        if Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        state = win_index_client::ensure_indexer(5_000);
+    }
+    owl_log(&format!("indexer state settle -> {state:?}"));
+    let via_index = match state {
+        Some(win_index_client::IndexerState::Ready) => {
+            let mut hits = Vec::new();
+            win_index_client::query(needle, scope, |h| hits.push(h)).map(|_| hits)
+        }
+        Some(win_index_client::IndexerState::Building) => Err("index build timed out".to_string()),
+        None => Err("index service unavailable".to_string()),
+    };
+    match via_index {
+        Ok(hits) => Ok(("index".to_string(), hits)),
+        Err(err) => {
+            let roots: Vec<PathBuf> = match scope {
+                Some(sc) => vec![PathBuf::from(sc)],
+                None => list_drive_letters()
+                    .into_iter()
+                    .map(|d| PathBuf::from(format!("{d}\\")))
+                    .filter(|p| p.is_dir())
+                    .collect(),
+            };
+            let (htx, hrx) = std::sync::mpsc::channel::<yazi_search::SearchBatch>();
+            let needle_bg = needle.to_string();
+            let _ = std::thread::Builder::new()
+                .name("index-search-fallback".into())
+                .spawn(move || {
+                    let _ = yazi_search::search_names_roots_streaming(
+                        &roots,
+                        &needle_bg,
+                        12,
+                        None,
+                        Some(htx),
+                    );
+                });
+            let mut hits = Vec::new();
+            let mut backend = format!("walker (index unavailable: {err})");
+            while let Ok(b) = hrx.recv() {
+                backend = format!("{} (index unavailable: {err})", b.backend);
+                for h in b.hits {
+                    hits.push(win_index_client::IndexHit {
+                        path: h.path.to_string_lossy().to_string(),
+                        is_dir: h.is_directory,
+                        size: 0,
+                    });
+                }
+                if b.done {
+                    break;
+                }
+            }
+            Ok((backend, hits))
+        }
+    }
+}
+
+/// One row in the Ctrl+F search popup — display strings are precomputed on
+/// the query thread so rendering does no I/O.
+#[derive(Clone)]
+struct SearchPopHit {
+    /// Full path — the open target.
+    path: String,
+    /// File name — the substring-match highlight target.
+    name: String,
+    /// Parent directory, shown muted under/beside the name.
+    dir: String,
+    is_dir: bool,
+    size: u64,
+    /// Preformatted mtime label ("" when unknown).
+    mtime: String,
 }
 
 impl MidColumnPanel {
-    fn new(name: impl Into<SharedString>, pane_sel: Entity<PaneSelection>, cx: &mut App) -> Entity<Self> {
+    fn new(
+        name: impl Into<SharedString>,
+        pane_sel: Entity<PaneSelection>,
+        cx: &mut App,
+    ) -> Entity<Self> {
         let name = name.into();
         let drives = list_drive_letters();
         let drive = drives
@@ -3840,80 +5038,127 @@ impl MidColumnPanel {
             .cloned()
             .unwrap_or_else(|| SharedString::from("C:"));
         let path = SharedString::from(format!("{}\\", drive));
-        cx.new(|cx| Self {
-            name,
-            drive,
-            path,
-            drives,
-            selected: None,
-            selected_set: Vec::new(),
-            range_anchor: None,
-            filter: String::new(),
-            show_hidden: {
-                let c = yazi_cfg::load_yazi_config();
-                c.show_hidden
-            },
-            sort_dir_first: {
-                let c = yazi_cfg::load_yazi_config();
-                c.sort_dir_first
-            },
-            linemode: {
-                let c = yazi_cfg::load_yazi_config();
-                c.linemode.clone()
-            },
-            sort_col: {
-                let c = yazi_cfg::load_yazi_config();
-                yazi_cfg::sort_col_from_by(&c.sort_by)
-            },
-            sort_asc: {
-                let c = yazi_cfg::load_yazi_config();
-                yazi_cfg::sort_asc_from_cfg(&c.sort_by, c.sort_reverse)
-            },
-            nav_back: Vec::new(),
-            nav_fwd: Vec::new(),
-            col_w_name: 160.,
-            col_w_size: 88.,
-            col_w_mtime: 132.,
-            col_w_kind: 64.,
-            col_drag: None,
-            renaming_path: None,
-            rename_draft: String::new(),
-            rename_original: String::new(),
-            rename_ext: None,
-            rename_stem_selected: false,
-            rename_input: None,
-            rename_commit_on_blur: false,
-            pane_sel,
-            focus_handle: cx.focus_handle(),
-            fs_fingerprint: 0,
-            visual_mode: false,
-            visual_anchor: None,
-            filter_focused: false,
-            find_query: String::new(),
-            find_focused: false,
-            dir_watch_gen: 0,
-            single_click_open: false,
-            menu_system: false,
-            left_dock: None,
-            workspace: None,
-            suppress_tooltips: false,
-            custom_menu_items: Vec::new(),
-            selection_rgb: None,
-            cross_pane_copy: true,
-            open_path_menu: None,
-            path_editing: false,
-            path_edit_submitting: false,
-            path_edit_backup: String::new(),
-            path_edit_input: None,
-            selection_pulse: false,
-            selection_pulse_gen: 0,
-            _selection_pulse_task: None,
-            pending_sel_click: None,
-            folder_bytes: 0,
-            sel_bytes: 0,
-            folder_bytes_path: String::new(),
-            folder_bytes_gen: 0,
-            _folder_bytes_task: None,
+        cx.new(|cx| {
+            // Shell icons resolve on a background worker; repaint when a
+            // batch lands so rows swap fallback → real icon.
+            cx.spawn(async move |this, cx| {
+                let mut last = win_shell_icon::ready_gen();
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(160))
+                        .await;
+                    let g = win_shell_icon::ready_gen();
+                    if g != last {
+                        last = g;
+                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                }
+            })
+            .detach();
+            Self {
+                name,
+                drive,
+                path,
+                drives,
+                selected: None,
+                selected_set: Vec::new(),
+                range_anchor: None,
+                filter: String::new(),
+                show_hidden: {
+                    let c = yazi_cfg::load_yazi_config();
+                    c.show_hidden
+                },
+                sort_dir_first: {
+                    let c = yazi_cfg::load_yazi_config();
+                    c.sort_dir_first
+                },
+                linemode: {
+                    let c = yazi_cfg::load_yazi_config();
+                    c.linemode.clone()
+                },
+                sort_col: {
+                    let c = yazi_cfg::load_yazi_config();
+                    yazi_cfg::sort_col_from_by(&c.sort_by)
+                },
+                sort_asc: {
+                    let c = yazi_cfg::load_yazi_config();
+                    yazi_cfg::sort_asc_from_cfg(&c.sort_by, c.sort_reverse)
+                },
+                sort_sensitive: {
+                    let c = yazi_cfg::load_yazi_config();
+                    c.sort_sensitive == "true"
+                },
+                nav_back: Vec::new(),
+                nav_fwd: Vec::new(),
+                col_w_name: 160.,
+                col_w_size: 88.,
+                col_w_mtime: 132.,
+                col_w_kind: 64.,
+                col_drag: None,
+                renaming_path: None,
+                rename_draft: String::new(),
+                rename_original: String::new(),
+                rename_ext: None,
+                rename_stem_selected: false,
+                rename_input: None,
+                rename_commit_on_blur: false,
+                pane_sel,
+                focus_handle: cx.focus_handle(),
+                fs_fingerprint: 0,
+                last_fs_refresh: Instant::now(),
+                watch_pending: false,
+                visual_mode: false,
+                visual_anchor: None,
+                filter_focused: false,
+                find_query: String::new(),
+                find_focused: false,
+                dir_watch_gen: 0,
+                list_scroll: UniformListScrollHandle::new(),
+                listed_loc: String::new(),
+                single_click_open: false,
+                menu_system: false,
+                blank_ctx_press: std::cell::Cell::new(false),
+                left_dock: None,
+                workspace: None,
+                suppress_tooltips: false,
+                custom_menu_items: Vec::new(),
+                selection_rgb: None,
+                cross_pane_copy: true,
+                open_path_menu: None,
+                path_editing: false,
+                path_edit_submitting: false,
+                path_edit_backup: String::new(),
+                path_edit_input: None,
+                search_input: None,
+                search_input_focus: false,
+                search_input_blur: false,
+                search_armed_at: None,
+                path_completions: Vec::new(),
+                pending_sel_click: None,
+                folder_bytes: 0,
+                sel_bytes: 0,
+                folder_bytes_path: String::new(),
+                folder_bytes_gen: 0,
+                folder_bytes_fresh_until: Instant::now(),
+                folder_bytes_cancel: Arc::new(AtomicBool::new(false)),
+                _folder_bytes_task: None,
+                listed: Vec::new(),
+                listed_key: String::new(),
+                provider: PaneProvider::Local,
+                remote_rows: Vec::new(),
+                archive_rows: Vec::new(),
+                search_rows: Vec::new(),
+                search_loading: false,
+                search_gen: 0,
+                search_backend: None,
+                remote_loading: false,
+                remote_error: None,
+                remote_gen: 0,
+                _remote_task: None,
+                _search_task: None,
+            }
         })
     }
 
@@ -3923,20 +5168,21 @@ impl MidColumnPanel {
         self.path_edit_backup = cur.clone();
         if self.path_edit_input.is_none() {
             let input = cx.new(|cx| InputState::new(window, cx));
-            cx.subscribe(&input, |this, _input, event: &InputEvent, cx| {
-                match event {
-                    InputEvent::PressEnter { .. } => {
-                        this.path_edit_submitting = true;
-                        this.commit_path_edit(cx);
-                        this.path_edit_submitting = false;
-                    }
-                    InputEvent::Blur => {
-                        if this.path_editing && !this.path_edit_submitting {
-                            this.cancel_path_edit(cx);
-                        }
-                    }
-                    _ => {}
+            cx.subscribe(&input, |this, _input, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    this.refresh_path_completions(cx);
                 }
+                InputEvent::PressEnter { .. } => {
+                    this.path_edit_submitting = true;
+                    this.commit_path_edit(cx);
+                    this.path_edit_submitting = false;
+                }
+                InputEvent::Blur => {
+                    if this.path_editing && !this.path_edit_submitting {
+                        this.cancel_path_edit(cx);
+                    }
+                }
+                _ => {}
             })
             .detach();
             self.path_edit_input = Some(input);
@@ -3952,9 +5198,86 @@ impl MidColumnPanel {
         cx.notify();
     }
 
+    /// Lazily create the search-bar Input on search:// panes and keep its
+    /// value synced with the provider needle (external navigation).
+    fn ensure_search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let needle = match &self.provider {
+            PaneProvider::Search { needle, .. } => needle.clone(),
+            _ => return,
+        };
+        if self.search_input.is_none() {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("type to search"));
+            cx.subscribe(&input, |this, _input, event: &InputEvent, cx| match event {
+                InputEvent::Change => this.apply_search_draft(cx),
+                InputEvent::PressEnter { .. } => {
+                    // Query is already live; blur so row keys (Enter/letters)
+                    // act on the result list again.
+                    this.search_input_blur = true;
+                    cx.notify();
+                }
+                _ => {}
+            })
+            .detach();
+            self.search_input = Some(input);
+        }
+        if let Some(input) = &self.search_input {
+            let cur = input.read(cx).value().to_string();
+            if cur != needle {
+                input.update(cx, |s, cx| s.set_value(needle.clone(), window, cx));
+            }
+        }
+    }
+
+    /// Keystroke in the search bar → retarget this pane's query live. The
+    /// scope follows the existing provider so Ctrl+F keeps 'current folder'.
+    fn apply_search_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = &self.search_input else {
+            return;
+        };
+        let needle = input.read(cx).value().to_string();
+        // Grace window right after Ctrl+F: a stray char from the opening
+        // keystroke (e.g. `f`) can land in the just-focused input. Skip it —
+        // render's value sync resets the box back to the provider needle.
+        if let Some(armed) = self.search_armed_at {
+            if armed.elapsed() < Duration::from_millis(300) {
+                cx.notify();
+                return;
+            }
+        }
+        self.search_armed_at = None;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(std::env::temp_dir().join("owl-keys.log"))
+        {
+            use std::io::Write;
+            let _ = writeln!(f, "draft {:?} pane={}", needle, self.name);
+        }
+        let scope = match &self.provider {
+            PaneProvider::Search { scope, .. } => scope.clone(),
+            _ => None,
+        };
+        let url = SharedString::from(search_url(needle.trim(), scope.as_deref()));
+        if self.path != url {
+            self.apply_path_no_history(url, cx);
+        }
+    }
+
     fn cancel_path_edit(&mut self, cx: &mut Context<Self>) {
         self.path_editing = false;
         self.path_edit_backup.clear();
+        self.path_completions.clear();
+        cx.notify();
+    }
+
+    /// Recompute path-bar completion candidates from the current draft.
+    fn refresh_path_completions(&mut self, cx: &mut Context<Self>) {
+        let draft = self
+            .path_edit_input
+            .as_ref()
+            .map(|i| i.read(cx).value().to_string())
+            .unwrap_or_default();
+        self.path_completions = complete_path_prefix(&draft, 12);
         cx.notify();
     }
 
@@ -3997,12 +5320,28 @@ impl MidColumnPanel {
             .as_ref()
             .map(|i| i.read(cx).value().to_string())
             .unwrap_or_default();
+        {
+            let low = draft.trim().to_ascii_lowercase();
+            if low.starts_with("trash:") || low.starts_with("sftp://") || low.starts_with("ssh://")
+            {
+                self.path_editing = false;
+                self.path_edit_backup.clear();
+                self.path_completions.clear();
+                let loc = draft.trim().to_string();
+                self.pane_sel.update(cx, |s, cx| {
+                    s.pending_location = Some(loc);
+                    cx.emit(());
+                    cx.notify();
+                });
+                return;
+            }
+        }
         let Some(pb) = Self::normalize_path_edit_draft(&draft) else {
             let trimmed = draft.trim();
             let msg = if trimmed.is_empty() {
-                "路径无效：为空".to_string()
+                "invalid path: empty".to_string()
             } else {
-                format!("路径无效：不支持的地址 ({trimmed})")
+                format!("invalid path: unsupported address ({trimmed})")
             };
             // Never MessageBoxW on the GPUI thread (modal freeze → exit).
             self.pane_sel.update(cx, |sel, cx| {
@@ -4017,18 +5356,23 @@ impl MidColumnPanel {
             // navigate_to already: dir → open; file → parent + select.
             self.path_editing = false;
             self.path_edit_backup.clear();
+            self.path_completions.clear();
             self.navigate_to(display, cx);
             return;
         }
         self.pane_sel.update(cx, |sel, cx| {
-            sel.shell_op_status =
-                Some(SharedString::from(format!("路径无效：不存在 ({display})")));
+            sel.shell_op_status = Some(SharedString::from(format!("invalid path: does not exist ({display})")));
             cx.notify();
         });
         cx.notify();
     }
 
-    fn begin_inline_rename(&mut self, path: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+    fn begin_inline_rename(
+        &mut self,
+        path: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let pb = PathBuf::from(path.as_ref());
         let name = pb
             .file_name()
@@ -4043,25 +5387,23 @@ impl MidColumnPanel {
         self.rename_ext = ext.clone();
         self.rename_stem_selected = false;
         self.rename_commit_on_blur = true;
-        self.select_one(path, cx);
+        self.select_one(SelKey::new(path, is_dir), cx);
 
         if self.rename_input.is_none() {
             let input = cx.new(|cx| InputState::new(window, cx));
-            cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
-                match event {
-                    InputEvent::Change => {
-                        this.rename_draft = input.read(cx).value().to_string();
-                    }
-                    InputEvent::PressEnter { .. } => {
+            cx.subscribe(&input, |this, input, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    this.rename_draft = input.read(cx).value().to_string();
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.apply_inline_rename(cx);
+                }
+                InputEvent::Blur => {
+                    if this.rename_commit_on_blur && this.renaming_path.is_some() {
                         this.apply_inline_rename(cx);
                     }
-                    InputEvent::Blur => {
-                        if this.rename_commit_on_blur && this.renaming_path.is_some() {
-                            this.apply_inline_rename(cx);
-                        }
-                    }
-                    _ => {}
                 }
+                _ => {}
             })
             .detach();
             self.rename_input = Some(input);
@@ -4112,6 +5454,30 @@ impl MidColumnPanel {
             self.cancel_inline_rename(cx);
             return;
         }
+        if matches!(self.provider, PaneProvider::Archive { .. }) {
+            self.cancel_inline_rename(cx);
+            self.pane_sel.update(cx, |sel, cx| {
+                sel.shell_op_status = Some(SharedString::from("archives are read-only; extract first to modify"));
+                cx.notify();
+            });
+            return;
+        }
+        if self.is_remote() {
+            let from = old_path.to_string();
+            let to = draft.clone();
+            self.renaming_path = None;
+            self.rename_draft.clear();
+            self.rename_original.clear();
+            self.rename_ext = None;
+            self.rename_stem_selected = false;
+            self.run_remote_op(
+                move |s| {
+                    yazi_remote::remote_rename(s, &from, &to).map(|_| format!("renamed -> {to}"))
+                },
+                cx,
+            );
+            return;
+        }
         let old = PathBuf::from(old_path.as_ref());
         let Some(parent) = old.parent() else {
             self.cancel_inline_rename(cx);
@@ -4122,15 +5488,18 @@ impl MidColumnPanel {
             cx.notify();
             return;
         }
-        match std::fs::rename(&old, &dest) {
-            Ok(()) => {
+        match yazi_ops::run_sync(&yazi_ops::FileOp::Rename {
+            from: old.clone(),
+            to: dest.clone(),
+        }) {
+            Ok(_) => {
                 let new_s = SharedString::from(dest.to_string_lossy().to_string());
                 self.renaming_path = None;
                 self.rename_draft.clear();
                 self.rename_original.clear();
                 self.rename_ext = None;
                 self.rename_stem_selected = false;
-                self.select_one(new_s, cx);
+                self.select_one(SelKey::new(new_s, dest.is_dir()), cx);
             }
             Err(_) => {
                 cx.notify();
@@ -4164,85 +5533,65 @@ impl MidColumnPanel {
         cx.notify();
     }
 
-    fn select_one(&mut self, path: SharedString, cx: &mut Context<Self>) {
-        self.selected = Some(path.clone());
-        self.selected_set = vec![path];
+    fn select_one(&mut self, key: SelKey, cx: &mut Context<Self>) {
+        self.selected = Some(key.clone());
+        self.selected_set = vec![key];
         cx.notify();
     }
 
-    /// Brighten selection twice (on-off-on-off) so the jumped-to row is obvious.
-    fn start_selection_pulse(&mut self, cx: &mut Context<Self>) {
-        self.selection_pulse_gen = self.selection_pulse_gen.wrapping_add(1);
-        let pulse_id = self.selection_pulse_gen;
-        self.selection_pulse = true;
-        cx.notify();
-        self._selection_pulse_task = Some(cx.spawn(async move |this, mut cx| {
-            // Three bright flashes: bright → dim × 3, then settle off pulse tint.
-            for step in 0..6u32 {
-                cx.background_executor()
-                    .timer(Duration::from_millis(140))
-                    .await;
-                this.update(cx, |this, cx| {
-                    if this.selection_pulse_gen != pulse_id {
-                        return;
-                    }
-                    // even steps: dim; odd: bright again (steps 1,3 = 2nd/3rd flash; start was 1st)
-                    this.selection_pulse = step % 2 == 1 && step < 5;
-                    if step >= 5 {
-                        this.selection_pulse = false;
-                    }
-                    cx.notify();
-                })
-                .ok();
-            }
-        }));
-    }
-
-    fn toggle_select(&mut self, path: SharedString, cx: &mut Context<Self>) {
-        if let Some(i) = self.selected_set.iter().position(|p| p == &path) {
+    fn toggle_select(&mut self, key: SelKey, cx: &mut Context<Self>) {
+        if let Some(i) = self.selected_set.iter().position(|p| p == &key) {
             self.selected_set.remove(i);
             self.selected = self.selected_set.last().cloned();
         } else {
-            self.selected_set.push(path.clone());
-            self.selected = Some(path);
+            self.selected_set.push(key.clone());
+            self.selected = Some(key);
         }
         cx.notify();
     }
 
-
-    fn select_range_to(&mut self, path: SharedString, cx: &mut Context<Self>) {
-        let mut entries = list_dir_entries(self.path.as_str(), &self.filter, self.show_hidden, self.sort_dir_first);
-        sort_entries(&mut entries, self.sort_col, self.sort_asc, self.sort_dir_first);
-        let paths: Vec<SharedString> = entries
-            .iter()
-            .map(|e| SharedString::from(e.full.clone()))
-            .collect();
+    fn select_range_to(&mut self, key: SelKey, cx: &mut Context<Self>) {
+        self.ensure_listed();
+        let keys: Vec<SelKey> = self.listed.iter().map(SelKey::of).collect();
         let anchor = self.range_anchor.clone().or_else(|| self.selected.clone());
         let Some(anchor) = anchor else {
-            self.select_one(path, cx);
+            self.select_one(key, cx);
             self.range_anchor = self.selected.clone();
             return;
         };
-        let ia = paths.iter().position(|p| p == &anchor);
-        let ib = paths.iter().position(|p| p == &path);
+        let ia = keys.iter().position(|p| p == &anchor);
+        let ib = keys.iter().position(|p| p == &key);
         if let (Some(a), Some(b)) = (ia, ib) {
             let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-            self.selected_set = paths[lo..=hi].to_vec();
-            self.selected = Some(path);
+            self.selected_set = keys[lo..=hi].to_vec();
+            self.selected = Some(key);
             if self.range_anchor.is_none() {
                 self.range_anchor = Some(anchor);
             }
             cx.notify();
         } else {
-            self.select_one(path, cx);
+            self.select_one(key, cx);
             self.range_anchor = self.selected.clone();
         }
     }
 
     fn select_all_visible(&mut self, cx: &mut Context<Self>) {
-        let mut entries = list_dir_entries(self.path.as_str(), &self.filter, self.show_hidden, self.sort_dir_first);
-        sort_entries(&mut entries, self.sort_col, self.sort_asc, self.sort_dir_first);
-        self.selected_set = entries.iter().map(|e| SharedString::from(e.full.clone())).collect();
+        self.ensure_listed();
+        self.selected_set = self.listed.iter().map(SelKey::of).collect();
+        self.selected = self.selected_set.first().cloned();
+        cx.notify();
+    }
+
+    /// yazi `toggle_all` (no --state): invert the visible selection.
+    fn invert_selection(&mut self, cx: &mut Context<Self>) {
+        self.ensure_listed();
+        let inv: Vec<SelKey> = self
+            .listed
+            .iter()
+            .map(SelKey::of)
+            .filter(|k| !self.selected_set.iter().any(|s| s == k))
+            .collect();
+        self.selected_set = inv;
         self.selected = self.selected_set.first().cloned();
         cx.notify();
     }
@@ -4290,7 +5639,7 @@ impl MidColumnPanel {
         if !self.filter_focused {
             return;
         }
-        if ch == "\x08" || ch == "\u{8}" || ch == "Backspace" {
+        if ch == "\x08" || ch == "Backspace" {
             self.filter.pop();
         } else {
             for c in ch.chars() {
@@ -4318,7 +5667,7 @@ impl MidColumnPanel {
         if !self.find_focused {
             return;
         }
-        if ch == "\x08" || ch == "\u{8}" || ch == "Backspace" {
+        if ch == "\x08" || ch == "Backspace" {
             self.find_query.pop();
         } else {
             for c in ch.chars() {
@@ -4336,37 +5685,37 @@ impl MidColumnPanel {
         if needle.is_empty() {
             return;
         }
-        let mut entries = list_dir_entries(self.path.as_str(), &self.filter, self.show_hidden, self.sort_dir_first);
-        sort_entries(&mut entries, self.sort_col, self.sort_asc, self.sort_dir_first);
-        if entries.is_empty() {
+        self.ensure_listed();
+        if self.listed.is_empty() {
             return;
         }
         let cur = self
             .selected
             .as_ref()
-            .and_then(|s| entries.iter().position(|e| e.full == s.as_ref()))
+            .and_then(|s| self.listed.iter().position(|e| s.is(e)))
             .unwrap_or(0);
-        let n = entries.len();
+        let n = self.listed.len();
         for step in 1..=n {
             let i = if forward {
                 (cur + step) % n
             } else {
                 (cur + n - (step % n)) % n
             };
-            let name = PathBuf::from(&entries[i].full)
+            let name = PathBuf::from(&self.listed[i].full)
                 .file_name()
                 .map(|s| s.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
             if name.contains(&needle) {
-                let path = SharedString::from(entries[i].full.clone());
-                self.range_anchor = Some(path.clone());
-                self.select_one(path, cx);
+                let key = SelKey::of(&self.listed[i]);
+                self.list_scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+                self.range_anchor = Some(key.clone());
+                self.select_one(key, cx);
                 return;
             }
         }
     }
 
-
+    #[allow(dead_code)]
     fn extract_archive_at(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let ext = path
             .extension()
@@ -4375,9 +5724,11 @@ impl MidColumnPanel {
             .to_ascii_lowercase();
         if ext != "zip" {
             let msg = if matches!(ext.as_str(), "7z" | "rar" | "tar" | "gz" | "tgz") {
-                format!("暂不支持 .{ext} 解压（仅 .zip 可通过 Expand-Archive）；请用系统菜单或 7-Zip")
+                format!(
+                    "cannot extract .{ext} (only .zip via Expand-Archive); use the system menu or 7-Zip"
+                )
             } else {
-                format!("不是可解压的归档: {}", path.display())
+                format!("not an extractable archive: {}", path.display())
             };
             self.pane_sel.update(cx, |sel, cx| {
                 sel.shell_op_status = Some(SharedString::from(msg));
@@ -4391,19 +5742,20 @@ impl MidColumnPanel {
             .join(path.file_stem().unwrap_or_default());
         let src_s = path.to_string_lossy().replace("'", "''");
         let dest_s = dest.to_string_lossy().replace("'", "''");
-        let ps = format!(
-            "Expand-Archive -LiteralPath '{src_s}' -DestinationPath '{dest_s}' -Force"
-        );
-        let r = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-            .status();
+        let ps =
+            format!("Expand-Archive -LiteralPath '{src_s}' -DestinationPath '{dest_s}' -Force");
+        let r = win_spawn::quiet(std::process::Command::new("powershell").args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &ps,
+        ]))
+        .status();
         match r {
             Ok(st) if st.success() => {
                 self.pane_sel.update(cx, |sel, cx| {
-                    sel.shell_op_status = Some(SharedString::from(format!(
-                        "已解压到 {}",
-                        dest.display()
-                    )));
+                    sel.shell_op_status =
+                        Some(SharedString::from(format!("extracted to {}", dest.display())));
                     sel.pending_refresh_mids = true;
                     cx.notify();
                 });
@@ -4411,15 +5763,13 @@ impl MidColumnPanel {
             }
             Ok(st) => {
                 self.pane_sel.update(cx, |sel, cx| {
-                    sel.shell_op_status = Some(SharedString::from(format!(
-                        "解压失败 (exit {st})"
-                    )));
+                    sel.shell_op_status = Some(SharedString::from(format!("extraction failed (exit {st})")));
                     cx.notify();
                 });
             }
             Err(e) => {
                 self.pane_sel.update(cx, |sel, cx| {
-                    sel.shell_op_status = Some(SharedString::from(format!("解压启动失败: {e}")));
+                    sel.shell_op_status = Some(SharedString::from(format!("failed to start extraction: {e}")));
                     cx.notify();
                 });
             }
@@ -4443,9 +5793,9 @@ impl MidColumnPanel {
             } else {
                 dest_hint
             };
-            let kind_label = if is_move { "移动" } else { "复制" };
+            let kind_label = if is_move { "move" } else { "copy" };
             self.pane_sel.update(cx, |sel, cx| {
-                sel.set_shell_op_status(format!("正在{kind_label}…"), cx);
+                sel.set_shell_op_status(format!("{kind_label} in progress..."), cx);
             });
             self.activate(cx);
             // Never SHFileOperation on the GPUI thread (UAC freezes UI).
@@ -4455,7 +5805,7 @@ impl MidColumnPanel {
                 win_clipboard::shell_copy_async(paths, dest_dir)
             };
             let kind_label = kind_label.to_string();
-            cx.spawn(async move |this, mut cx| {
+            cx.spawn(async move |this, cx| {
                 let result = loop {
                     match rx.try_recv() {
                         Ok(r) => break r,
@@ -4464,7 +5814,7 @@ impl MidColumnPanel {
                                 .timer(Duration::from_millis(40))
                                 .await;
                         }
-                        Err(_) => break Err("已中断".into()),
+                        Err(_) => break Err("interrupted".into()),
                     }
                 };
                 this.update(cx, |this, cx| {
@@ -4472,15 +5822,18 @@ impl MidColumnPanel {
                         Ok(()) => {
                             this.fs_fingerprint = this.fs_fingerprint.wrapping_add(1);
                             this.pane_sel.update(cx, |sel, cx| {
-                                sel.set_shell_op_status(format!("{kind_label}完成"), cx);
+                                sel.set_shell_op_status(format!("{kind_label} done"), cx);
                                 sel.request_refresh_mids(cx);
                             });
                         }
                         Err(e) => {
-                            let msg = if e.contains("取消") || e.contains("aborted") || e.contains("Aborted") {
-                                "已取消".to_string()
+                            let msg = if e.contains("cancel")
+                                || e.contains("aborted")
+                                || e.contains("Aborted")
+                            {
+                                "cancelled".to_string()
                             } else {
-                                format!("{kind_label}失败: {e}")
+                                format!("{kind_label} failed: {e}")
                             };
                             this.pane_sel.update(cx, |sel, cx| {
                                 sel.set_shell_op_status(msg, cx);
@@ -4498,15 +5851,10 @@ impl MidColumnPanel {
         }
         // Explorer: mouse_up on already-selected item with no drag → only that item selected.
         if !was_dragging {
-            if let Some(path) = pending_click {
-                if self.selected_set.len() > 1
-                    && self
-                        .selected_set
-                        .iter()
-                        .any(|s| s.as_ref() == path.as_ref())
-                {
-                    self.range_anchor = Some(path.clone());
-                    self.select_one(path, cx);
+            if let Some(key) = pending_click {
+                if self.selected_set.len() > 1 && self.selected_set.iter().any(|s| s == &key) {
+                    self.range_anchor = Some(key.clone());
+                    self.select_one(key, cx);
                 }
             }
         }
@@ -4521,7 +5869,32 @@ impl MidColumnPanel {
         if is_dir {
             self.navigate_to(path, cx);
         } else {
-            self.selected = Some(SharedString::from(path.clone()));
+            self.selected = Some(SelKey::new(path.clone(), false));
+            if self.is_remote() {
+                self.pane_sel.update(cx, |sel, cx| {
+                    sel.shell_op_status = Some(SharedString::from(
+                        "Remote file: Ctrl+C stages it; paste in a local pane to download",
+                    ));
+                    cx.notify();
+                });
+                cx.notify();
+                return;
+            }
+            if matches!(self.provider, PaneProvider::Archive { .. }) {
+                self.pane_sel.update(cx, |sel, cx| {
+                    sel.shell_op_status = Some(SharedString::from(
+                        "Archive entry: Ctrl+C stages it; paste in a local pane to extract",
+                    ));
+                    cx.notify();
+                });
+                cx.notify();
+                return;
+            }
+            // Local .zip opens as a folder (archive provider, decision 0029).
+            if path.to_ascii_lowercase().ends_with(".zip") {
+                self.attach_archive(PathBuf::from(&path), String::new(), cx);
+                return;
+            }
             cx.notify();
             #[cfg(target_os = "windows")]
             {
@@ -4532,10 +5905,354 @@ impl MidColumnPanel {
         }
     }
 
+    /// True while this pane browses a remote `sftp://` location.
+    pub fn is_remote(&self) -> bool {
+        matches!(self.provider, PaneProvider::Remote(_))
+    }
+
+    /// Any non-local provider (remote or archive).
+    pub fn is_special(&self) -> bool {
+        !matches!(self.provider, PaneProvider::Local)
+    }
+
+    fn remote_session(&self) -> Option<yazi_remote::RemoteSession> {
+        match &self.provider {
+            PaneProvider::Remote(s) => Some(s.clone()),
+            _ => None,
+        }
+    }
+
+    fn remote_display_url(s: &yazi_remote::RemoteSession) -> String {
+        let user = if s.user.is_empty() {
+            String::new()
+        } else {
+            format!("{}@", s.user)
+        };
+        format!("sftp://{user}{}:{}{}", s.host, s.port, s.cwd)
+    }
+
+    /// Attach a remote session: the pane lists `session.cwd` asynchronously.
+    pub fn attach_remote(&mut self, session: yazi_remote::RemoteSession, cx: &mut Context<Self>) {
+        let url = SharedString::from(Self::remote_display_url(&session));
+        self.push_nav_history_if_changed(&url);
+        self.provider = PaneProvider::Remote(session);
+        self.archive_rows.clear();
+        self.path = url;
+        self.drive = SharedString::from("sftp");
+        self.selected = None;
+        self.selected_set.clear();
+        self.range_anchor = None;
+        self.remote_rows.clear();
+        self.remote_error = None;
+        self.fs_fingerprint = 0;
+        self.folder_bytes_path.clear();
+        self.listed.clear();
+        self.listed_key.clear();
+        self.kick_remote_listing(cx);
+        cx.notify();
+    }
+
+    fn detach_remote(&mut self) {
+        if !matches!(self.provider, PaneProvider::Local) {
+            self.provider = PaneProvider::Local;
+            self.archive_rows.clear();
+            self.remote_rows.clear();
+            self.remote_error = None;
+            self.remote_loading = false;
+            self.remote_gen = self.remote_gen.wrapping_add(1);
+            self.search_rows.clear();
+            self.search_loading = false;
+            self.search_backend = None;
+            self.search_gen = self.search_gen.wrapping_add(1);
+        }
+    }
+
+    /// `search://<needle>` provider backed by the MFT name index (decision
+    /// 0032). Rows are real local paths, so open/preview/ops behave like
+    /// Local; the pane itself has no cwd. Falls back to the fd/walker
+    /// pipeline when the elevated indexer is unavailable.
+    pub fn attach_search(&mut self, needle: String, scope: Option<String>, cx: &mut Context<Self>) {
+        let url = SharedString::from(search_url(&needle, scope.as_deref()));
+        self.push_nav_history_if_changed(&url);
+        self.provider = PaneProvider::Search {
+            needle: needle.clone(),
+            scope: scope.clone(),
+        };
+        self.archive_rows.clear();
+        self.remote_rows.clear();
+        self.remote_error = None;
+        self.remote_loading = false;
+        self.path = url;
+        self.drive = SharedString::from("search");
+        self.selected = None;
+        self.selected_set.clear();
+        self.range_anchor = None;
+        self.fs_fingerprint = 0;
+        self.folder_bytes_path.clear();
+        self.listed.clear();
+        self.listed_key.clear();
+        self.kick_search_listing(cx);
+        cx.notify();
+    }
+
+    fn kick_search_listing(&mut self, cx: &mut Context<Self>) {
+        let (needle, scope) = match &self.provider {
+            PaneProvider::Search { needle, scope } => (needle.clone(), scope.clone()),
+            _ => return,
+        };
+        if needle.trim().is_empty() {
+            // Empty query: show nothing rather than the whole index.
+            self.search_gen = self.search_gen.wrapping_add(1);
+            self.search_rows.clear();
+            self.search_loading = false;
+            self.listed.clear();
+            self.listed_key.clear();
+            self.pane_sel.update(cx, |sel, cx| {
+                sel.shell_op_status = Some(SharedString::from("type to search"));
+                cx.notify();
+            });
+            cx.notify();
+            return;
+        }
+        self.search_gen = self.search_gen.wrapping_add(1);
+        let seq = self.search_gen;
+        self.search_loading = true;
+        self.pane_sel.update(cx, |sel, cx| {
+            sel.shell_op_status = Some(SharedString::from("searching index..."));
+            cx.notify();
+        });
+        self._search_task = Some(cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new()
+                .name("index-search".into())
+                .spawn(move || {
+                    let _ = tx.send(run_name_query(&needle, scope.as_deref()));
+                });
+            let res = loop {
+                match rx.try_recv() {
+                    Ok(r) => break r,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(60))
+                            .await;
+                    }
+                    Err(_) => break Err("index search thread interrupted".to_string()),
+                }
+            };
+            this.update(cx, |this, cx| {
+                if this.search_gen == seq {
+                    this.search_loading = false;
+                    match res {
+                        Ok((backend, hits)) => {
+                            let n = hits.len();
+                            this.search_rows = hits;
+                            this.search_backend = Some(SharedString::from(backend.clone()));
+                            this.pane_sel.update(cx, |sel, cx| {
+                                sel.shell_op_status = Some(SharedString::from(format!(
+                                    "index search: {n} hits via {backend}"
+                                )));
+                                cx.notify();
+                            });
+                        }
+                        Err(e) => {
+                            this.search_rows.clear();
+                            this.search_backend = None;
+                            this.pane_sel.update(cx, |sel, cx| {
+                                sel.shell_op_status =
+                                    Some(SharedString::from(format!("index search failed: {e}")));
+                                cx.notify();
+                            });
+                        }
+                    }
+                    this.listed_key.clear();
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Browse inside a zip archive (decision 0029). Read-only provider.
+    pub fn attach_archive(&mut self, zip: PathBuf, inner: String, cx: &mut Context<Self>) {
+        match yazi_archive::list_zip_dir(&zip, &inner) {
+            Ok(rows) => {
+                let url = SharedString::from(yazi_archive::archive_url(&zip, &inner));
+                self.push_nav_history_if_changed(&url);
+                self.provider = PaneProvider::Archive { zip, inner };
+                self.path = url;
+                self.drive = SharedString::from("zip");
+                self.selected = None;
+                self.selected_set.clear();
+                self.range_anchor = None;
+                self.archive_rows = rows;
+                self.remote_rows.clear();
+                self.remote_error = None;
+                self.fs_fingerprint = 0;
+                self.folder_bytes_path.clear();
+                self.listed.clear();
+                self.listed_key.clear();
+                cx.notify();
+            }
+            Err(e) => {
+                self.pane_sel.update(cx, |sel, cx| {
+                    sel.shell_op_status = Some(SharedString::from(format!("failed to open archive: {e}")));
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    /// Async remote `ls` — same thread+mpsc+timer pattern as folder_bytes.
+    fn kick_remote_listing(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.remote_session() else {
+            return;
+        };
+        self.remote_gen = self.remote_gen.wrapping_add(1);
+        let seq = self.remote_gen;
+        self.remote_loading = true;
+        self.remote_error = None;
+        self.pane_sel.update(cx, |sel, cx| {
+            sel.shell_op_status = Some(SharedString::from("loading remote directory..."));
+            cx.notify();
+        });
+        self._remote_task = Some(cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new()
+                .name("remote-list".into())
+                .spawn(move || {
+                    let _ = tx.send(yazi_remote::list_remote_with_timeout(
+                        &session,
+                        Duration::from_secs(15),
+                    ));
+                });
+            let res = loop {
+                match rx.try_recv() {
+                    Ok(r) => break r,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(60))
+                            .await;
+                    }
+                    Err(_) => break Err("remote listing thread interrupted".to_string()),
+                }
+            };
+            this.update(cx, |this, cx| {
+                if this.remote_gen == seq {
+                    this.remote_loading = false;
+                    match res {
+                        Ok(rows) => {
+                            let n = rows.len();
+                            this.remote_rows = rows;
+                            this.remote_error = None;
+                            this.pane_sel.update(cx, |sel, cx| {
+                                sel.shell_op_status =
+                                    Some(SharedString::from(format!("remote directory loaded ({n} items)")));
+                                cx.notify();
+                            });
+                        }
+                        Err(e) => {
+                            this.remote_rows.clear();
+                            let msg = format!("remote listing failed: {e} (configure credentials in the remote overlay and retry)");
+                            this.remote_error = Some(SharedString::from(msg.clone()));
+                            this.pane_sel.update(cx, |sel, cx| {
+                                sel.shell_op_status = Some(SharedString::from(msg));
+                                cx.notify();
+                            });
+                        }
+                    }
+                    this.listed_key.clear();
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Run a remote mutating op off-thread; on success refresh the listing.
+    fn run_remote_op(
+        &mut self,
+        op: impl FnOnce(&yazi_remote::RemoteSession) -> Result<String, String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.remote_session() else {
+            return;
+        };
+        self.remote_loading = true;
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new()
+                .name("remote-op".into())
+                .spawn(move || {
+                    let _ = tx.send(op(&session));
+                });
+            let res = loop {
+                match rx.try_recv() {
+                    Ok(r) => break r,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(50))
+                            .await;
+                    }
+                    Err(_) => break Err("remote op thread interrupted".to_string()),
+                }
+            };
+            this.update(cx, |this, cx| {
+                this.remote_loading = false;
+                match res {
+                    Ok(msg) => {
+                        this.pane_sel.update(cx, |sel, cx| {
+                            sel.shell_op_status = Some(SharedString::from(msg));
+                            cx.notify();
+                        });
+                        this.kick_remote_listing(cx);
+                    }
+                    Err(e) => {
+                        let msg = format!("remote operation failed: {e}");
+                        this.remote_error = Some(SharedString::from(msg.clone()));
+                        this.pane_sel.update(cx, |sel, cx| {
+                            sel.shell_op_status = Some(SharedString::from(msg));
+                            cx.notify();
+                        });
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Permanently delete remote paths — SFTP has no recycle bin, not undoable.
+    pub fn remote_delete_paths(&mut self, paths: Vec<(String, bool)>, cx: &mut Context<Self>) {
+        let n = paths.len();
+        self.run_remote_op(
+            move |s| {
+                let mut errs = Vec::new();
+                for (p, is_dir) in &paths {
+                    let r = if *is_dir {
+                        yazi_remote::remote_rm_dir(s, p)
+                    } else {
+                        yazi_remote::remote_rm_file(s, p)
+                    };
+                    if let Err(e) = r {
+                        errs.push(format!("{p}: {e}"));
+                    }
+                }
+                if errs.is_empty() {
+                    Ok(format!("permanently deleted {n} remote items (no remote recycle bin)"))
+                } else {
+                    Err(errs.join("; "))
+                }
+            },
+            cx,
+        );
+    }
+
     fn set_drive(&mut self, drive: SharedString, cx: &mut Context<Self>) {
         let next = SharedString::from(format!("{}\\", drive));
         self.push_nav_history_if_changed(&next);
         self.drive = drive.clone();
+        self.detach_remote();
         self.path = next;
         self.selected = None;
         self.selected_set.clear();
@@ -4554,13 +6271,50 @@ impl MidColumnPanel {
         if Self::path_key(cur.as_str()) == Self::path_key(next.as_str()) {
             return;
         }
-        if self.nav_back.last().map(|p| Self::path_key(p.as_str())) != Some(Self::path_key(cur.as_str())) {
+        // Per-keystroke search drafts are ephemeral — never enter nav history.
+        if !cur.starts_with("search://")
+            && self.nav_back.last().map(|p| Self::path_key(p.as_str()))
+                != Some(Self::path_key(cur.as_str()))
+        {
             self.nav_back.push(cur);
         }
         self.nav_fwd.clear();
     }
 
     fn apply_path_no_history(&mut self, path: SharedString, cx: &mut Context<Self>) {
+        let low = path.to_ascii_lowercase();
+        if low.starts_with("archive://") {
+            if let Some((zip, inner)) = yazi_archive::parse_archive_url(path.as_str()) {
+                self.attach_archive(zip, inner, cx);
+            }
+            return;
+        }
+        if low.starts_with("sftp://") || low.starts_with("ssh://") {
+            if let Some((user, host, port, cwd)) = yazi_cli::parse_sftp_url(&path) {
+                let mut s = match self.provider.clone() {
+                    PaneProvider::Remote(cur) if cur.host == host && cur.port == port => cur,
+                    _ => {
+                        let mut s = yazi_remote::RemoteSession::default();
+                        s.host = host;
+                        s.port = port;
+                        s
+                    }
+                };
+                if !user.is_empty() {
+                    s.user = user;
+                }
+                s.cwd = cwd;
+                self.attach_remote(s, cx);
+            }
+            return;
+        }
+        if low.starts_with("search://") {
+            if let Some((needle, scope)) = parse_search_url(path.as_str()) {
+                self.attach_search(needle, scope, cx);
+            }
+            return;
+        }
+        self.detach_remote();
         let pb = PathBuf::from(path.as_str());
         let drive = pb
             .components()
@@ -4603,7 +6357,9 @@ impl MidColumnPanel {
             return;
         };
         let cur = self.path.clone();
-        if self.nav_back.last().map(|p| Self::path_key(p.as_str())) != Some(Self::path_key(cur.as_str())) {
+        if self.nav_back.last().map(|p| Self::path_key(p.as_str()))
+            != Some(Self::path_key(cur.as_str()))
+        {
             self.nav_back.push(cur);
         }
         self.apply_path_no_history(next, cx);
@@ -4614,6 +6370,90 @@ impl MidColumnPanel {
 
     pub fn navigate_to(&mut self, path: impl Into<String>, cx: &mut Context<Self>) {
         let path = path.into();
+        let low_in = path.trim().to_ascii_lowercase();
+        if low_in.starts_with("sftp://") || low_in.starts_with("ssh://") {
+            if let Some((user, host, port, cwd)) = yazi_cli::parse_sftp_url(path.trim()) {
+                let mut s = match self.provider.clone() {
+                    PaneProvider::Remote(cur) if cur.host == host && cur.port == port => cur,
+                    _ => {
+                        let mut s = yazi_remote::RemoteSession::default();
+                        s.host = host;
+                        s.port = port;
+                        s
+                    }
+                };
+                if !user.is_empty() {
+                    s.user = user;
+                }
+                s.cwd = cwd;
+                self.attach_remote(s, cx);
+            } else {
+                self.pane_sel.update(cx, |sel, cx| {
+                    sel.shell_op_status = Some(SharedString::from("invalid sftp:// address"));
+                    cx.notify();
+                });
+                cx.notify();
+            }
+            return;
+        }
+        if low_in.starts_with("archive://") {
+            if let Some((zip, inner)) = yazi_archive::parse_archive_url(path.trim()) {
+                self.attach_archive(zip, inner, cx);
+            }
+            return;
+        }
+        if low_in.starts_with("search://") {
+            if let Some((needle, scope)) = parse_search_url(path.trim()) {
+                self.attach_search(needle, scope, cx);
+            }
+            return;
+        }
+        if let PaneProvider::Remote(sess) = self.provider.clone() {
+            let next = if path == ".." || path.is_empty() {
+                yazi_remote::parent_remote(&sess.cwd)
+            } else if path.starts_with('/') {
+                path.clone()
+            } else {
+                yazi_remote::join_remote(&sess.cwd, &path)
+            };
+            let next = yazi_remote::normalize_remote(&next);
+            let mut s = sess;
+            if s.cwd == next {
+                cx.notify();
+                return;
+            }
+            s.cwd = next;
+            self.attach_remote(s, cx);
+            return;
+        }
+        if let PaneProvider::Archive { zip, inner } = self.provider.clone() {
+            // Inner paths are posix relative ("a/b"); a local path (drive
+            // letter or backslash) means leave the archive.
+            if !path.contains(':') && !path.contains('\\') {
+                let next = if path == ".." {
+                    match yazi_archive::parent_inner(&inner) {
+                        Some(p) => p,
+                        None => {
+                            let parent = zip.parent().map(|p| p.to_string_lossy().to_string());
+                            self.detach_remote();
+                            if let Some(p) = parent {
+                                self.navigate_to(p, cx);
+                            }
+                            return;
+                        }
+                    }
+                } else {
+                    yazi_remote::normalize_remote(&yazi_archive::join_inner(&inner, &path))
+                };
+                if next != inner {
+                    self.attach_archive(zip, next, cx);
+                } else {
+                    cx.notify();
+                }
+                return;
+            }
+        }
+        self.detach_remote();
         let pb = PathBuf::from(&path);
         let drive = pb
             .components()
@@ -4645,7 +6485,7 @@ impl MidColumnPanel {
         if same {
             // Tab switch (or re-nav) with same folder: keep selection highlight memory.
             if pb.is_file() {
-                self.selected = Some(SharedString::from(path));
+                self.selected = Some(SelKey::new(path, false));
             }
             cx.notify();
             return;
@@ -4659,7 +6499,7 @@ impl MidColumnPanel {
             });
         }
         if pb.is_file() {
-            self.selected = Some(SharedString::from(path));
+            self.selected = Some(SelKey::new(path, false));
             self.selected_set.clear();
             self.range_anchor = None;
         } else {
@@ -4674,6 +6514,28 @@ impl MidColumnPanel {
     }
 
     fn go_up(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.provider, PaneProvider::Search { .. }) {
+            // search:// has no parent; Back/history handles leaving it.
+            return;
+        }
+        if let PaneProvider::Remote(s) = self.provider.clone() {
+            let parent = yazi_remote::parent_remote(&s.cwd);
+            self.navigate_to(parent, cx);
+            return;
+        }
+        if let PaneProvider::Archive { zip, inner } = self.provider.clone() {
+            match yazi_archive::parent_inner(&inner) {
+                Some(p) => self.attach_archive(zip, p, cx),
+                None => {
+                    let parent = zip.parent().map(|p| p.to_string_lossy().to_string());
+                    self.detach_remote();
+                    if let Some(p) = parent {
+                        self.navigate_to(p, cx);
+                    }
+                }
+            }
+            return;
+        }
         let pb = PathBuf::from(self.path.as_str());
         if let Some(parent) = pb.parent() {
             if !parent.as_os_str().is_empty() {
@@ -4684,29 +6546,1156 @@ impl MidColumnPanel {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         // Force re-scan even if path unchanged.
-        self.folder_bytes_path.clear();
+        self.listed_key.clear();
+        if let PaneProvider::Remote(_) = self.provider {
+            self.kick_remote_listing(cx);
+            self.ensure_listed();
+            cx.notify();
+            return;
+        }
+        if let PaneProvider::Archive { ref zip, ref inner } = self.provider {
+            self.archive_rows = yazi_archive::list_zip_dir(zip, inner).unwrap_or_default();
+            self.ensure_listed();
+            cx.notify();
+            return;
+        }
+        if matches!(self.provider, PaneProvider::Search { .. }) {
+            self.kick_search_listing(cx);
+            cx.notify();
+            return;
+        }
         self.kick_folder_bytes_scan(cx);
+        self.ensure_listed();
         cx.notify();
+    }
+
+    /// Handle a custom-menu ShellVerb. Never opens the full system menu unless
+    /// the verb is explicitly `contextmenu`.
+    fn dispatch_menu_verb(
+        &mut self,
+        verb: &str,
+        item_id: &str,
+        path: &Path,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let v = verb.to_ascii_lowercase();
+        if v == "properties" || v == "previousversions" {
+            open_shell_properties(&path.to_string_lossy());
+            return;
+        }
+        if v == "refresh" {
+            self.refresh(cx);
+            return;
+        }
+        if v == "newfolder" {
+            let dir = if is_dir && path.is_dir() {
+                path.to_path_buf()
+            } else {
+                PathBuf::from(self.path.as_ref())
+            };
+            let dest = unique_name_in(&dir, "New folder", "");
+            if std::fs::create_dir_all(&dest).is_ok() {
+                let s = SharedString::from(dest.to_string_lossy().to_string());
+                self.begin_inline_rename(s, window, cx);
+            }
+            self.refresh(cx);
+            return;
+        }
+        if shell_verb_is_copy_as_path(verb, item_id) {
+            let text = if self.selected_set.is_empty() {
+                path.to_string_lossy().into_owned()
+            } else {
+                self.selected_set
+                    .first()
+                    .map(|s| s.path.to_string())
+                    .unwrap_or_else(|| path.to_string_lossy().into_owned())
+            };
+            defer_copy_path_to_clipboard(&self.workspace, text, window, cx);
+            return;
+        }
+        if v == "contextmenu" {
+            let cwd = PathBuf::from(self.path.as_ref());
+            let path_is_cwd = {
+                let a = path
+                    .to_string_lossy()
+                    .replace('/', "\\")
+                    .trim_end_matches('\\')
+                    .to_ascii_lowercase();
+                let b = cwd
+                    .to_string_lossy()
+                    .replace('/', "\\")
+                    .trim_end_matches('\\')
+                    .to_ascii_lowercase();
+                a == b
+            };
+            let (sx, sy) = win_shell_menu::cursor_pos();
+            if is_dir && path_is_cwd {
+                let _ = win_shell_menu::show_shell_background_menu(&cwd, sx, sy);
+                return;
+            }
+            let paths = if self.selected_set.is_empty() {
+                vec![path.to_path_buf()]
+            } else {
+                self.selected_set
+                    .iter()
+                    .map(|s| PathBuf::from(s.path.as_ref()))
+                    .collect()
+            };
+            let _ = win_shell_menu::show_shell_context_menu(&paths, sx, sy);
+            return;
+        }
+        if v == "sendtoplaces" || v == "sendtoapps" {
+            let full = path.to_string_lossy().into_owned();
+            let is_apps = v == "sendtoapps";
+            let name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| full.clone());
+            let mut s = app_settings::load();
+            let tab: u8 = if is_apps { 1 } else { 0 };
+            s.add_shortcut(tab, None, &full, &name);
+            let _ = app_settings::save(&s);
+            if let Some(w) = self.left_dock.as_ref() {
+                if let Some(ld) = w.upgrade() {
+                    ld.update(cx, |d, cx| {
+                        d.reload_trees(cx);
+                        if is_apps {
+                            d.set_tab(1, cx);
+                        }
+                    });
+                }
+            }
+            self.set_status(
+                if is_apps {
+                    "added to Apps"
+                } else {
+                    "added to Places"
+                },
+                cx,
+            );
+            return;
+        }
+        if dispatch_layout_verb(&self.workspace, verb, window, cx) {
+            return;
+        }
+        if v == "runas" {
+            let _ = win_shell_menu::invoke_shell_verb(path, "runas");
+            return;
+        }
+        if v == "edit"
+            || v == "print"
+            || v == "extract"
+            || v == "pintohome"
+            || v == "startpin"
+            || v == "setdesktopwallpaper"
+            || v == "format"
+            || v == "eject"
+            || v == "share"
+            || v == "sendto"
+        {
+            let _ = win_shell_menu::invoke_shell_verb(path, verb);
+            return;
+        }
+        if v == "openas" {
+            let _ = std::process::Command::new("rundll32")
+                .arg("shell32.dll,OpenAs_RunDLL")
+                .arg(path.as_os_str())
+                .spawn();
+            return;
+        }
+        if v == "preview" {
+            if let Some(ws) = self.workspace.as_ref().and_then(|w| w.upgrade()) {
+                ws.update(cx, |w, cx| w.toggle_quick_look(cx));
+            }
+            return;
+        }
+        if v == "opennewwindow" {
+            let target = if is_dir {
+                path.to_path_buf()
+            } else {
+                path.parent().unwrap_or(path).to_path_buf()
+            };
+            let _ = std::process::Command::new("explorer").arg(&target).spawn();
+            return;
+        }
+        if v == "opentab" {
+            let folder = if is_dir {
+                path.to_path_buf()
+            } else {
+                path.parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from(self.path.as_ref()))
+            };
+            if let Some(ws) = self.workspace.as_ref().and_then(|w| w.upgrade()) {
+                let folder_s = folder.to_string_lossy().into_owned();
+                ws.update(cx, |w, cx| {
+                    w.center_shell.update(cx, |shell, cx| {
+                        shell.add_workspace_tab(cx);
+                    });
+                });
+                self.navigate_to(folder_s, cx);
+            }
+            return;
+        }
+        if v == "opencontainercmdhere" {
+            let dir = if is_dir {
+                path.to_path_buf()
+            } else {
+                path.parent()
+                    .map(|p| p.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from(self.path.as_ref()))
+            };
+            if std::process::Command::new("wt")
+                .args(["-d", &dir.to_string_lossy()])
+                .spawn()
+                .is_err()
+            {
+                let _ = std::process::Command::new("cmd")
+                    .args(["/K", "cd", "/d", &dir.to_string_lossy()])
+                    .spawn();
+            }
+            return;
+        }
+        if v == "opencontaining" {
+            let folder = path
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| self.path.to_string());
+            self.navigate_to(folder, cx);
+            self.selected = Some(SelKey::new(path.to_string_lossy().into_owned(), is_dir));
+            cx.notify();
+            return;
+        }
+        if v == "openopposite" {
+            let folder = if is_dir {
+                path.to_string_lossy().into_owned()
+            } else {
+                path.parent()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| self.path.to_string())
+            };
+            if let Some(other) = self.sibling_pane(cx) {
+                other.update(cx, |p, cx| p.navigate_to(folder, cx));
+            }
+            return;
+        }
+        if v == "link" || v == "newlink" {
+            let target = if v == "newlink" {
+                PathBuf::from(self.path.as_ref())
+            } else {
+                path.to_path_buf()
+            };
+            let dir = PathBuf::from(self.path.as_ref());
+            let stem = target
+                .file_stem()
+                .map(|s| format!("{} - Shortcut", s.to_string_lossy()))
+                .unwrap_or_else(|| "Shortcut".into());
+            let dest = unique_name_in(&dir, &stem, "lnk");
+            create_windows_shortcut(&target, &dest);
+            self.refresh(cx);
+            return;
+        }
+        if v == "pastelink" {
+            self.set_status("Paste with Ctrl+V first, or use 'Create shortcut'", cx);
+            return;
+        }
+        if v == "newtextdocument" {
+            let dest = unique_name_in(&PathBuf::from(self.path.as_ref()), "New text document", "txt");
+            if std::fs::write(&dest, b"").is_ok() {
+                let s = SharedString::from(dest.to_string_lossy().to_string());
+                self.begin_inline_rename(s, window, cx);
+            }
+            self.refresh(cx);
+            return;
+        }
+        if v == "newcompressedfolder" {
+            let dest = unique_name_in(&PathBuf::from(self.path.as_ref()), "New compressed folder", "zip");
+            let empty_zip: &[u8] = b"PK\x05\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+            if std::fs::write(&dest, empty_zip).is_ok() {
+                let s = SharedString::from(dest.to_string_lossy().to_string());
+                self.begin_inline_rename(s, window, cx);
+            }
+            self.refresh(cx);
+            return;
+        }
+        if v == "shiftdelete" {
+            if let Some(ws) = self.workspace.as_ref().and_then(|w| w.upgrade()) {
+                ws.update(cx, |w, cx| w.permanent_delete_selection(cx));
+            }
+            return;
+        }
+        if v == "undo" {
+            if let Some(ws) = self.workspace.as_ref().and_then(|w| w.upgrade()) {
+                ws.update(cx, |w, cx| w.undo_edit(cx));
+            }
+            return;
+        }
+        if v == "view" {
+            self.linemode = match self.linemode.as_str() {
+                "size" => "mtime".into(),
+                "mtime" => "permissions".into(),
+                _ => "size".into(),
+            };
+            self.set_status("view mode changed", cx);
+            cx.notify();
+            return;
+        }
+        if v == "arrange" {
+            self.sort_col = (self.sort_col + 1) % 4;
+            self.set_status("sort column changed", cx);
+            cx.notify();
+            return;
+        }
+        if v == "groupby" {
+            self.set_status("this list does not support grouping", cx);
+            return;
+        }
+        if v == "manage" {
+            let _ = std::process::Command::new("mmc")
+                .arg("compmgmt.msc")
+                .spawn();
+            return;
+        }
+        // Last resort: the specific Explorer verb, never the full system menu.
+        let _ = win_shell_menu::invoke_shell_verb(path, verb);
+    }
+
+    fn sibling_pane(&self, cx: &App) -> Option<Entity<MidColumnPanel>> {
+        let ws = self.workspace.as_ref()?.upgrade()?;
+        let panes = ws.read(cx).center_shell.read(cx).all_panes();
+        let mine = self.name.as_ref();
+        panes.into_iter().find(|p| p.read(cx).name.as_ref() != mine)
+    }
+
+    /// Location-only identity: used to reset scroll on real navigation, while
+    /// a same-location refresh keeps the scroll position.
+    fn listing_loc(&self) -> String {
+        match &self.provider {
+            PaneProvider::Remote(s) => format!(
+                "sftp:{}:{}:{}\0gen{}",
+                s.host, s.port, s.cwd, self.remote_gen
+            ),
+            PaneProvider::Archive { zip, inner } => {
+                format!("archive:{}!{}", zip.display(), inner)
+            }
+            PaneProvider::Search { needle, scope } => {
+                format!(
+                    "search:{needle}\0scope{}\0gen{}",
+                    scope.as_deref().unwrap_or("-"),
+                    self.search_gen
+                )
+            }
+            PaneProvider::Local => self.path.to_string(),
+        }
+    }
+
+    fn listing_key(&self) -> String {
+        let loc = self.listing_loc();
+        format!(
+            "{}\0{}\0{}\0{}\0{}\0{}\0{}",
+            loc,
+            self.filter,
+            self.show_hidden as u8,
+            self.sort_dir_first as u8,
+            self.sort_col,
+            self.sort_asc as u8,
+            self.sort_sensitive as u8
+        )
+    }
+
+    fn reload_listed(&mut self) {
+        if let PaneProvider::Archive { .. } = self.provider {
+            let filter = self.filter.to_lowercase();
+            let mut entries: Vec<DirEntry> = self
+                .archive_rows
+                .iter()
+                .filter(|r| self.show_hidden || !r.name.starts_with('.'))
+                .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(&filter))
+                .map(|r| DirEntry {
+                    name: r.name.clone(),
+                    full: r.inner.clone(),
+                    is_dir: r.is_dir,
+                    size: r.size,
+                    modified: None,
+                    created: None,
+                    is_hidden: r.name.starts_with('.'),
+                })
+                .collect();
+            sort_entries(
+                &mut entries,
+                self.sort_col,
+                self.sort_asc,
+                self.sort_dir_first,
+                self.sort_sensitive,
+            );
+            self.sel_bytes = entries
+                .iter()
+                .filter(|e| self.selected_set.iter().any(|p| p.is(e)))
+                .map(|e| e.size)
+                .sum();
+            self.listed = entries;
+            let key = self.listing_key();
+            let loc = self.listing_loc();
+            if loc != self.listed_loc {
+                self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            }
+            self.listed_loc = loc;
+            self.listed_key = key;
+            return;
+        }
+        if let PaneProvider::Search { .. } = self.provider {
+            let filter = self.filter.to_lowercase();
+            let mut entries: Vec<DirEntry> = self
+                .search_rows
+                .iter()
+                .map(|h| {
+                    let name = Path::new(&h.path)
+                        .file_name()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| h.path.clone());
+                    DirEntry {
+                        name: name.clone(),
+                        full: h.path.clone(),
+                        is_dir: h.is_dir,
+                        size: h.size,
+                        modified: None,
+                        created: None,
+                        is_hidden: name.starts_with('.'),
+                    }
+                })
+                .filter(|e| self.show_hidden || !e.name.starts_with('.'))
+                .filter(|e| filter.is_empty() || e.name.to_lowercase().contains(&filter))
+                .collect();
+            sort_entries(
+                &mut entries,
+                self.sort_col,
+                self.sort_asc,
+                self.sort_dir_first,
+                self.sort_sensitive,
+            );
+            self.sel_bytes = entries
+                .iter()
+                .filter(|e| self.selected_set.iter().any(|p| p.is(e)))
+                .map(|e| e.size)
+                .sum();
+            self.listed = entries;
+            let key = self.listing_key();
+            let loc = self.listing_loc();
+            if loc != self.listed_loc {
+                self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            }
+            self.listed_loc = loc;
+            self.listed_key = key;
+            return;
+        }
+        if self.is_remote() {
+            let filter = self.filter.to_lowercase();
+            let mut entries: Vec<DirEntry> = self
+                .remote_rows
+                .iter()
+                .filter(|r| self.show_hidden || !r.name.starts_with('.'))
+                .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(&filter))
+                .map(|r| DirEntry {
+                    name: r.name.clone(),
+                    full: r.path.clone(),
+                    is_dir: r.is_dir,
+                    size: r.size,
+                    modified: None,
+                    created: None,
+                    is_hidden: r.name.starts_with('.'),
+                })
+                .collect();
+            sort_entries(
+                &mut entries,
+                self.sort_col,
+                self.sort_asc,
+                self.sort_dir_first,
+                self.sort_sensitive,
+            );
+            self.sel_bytes = entries
+                .iter()
+                .filter(|e| self.selected_set.iter().any(|p| p.is(e)))
+                .map(|e| e.size)
+                .sum();
+            self.listed = entries;
+            let key = self.listing_key();
+            let loc = self.listing_loc();
+            if loc != self.listed_loc {
+                self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            }
+            self.listed_loc = loc;
+            self.listed_key = key;
+            return;
+        }
+        let mut entries = list_dir_entries(
+            self.path.as_str(),
+            &self.filter,
+            self.show_hidden,
+            self.sort_dir_first,
+        );
+        sort_entries(
+            &mut entries,
+            self.sort_col,
+            self.sort_asc,
+            self.sort_dir_first,
+            self.sort_sensitive,
+        );
+        self.sel_bytes = entries
+            .iter()
+            .filter(|e| self.selected_set.iter().any(|p| p.is(e)))
+            .map(|e| e.size)
+            .sum();
+        // Warm the first viewport's icons inline (bounded): first paint shows
+        // real icons, no fallback→real swap wave. Tail rows still go async.
+        let budget = std::time::Instant::now();
+        for e in entries.iter().take(80) {
+            if budget.elapsed() > Duration::from_millis(120) {
+                break;
+            }
+            win_shell_icon::prefetch(&e.full, e.is_dir);
+        }
+        self.listed = entries;
+        let key = self.listing_key();
+        let loc = self.listing_loc();
+        if loc != self.listed_loc {
+            self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        self.listed_loc = loc;
+        self.listed_key = key;
+    }
+
+    /// One virtualized file-list row (uniform_list render item).
+    fn render_file_row(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let border = cx.theme().border;
+        let muted = cx.theme().muted_foreground;
+        let menu_fill: Hsla = rgb(0x222222).into();
+        let file_label_font = self
+            .workspace
+            .as_ref()
+            .and_then(|w| w.upgrade())
+            .map(|ws| typography::file_label_font(&ws.read(cx).app_settings))
+            .unwrap_or_else(|| gpui_kit::font(cx.theme().font_family.clone()));
+        let name = self.name.clone();
+        let selected = self.selected.clone();
+        let selected_set = self.selected_set.clone();
+        let active = self.pane_sel.read(cx).is_active(self.name.as_ref());
+        let w_name = self.col_w_name;
+        let w_size = self.col_w_size;
+        let w_mtime = self.col_w_mtime;
+        let w_kind = self.col_w_kind;
+        let renaming_path = self.renaming_path.clone();
+        let rename_draft = self.rename_draft.clone();
+        let rename_input = self.rename_input.clone();
+        let drop_folder_path = match &self.pane_sel.read(cx).drop_target {
+            Some(DropTarget::Folder { path, .. }) => Some(path.to_string_lossy().to_string()),
+            _ => None,
+        };
+        let linemode = self.linemode.clone();
+        let show_attrs = win_owner::linemode_wants_attrs(&linemode);
+        let show_owner = win_owner::linemode_wants_owner(&linemode);
+        let menu_system = self.menu_system;
+        let custom_menu_items = self.custom_menu_items.clone();
+        let suppress_tips = self.suppress_tooltips;
+        let Some(e) = self.listed.get(i).cloned() else {
+            return div().into_any_element();
+        };
+        let full = e.full.clone();
+        let full2 = e.full.clone();
+        let full_r = e.full.clone();
+        let full_tip = e.name.clone();
+        let is_dir = e.is_dir;
+        let is_hidden = e.is_hidden;
+        let on = selected_set.iter().any(|s| s.is(&e))
+            || selected.as_ref().map(|s| s.is(&e)).unwrap_or(false);
+        // Selection fill is theme-configurable (may be dark);
+        // pick row text colors that stay readable on it.
+        let row_name_fg = if active && on {
+            pane_selected_fg(cx)
+        } else {
+            pane_label_fg(cx)
+        };
+        let row_cell_fg = if active && on {
+            pane_selected_muted_fg(cx)
+        } else {
+            muted
+        };
+        let drop_folder_hl = e.is_dir
+            && drop_folder_path
+                .as_ref()
+                .map(|p| p.as_str() == e.full.as_str())
+                .unwrap_or(false);
+        let size_s = format_size(e.size, e.is_dir);
+        let mtime_s = format_mtime(e.modified);
+        let mut kind_base = if e.is_dir {
+            "Folder".to_string()
+        } else {
+            PathBuf::from(&e.name)
+                .extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("File")
+                .to_string()
+        };
+        if show_attrs {
+            let detail =
+                win_owner::permissions_detail(PathBuf::from(&e.full).as_path(), show_owner);
+            if !detail.is_empty() {
+                kind_base = format!("{kind_base} {detail}");
+            }
+        }
+        if linemode.as_str() == "btime" || linemode.as_str() == "all" {
+            let bs = format_mtime(e.created);
+            if !bs.is_empty() {
+                kind_base = format!("{kind_base} b:{bs}");
+            }
+        }
+        let kind_s: SharedString = SharedString::from(kind_base);
+        let icon_path = e.full.clone();
+        let icon_is_dir = e.is_dir;
+        let is_renaming = renaming_path
+            .as_ref()
+            .map(|p| p.as_ref() == e.full.as_str())
+            .unwrap_or(false);
+        let name_el = if is_renaming {
+            // Keep Input in the same flex slot as the name label so
+            // size/mtime/kind columns do not shift.
+            if let Some(ref rin) = rename_input {
+                div()
+                    .flex_1()
+                    .min_w(px(w_name.max(80.)))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        Input::new(rin)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .px_0()
+                            .w_full(),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .min_w(px(w_name.max(80.)))
+                    .overflow_hidden()
+                    .text_sm()
+                    .font(file_label_font.clone())
+                    .text_color(pane_label_fg(cx))
+                    .truncate()
+                    .child(SharedString::from(rename_draft.clone()))
+                    .into_any_element()
+            }
+        } else {
+            div()
+                .flex_1()
+                .min_w(px(w_name.max(80.)))
+                .overflow_hidden()
+                .text_sm()
+                .font(file_label_font.clone())
+                .text_color(row_name_fg)
+                .text_left()
+                .truncate()
+                // search:// rows highlight the matched substring in-place.
+                .child(match &self.provider {
+                    PaneProvider::Search { needle, .. } if !needle.trim().is_empty() => {
+                        highlight_keyword_spans(&e.name, needle)
+                    }
+                    _ => div().child(e.name.clone()).into_any_element(),
+                })
+                .into_any_element()
+        };
+        let row = div()
+            .id(format!("{name}-row-{i}"))
+            .w_full()
+            .h(FILE_ROW_HEIGHT)
+            .flex_shrink_0()
+            .px_1()
+            .flex()
+            .items_center()
+            .justify_start()
+            .overflow_hidden()
+            .when(active && on, |this| {
+                // Selected row: ThemeColors.selection via pane_selected_bg (Kami sand/ink).
+                this.bg(pane_selected_bg(cx))
+            })
+            // Selected rows: no hover flash over selection.
+            .when(!on, |this| this.hover(|s| s.bg(pane_hover_bg(cx))))
+            .when(is_hidden, |this| this.opacity(0.7))
+            .when(drop_folder_hl, |this| {
+                this.border_1()
+                    .border_color(rgb(0x38bdf8))
+                    .bg(pane_hover_bg(cx))
+            })
+            .when(!suppress_tips, |this| {
+                this.tooltip({
+                    let tip = full_tip.clone();
+                    move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+                })
+            })
+            .child(file_row_icon(&icon_path, icon_is_dir))
+            .child(div().w(px(4.)).flex_shrink_0())
+            .child(name_el)
+            .child(div().w(px(6.)).flex_shrink_0())
+            .child(
+                div()
+                    .w(px(w_size))
+                    .min_w(px(32.))
+                    .h_full()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .pr(px(4.))
+                    .text_xs()
+                    .text_color(row_cell_fg)
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .truncate()
+                            .whitespace_nowrap()
+                            .child(colored_size_label(&size_s, cx)),
+                    ),
+            )
+            .child(div().w(px(6.)).flex_shrink_0())
+            .child(
+                div()
+                    .w(px(w_mtime))
+                    .min_w(px(32.))
+                    .h_full()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .pr(px(4.))
+                    .text_xs()
+                    .text_color(row_cell_fg)
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .truncate()
+                            .whitespace_nowrap()
+                            .child(mtime_s),
+                    ),
+            )
+            .child(div().w(px(6.)).flex_shrink_0())
+            .child(
+                div()
+                    .w(px(w_kind))
+                    .min_w(px(32.))
+                    .h_full()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .pr(px(4.))
+                    .text_xs()
+                    .text_color(row_cell_fg)
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .truncate()
+                            .whitespace_nowrap()
+                            .child(kind_s),
+                    ),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.pane_sel.update(cx, |sel, cx| {
+                        sel.request_tab_rename_commit(cx);
+                    });
+                    if this.renaming_path.is_some()
+                        && this
+                            .renaming_path
+                            .as_ref()
+                            .map(|p| p.as_ref() != full.as_str())
+                            .unwrap_or(false)
+                    {
+                        this.apply_inline_rename(cx);
+                    }
+                    let path = SelKey::new(full.clone(), is_dir);
+                    let was_inactive = !this.pane_sel.read(cx).is_active(this.name.as_ref());
+                    let mods = window.modifiers();
+                    let already_in_sel = this.selected_set.contains(&path);
+                    if was_inactive {
+                        this.pending_sel_click = None;
+                        this.range_anchor = Some(path.clone());
+                        this.select_one(path, cx);
+                    } else if mods.shift {
+                        this.pending_sel_click = None;
+                        this.select_range_to(path, cx);
+                    } else if mods.control {
+                        this.pending_sel_click = None;
+                        this.range_anchor = Some(path.clone());
+                        this.toggle_select(path, cx);
+                    } else if already_in_sel {
+                        // Keep multi-selection so drag takes all selected items.
+                        // Collapse to this item on mouse_up if no drag (Explorer).
+                        this.pending_sel_click = Some(path.clone());
+                    } else {
+                        this.pending_sel_click = None;
+                        this.range_anchor = Some(path.clone());
+                        this.select_one(path.clone(), cx);
+                        if this.single_click_open && !mods.shift && !mods.control {
+                            let is_dir = PathBuf::from(full.as_str()).is_dir();
+                            this.open_path(full.clone(), is_dir, cx);
+                        }
+                    }
+                    this.activate(cx);
+                    // Begin potential cross-pane drag of current selection.
+                    let drag_paths: Vec<PathBuf> = if this.selected_set.is_empty() {
+                        vec![PathBuf::from(full.as_str())]
+                    } else {
+                        this.selected_set
+                            .iter()
+                            .map(|s| PathBuf::from(s.path.as_ref()))
+                            .collect()
+                    };
+                    let from = this.name.clone();
+                    let x = f32::from(event.position.x);
+                    let y = f32::from(event.position.y);
+                    this.pane_sel.update(cx, |sel, cx| {
+                        sel.begin_file_drag(from, drag_paths, x, y, cx);
+                    });
+                }),
+            )
+            .on_mouse_move({
+                let full_mv = full2.clone();
+                let is_dir_mv = is_dir;
+                cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                    let x = f32::from(ev.position.x);
+                    let y = f32::from(ev.position.y);
+                    let pane = this.name.clone();
+                    this.pane_sel.update(cx, |sel, cx| {
+                        if sel.drag_from.is_none() {
+                            return;
+                        }
+                        // Stop bubble so the scroll container does not
+                        // overwrite Folder with PaneBg on the same move.
+                        cx.stop_propagation();
+                        sel.update_file_drag(x, y, cx);
+                        if is_dir_mv {
+                            sel.set_drop_target(
+                                DropTarget::Folder {
+                                    pane,
+                                    path: PathBuf::from(full_mv.as_str()),
+                                },
+                                cx,
+                            );
+                        } else {
+                            sel.set_drop_target(DropTarget::PaneBg { pane }, cx);
+                        }
+                    });
+                })
+            })
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _ev: &MouseUpEvent, window, cx| {
+                    // Accept drop on the row itself (Folder target stays set from mouse_move).
+                    this.try_accept_file_drop(window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _ev: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    // This press was on a row — the blank-area context menu
+                    // builder (already queued by the outer ContextMenu, which
+                    // fires first in bubble order) must not build.
+                    this.blank_ctx_press.set(false);
+                    let path = SelKey::new(full_r.clone(), is_dir);
+                    let mods = window.modifiers();
+                    if mods.control {
+                        this.range_anchor = Some(path.clone());
+                        this.toggle_select(path, cx);
+                    } else if !this.selected_set.contains(&path) {
+                        this.range_anchor = Some(path.clone());
+                        this.select_one(path, cx);
+                    }
+                    this.activate(cx);
+                    // System-default mode: only Windows IContextMenu (no GPUI menu).
+                    if this.menu_system {
+                        let paths: Vec<PathBuf> = if this.selected_set.is_empty() {
+                            vec![PathBuf::from(full_r.as_str())]
+                        } else {
+                            this.selected_set
+                                .iter()
+                                .map(|s| PathBuf::from(s.path.as_ref()))
+                                .collect()
+                        };
+                        let (sx, sy) = win_shell_menu::cursor_pos();
+                        let _ = win_shell_menu::show_shell_context_menu(&paths, sx, sy);
+                    }
+                }),
+            )
+            .on_double_click({
+                let full2_dbl = full2.clone();
+                cx.listener(move |this, _, _, cx| {
+                    this.activate(cx);
+                    this.open_path(full2_dbl.clone(), is_dir, cx);
+                })
+            });
+        {
+            // Always GPUI menu so Rename → begin_inline_rename works
+            // (system shell Rename is unreliable). System schemes still get
+            // 'Full system menu...' at the end.
+            let items = if custom_menu_items.is_empty() {
+                // Minimal fallback when scheme items empty.
+                vec![app_settings::MenuItem {
+                    scope: app_settings::MenuScope::Universal,
+                    id: "rename".into(),
+                    label: "Rename".into(),
+                    kind: app_settings::MenuItemKind::Rename,
+                    visible: true,
+                    group: "file".into(),
+                    description: String::new(),
+                }]
+            } else {
+                custom_menu_items.clone()
+            };
+            let full_menu = full2.clone();
+            let is_dir_menu = is_dir;
+            let entity = cx.entity();
+            if !menu_system {
+                row.context_menu(move |menu, window, _cx| {
+                    let mut menu = menu;
+                    let mut last_group: Option<&str> = None;
+                    let mut seen_ids = std::collections::HashSet::<&str>::new();
+                    for it in items.iter() {
+                        if !it.visible {
+                            continue;
+                        }
+                        if !matches!(
+                            it.kind,
+                            app_settings::MenuItemKind::Separator
+                                | app_settings::MenuItemKind::GroupHeader
+                        ) {
+                            if !seen_ids.insert(it.id.as_str()) {
+                                continue;
+                            }
+                        }
+                        // quick: send to Places/Apps — only for matching target kinds.
+                        if matches!(it.scope, app_settings::MenuScope::Blank) {
+                            continue;
+                        }
+                        if it.id == "send-to-places" || it.id == "send-to-apps" {
+                            let ext = PathBuf::from(full_menu.as_str())
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let is_program = matches!(
+                                ext.as_str(),
+                                "exe" | "msi" | "bat" | "cmd" | "ps1" | "com" | "scr"
+                            );
+                            let allow = if it.id == "send-to-apps" {
+                                is_program
+                            } else {
+                                is_dir_menu || !is_program
+                            };
+                            if !allow {
+                                continue;
+                            }
+                        }
+                        // If scheme already has explicit Separator rows, do not also
+                        // auto-insert on group change (avoids double lines).
+                        let has_explicit_sep = items
+                            .iter()
+                            .any(|i| matches!(i.kind, app_settings::MenuItemKind::Separator));
+                        if !has_explicit_sep
+                            && !matches!(
+                                it.kind,
+                                app_settings::MenuItemKind::Separator
+                                    | app_settings::MenuItemKind::GroupHeader
+                            )
+                        {
+                            let g = it.group.as_str();
+                            if let Some(prev) = last_group {
+                                if prev != g && !g.is_empty() {
+                                    menu = menu.separator();
+                                }
+                            }
+                            if !g.is_empty() {
+                                last_group = Some(g);
+                            }
+                        }
+                        match &it.kind {
+                            app_settings::MenuItemKind::Separator => {
+                                menu = menu.separator();
+                            }
+                            app_settings::MenuItemKind::GroupHeader => {
+                                menu = menu.item(menu_item_for_verb(
+                                    it.label.clone(),
+                                    &it.id,
+                                    border,
+                                    menu_fill,
+                                ));
+                            }
+                            app_settings::MenuItemKind::Open => {
+                                let p = full_menu.clone();
+                                let d = is_dir_menu;
+                                let ent = entity.clone();
+                                menu = menu.item(
+                                    menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill)
+                                        .on_click({
+                                            window.listener_for(&ent, move |this, _, _, cx| {
+                                                this.open_path(p.clone(), d, cx);
+                                            })
+                                        }),
+                                );
+                            }
+                            app_settings::MenuItemKind::Rename => {
+                                let p = SharedString::from(full_menu.clone());
+                                let ent = entity.clone();
+                                menu = menu.item(
+                                    menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill)
+                                        .on_click({
+                                            window.listener_for(&ent, move |this, _, window, cx| {
+                                                this.begin_inline_rename(p.clone(), window, cx);
+                                                cx.notify();
+                                            })
+                                        }),
+                                );
+                            }
+                            app_settings::MenuItemKind::Copy | app_settings::MenuItemKind::Cut => {
+                                let cut = matches!(it.kind, app_settings::MenuItemKind::Cut);
+                                let ent = entity.clone();
+                                menu = menu.item(
+                                    menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill)
+                                        .on_click({
+                                            window.listener_for(&ent, move |this, _, _, cx| {
+                                                let paths: Vec<PathBuf> =
+                                                    if this.selected_set.is_empty() {
+                                                        vec![PathBuf::from(
+                                                            this.selected
+                                                                .as_ref()
+                                                                .map(|s| s.path.as_ref())
+                                                                .unwrap_or(""),
+                                                        )]
+                                                    } else {
+                                                        this.selected_set
+                                                            .iter()
+                                                            .map(|s| PathBuf::from(s.path.as_ref()))
+                                                            .collect()
+                                                    };
+                                                let _ = win_clipboard::set_files_on_clipboard(
+                                                    &paths, cut,
+                                                );
+                                                cx.notify();
+                                            })
+                                        }),
+                                );
+                            }
+                            app_settings::MenuItemKind::Paste => {
+                                let ent = entity.clone();
+                                menu = menu.item(
+                                    menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill)
+                                        .on_click({
+                                            window.listener_for(&ent, move |_this, _, _, cx| {
+                                                // Paste is handled best from workspace; keep shell verb fallback note.
+                                                let _ = cx;
+                                            })
+                                        }),
+                                );
+                            }
+                            app_settings::MenuItemKind::Delete => {
+                                let ent = entity.clone();
+                                menu = menu.item(
+                                    menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill)
+                                        .on_click({
+                                            window.listener_for(&ent, move |this, _, _, cx| {
+                                                let paths: Vec<PathBuf> =
+                                                    if this.selected_set.is_empty() {
+                                                        this.selected
+                                                            .iter()
+                                                            .map(|s| PathBuf::from(s.path.as_ref()))
+                                                            .collect()
+                                                    } else {
+                                                        this.selected_set
+                                                            .iter()
+                                                            .map(|s| PathBuf::from(s.path.as_ref()))
+                                                            .collect()
+                                                    };
+                                                for p in paths {
+                                                    let _ = std::fs::remove_file(&p)
+                                                        .or_else(|_| std::fs::remove_dir_all(&p));
+                                                }
+                                                this.refresh(cx);
+                                            })
+                                        }),
+                                );
+                            }
+                            app_settings::MenuItemKind::ShellVerb { name } => {
+                                let paths_r = full_menu.clone();
+                                let verb = name.clone();
+                                let item_id = it.id.clone();
+                                let is_dir_v = is_dir_menu;
+                                let ent = entity.clone();
+                                menu = menu.item(
+                                    menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill)
+                                        .on_click({
+                                            window.listener_for(&ent, move |this, _, window, cx| {
+                                                let p = PathBuf::from(paths_r.as_str());
+                                                this.dispatch_menu_verb(
+                                                    &verb, &item_id, &p, is_dir_v, window, cx,
+                                                );
+                                                cx.notify();
+                                            })
+                                        }),
+                                );
+                            }
+                        }
+                    }
+                    menu
+                })
+                .into_any_element()
+            } else {
+                row.into_any_element()
+            }
+        }
+    }
+
+    fn ensure_listed(&mut self) {
+        if self.listed_key != self.listing_key() {
+            self.reload_listed();
+        }
     }
 
     /// Background recursive size for status bar (dirs are 0 in shallow list).
     fn kick_folder_bytes_scan(&mut self, cx: &mut Context<Self>) {
-        let path = self.path.to_string();
-        if self.folder_bytes_path == path {
-            // Already scanning or done for this path.
+        if self.is_special() {
             return;
         }
+        let path = self.path.to_string();
+        if self.folder_bytes_path == path
+            && (self._folder_bytes_task.is_some() || Instant::now() < self.folder_bytes_fresh_until)
+        {
+            // A scan is running or the last result is still fresh — refreshes
+            // must not restart the recursive walk on every watcher tick.
+            return;
+        }
+        // Supersede any in-flight scan for another path so stale walks exit
+        // early instead of piling up on churn-heavy directories.
+        self.folder_bytes_cancel.store(true, Ordering::Relaxed);
+        self.folder_bytes_cancel = Arc::new(AtomicBool::new(false));
+        let cancel = self.folder_bytes_cancel.clone();
         self.folder_bytes_gen = self.folder_bytes_gen.wrapping_add(1);
         let scan_gen = self.folder_bytes_gen;
         self.folder_bytes_path = path.clone();
         self.folder_bytes = 0;
         let path_bg = PathBuf::from(&path);
-        self._folder_bytes_task = Some(cx.spawn(async move |this, mut cx| {
+        self._folder_bytes_task = Some(cx.spawn(async move |this, cx| {
             let (tx, rx) = std::sync::mpsc::channel::<u64>();
             let _ = std::thread::Builder::new()
                 .name("folder-bytes".into())
                 .spawn(move || {
-                    let total = dir_size_recursive(&path_bg);
+                    let total = dir_size_recursive(&path_bg, &cancel);
                     let _ = tx.send(total);
                 });
             let total = loop {
@@ -4723,6 +7712,7 @@ impl MidColumnPanel {
             this.update(cx, |this, cx| {
                 if this.folder_bytes_gen == scan_gen {
                     this.folder_bytes = total;
+                    this.folder_bytes_fresh_until = Instant::now() + Duration::from_secs(30);
                     this._folder_bytes_task = None;
                     cx.notify();
                 }
@@ -4776,20 +7766,116 @@ impl Render for MidColumnPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;
+        let file_label_font = self
+            .workspace
+            .as_ref()
+            .and_then(|w| w.upgrade())
+            .map(|ws| typography::file_label_font(&ws.read(cx).app_settings))
+            .unwrap_or_else(|| gpui_kit::font(cx.theme().font_family.clone()));
         let menu_fill: Hsla = rgb(0x222222).into();
         // First paint / external path change: start recursive size scan.
         if self.folder_bytes_path != self.path.as_str() {
             self.kick_folder_bytes_scan(cx);
         }
+        // search:// pane: the breadcrumb slot hosts a live query Input.
+        let is_search = matches!(self.provider, PaneProvider::Search { .. });
+        if is_search {
+            self.ensure_search_input(window, cx);
+        }
+        let search_input = self.search_input.clone();
+        if self.search_input_focus {
+            self.search_input_focus = false;
+            self.search_armed_at = Some(Instant::now());
+            if let Some(input) = &search_input {
+                input.update(cx, |s, cx| s.select_all(window, cx));
+                input.read(cx).focus_handle(cx).focus(window, cx);
+            }
+        }
+        if self.search_input_blur {
+            self.search_input_blur = false;
+            // Release the query box WITHOUT deading window focus: focus the
+            // pane root so row keys keep dispatching. window.blur() here
+            // killed every keybinding.
+            self.focus_handle.clone().focus(window, cx);
+        }
         let path = self.path.clone();
         let path_editing = self.path_editing;
         let path_edit_input = self.path_edit_input.clone();
-        let segments = path_breadcrumb_segments(path.as_str());
+        let path_completions = self.path_completions.clone();
+        let segments = if let PaneProvider::Archive { zip, inner } = &self.provider {
+            // Prefix the zip's own local path so ancestors stay clickable —
+            // jumping back to the containing folder is one click.
+            let mut segs: Vec<(SharedString, String)> =
+                path_breadcrumb_segments(&zip.to_string_lossy());
+            if let Some(last) = segs.last_mut() {
+                // The zip file itself opens the archive root.
+                last.1 = yazi_archive::archive_url(zip, "");
+            } else {
+                segs.push((
+                    SharedString::from(zip.to_string_lossy().to_string()),
+                    yazi_archive::archive_url(zip, ""),
+                ));
+            }
+            if !inner.is_empty() {
+                let mut acc = String::new();
+                for part in inner.split('/') {
+                    if acc.is_empty() {
+                        acc = part.to_string();
+                    } else {
+                        acc = format!("{acc}/{part}");
+                    }
+                    segs.push((
+                        SharedString::from(part.to_string()),
+                        yazi_archive::archive_url(zip, &acc),
+                    ));
+                }
+            }
+            segs
+        } else if let PaneProvider::Remote(rs) = &self.provider {
+            let user = if rs.user.is_empty() {
+                String::new()
+            } else {
+                format!("{}@", rs.user)
+            };
+            let host_label = format!("sftp://{user}{}:{}", rs.host, rs.port);
+            let mut segs: Vec<(SharedString, String)> = vec![(
+                SharedString::from(host_label.clone()),
+                format!("{host_label}/"),
+            )];
+            for (label, abs) in yazi_remote::remote_breadcrumb(&rs.cwd) {
+                if abs == "/" {
+                    continue;
+                }
+                segs.push((SharedString::from(label), format!("{host_label}{abs}")));
+            }
+            segs
+        } else if let PaneProvider::Search { needle, scope } = &self.provider {
+            let url = search_url(needle, scope.as_deref());
+            let label = match scope {
+                Some(sc) => format!("Search: {needle} — in {sc}"),
+                None => format!("Search: {needle}"),
+            };
+            vec![(SharedString::from(label), url)]
+        } else {
+            path_breadcrumb_segments(path.as_str())
+        };
         let active = self.pane_sel.read(cx).is_active(self.name.as_ref());
+        // Standing safety net: when no element holds focus (dead focus-id —
+        // e.g. a focused input was dropped, or nothing ever claimed focus at
+        // startup), the active pane reclaims it. Without this, keybinding
+        // dispatch resolves zero actions and the whole app looks dead.
+        if active && window.focused(cx).is_none() {
+            self.focus_handle.clone().focus(window, cx);
+        }
         let at_root = is_drive_root(path.as_str());
         // Path bar: border_b only (no active black fill).
 
         div()
+            .id(format!("pane-root-{}", self.name))
+            // The pane root is the standing keyboard-focus host: without it,
+            // blurring an input leaves window.focus dead and every on_action
+            // below story-workspace becomes unreachable (all keys dead).
+            .track_focus(&self.focus_handle)
             .flex()
             .flex_col()
             .size_full()
@@ -4799,7 +7885,16 @@ impl Render for MidColumnPanel {
             .bg(pane_surface_bg(cx))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
+                    // Grab key focus unless the click landed in a live input
+                    // (those focus themselves before this bubbles up).
+                    let input_focused = [&this.search_input, &this.path_edit_input]
+                        .into_iter()
+                        .flatten()
+                        .any(|i| i.read(cx).focus_handle(cx).is_focused(window));
+                    if !input_focused {
+                        this.focus_handle.clone().focus(window, cx);
+                    }
                     if this.path_editing {
                         this.cancel_path_edit(cx);
                     }
@@ -4866,15 +7961,13 @@ impl Render for MidColumnPanel {
                 }
                 // Last label still too long (narrow pane / long name): trim with … for display only.
                 if let Some((lab, target)) = crumb_segments.last().cloned() {
-                    let other = seg_chars(&crumb_segments[..crumb_segments.len().saturating_sub(1)]);
+                    let other =
+                        seg_chars(&crumb_segments[..crumb_segments.len().saturating_sub(1)]);
                     let room = budget_chars.saturating_sub(other.saturating_add(3)).max(4);
                     let n = lab.chars().count();
                     if n > room {
-                        let trimmed: String = lab
-                            .chars()
-                            .take(room.saturating_sub(1))
-                            .collect::<String>()
-                            + "…";
+                        let trimmed: String =
+                            lab.chars().take(room.saturating_sub(1)).collect::<String>() + "…";
                         let last = crumb_segments.len() - 1;
                         crumb_segments[last] = (SharedString::from(trimmed), target);
                     }
@@ -4924,290 +8017,440 @@ impl Render for MidColumnPanel {
                     })
                     .when(!path_editing, |bar| {
                         bar.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .overflow_x_hidden()
-                            .gap(px(0.))
-                            .children({
-                                let mut row: Vec<AnyElement> = Vec::new();
-                                let crumb_hov = crumb_hover_bg(cx);
-                                let pad = px(CRUMB_PAD_X);
-                                // Path bar: abutting hover rects (gap 0); small CRUMB_PAD_X keeps ~1 glyph between edges.
-                                // Drive `>` is the Button itself (no outer click-eating wrapper) so menu opens on first click.
-                                if let Some((drive_lab, drive_target)) = root {
-                                    let target_root = drive_target.clone();
-                                    row.push(
-                                        div()
-                                            .id(format!("path-drive-label-{}", self.name))
-                                            .flex()
-                                            .flex_shrink_0()
-                                            .h(px(20.)) // match Button XSmall h_5 / path-seg hover height
-                                            .items_center()
-                                            .justify_center()
-                                            .px(pad)
-                                            .py(px(1.))
-                                            .rounded(px(4.))
-                                            .cursor_default()
-                                            .hover(|s| s.bg(crumb_hov))
-                                            .text_sm()
-                                            .child(drive_lab)
-                                            .on_mouse_down(MouseButton::Right, {
-                                                let target_menu = drive_target.clone();
-                                                move |_, _, cx| {
-                                                    cx.stop_propagation();
-                                                    let mut root_s = target_menu.replace('/', "\\");
-                                                    if !root_s.ends_with('\\') {
-                                                        root_s.push('\\');
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .overflow_x_hidden()
+                                .gap(px(0.))
+                                .children({
+                                    let mut row: Vec<AnyElement> = Vec::new();
+                                    let crumb_hov = crumb_hover_bg(cx);
+                                    let pad = px(CRUMB_PAD_X);
+                                    // Path bar: abutting hover rects (gap 0); small CRUMB_PAD_X keeps ~1 glyph between edges.
+                                    // Drive `>` is the Button itself (no outer click-eating wrapper) so menu opens on first click.
+                                    if let Some((drive_lab, drive_target)) = root {
+                                        let target_root = drive_target.clone();
+                                        row.push(
+                                            div()
+                                                .id(format!("path-drive-label-{}", self.name))
+                                                .flex()
+                                                .flex_shrink_0()
+                                                .h(px(20.)) // match Button XSmall h_5 / path-seg hover height
+                                                .items_center()
+                                                .justify_center()
+                                                .px(pad)
+                                                .py(px(1.))
+                                                .rounded(px(4.))
+                                                .cursor_default()
+                                                .hover(|s| s.bg(crumb_hov))
+                                                .text_sm()
+                                                .child(drive_lab)
+                                                .on_mouse_down(MouseButton::Right, {
+                                                    let target_menu = drive_target.clone();
+                                                    move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        let mut root_s =
+                                                            target_menu.replace('/', "\\");
+                                                        if !root_s.ends_with('\\') {
+                                                            root_s.push('\\');
+                                                        }
+                                                        let root = PathBuf::from(root_s);
+                                                        let (sx, sy) = win_shell_menu::cursor_pos();
+                                                        let _ =
+                                                            win_shell_menu::show_shell_context_menu(
+                                                                &[root],
+                                                                sx,
+                                                                sy,
+                                                            );
                                                     }
-                                                    let root = PathBuf::from(root_s);
-                                                    let (sx, sy) = win_shell_menu::cursor_pos();
-                                                    let _ = win_shell_menu::show_shell_context_menu(&[root], sx, sy);
-                                                }
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.activate(cx);
-                                                this.navigate_to(target_root.clone(), cx);
-                                            }))
-                                            .into_any_element(),
-                                    );
-                                    let entity_m = entity.clone();
-                                    let crumb_hov_btn = crumb_hov;
-                                    let labeled = list_drives_labeled();
-                                    let drive_btn_id = SharedString::from(format!("path-drive-pick-{}", self.name));
-                                    let drive_open = self.open_path_menu.as_ref() == Some(&drive_btn_id);
-                                    let drive_entity = entity.clone();
-                                    let drive_btn_id2 = drive_btn_id.clone();
-                                    let drive_chev = {
-                                        let mut ic = Icon::new(IconName::ChevronRight)
-                                            .w(px(10.))
-                                            .h(px(10.))
-                                            .text_color(cx.theme().muted_foreground);
-                                        if drive_open {
-                                            ic = ic.rotate(radians(std::f32::consts::FRAC_PI_2));
-                                        }
-                                        ic
-                                    };
-                                    row.push(
-                                        Button::new(drive_btn_id.clone())
-                                            .custom(
-                                                ButtonCustomVariant::new(cx)
-                                                    .color(cx.theme().transparent)
-                                                    .hover(crumb_hov_btn)
-                                                    .active(crumb_hov_btn)
-                                                    .foreground(cx.theme().muted_foreground),
-                                            )
-                                            .with_size(Size::XSmall)
-                                            .compact()
-                                            .rounded(px(4.))
-                                            .h(px(20.)) // equal hover height with path-seg / drive label
-                                            .px(pad)
-                                            .py(px(1.))
-                                            .icon(drive_chev)
-                                            .tooltip("选择磁盘")
-                                            .cursor_default()
-                                            .dropdown_menu(move |menu, window, _cx| {
-                                                let mut menu = menu;
-                                                for (letter, display) in labeled.clone() {
-                                                    let letter2 = letter.clone();
-                                                    let entity = entity_m.clone();
-                                                    menu = menu.item(
-                                                        PopupMenuItem::new(display.to_string()).on_click(
-                                                            window.listener_for(
-                                                                &entity,
-                                                                move |this, _, _, cx| {
-                                                                    this.set_drive(letter2.clone(), cx);
-                                                                },
-                                                            ),
-                                                        ),
-                                                    );
-                                                }
-                                                menu
-                                            })
-                                            .on_open_change(move |open, _window, cx| {
-                                                drive_entity.update(cx, |this, cx| {
-                                                    if *open {
-                                                        this.open_path_menu = Some(drive_btn_id2.clone());
-                                                    } else if this.open_path_menu.as_ref() == Some(&drive_btn_id2) {
-                                                        this.open_path_menu = None;
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            })
-                                            .into_any_element(),
-                                    );
-                                }
-                                if ellipsis {
-                                    // Left-contiguous Win style: drive > ... > last folders
-                                    row.push(
-                                        div()
-                                            .id(format!("path-ellipsis-{}", self.name))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .flex_shrink_0()
-                                            .px(pad)
-                                            .py(px(1.))
-                                            .text_sm()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("...")
-                                            .into_any_element(),
-                                    );
-                                    row.push(
-                                        div()
-                                            .id(format!("path-ellipsis-chev-{}", self.name))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .flex_shrink_0()
-                                            .px(pad)
-                                            .py(px(1.))
-                                            .child(
-                                                Icon::new(IconName::ChevronRight)
-                                                    .w(px(10.))
-                                                    .h(px(10.))
-                                                    .text_color(cx.theme().muted_foreground),
-                                            )
-                                            .into_any_element(),
-                                    );
-                                }
-                                // Each path segment, then a `>` menu of that segment's siblings.
-                                // Trailing `>` after the last folder lists its siblings too.
-                                let seg_list: Vec<(SharedString, String)> = crumb_segments;
-                                for (si, (label, target)) in seg_list.iter().enumerate() {
-                                    let target_c = target.clone();
-                                    row.push(
-                                        div()
-                                            .id(format!("path-seg-{}-{}", self.name, si))
-                                            .flex()
-                                            .flex_shrink_0()
-                                            .h(px(20.)) // match Button XSmall h_5 so hover wash == chevron height
-                                            .items_center()
-                                            .justify_center()
-                                            .px(pad)
-                                            .py(px(1.))
-                                            .rounded(px(4.))
-                                            .cursor_default()
-                                            .hover(|s| s.bg(crumb_hov))
-                                            .text_sm()
-                                            .child(label.clone())
-                                            .on_mouse_down(MouseButton::Right, {
-                                                let target_menu = target.clone();
-                                                move |_, _, cx| {
-                                                    cx.stop_propagation();
-                                                    let mut root_s = target_menu.replace('/', "\\");
-                                                    if !root_s.ends_with('\\') {
-                                                        root_s.push('\\');
-                                                    }
-                                                    let root = PathBuf::from(root_s);
-                                                    let (sx, sy) = win_shell_menu::cursor_pos();
-                                                    let _ = win_shell_menu::show_shell_context_menu(&[root], sx, sy);
-                                                }
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.activate(cx);
-                                                this.navigate_to(target_c.clone(), cx);
-                                            }))
-                                            .into_any_element(),
-                                    );
-                                    let siblings = list_sibling_dirs(target.as_str());
-                                    let entity_s = entity.clone();
-                                    let crumb_hov_s = crumb_hov;
-                                    let pane_name = self.name.clone();
-                                    let chev_id = SharedString::from(format!("path-chevron-{}-{}", pane_name, si));
-                                    let chev_open = self.open_path_menu.as_ref() == Some(&chev_id);
-                                    let chev_entity = entity.clone();
-                                    let chev_id2 = chev_id.clone();
-                                    let path_chev = {
-                                        let mut ic = Icon::new(IconName::ChevronRight)
-                                            .w(px(10.))
-                                            .h(px(10.))
-                                            .text_color(cx.theme().muted_foreground);
-                                        if chev_open {
-                                            ic = ic.rotate(radians(std::f32::consts::FRAC_PI_2));
-                                        }
-                                        ic
-                                    };
-                                    row.push(
-                                        Button::new(chev_id.clone())
-                                            .custom(
-                                                ButtonCustomVariant::new(cx)
-                                                    .color(cx.theme().transparent)
-                                                    .hover(crumb_hov_s)
-                                                    .active(crumb_hov_s)
-                                                    .foreground(cx.theme().muted_foreground),
-                                            )
-                                            .with_size(Size::XSmall)
-                                            .compact()
-                                            .rounded(px(4.))
-                                            .h(px(20.)) // equal hover height with path-seg
-                                            .px(pad)
-                                            .py(px(1.))
-                                            .icon(path_chev)
-                                            .tooltip("同级文件夹")
-                                            .cursor_default()
-                                            .dropdown_menu(move |menu, window, _cx| {
-                                                let mut menu = menu;
-                                                if siblings.is_empty() {
-                                                    menu = menu.item(
-                                                        PopupMenuItem::new("(无同级文件夹)").disabled(true),
-                                                    );
-                                                } else {
-                                                    for (name, dest) in siblings.clone() {
-                                                        let dest2 = dest.clone();
-                                                        let entity = entity_s.clone();
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.activate(cx);
+                                                    this.navigate_to(target_root.clone(), cx);
+                                                }))
+                                                .into_any_element(),
+                                        );
+                                        let entity_m = entity.clone();
+                                        let crumb_hov_btn = crumb_hov;
+                                        let labeled = list_drives_labeled();
+                                        let drive_btn_id = SharedString::from(format!(
+                                            "path-drive-pick-{}",
+                                            self.name
+                                        ));
+                                        let drive_open =
+                                            self.open_path_menu.as_ref() == Some(&drive_btn_id);
+                                        let drive_entity = entity.clone();
+                                        let drive_btn_id2 = drive_btn_id.clone();
+                                        let drive_chev = {
+                                            let mut ic = Icon::new(IconName::ChevronRight)
+                                                .w(px(10.))
+                                                .h(px(10.))
+                                                .text_color(cx.theme().muted_foreground);
+                                            if drive_open {
+                                                ic =
+                                                    ic.rotate(radians(std::f32::consts::FRAC_PI_2));
+                                            }
+                                            ic
+                                        };
+                                        row.push(
+                                            Button::new(drive_btn_id.clone())
+                                                .custom(
+                                                    ButtonCustomVariant::new(cx)
+                                                        .color(cx.theme().transparent)
+                                                        .hover(crumb_hov_btn)
+                                                        .active(crumb_hov_btn)
+                                                        .foreground(cx.theme().muted_foreground),
+                                                )
+                                                .with_size(Size::XSmall)
+                                                .compact()
+                                                .rounded(px(4.))
+                                                .h(px(20.)) // equal hover height with path-seg / drive label
+                                                .px(pad)
+                                                .py(px(1.))
+                                                .icon(drive_chev)
+                                                .tooltip("Pick a drive")
+                                                .cursor_default()
+                                                .dropdown_menu(move |menu, window, _cx| {
+                                                    let mut menu = menu;
+                                                    for (letter, display) in labeled.clone() {
+                                                        let letter2 = letter.clone();
+                                                        let entity = entity_m.clone();
                                                         menu = menu.item(
-                                                            PopupMenuItem::new(name.to_string()).on_click(
-                                                                window.listener_for(
+                                                            PopupMenuItem::new(display.to_string())
+                                                                .on_click(window.listener_for(
+                                                                    &entity,
+                                                                    move |this, _, _, cx| {
+                                                                        this.set_drive(
+                                                                            letter2.clone(),
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                )),
+                                                        );
+                                                    }
+                                                    menu
+                                                })
+                                                .on_open_change(move |open, _window, cx| {
+                                                    drive_entity.update(cx, |this, cx| {
+                                                        if *open {
+                                                            this.open_path_menu =
+                                                                Some(drive_btn_id2.clone());
+                                                        } else if this.open_path_menu.as_ref()
+                                                            == Some(&drive_btn_id2)
+                                                        {
+                                                            this.open_path_menu = None;
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                })
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    if ellipsis {
+                                        // Left-contiguous Win style: drive > ... > last folders
+                                        row.push(
+                                            div()
+                                                .id(format!("path-ellipsis-{}", self.name))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .flex_shrink_0()
+                                                .px(pad)
+                                                .py(px(1.))
+                                                .text_sm()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("...")
+                                                .into_any_element(),
+                                        );
+                                        row.push(
+                                            div()
+                                                .id(format!("path-ellipsis-chev-{}", self.name))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .flex_shrink_0()
+                                                .px(pad)
+                                                .py(px(1.))
+                                                .child(
+                                                    Icon::new(IconName::ChevronRight)
+                                                        .w(px(10.))
+                                                        .h(px(10.))
+                                                        .text_color(cx.theme().muted_foreground),
+                                                )
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    // Each path segment, then a `>` menu of that segment's siblings.
+                                    // Trailing `>` after the last folder lists its siblings too.
+                                    let seg_list: Vec<(SharedString, String)> = crumb_segments;
+                                    for (si, (label, target)) in seg_list.iter().enumerate() {
+                                        let target_c = target.clone();
+                                        row.push(
+                                            div()
+                                                .id(format!("path-seg-{}-{}", self.name, si))
+                                                .flex()
+                                                .flex_shrink_0()
+                                                .h(px(20.)) // match Button XSmall h_5 so hover wash == chevron height
+                                                .items_center()
+                                                .justify_center()
+                                                .px(pad)
+                                                .py(px(1.))
+                                                .rounded(px(4.))
+                                                .cursor_default()
+                                                .hover(|s| s.bg(crumb_hov))
+                                                .text_sm()
+                                                .child(label.clone())
+                                                .on_mouse_down(MouseButton::Right, {
+                                                    let target_menu = target.clone();
+                                                    move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        // archive:// / sftp:// crumbs have no shell target.
+                                                        if target_menu.contains("://") {
+                                                            return;
+                                                        }
+                                                        let mut root_s =
+                                                            target_menu.replace('/', "\\");
+                                                        if !root_s.ends_with('\\') {
+                                                            root_s.push('\\');
+                                                        }
+                                                        let root = PathBuf::from(root_s);
+                                                        let (sx, sy) = win_shell_menu::cursor_pos();
+                                                        let _ =
+                                                            win_shell_menu::show_shell_context_menu(
+                                                                &[root],
+                                                                sx,
+                                                                sy,
+                                                            );
+                                                    }
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.activate(cx);
+                                                    this.navigate_to(target_c.clone(), cx);
+                                                }))
+                                                .into_any_element(),
+                                        );
+                                        let pane_name = self.name.clone();
+                                        let chev_id = SharedString::from(format!(
+                                            "path-chevron-{}-{}",
+                                            pane_name, si
+                                        ));
+                                        let chev_open =
+                                            self.open_path_menu.as_ref() == Some(&chev_id);
+                                        // archive:// targets have no local parent dir — siblings are
+                                        // zip dirs at that level (parsed lazily, only while open).
+                                        let siblings = if target.contains("://") {
+                                            if chev_open {
+                                                archive_sibling_dirs(target.as_str())
+                                            } else {
+                                                Vec::new()
+                                            }
+                                        } else {
+                                            list_sibling_dirs(target.as_str())
+                                        };
+                                        let entity_s = entity.clone();
+                                        let crumb_hov_s = crumb_hov;
+                                        let chev_entity = entity.clone();
+                                        let chev_id2 = chev_id.clone();
+                                        let path_chev = {
+                                            let mut ic = Icon::new(IconName::ChevronRight)
+                                                .w(px(10.))
+                                                .h(px(10.))
+                                                .text_color(cx.theme().muted_foreground);
+                                            if chev_open {
+                                                ic =
+                                                    ic.rotate(radians(std::f32::consts::FRAC_PI_2));
+                                            }
+                                            ic
+                                        };
+                                        row.push(
+                                            Button::new(chev_id.clone())
+                                                .custom(
+                                                    ButtonCustomVariant::new(cx)
+                                                        .color(cx.theme().transparent)
+                                                        .hover(crumb_hov_s)
+                                                        .active(crumb_hov_s)
+                                                        .foreground(cx.theme().muted_foreground),
+                                                )
+                                                .with_size(Size::XSmall)
+                                                .compact()
+                                                .rounded(px(4.))
+                                                .h(px(20.)) // equal hover height with path-seg
+                                                .px(pad)
+                                                .py(px(1.))
+                                                .icon(path_chev)
+                                                .tooltip("Sibling folders")
+                                                .cursor_default()
+                                                .dropdown_menu(move |menu, window, _cx| {
+                                                    let mut menu = menu;
+                                                    if siblings.is_empty() {
+                                                        menu = menu.item(
+                                                            PopupMenuItem::new("(no sibling folders)")
+                                                                .disabled(true),
+                                                        );
+                                                    } else {
+                                                        for (name, dest) in siblings.clone() {
+                                                            let dest2 = dest.clone();
+                                                            let entity = entity_s.clone();
+                                                            menu = menu.item(
+                                                                PopupMenuItem::new(
+                                                                    name.to_string(),
+                                                                )
+                                                                .on_click(window.listener_for(
                                                                     &entity,
                                                                     move |this, _, _, cx| {
                                                                         this.activate(cx);
-                                                                        this.navigate_to(dest2.clone(), cx);
+                                                                        this.navigate_to(
+                                                                            dest2.clone(),
+                                                                            cx,
+                                                                        );
                                                                     },
-                                                                ),
-                                                            ),
-                                                        );
+                                                                )),
+                                                            );
+                                                        }
                                                     }
-                                                }
-                                                menu
-                                            })
-                                            .on_open_change(move |open, _window, cx| {
-                                                chev_entity.update(cx, |this, cx| {
-                                                    if *open {
-                                                        this.open_path_menu = Some(chev_id2.clone());
-                                                    } else if this.open_path_menu.as_ref() == Some(&chev_id2) {
-                                                        this.open_path_menu = None;
-                                                    }
-                                                    cx.notify();
-                                                });
-                                            })
+                                                    menu
+                                                })
+                                                .on_open_change(move |open, _window, cx| {
+                                                    chev_entity.update(cx, |this, cx| {
+                                                        if *open {
+                                                            this.open_path_menu =
+                                                                Some(chev_id2.clone());
+                                                        } else if this.open_path_menu.as_ref()
+                                                            == Some(&chev_id2)
+                                                        {
+                                                            this.open_path_menu = None;
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                })
+                                                .into_any_element(),
+                                        );
+                                    }
+                                    // Trailing blank always at END for path edit (Win Explorer style).
+                                    row.push(
+                                        div()
+                                            .id(format!("path-blank-{}", self.name))
+                                            .flex_1()
+                                            .h_full()
+                                            .min_w(px(12.))
+                                            .cursor_text()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.begin_path_edit(window, cx);
+                                                }),
+                                            )
                                             .into_any_element(),
                                     );
-                                }
-                                // Trailing blank always at END for path edit (Win Explorer style).
-                                row.push(
-                                    div()
-                                        .id(format!("path-blank-{}", self.name))
-                                        .flex_1()
-                                        .h_full()
-                                        .min_w(px(12.))
-                                        .cursor_text()
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                this.begin_path_edit(window, cx);
-                                            }),
-                                        )
-                                        .into_any_element(),
-                                );
-                                row
-                            }),
-                    )
+                                    row
+                                }),
+                        )
                     })
+            })
+            .when(path_editing && !path_completions.is_empty(), |el| {
+                let pane_name = self.name.clone();
+                el.child(
+                    div()
+                        .id(format!("path-cmp-{pane_name}"))
+                        .absolute()
+                        .top(PATH_BAR_HEIGHT)
+                        .left_0()
+                        .right_0()
+                        .max_h(px(220.))
+                        .overflow_y_scrollbar()
+                        .flex()
+                        .flex_col()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(pane_surface_bg(cx))
+                        .children(path_completions.iter().enumerate().map(|(i, cand)| {
+                            let label = cand
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| cand.to_string_lossy().into_owned());
+                            let target = cand.to_string_lossy().into_owned();
+                            let is_dir = cand.is_dir();
+                            div()
+                                .id(format!("path-cmp-{pane_name}-{i}"))
+                                .w_full()
+                                .h(px(22.))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .hover(|s| s.bg(crumb_hover_bg(cx)))
+                                .on_mouse_down(MouseButton::Left, {
+                                    let target = target.clone();
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.path_edit_submitting = true;
+                                        this.path_editing = false;
+                                        this.path_completions.clear();
+                                        this.navigate_to(target.clone(), cx);
+                                        this.path_edit_submitting = false;
+                                    })
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(if is_dir {
+                                            cx.theme().foreground
+                                        } else {
+                                            cx.theme().muted_foreground
+                                        })
+                                        .child(if is_dir {
+                                            format!("{label}\\")
+                                        } else {
+                                            label.clone()
+                                        }),
+                                )
+                        })),
+                )
+            })
+            // search:// pane: dedicated query bar below the breadcrumb
+            // (crumb still shows 'Search: needle'; typing retargets the query).
+            .when(is_search, |el| {
+                el.child(
+                    div()
+                        .id(format!("search-bar-{}", self.name))
+                        .h(PATH_BAR_HEIGHT)
+                        .w_full()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .border_b_1()
+                        .border_color(rgb(0x38bdf8))
+                        .bg(rgba(0x38bdf822))
+                        .child(
+                            Icon::new(IconName::Search)
+                                .size(px(13.))
+                                .flex_shrink_0()
+                                .text_color(muted),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .children(search_input.map(|rin| {
+                                    Input::new(&rin)
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .focus_bordered(false)
+                                        .px_0()
+                                        .w_full()
+                                })),
+                        ),
+                )
             })
             .when(self.filter_focused || !self.filter.is_empty(), |el| {
                 let filt = self.filter.clone();
@@ -5223,16 +8466,18 @@ impl Render for MidColumnPanel {
                         .gap_1()
                         .px_2()
                         .border_b_1()
-                        .when(focused, |t| t.border_color(rgb(0x38bdf8)).bg(rgba(0x38bdf822)))
+                        .when(focused, |t| {
+                            t.border_color(rgb(0x38bdf8)).bg(rgba(0x38bdf822))
+                        })
                         .when(!focused, |t| t.border_color(border).bg(pane_surface_bg(cx)))
-                        .child(div().text_xs().text_color(muted).child("过滤"))
+                        .child(div().text_xs().text_color(muted).child("Filter"))
                         .child(
                             div()
                                 .flex_1()
                                 .text_sm()
                                 .font_family(cx.theme().mono_font_family.clone())
                                 .child(if filt.is_empty() {
-                                    "（输入过滤… Esc 清除）".to_string()
+                                    "(type to filter - Esc clears)".to_string()
                                 } else {
                                     filt
                                 }),
@@ -5241,7 +8486,7 @@ impl Render for MidColumnPanel {
                             Button::new(format!("filter-clear-{}", self.name))
                                 .ghost()
                                 .xsmall()
-                                .label("清除")
+                                .label("Clear")
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_filter(cx))),
                         ),
                 )
@@ -5260,16 +8505,18 @@ impl Render for MidColumnPanel {
                         .gap_1()
                         .px_2()
                         .border_b_1()
-                        .when(focused, |t| t.border_color(rgb(0xf59e0b)).bg(rgba(0xf59e0b22)))
+                        .when(focused, |t| {
+                            t.border_color(rgb(0xf59e0b)).bg(rgba(0xf59e0b22))
+                        })
                         .when(!focused, |t| t.border_color(border).bg(pane_surface_bg(cx)))
-                        .child(div().text_xs().text_color(muted).child("查找"))
+                        .child(div().text_xs().text_color(muted).child("Find"))
                         .child(
                             div()
                                 .flex_1()
                                 .text_sm()
                                 .font_family(cx.theme().mono_font_family.clone())
                                 .child(if q.is_empty() {
-                                    "（输入查找… n/N 跳转 · Esc 清除）".to_string()
+                                    "(type to find - n/N jumps - Esc clears)".to_string()
                                 } else {
                                     q
                                 }),
@@ -5278,29 +8525,29 @@ impl Render for MidColumnPanel {
                             Button::new(format!("find-clear-{}", self.name))
                                 .ghost()
                                 .xsmall()
-                                .label("清除")
+                                .label("Clear")
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_find(cx))),
                         ),
                 )
             })
             .child({
-                let mut entries = list_dir_entries(self.path.as_str(), &self.filter, self.show_hidden, self.sort_dir_first);
-                sort_entries(&mut entries, self.sort_col, self.sort_asc, self.sort_dir_first);
+                self.ensure_listed();
+                let remote_banner: Option<SharedString> = if self.remote_loading {
+                    Some(SharedString::from("loading remote directory..."))
+                } else {
+                    self.remote_error.clone()
+                };
                 // folder_bytes filled by kick_folder_bytes_scan (recursive).
-                self.sel_bytes = entries
+                self.sel_bytes = self
+                    .listed
                     .iter()
-                    .filter(|e| {
-                        self.selected_set
-                            .iter()
-                            .any(|p| p.as_ref() == e.full.as_str())
-                    })
+                    .filter(|e| self.selected_set.iter().any(|p| p.is(e)))
                     .map(|e| e.size)
                     .sum();
                 let selected = self.selected.clone();
                 let selected_set = self.selected_set.clone();
-                let selection_pulse = self.selection_pulse;
                 let name = self.name.clone();
-                let mid_entity = cx.entity().clone();
+                let _mid_entity = cx.entity().clone();
                 div()
                     .id(format!("files-{}", self.name))
                     .flex_1()
@@ -5310,15 +8557,18 @@ impl Render for MidColumnPanel {
                     .flex()
                     .flex_col()
                     .gap_0()
+                    .when_some(remote_banner.clone(), |d, msg| {
+                        d.child(div().px_3().py_2().text_sm().text_color(muted).child(msg))
+                    })
                     // Column header (Yazi-like: name / size / mtime / kind) — resizable
-                                                                                .child({
+                    .child({
                         let sort_col = self.sort_col;
                         let sort_asc = self.sort_asc;
                         let w_name = self.col_w_name;
                         let w_size = self.col_w_size;
                         let w_mtime = self.col_w_mtime;
                         let w_kind = self.col_w_kind;
-                        // Hit zone only — no visible hairline (user: 不要显示边界线).
+                        // Hit zone only — no visible hairline (user: do not show a border line).
                         let handle_w = 6.0_f32;
                         let arrow = |col: u8| -> SharedString {
                             if sort_col != col {
@@ -5345,12 +8595,7 @@ impl Render for MidColumnPanel {
                                 .justify_center()
                                 .occlude()
                                 .cursor_col_resize()
-                                .child(
-                                    div()
-                                        .w(px(1.))
-                                        .h_full()
-                                        .bg(sep_line),
-                                )
+                                .child(div().w(px(1.)).h_full().bg(sep_line))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -5439,12 +8684,7 @@ impl Render for MidColumnPanel {
                                 .items_center()
                                 .justify_end()
                                 .pr(px(4.))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .whitespace_nowrap()
-                                        .child(label),
-                                )
+                                .child(div().flex_shrink_0().whitespace_nowrap().child(label))
                         };
 
                         div()
@@ -5456,12 +8696,13 @@ impl Render for MidColumnPanel {
                             .flex()
                             .items_center()
                             .overflow_hidden()
-                            .bg(tab_bar_bg(cx))
+                            .bg(list_header_bg(cx))
                             .border_b_1()
                             .border_color(border)
                             .text_xs()
                             .text_color(muted)
-                            // 「名称」左对齐到图标左缘（与行首 icon 同列起点）。
+                            .font(file_label_font.clone())
+                            // 'Name' left-aligns to the icon edge (same column start as row icons).
                             .child(
                                 div()
                                     .id(format!("{name}-col-name"))
@@ -5473,14 +8714,12 @@ impl Render for MidColumnPanel {
                                     .items_center()
                                     .justify_start()
                                     .cursor_default()
-                                    .when(sort_col == 0, |d| d.bg(pane_selected_bg(cx)))
-                                    .hover(|s| s.bg(pane_hover_bg(cx)))
                                     .child(
                                         div()
                                             .flex_shrink_0()
                                             .whitespace_nowrap()
                                             .text_left()
-                                            .child(format!("名称{}", arrow(0))),
+                                            .child(format!("Name{}", arrow(0))),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.sort_col == 0 {
@@ -5501,9 +8740,7 @@ impl Render for MidColumnPanel {
                                     .h_full()
                                     .overflow_hidden()
                                     .cursor_default()
-                                    .when(sort_col == 1, |d| d.bg(pane_selected_bg(cx)))
-                                    .hover(|s| s.bg(pane_hover_bg(cx)))
-                                    .child(right_cell(format!("大小{}", arrow(1)).into()))
+                                    .child(right_cell(format!("Size{}", arrow(1)).into()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.sort_col == 1 {
                                             this.sort_asc = !this.sort_asc;
@@ -5523,9 +8760,7 @@ impl Render for MidColumnPanel {
                                     .h_full()
                                     .overflow_hidden()
                                     .cursor_default()
-                                    .when(sort_col == 2, |d| d.bg(pane_selected_bg(cx)))
-                                    .hover(|s| s.bg(pane_hover_bg(cx)))
-                                    .child(right_cell(format!("修改时间{}", arrow(2)).into()))
+                                    .child(right_cell(format!("Modified{}", arrow(2)).into()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.sort_col == 2 {
                                             this.sort_asc = !this.sort_asc;
@@ -5545,15 +8780,13 @@ impl Render for MidColumnPanel {
                                     .h_full()
                                     .overflow_hidden()
                                     .cursor_default()
-                                    .when(sort_col == 3, |d| d.bg(pane_selected_bg(cx)))
-                                    .hover(|s| s.bg(pane_hover_bg(cx)))
                                     .child(right_cell(
                                         format!(
                                             "{}{}",
                                             if win_owner::linemode_wants_attrs(&self.linemode) {
-                                                "类型/属性"
+                                                "Type/Attrs"
                                             } else {
-                                                "类型"
+                                                "Type"
                                             },
                                             arrow(3)
                                         )
@@ -5570,11 +8803,7 @@ impl Render for MidColumnPanel {
                                     })),
                             )
                     })
-
-
-
-
-                                        .child({
+                    .child({
                         let bg_native = !self.menu_system;
                         let bg_items = self.custom_menu_items.clone();
                         let bg_entity = cx.entity();
@@ -5583,7 +8812,6 @@ impl Render for MidColumnPanel {
                             .id(format!("files-scroll-{}", name))
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scrollbar()
                             .flex()
                             .flex_col()
                             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
@@ -5629,776 +8857,223 @@ impl Render for MidColumnPanel {
                                 MouseButton::Right,
                                 cx.listener(|this, _ev: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
+                                    // Reached only when the press was on blank
+                                    // space — file rows stop propagation above.
+                                    this.blank_ctx_press.set(true);
                                     this.activate(cx);
                                     // System scheme — always native shell bg menu (STA thread).
                                     if this.menu_system {
                                         let dir = PathBuf::from(this.path.as_ref());
                                         let (sx, sy) = win_shell_menu::cursor_pos();
-                                        let _ = win_shell_menu::show_shell_background_menu(&dir, sx, sy);
+                                        let _ = win_shell_menu::show_shell_background_menu(
+                                            &dir, sx, sy,
+                                        );
                                     }
                                 }),
                             )
-                    // Parent row: always first
-                    .child({
-                        let up_enabled = !at_root;
-                        let up_on = selected
-                            .as_ref()
-                            .map(|s| s.as_ref() == "..")
-                            .unwrap_or(false)
-                            || selected_set.iter().any(|s| s.as_ref() == "..");
-                        let row = div()
-                            .id(format!("up-row-{}", name))
-                            .w_full()
-                            .h(FILE_ROW_HEIGHT)
-                            .flex_shrink_0()
-                            .px_1()
-                            .flex()
-                            .items_center()
-                            .justify_start()
-                            .when(active && up_on, |this| this.bg(pane_selected_bg(cx)))
-                            .when(!up_on, |this| this.hover(|s| s.bg(pane_hover_bg(cx))))
-                            .when(!up_enabled, |this| this.text_color(muted))
-                            .child(
-                                Icon::new(IconName::ArrowUp)
-                                    .w(px(16.))
-                                    .h(px(16.))
+                            // Parent row: always first (search:// has no parent)
+                            .child({
+                                let up_enabled = !at_root && !is_search;
+                                let up_on = selected
+                                    .as_ref()
+                                    .map(|s| s.path.as_ref() == "..")
+                                    .unwrap_or(false)
+                                    || selected_set.iter().any(|s| s.path.as_ref() == "..");
+                                let row = div()
+                                    .id(format!("up-row-{}", name))
+                                    .w_full()
+                                    .h(FILE_ROW_HEIGHT)
                                     .flex_shrink_0()
-                                    .text_color(if up_enabled {
-                                        cx.theme().foreground
-                                    } else {
-                                        muted
-                                    }),
-                            )
-                            .child(div().w(px(4.)).flex_shrink_0())
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(self.col_w_name.max(80.)))
-                                    .overflow_hidden()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_left()
-                                    .child("..."),
-                            );
-                        if up_enabled {
-                            row.on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.selected = Some(SharedString::from(".."));
-                                    this.selected_set = vec![SharedString::from("..")];
-                                    this.range_anchor = None;
-                                    cx.notify();
-                                    this.activate(cx);
-                                }),
-                            )
-                            .on_double_click(cx.listener(|this, _, _, cx| {
-                                this.activate(cx);
-                                this.go_up(cx);
-                            }))
-                            .into_any_element()
-                        } else {
-                            row.into_any_element()
-                        }
-                    })
-                    .children({
-                        let w_name = self.col_w_name;
-                        let w_size = self.col_w_size;
-                        let w_mtime = self.col_w_mtime;
-                        let w_kind = self.col_w_kind;
-                        let renaming_path = self.renaming_path.clone();
-                        let rename_draft = self.rename_draft.clone();
-                        let rename_input = self.rename_input.clone();
-                        let drop_folder_path = match &self.pane_sel.read(cx).drop_target {
-                            Some(DropTarget::Folder { path, .. }) => {
-                                Some(path.to_string_lossy().to_string())
-                            }
-                            _ => None,
-                        };
-                        let linemode = self.linemode.clone();
-                        let show_attrs = win_owner::linemode_wants_attrs(&linemode);
-                        let show_owner = win_owner::linemode_wants_owner(&linemode);
-                        let menu_system = self.menu_system;
-                        let custom_menu_items = self.custom_menu_items.clone();
-                        let suppress_tips = self.suppress_tooltips;
-                        entries.into_iter().enumerate().map(move |(i, e)| {
-                        let full = e.full.clone();
-                        let full2 = e.full.clone();
-                        let full_r = e.full.clone();
-                        let full_tip = e.name.clone();
-                        let is_dir = e.is_dir;
-                        let is_hidden = e.is_hidden;
-                        let on = selected_set.iter().any(|s| s.as_ref() == e.full.as_str())
-                            || selected
-                                .as_ref()
-                                .map(|s| s.as_ref() == e.full.as_str())
-                                .unwrap_or(false);
-                        let drop_folder_hl = e.is_dir
-                            && drop_folder_path
-                                .as_ref()
-                                .map(|p| p.as_str() == e.full.as_str())
-                                .unwrap_or(false);
-                        let size_s = format_size(e.size, e.is_dir);
-                        let mtime_s = format_mtime(e.modified);
-                        let mut kind_base = if e.is_dir {
-                            "文件夹".to_string()
-                        } else {
-                            PathBuf::from(&e.name)
-                                .extension()
-                                .and_then(|x| x.to_str())
-                                .unwrap_or("文件")
-                                .to_string()
-                        };
-                        if show_attrs {
-                            let detail = win_owner::permissions_detail(
-                                PathBuf::from(&e.full).as_path(),
-                                show_owner,
-                            );
-                            if !detail.is_empty() {
-                                kind_base = format!("{kind_base} {detail}");
-                            }
-                        }
-                        let kind_s: SharedString = SharedString::from(kind_base);
-                        let icon_path = e.full.clone();
-                        let icon_is_dir = e.is_dir;
-                        let is_renaming = renaming_path
-                            .as_ref()
-                            .map(|p| p.as_ref() == e.full.as_str())
-                            .unwrap_or(false);
-                        let name_el = if is_renaming {
-                            // Keep Input in the same flex slot as the name label so
-                            // size/mtime/kind columns do not shift.
-                            if let Some(ref rin) = rename_input {
-                                div()
-                                    .flex_1()
-                                    .min_w(px(w_name.max(80.)))
-                                    .h_full()
+                                    .px_1()
                                     .flex()
                                     .items_center()
-                                    .overflow_hidden()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .justify_start()
+                                    .when(active && up_on, |this| this.bg(pane_selected_bg(cx)))
+                                    .when(!up_on, |this| this.hover(|s| s.bg(pane_hover_bg(cx))))
+                                    .when(!up_enabled, |this| this.text_color(muted))
                                     .child(
-                                        Input::new(rin)
-                                            .appearance(false)
-                                            .bordered(false)
-                                            .focus_bordered(false)
-                                            .px_0()
-                                            .w_full()
+                                        Icon::new(IconName::ArrowUp)
+                                            .w(px(16.))
+                                            .h(px(16.))
+                                            .flex_shrink_0()
+                                            .text_color(if up_enabled {
+                                                cx.theme().foreground
+                                            } else {
+                                                muted
+                                            }),
                                     )
+                                    .child(div().w(px(4.)).flex_shrink_0())
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(self.col_w_name.max(80.)))
+                                            .overflow_hidden()
+                                            .truncate()
+                                            .text_sm()
+                                            .text_left()
+                                            .child("..."),
+                                    );
+                                if up_enabled {
+                                    row.on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.selected = Some(SelKey::new("..", true));
+                                            this.selected_set = vec![SelKey::new("..", true)];
+                                            this.range_anchor = None;
+                                            cx.notify();
+                                            this.activate(cx);
+                                        }),
+                                    )
+                                    .on_double_click(cx.listener(|this, _, _, cx| {
+                                        this.activate(cx);
+                                        this.go_up(cx);
+                                    }))
                                     .into_any_element()
-                            } else {
-                                div()
-                                    .flex_1()
-                                    .min_w(px(w_name.max(80.)))
-                                    .overflow_hidden()
-                                    .text_sm()
-                                    .truncate()
-                                    .child(SharedString::from(rename_draft.clone()))
-                                    .into_any_element()
-                            }
-                        } else {
-                            div()
-                                .flex_1()
-                                .min_w(px(w_name.max(80.)))
-                                .overflow_hidden()
-                                .text_sm()
-                                .text_left()
-                                .truncate()
-                                .child(e.name.clone())
-                                .into_any_element()
-                        };
-                        let mut row = div()
-                            .id(format!("{name}-row-{i}"))
-                            .w_full()
-                            .h(FILE_ROW_HEIGHT)
-                            .flex_shrink_0()
-                            .px_1()
-                            .flex()
-                            .items_center()
-                            .justify_start()
-                            .overflow_hidden()
-                            .when(active && on, |this| {
-                                // Selected row: ThemeColors.selection via pane_selected_bg (Kami sand/ink).
-                                // Pulse uses secondary_active (synced from selection).
-                                if selection_pulse {
-                                    this.bg(pane_selected_pulse_bg(cx))
                                 } else {
-                                    this.bg(pane_selected_bg(cx))
+                                    row.into_any_element()
                                 }
                             })
-                            // Selected rows: no hover flash over selection.
-                            .when(!on, |this| this.hover(|s| s.bg(pane_hover_bg(cx))))
-                            .when(is_hidden, |this| this.opacity(0.7))
-                            .when(drop_folder_hl, |this| {
-                                this.border_1()
-                                    .border_color(rgb(0x38bdf8))
-                                    .bg(pane_hover_bg(cx))
-                            })
-                            .when(!suppress_tips, |this| {
-                                this.tooltip({
-                                    let tip = full_tip.clone();
-                                    move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
-                                })
-                            })
-                            .child(file_row_icon(&icon_path, icon_is_dir))
-                            .child(div().w(px(4.)).flex_shrink_0())
-                            .child(name_el)
-                            .child(div().w(px(6.)).flex_shrink_0())
-                            .child(
-                                div()
-                                    .w(px(w_size))
-                                    .min_w(px(32.))
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .flex()
-                                    .items_center()
-                                    .justify_end()
-                                    .pr(px(4.))
-                                    .text_xs()
-                                    .text_color(muted)
+                            .child({
+                                let entry_count = self.listed.len();
+                                let files_list = uniform_list(
+                                    SharedString::from(format!("files-list-{}", name)),
+                                    entry_count,
+                                    cx.processor(
+                                        move |this, range: std::ops::Range<usize>, _w, cx| {
+                                            range
+                                                .map(|i| this.render_file_row(i, cx))
+                                                .collect::<Vec<AnyElement>>()
+                                        },
+                                    ),
+                                )
+                                .track_scroll(&self.list_scroll)
+                                .h_full()
+                                .w_full();
+                                let wrap = div()
+                                    .id(format!("files-list-wrap-{}", name))
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .child(files_list)
                                     .child(
                                         div()
-                                            .overflow_hidden()
-                                            .truncate()
-                                            .whitespace_nowrap()
-                                            .child(size_s),
-                                    ),
-                            )
-                            .child(div().w(px(6.)).flex_shrink_0())
-                            .child(
-                                div()
-                                    .w(px(w_mtime))
-                                    .min_w(px(32.))
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .flex()
-                                    .items_center()
-                                    .justify_end()
-                                    .pr(px(4.))
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .truncate()
-                                            .whitespace_nowrap()
-                                            .child(mtime_s),
-                                    ),
-                            )
-                            .child(div().w(px(6.)).flex_shrink_0())
-                            .child(
-                                div()
-                                    .w(px(w_kind))
-                                    .min_w(px(32.))
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .flex()
-                                    .items_center()
-                                    .justify_end()
-                                    .pr(px(4.))
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(
-                                        div()
-                                            .overflow_hidden()
-                                            .truncate()
-                                            .whitespace_nowrap()
-                                            .child(kind_s),
-                                    ),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    this.pane_sel.update(cx, |sel, cx| {
-                                        sel.request_tab_rename_commit(cx);
-                                    });
-                                    if this.renaming_path.is_some()
-                                        && this
-                                            .renaming_path
-                                            .as_ref()
-                                            .map(|p| p.as_ref() != full.as_str())
-                                            .unwrap_or(false)
-                                    {
-                                        this.apply_inline_rename(cx);
-                                    }
-                                    let path = SharedString::from(full.clone());
-                                    let was_inactive = !this.pane_sel.read(cx).is_active(this.name.as_ref());
-                                    let mods = window.modifiers();
-                                    let already_in_sel = this
-                                        .selected_set
-                                        .iter()
-                                        .any(|s| s.as_ref() == path.as_ref());
-                                    if was_inactive {
-                                        this.pending_sel_click = None;
-                                        this.range_anchor = Some(path.clone());
-                                        this.select_one(path, cx);
-                                    } else if mods.shift {
-                                        this.pending_sel_click = None;
-                                        this.select_range_to(path, cx);
-                                    } else if mods.control {
-                                        this.pending_sel_click = None;
-                                        this.range_anchor = Some(path.clone());
-                                        this.toggle_select(path, cx);
-                                    } else if already_in_sel {
-                                        // Keep multi-selection so drag takes all selected items.
-                                        // Collapse to this item on mouse_up if no drag (Explorer).
-                                        this.pending_sel_click = Some(path.clone());
-                                    } else {
-                                        this.pending_sel_click = None;
-                                        this.range_anchor = Some(path.clone());
-                                        this.select_one(path.clone(), cx);
-                                        if this.single_click_open && !mods.shift && !mods.control {
-                                            let is_dir = PathBuf::from(full.as_str()).is_dir();
-                                            this.open_path(full.clone(), is_dir, cx);
+                                            .absolute()
+                                            .top_0()
+                                            .right_0()
+                                            .bottom_0()
+                                            .w(Scrollbar::width())
+                                            .child(
+                                                Scrollbar::vertical(&self.list_scroll)
+                                                    .viewport_from_layout()
+                                                    .max_fps(60),
+                                            ),
+                                    );
+                                if bg_native {
+                                    let items = bg_items;
+                                    let entity = bg_entity;
+                                    let folder = bg_folder;
+                                    wrap.context_menu(move |menu, window, cx| {
+                                        // This ContextMenu's listener fires before
+                                        // row handlers in bubble order — it opened
+                                        // even on row right-clicks, painting a
+                                        // second menu over the row menu. Only build
+                                        // when the press truly reached blank space.
+                                        if !entity.read(cx).blank_ctx_press.replace(false) {
+                                            return menu;
                                         }
-                                    }
-                                    this.activate(cx);
-                                    // Begin potential cross-pane drag of current selection.
-                                    let drag_paths: Vec<PathBuf> = if this.selected_set.is_empty() {
-                                        vec![PathBuf::from(full.as_str())]
-                                    } else {
-                                        this.selected_set
-                                            .iter()
-                                            .map(|s| PathBuf::from(s.as_ref()))
-                                            .collect()
-                                    };
-                                    let from = this.name.clone();
-                                    let x = f32::from(event.position.x);
-                                    let y = f32::from(event.position.y);
-                                    this.pane_sel.update(cx, |sel, cx| {
-                                        sel.begin_file_drag(from, drag_paths, x, y, cx);
-                                    });
-                                }),
-                            )
-                            .on_mouse_move({
-                                let full_mv = full2.clone();
-                                let is_dir_mv = is_dir;
-                                cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
-                                    let x = f32::from(ev.position.x);
-                                    let y = f32::from(ev.position.y);
-                                    let pane = this.name.clone();
-                                    this.pane_sel.update(cx, |sel, cx| {
-                                        if sel.drag_from.is_none() {
-                                            return;
-                                        }
-                                        // Stop bubble so the scroll container does not
-                                        // overwrite Folder with PaneBg on the same move.
-                                        cx.stop_propagation();
-                                        sel.update_file_drag(x, y, cx);
-                                        if is_dir_mv {
-                                            sel.set_drop_target(
-                                                DropTarget::Folder {
-                                                    pane,
-                                                    path: PathBuf::from(full_mv.as_str()),
-                                                },
-                                                cx,
-                                            );
-                                        } else {
-                                            sel.set_drop_target(
-                                                DropTarget::PaneBg { pane },
-                                                cx,
-                                            );
-                                        }
-                                    });
-                                })
-                            })
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, _ev: &MouseUpEvent, window, cx| {
-                                    // Accept drop on the row itself (Folder target stays set from mouse_move).
-                                    this.try_accept_file_drop(window, cx);
-                                }),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, _ev: &MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    let path = SharedString::from(full_r.clone());
-                                    let mods = window.modifiers();
-                                    if mods.control {
-                                        this.range_anchor = Some(path.clone());
-                                        this.toggle_select(path, cx);
-                                    } else if !this
-                                        .selected_set
-                                        .iter()
-                                        .any(|s| s.as_ref() == path.as_ref())
-                                    {
-                                        this.range_anchor = Some(path.clone());
-                                        this.select_one(path, cx);
-                                    }
-                                    this.activate(cx);
-                                    // System-default mode: only Windows IContextMenu (no GPUI menu).
-                                    if this.menu_system {
-                                        let paths: Vec<PathBuf> = if this.selected_set.is_empty() {
-                                            vec![PathBuf::from(full_r.as_str())]
-                                        } else {
-                                            this.selected_set
-                                                .iter()
-                                                .map(|s| PathBuf::from(s.as_ref()))
-                                                .collect()
-                                        };
-                                        let (sx, sy) = win_shell_menu::cursor_pos();
-                                        let _ = win_shell_menu::show_shell_context_menu(&paths, sx, sy);
-                                    }
-                                }),
-                            )
-                            .on_double_click({
-                                let full2_dbl = full2.clone();
-                                cx.listener(move |this, _, _, cx| {
-                                    this.activate(cx);
-                                    this.open_path(full2_dbl.clone(), is_dir, cx);
-                                })
-                            });
-                        {
-                            // Always GPUI menu so Rename → begin_inline_rename works
-                            // (system shell Rename is unreliable). System schemes still get
-                            // 「完整系统菜单…」 at the end.
-                            let items = if custom_menu_items.is_empty() {
-                                // Minimal fallback when scheme items empty.
-                                vec![app_settings::MenuItem {
-                                    scope: app_settings::MenuScope::Universal,
-                                    id: "rename".into(),
-                                    label: "重命名".into(),
-                                    kind: app_settings::MenuItemKind::Rename,
-                                    visible: true,
-                                    group: "file".into(),
-                                    description: String::new(),
-                                }]
-                            } else {
-                                custom_menu_items.clone()
-                            };
-                            let full_menu = full2.clone();
-                            let is_dir_menu = is_dir;
-                            let entity = cx.entity();
-                            if !menu_system {
-                            row.context_menu(move |menu, window, _cx| {
-                                let mut menu = menu;
-                                let mut last_group: Option<&str> = None;
-                                let mut seen_ids = std::collections::HashSet::<&str>::new();
-                                for it in items.iter() {
-                                    if !matches!(
-                                        it.kind,
-                                        app_settings::MenuItemKind::Separator
-                                            | app_settings::MenuItemKind::GroupHeader
-                                    ) {
-                                        if !seen_ids.insert(it.id.as_str()) {
-                                            continue;
-                                        }
-                                    }
-                                    // 便捷：发送到位置/应用 — only for matching target kinds.
-                                    if matches!(it.scope, app_settings::MenuScope::Blank) {
-                                        continue;
-                                    }
-                                    if it.id == "send-to-places" || it.id == "send-to-apps" {
-                                        let ext = PathBuf::from(full_menu.as_str())
-                                            .extension()
-                                            .and_then(|e| e.to_str())
-                                            .unwrap_or("")
-                                            .to_ascii_lowercase();
-                                        let is_program = matches!(
-                                            ext.as_str(),
-                                            "exe" | "msi" | "bat" | "cmd" | "ps1" | "com" | "scr"
-                                        );
-                                        let allow = if it.id == "send-to-apps" {
-                                            is_program
-                                        } else {
-                                            is_dir_menu || !is_program
-                                        };
-                                        if !allow {
-                                            continue;
-                                        }
-                                    }
-                                    // If scheme already has explicit Separator rows, do not also
-                                    // auto-insert on group change (avoids double lines).
-                                    let has_explicit_sep = items.iter().any(|i| {
-                                        matches!(i.kind, app_settings::MenuItemKind::Separator)
-                                    });
-                                    if !has_explicit_sep
-                                        && !matches!(
-                                            it.kind,
-                                            app_settings::MenuItemKind::Separator
-                                                | app_settings::MenuItemKind::GroupHeader
-                                        )
-                                    {
-                                        let g = it.group.as_str();
-                                        if let Some(prev) = last_group {
-                                            if prev != g && !g.is_empty() {
-                                                menu = menu.separator();
+                                        let mut menu = menu;
+                                        for it in items.iter().filter(|i| {
+                                            if !i.visible {
+                                                return false;
+                                            }
+                                            matches!(
+                                                i.scope,
+                                                app_settings::MenuScope::Blank
+                                                    | app_settings::MenuScope::Universal
+                                            ) || matches!(
+                                                i.kind,
+                                                app_settings::MenuItemKind::Separator
+                                            )
+                                        }) {
+                                            match &it.kind {
+                                                app_settings::MenuItemKind::Paste => {
+                                                    let ent = entity.clone();
+                                                    menu = menu.item(
+                                                        menu_item_for_verb(
+                                                            it.label.clone(),
+                                                            &it.id,
+                                                            border,
+                                                            menu_fill,
+                                                        )
+                                                        .on_click({
+                                                            window.listener_for(
+                                                                &ent,
+                                                                move |this, _, _, cx| {
+                                                                    this.set_status(
+                                                                        "paste with Ctrl+V or the toolbar",
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            )
+                                                        }),
+                                                    );
+                                                }
+                                                app_settings::MenuItemKind::ShellVerb { name } => {
+                                                    let verb = name.clone();
+                                                    let item_id = it.id.clone();
+                                                    let ent = entity.clone();
+                                                    let folder_r = folder.clone();
+                                                    menu = menu.item(
+                                                        menu_item_for_verb(
+                                                            it.label.clone(),
+                                                            &it.id,
+                                                            border,
+                                                            menu_fill,
+                                                        )
+                                                        .on_click({
+                                                            window.listener_for(
+                                                                &ent,
+                                                                move |this, _, window, cx| {
+                                                                    let dir = PathBuf::from(
+                                                                        folder_r.as_ref(),
+                                                                    );
+                                                                    this.dispatch_menu_verb(
+                                                                        &verb, &item_id, &dir,
+                                                                        true, window, cx,
+                                                                    );
+                                                                    cx.notify();
+                                                                },
+                                                            )
+                                                        }),
+                                                    );
+                                                }
+                                                app_settings::MenuItemKind::Separator => {
+                                                    menu = menu.separator();
+                                                }
+                                                _ => {
+                                                    // Universal verbs without a blank-specific arm: show disabled label so scope is honest.
+                                                    menu = menu.item(
+                                                        menu_item_for_verb(
+                                                            it.label.clone(),
+                                                            &it.id,
+                                                            border,
+                                                            menu_fill,
+                                                        )
+                                                        .disabled(true),
+                                                    );
+                                                }
                                             }
                                         }
-                                        if !g.is_empty() {
-                                            last_group = Some(g);
-                                        }
-                                    }
-                                    match &it.kind {
-                                        app_settings::MenuItemKind::Separator => {
-                                            menu = menu.separator();
-                                        }
-                                        app_settings::MenuItemKind::GroupHeader => {
-                                            menu = menu.item(menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill));
-                                        }
-                                        app_settings::MenuItemKind::Open => {
-                                            let p = full_menu.clone();
-                                            let d = is_dir_menu;
-                                            let ent = entity.clone();
-                                            menu = menu.item(menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill).on_click({
-                                                window.listener_for(&ent, move |this, _, _, cx| {
-                                                    this.open_path(p.clone(), d, cx);
-                                                })
-                                            }));
-                                        }
-                                        app_settings::MenuItemKind::Rename => {
-                                            let p = SharedString::from(full_menu.clone());
-                                            let ent = entity.clone();
-                                            menu = menu.item(menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill).on_click({
-                                                window.listener_for(&ent, move |this, _, window, cx| {
-                                                    this.begin_inline_rename(p.clone(), window, cx);
-                                                    cx.notify();
-                                                })
-                                            }));
-                                        }
-                                        app_settings::MenuItemKind::Copy | app_settings::MenuItemKind::Cut => {
-                                            let cut = matches!(it.kind, app_settings::MenuItemKind::Cut);
-                                            let ent = entity.clone();
-                                            menu = menu.item(menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill).on_click({
-                                                window.listener_for(&ent, move |this, _, _, cx| {
-                                                    let paths: Vec<PathBuf> = if this.selected_set.is_empty() {
-                                                        vec![PathBuf::from(this.selected.as_ref().map(|s| s.as_ref()).unwrap_or(""))]
-                                                    } else {
-                                                        this.selected_set.iter().map(|s| PathBuf::from(s.as_ref())).collect()
-                                                    };
-                                                    let _ = win_clipboard::set_files_on_clipboard(&paths, cut);
-                                                    cx.notify();
-                                                })
-                                            }));
-                                        }
-                                        app_settings::MenuItemKind::Paste => {
-                                            let ent = entity.clone();
-                                            menu = menu.item(menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill).on_click({
-                                                window.listener_for(&ent, move |_this, _, _, cx| {
-                                                    // Paste is handled best from workspace; keep shell verb fallback note.
-                                                    let _ = cx;
-                                                })
-                                            }));
-                                        }
-                                        app_settings::MenuItemKind::Delete => {
-                                            let ent = entity.clone();
-                                            menu = menu.item(menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill).on_click({
-                                                window.listener_for(&ent, move |this, _, _, cx| {
-                                                    let paths: Vec<PathBuf> = if this.selected_set.is_empty() {
-                                                        this.selected.iter().map(|s| PathBuf::from(s.as_ref())).collect()
-                                                    } else {
-                                                        this.selected_set.iter().map(|s| PathBuf::from(s.as_ref())).collect()
-                                                    };
-                                                    for p in paths {
-                                                        let _ = std::fs::remove_file(&p).or_else(|_| std::fs::remove_dir_all(&p));
-                                                    }
-                                                    this.refresh(cx);
-                                                })
-                                            }));
-                                        }
-                                        app_settings::MenuItemKind::ShellVerb { name } => {
-                                            let paths_r = full_menu.clone();
-                                            let verb = name.clone();
-                                            let is_dir_v = is_dir_menu;
-                                            let ent = entity.clone();
-                                            menu = menu.item(menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill).on_click({
-                                                window.listener_for(&ent, move |this, _, window, cx| {
-                                                    let p = PathBuf::from(paths_r.as_str());
-                                                    if verb.eq_ignore_ascii_case("properties") {
-                                                        open_shell_properties(paths_r.as_str());
-                                                    } else if verb.eq_ignore_ascii_case("refresh") {
-                                                        this.refresh(cx);
-                                                    } else if verb.eq_ignore_ascii_case("NewFolder") {
-                                                        let dir = PathBuf::from(this.path.as_ref());
-                                                        let mut dest = dir.join("新建文件夹");
-                                                        let mut i = 1u32;
-                                                        while dest.exists() {
-                                                            dest = dir.join(format!("新建文件夹 ({i})"));
-                                                            i += 1;
-                                                        }
-                                                        if std::fs::create_dir_all(&dest).is_ok() {
-                                                            let s = SharedString::from(dest.to_string_lossy().to_string());
-                                                            this.begin_inline_rename(s, window, cx);
-                                                        }
-                                                        this.refresh(cx);
-                                                    } else if verb.eq_ignore_ascii_case("contextmenu")
-                                                        || verb.eq_ignore_ascii_case("openas")
-                                                    {
-                                                        let paths = if this.selected_set.is_empty() {
-                                                            vec![p]
-                                                        } else {
-                                                            this.selected_set.iter().map(|s| PathBuf::from(s.as_ref())).collect()
-                                                        };
-                                                        let (sx, sy) = win_shell_menu::cursor_pos();
-                                                        let _ = win_shell_menu::show_shell_context_menu(&paths, sx, sy);
-                                                    } else if verb.eq_ignore_ascii_case("sendtoplaces")
-                                                        || verb.eq_ignore_ascii_case("sendtoapps")
-                                                    {
-                                                        let full = paths_r.clone();
-                                                        let is_apps = verb.eq_ignore_ascii_case("sendtoapps");
-                                                        let name = PathBuf::from(&full)
-                                                            .file_stem()
-                                                            .map(|s| s.to_string_lossy().to_string())
-                                                            .unwrap_or_else(|| full.clone());
-                                                        let mut s = app_settings::load();
-                                                        let tab: u8 = if is_apps { 1 } else { 0 };
-                                                        s.add_shortcut(tab, None, &full, &name);
-                                                        let _ = app_settings::save(&s);
-                                                        if let Some(w) = this.left_dock.as_ref() {
-                                                            if let Some(ld) = w.upgrade() {
-                                                                ld.update(cx, |d, cx| {
-                                                                    d.reload_trees(cx);
-                                                                    if is_apps {
-                                                                        d.set_tab(1, cx);
-                                                                    }
-                                                                });
-                                                            }
-                                                        }
-                                                        this.set_status(
-                                                            if is_apps { "已添加到应用" } else { "已添加到位置" },
-                                                            cx,
-                                                        );
-                                                    } else if dispatch_layout_verb(
-                                                        &this.workspace,
-                                                        &verb,
-                                                        window,
-                                                        cx,
-                                                    ) {
-                                                        // layout-* handled on StoryWorkspace — never fall through to shell menu.
-                                                    } else {
-                                                        let paths = vec![p];
-                                                        let (sx, sy) = win_shell_menu::cursor_pos();
-                                                        let _ = win_shell_menu::show_shell_context_menu(&paths, sx, sy);
-                                                    }
-                                                    let _ = is_dir_v;
-                                                    cx.notify();
-                                                })
-                                            }));
-                                        }
-                                    }
+                                        menu
+                                    })
+                                    .into_any_element()
+                                } else {
+                                    wrap.into_any_element()
                                 }
-                                menu
-                            })
-                            .into_any_element()
-                            } else {
-                            row.into_any_element()
-                            }
-                        }
-                        })
-                    });
-                        if bg_native {
-                            let items = bg_items;
-                            let entity = bg_entity;
-                            let folder = bg_folder;
-                            let blank_id = format!("files-blank-{}", self.name);
-                            // Show Blank + Universal (+ separators). Do NOT hard-gate on id whitelist
-                            // or 「通用」items marked Universal never appear on blank right-click.
-                            files_scroll
-                                .child(
-                                    div()
-                                        .id(blank_id)
-                                        .flex_1()
-                                        .min_h(px(48.))
-                                        .w_full()
-                                        .context_menu(move |menu, window, _cx| {
-                            let mut menu = menu;
-                            for it in items.iter().filter(|i| {
-                                if !i.visible {
-                                    return false;
-                                }
-                                matches!(
-                                    i.scope,
-                                    app_settings::MenuScope::Blank
-                                        | app_settings::MenuScope::Universal
-                                ) || matches!(
-                                    i.kind,
-                                    app_settings::MenuItemKind::Separator
-                                )
-                            }) {
-                                match &it.kind {
-                                    app_settings::MenuItemKind::Paste => {
-                                        let ent = entity.clone();
-                                        menu = menu.item(
-                                            menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill).on_click({
-                                                window.listener_for(&ent, move |this, _, _, cx| {
-                                                    this.set_status(
-                                                        "请用 Ctrl+V 或工具栏粘贴",
-                                                        cx,
-                                                    );
-                                                })
-                                            }),
-                                        );
-                                    }
-                                    app_settings::MenuItemKind::ShellVerb { name } => {
-                                        let verb = name.clone();
-                                        let ent = entity.clone();
-                                        let folder_r = folder.clone();
-                                        menu = menu.item(
-                                            menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill).on_click({
-                                                window.listener_for(&ent, move |this, _, window, cx| {
-                                                    let dir = PathBuf::from(folder_r.as_ref());
-                                                    if verb.eq_ignore_ascii_case("properties") {
-                                                        open_shell_properties(folder_r.as_str());
-                                                    } else if verb.eq_ignore_ascii_case("refresh") {
-                                                        this.refresh(cx);
-                                                    } else if verb.eq_ignore_ascii_case("NewFolder") {
-                                                        let mut dest = dir.join("新建文件夹");
-                                                        let mut i = 1u32;
-                                                        while dest.exists() {
-                                                            dest = dir.join(format!("新建文件夹({i})"));
-                                                            i += 1;
-                                                        }
-                                                        if std::fs::create_dir_all(&dest).is_ok() {
-                                                            let s = SharedString::from(
-                                                                dest.to_string_lossy().to_string(),
-                                                            );
-                                                            this.begin_inline_rename(s, window, cx);
-                                                        }
-                                                        this.refresh(cx);
-                                                    } else if verb.eq_ignore_ascii_case("contextmenu") {
-                                                        let (sx, sy) = win_shell_menu::cursor_pos();
-                                                        let _ = win_shell_menu::show_shell_background_menu(
-                                                            &dir, sx, sy,
-                                                        );
-                                                    } else if dispatch_layout_verb(
-                                                        &this.workspace,
-                                                        &verb,
-                                                        window,
-                                                        cx,
-                                                    ) {
-                                                        // layout-* → StoryWorkspace; do not open Explorer background menu.
-                                                    } else {
-                                                        let (sx, sy) = win_shell_menu::cursor_pos();
-                                                        let _ = win_shell_menu::show_shell_background_menu(
-                                                            &dir, sx, sy,
-                                                        );
-                                                    }
-                                                    cx.notify();
-                                                })
-                                            }),
-                                        );
-                                    }
-                                    app_settings::MenuItemKind::Separator => {
-                                        menu = menu.separator();
-                                    }
-                                    _ => {
-                                        // Universal verbs without a blank-specific arm: show disabled label so scope is honest.
-                                        menu = menu.item(
-                                            menu_item_for_verb(it.label.clone(), &it.id, border, menu_fill)
-                                                .disabled(true),
-                                        );
-                                    }
-                                }
-                            }
-                            menu
-                                }),
-                                )
-                                .into_any_element()
-                        } else {
-                            files_scroll.into_any_element()
-                        }
+                            });
+                        files_scroll.into_any_element()
                     }) // files-scroll
             })
     }
@@ -6432,11 +9107,7 @@ enum PaneLayout {
 }
 
 impl PaneLayout {
-    fn find_and_replace_leaf(
-        &mut self,
-        target: &str,
-        replace: PaneLayout,
-    ) -> bool {
+    fn find_and_replace_leaf(&mut self, target: &str, replace: PaneLayout) -> bool {
         match self {
             PaneLayout::Leaf(id) if id.as_ref() == target => {
                 *self = replace;
@@ -6460,12 +9131,11 @@ impl PaneLayout {
         }
     }
 
+    #[allow(dead_code)]
     fn leaf_count(&self) -> usize {
         match self {
             PaneLayout::Leaf(_) => 1,
-            PaneLayout::Split { first, second, .. } => {
-                first.leaf_count() + second.leaf_count()
-            }
+            PaneLayout::Split { first, second, .. } => first.leaf_count() + second.leaf_count(),
         }
     }
 
@@ -6604,7 +9274,10 @@ impl PaneLayout {
         match self {
             PaneLayout::Leaf(_) => false,
             PaneLayout::Split {
-                first, second, ratio, ..
+                first,
+                second,
+                ratio,
+                ..
             } => {
                 if idx + 1 >= segs.len() {
                     *ratio = r;
@@ -6622,7 +9295,6 @@ impl PaneLayout {
 }
 
 const MAX_PANES: usize = 6;
-
 
 /// Run a layout-* ShellVerb on StoryWorkspace. Returns true if consumed (incl. unknown layout-*).
 ///
@@ -6673,13 +9345,13 @@ fn dispatch_layout_verb(
                     w.dock_area.update(cx, |dock, cx| {
                         dock.toggle_dock(DockPlacement::Left, window, cx);
                     });
-                    w.set_status("已切换左侧停靠栏", cx);
+                    w.set_status("left dock toggled", cx);
                 }
                 "layout-toggle-right" => {
                     w.dock_area.update(cx, |dock, cx| {
                         dock.toggle_dock(DockPlacement::Right, window, cx);
                     });
-                    w.set_status("已切换右侧预览栏", cx);
+                    w.set_status("right preview toggled", cx);
                 }
                 _ => {
                     // Unknown layout-* — consume without system menu.
@@ -6690,15 +9362,94 @@ fn dispatch_layout_verb(
     true
 }
 
+fn unique_name_in(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let file = if ext.is_empty() {
+        stem.to_string()
+    } else {
+        format!("{stem}.{ext}")
+    };
+    let mut dest = dir.join(&file);
+    let mut i = 1u32;
+    while dest.exists() {
+        let file = if ext.is_empty() {
+            format!("{stem} ({i})")
+        } else {
+            format!("{stem} ({i}).{ext}")
+        };
+        dest = dir.join(file);
+        i += 1;
+    }
+    dest
+}
+
+fn create_windows_shortcut(target: &Path, dest_lnk: &Path) {
+    let dest = dest_lnk.to_string_lossy().replace('\'', "''");
+    let tgt = target.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{dest}'); $s.TargetPath = '{tgt}'; $s.Save()"
+    );
+    let _ = win_spawn::quiet(std::process::Command::new("powershell").args([
+        "-NoProfile",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        &script,
+    ]))
+    .spawn();
+}
+
+fn shell_verb_is_copy_as_path(verb: &str, item_id: &str) -> bool {
+    item_id == "copy-as-path"
+        || verb.eq_ignore_ascii_case("copyaspath")
+        || verb.eq_ignore_ascii_case("copypath")
+        || verb.eq_ignore_ascii_case("copy_as_path")
+}
+
+fn defer_copy_path_to_clipboard(
+    workspace: &Option<WeakEntity<StoryWorkspace>>,
+    text: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let ws = workspace.clone();
+    window.defer(cx, move |_, cx| {
+        copy_path_to_clipboard(&ws, &text, cx);
+    });
+}
 
 /// Popup row: all verbs use the same Tabler/Icon path (left-aligned with siblings).
-fn menu_item_for_verb(label: impl Into<SharedString>, id: &str, _border: Hsla, _fill: Hsla) -> PopupMenuItem {
+fn copy_path_to_clipboard(
+    workspace: &Option<WeakEntity<StoryWorkspace>>,
+    text: &str,
+    cx: &mut App,
+) {
+    match win_clipboard::set_text(text) {
+        Ok(()) => {
+            if let Some(ws) = workspace.as_ref().and_then(|w| w.upgrade()) {
+                ws.update(cx, |w, cx| {
+                    w.set_status(format!("copied path: {text}"), cx);
+                });
+            }
+        }
+        Err(e) => {
+            if let Some(ws) = workspace.as_ref().and_then(|w| w.upgrade()) {
+                ws.update(cx, |w, cx| {
+                    w.set_status(format!("clipboard copy failed: {e}"), cx);
+                });
+            }
+        }
+    }
+}
+
+fn menu_item_for_verb(
+    label: impl Into<SharedString>,
+    id: &str,
+    _border: Hsla,
+    _fill: Hsla,
+) -> PopupMenuItem {
     let label: SharedString = label.into();
     PopupMenuItem::new(label).icon(menu_icons::icon_for_verb(id))
 }
-
-
-
 
 #[derive(Clone)]
 struct TabPaneState {
@@ -6710,7 +9461,7 @@ struct CenterShell {
     workspace_tabs: Vec<(usize, SharedString)>,
     /// Tab ids that are pinned (Close Tab skips these).
     pinned_tabs: std::collections::HashSet<usize>,
-    /// Per-tab accent color (hex) from 「调色」.
+    /// Per-tab accent color (hex) from 'Tint'.
     tab_colors: std::collections::HashMap<usize, String>,
     /// Per-tab mid pane paths (keyed by tab id).
     tab_states: std::collections::HashMap<usize, TabPaneState>,
@@ -6759,26 +9510,27 @@ impl CenterShell {
                 cx.observe(mid, |_, _, cx| cx.notify()).detach();
             }
             Self {
-            workspace_tabs: vec![
-                (1, SharedString::from("页签1")),
-                (2, SharedString::from("页签2")),
-                (3, SharedString::from("页签3")),
-            ],
-            pinned_tabs: std::collections::HashSet::new(),
-            tab_colors: std::collections::HashMap::new(),
-            tab_states,
-            active_tab: 0,
-            tab_anim_from: 0,
-            tab_anim_epoch: 0,
-            next_tab_id: 4,
-            panes,
-            layout,
-            next_pane_seq: 3,
-            pane_split_drag: None,
-            mid_left,
-            mid_right,
-            focus_handle: cx.focus_handle(),
-        }})
+                workspace_tabs: vec![
+                    (1, SharedString::from("Tab 1")),
+                    (2, SharedString::from("Tab 2")),
+                    (3, SharedString::from("Tab 3")),
+                ],
+                pinned_tabs: std::collections::HashSet::new(),
+                tab_colors: std::collections::HashMap::new(),
+                tab_states,
+                active_tab: 0,
+                tab_anim_from: 0,
+                tab_anim_epoch: 0,
+                next_tab_id: 4,
+                panes,
+                layout,
+                next_pane_seq: 3,
+                pane_split_drag: None,
+                mid_left,
+                mid_right,
+                focus_handle: cx.focus_handle(),
+            }
+        })
     }
 
     fn all_panes(&self) -> Vec<Entity<MidColumnPanel>> {
@@ -6797,6 +9549,15 @@ impl CenterShell {
         self.panes.get(id).cloned()
     }
 
+    /// The open search-results pane, if any. Type-through and repeat Enter
+    /// reuse it instead of spawning panes or opening the hits dropdown.
+    fn search_pane(&self, cx: &App) -> Option<(SharedString, Entity<MidColumnPanel>)> {
+        self.panes
+            .iter()
+            .find(|(_, m)| matches!(m.read(cx).provider, PaneProvider::Search { .. }))
+            .map(|(id, m)| (SharedString::from(id.clone()), m.clone()))
+    }
+
     /// Insert a new pane on `side` of the currently active leaf. Returns new pane id or Err status.
     fn add_pane_relative(
         &mut self,
@@ -6805,9 +9566,7 @@ impl CenterShell {
         cx: &mut Context<Self>,
     ) -> Result<SharedString, SharedString> {
         if self.panes.len() >= MAX_PANES {
-            return Err(SharedString::from(format!(
-                "最多 {MAX_PANES} 个窗格"
-            )));
+            return Err(SharedString::from(format!("at most {MAX_PANES} panes")));
         }
         let active_id = pane_sel.read(cx).active.clone();
         let active_path = self
@@ -6832,7 +9591,7 @@ impl CenterShell {
         let selection_rgb = src.selection_rgb;
         let cross_pane_copy = src.cross_pane_copy;
         let suppress_tooltips = src.suppress_tooltips;
-        drop(src);
+        let _ = src;
         new_mid.update(cx, |p, cx| {
             p.left_dock = ld;
             p.workspace = ws;
@@ -6877,7 +9636,10 @@ impl CenterShell {
             second,
             ratio: 0.5,
         };
-        if !self.layout.find_and_replace_leaf(active_id.as_ref(), replace) {
+        if !self
+            .layout
+            .find_and_replace_leaf(active_id.as_ref(), replace)
+        {
             // Fallback: if active leaf missing, attach as right of root.
             self.layout = PaneLayout::Split {
                 dir: PaneSplitDir::Horizontal,
@@ -6903,12 +9665,12 @@ impl CenterShell {
         cx: &mut Context<Self>,
     ) -> Result<(), SharedString> {
         if self.panes.len() <= 1 {
-            return Err(SharedString::from("至少保留一个窗格"));
+            return Err(SharedString::from("keep at least one pane"));
         }
         let active_id = pane_sel.read(cx).active.clone();
         let id_key = active_id.as_ref().to_string();
         if !self.layout.close_leaf(active_id.as_ref()) {
-            return Err(SharedString::from("无法关闭窗格"));
+            return Err(SharedString::from("cannot close the pane"));
         }
         self.panes.remove(&id_key);
         self.layout.equalize();
@@ -7074,7 +9836,6 @@ impl CenterShell {
         }
     }
 
-
     fn save_active_tab_paths(&mut self, cx: &mut Context<Self>) {
         if let Some((id, _)) = self.workspace_tabs.get(self.active_tab) {
             let id = *id;
@@ -7157,7 +9918,7 @@ impl CenterShell {
             },
         );
         self.workspace_tabs
-            .push((id, SharedString::from(format!("页签{id}"))));
+            .push((id, SharedString::from(format!("Tab {id}"))));
         let new_ix = self.workspace_tabs.len() - 1;
         self.tab_anim_from = self.active_tab;
         self.active_tab = new_ix;
@@ -7221,7 +9982,12 @@ impl CenterShell {
         }
     }
 
-    fn rename_workspace_tab(&mut self, ix: usize, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+    fn rename_workspace_tab(
+        &mut self,
+        ix: usize,
+        name: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         let name = name.into();
         let trimmed = name.to_string();
         let trimmed = trimmed.trim();
@@ -7236,7 +10002,9 @@ impl CenterShell {
     }
 
     fn persist_session(&self, cx: &App) {
+        // search:// tabs are ephemeral: never persisted, never restored.
         let mut tabs = Vec::new();
+        let mut active_slot = 0usize;
         for (ix, (id, title)) in self.workspace_tabs.iter().enumerate() {
             let (left, right) = if ix == self.active_tab {
                 (
@@ -7251,6 +10019,12 @@ impl CenterShell {
                     self.mid_right.read(cx).path.to_string(),
                 )
             };
+            if left.starts_with("search://") || right.starts_with("search://") {
+                continue;
+            }
+            if ix == self.active_tab {
+                active_slot = tabs.len();
+            }
             tabs.push(session::SessionTab {
                 id: *id,
                 title: title.to_string(),
@@ -7260,13 +10034,12 @@ impl CenterShell {
                 right_path: right,
             });
         }
+        if tabs.is_empty() {
+            return;
+        }
         let appearance = session::load_session().and_then(|s| s.appearance);
-        let state = session::make_state_with_appearance(
-            self.active_tab,
-            self.next_tab_id,
-            tabs,
-            appearance,
-        );
+        let state =
+            session::make_state_with_appearance(active_slot, self.next_tab_id, tabs, appearance);
         let _ = session::save_session(&state);
     }
 }
@@ -7322,7 +10095,8 @@ impl Render for CenterShell {
             .min_h_0()
             .overflow_hidden()
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
-                let Some((path, horiz, start_pos, start_ratio)) = this.pane_split_drag.clone() else {
+                let Some((path, horiz, start_pos, start_ratio)) = this.pane_split_drag.clone()
+                else {
                     return;
                 };
                 // Button released outside / missed mouse_up → stop sticking to cursor.
@@ -7379,6 +10153,18 @@ struct PickPrompt {
     title: SharedString,
     items: Vec<SharedString>,
     index: usize,
+    action: PickAction,
+}
+
+/// What activating a pick row does.
+enum PickAction {
+    /// Navigate the active pane to the chosen path.
+    Navigate,
+    /// Run the chosen opener rule on `path` (or system open for the last row).
+    OpenWith {
+        path: PathBuf,
+        rules: Vec<yazi_cfg::OpenerRule>,
+    },
 }
 
 enum PasteConflictPolicy {
@@ -7400,7 +10186,6 @@ enum ClipKind {
     Cut,
 }
 
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BgTaskState {
     Running,
@@ -7417,46 +10202,50 @@ struct BgTask {
     done: u64,
     total: u64,
     eta: SharedString,
-    kind: SharedString, // 复制/移动/删除
+    kind: SharedString, // copy/move/delete
     state: BgTaskState,
     cancel: Arc<AtomicBool>,
+    /// Captured stdout/stderr tail for process tasks (shell --block).
+    output: Option<SharedString>,
 }
 
 impl BgTask {
     fn pct(&self) -> u32 {
-        if self.total == 0 {
-            0
-        } else {
-            ((self.done * 100) / self.total).min(100) as u32
-        }
+        self.done
+            .saturating_mul(100)
+            .checked_div(self.total)
+            .map(|v| v.min(100) as u32)
+            .unwrap_or(0)
     }
 
     fn state_label(&self) -> &'static str {
         match self.state {
-            BgTaskState::Running => "运行中",
-            BgTaskState::Done => "完成",
-            BgTaskState::Failed => "失败",
-            BgTaskState::Cancelled => "已取消",
+            BgTaskState::Running => "running",
+            BgTaskState::Done => "done",
+            BgTaskState::Failed => "failed",
+            BgTaskState::Cancelled => "cancelled",
         }
     }
 }
 
 pub struct StoryWorkspace {
     dock_area: Entity<DockArea>,
+    #[allow(dead_code)]
     skin: Rc<DockSkin>,
+    #[allow(dead_code)]
     last_layout_state: Option<DockAreaState>,
     _save_layout_task: Option<Task<()>>,
-    search_input: Entity<InputState>,
-    recursive_search: bool,
-    /// Magnifier lit: search only the active pane folder; unlit: all disks.
-    search_local_folder: bool,
-    /// Last applied search placeholder (avoid set_placeholder notify loops).
-    search_ph_cache: String,
     pane_sel: Entity<PaneSelection>,
     center_shell: Entity<CenterShell>,
     mid_left: Entity<MidColumnPanel>,
     mid_right: Entity<MidColumnPanel>,
     clipboard: Option<(ClipKind, Vec<PathBuf>)>,
+    /// Remote-pane copy buffer: (session snapshot, remote absolute paths).
+    remote_clipboard: Option<(yazi_remote::RemoteSession, Vec<String>)>,
+    /// Archive-pane copy buffer: (zip path, inner entry paths). Paste extracts.
+    archive_clipboard: Option<(PathBuf, Vec<String>)>,
+    /// Last applied window title (yazi title_format consumption).
+    last_window_title: String,
     status_msg: SharedString,
     yazi_cfg: yazi_cfg::YaziConfigSummary,
     chooser: yazi_chooser::ChooserMode,
@@ -7486,6 +10275,15 @@ pub struct StoryWorkspace {
     bulk_create_open: bool,
     bulk_create_is_dir: bool,
     bulk_create_draft: String,
+    shell_cmd_open: bool,
+    shell_cmd_draft: String,
+    shell_cmd_block: bool,
+    shell_cmd_history: Vec<String>,
+    /// PATH command-name candidates for the bare first word.
+    shell_cmd_candidates: Vec<String>,
+    /// Opener rules editor overlay (name;exts;run draft + row delete).
+    openers_open: bool,
+    opener_draft: String,
     /// Help / keybinding overlay (F1 / Ctrl+/).
     help_open: bool,
     /// Floating quick-look peek overlay (Ctrl+Shift+P).
@@ -7494,28 +10292,30 @@ pub struct StoryWorkspace {
     confirm_prompt: Option<ConfirmPrompt>,
     /// Generic pick list overlay.
     pick_prompt: Option<PickPrompt>,
-    /// Content search mode (rg) when recursive search is on.
-    content_search: bool,
     /// Local DDS / ya-emit hub.
     dds_hub: Option<yazi_dds::DdsHub>,
     /// Weak handle to right-dock PreviewPanel for [ ] seek.
     preview_panel: Option<WeakEntity<PreviewPanel>>,
     /// Pane listing error (VFS / local) status line.
+    #[allow(dead_code)]
     pane_list_error: Option<SharedString>,
     conflict_prompt: Option<PasteConflict>,
-    search_hits: Vec<yazi_search::SearchHit>,
-    search_hits_open: bool,
-    /// Root for tree-shaped local search results (None = all-disk forest).
-    search_tree_root: Option<PathBuf>,
-    search_needle: String,
-    /// Bumped on each chrome-search request; stale bg results are ignored.
-    search_gen: u64,
-    search_busy: bool,
-    _search_task: Option<Task<()>>,
-    search_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     bg_tasks: Vec<BgTask>,
     next_task_id: u64,
     tasks_open: bool,
+    /// App-trash browser overlay (soft-delete slots under %TEMP%).
+    trash_open: bool,
+    trash_entries: Vec<TrashEntry>,
+    /// `trash:`/`sftp://` location handed up from a path bar; routed in render.
+    pending_overlay_location: Option<String>,
+    /// System recycle bin rows (loaded async via Shell.Application).
+    sys_trash_entries: Vec<win_recycle::RecycleItem>,
+    sys_trash_loading: bool,
+    /// Queued file ops awaiting Finished events: op_id -> semantics.
+    pending_ops: HashMap<u64, PendingOpKind>,
+    /// Queued op -> background task row for progress/cancel.
+    op_tasks: HashMap<u64, u64>,
+    #[allow(dead_code)]
     layout_cycle: u8,
     undo_stack: Vec<EditOp>,
     redo_stack: Vec<EditOp>,
@@ -7531,6 +10331,23 @@ pub struct StoryWorkspace {
     spotter_open: bool,
     spotter_input: Entity<InputState>,
     spotter_index: usize,
+    /// Ctrl+F filename-search popup (MFT index / walker results).
+    search_pop_open: bool,
+    search_pop_input: Entity<InputState>,
+    search_pop_index: usize,
+    search_pop_hits: Vec<SearchPopHit>,
+    search_pop_gen: u64,
+    /// A query worker is in-flight; further kicks just let it re-read the
+    /// input on completion instead of stacking threads.
+    search_pop_running: bool,
+    search_pop_loading: bool,
+    search_pop_backend: Option<SharedString>,
+    /// Grace window after opening: swallow the replayed stray `f` keystroke.
+    search_pop_armed_at: Option<Instant>,
+    /// Set when a close path has no Window (event subscription); consumed in
+    /// render to hand keyboard focus back to the active pane.
+    search_pop_refocus: bool,
+    _search_pop_task: Option<Task<()>>,
     /// which-key leader hint.
     which_key_open: bool,
     _which_key_task: Option<Task<()>>,
@@ -7541,7 +10358,9 @@ pub struct StoryWorkspace {
     _fs_watch_tasks: Vec<Task<()>>,
     session_fingerprint: u64,
     /// Debounce pending fingerprint refresh.
+    #[allow(dead_code)]
     fs_debounce_left: Option<SharedString>,
+    #[allow(dead_code)]
     fs_debounce_right: Option<SharedString>,
     /// Optional native watches (Windows).
     _dir_watch_left: Option<win_dir_watch::DirWatch>,
@@ -7569,16 +10388,38 @@ pub struct StoryWorkspace {
     remote_key_input: Entity<InputState>,
     remote_pass_input: Entity<InputState>,
     remote_path_input: Entity<InputState>,
-    /// Settings Gallery demo state (tab 4) — not persisted.
-    gallery_toggle_a: bool,
-    gallery_toggle_b: bool,
-    gallery_select: u8,
-    gallery_input: Entity<InputState>,
-    gallery_step: i32,
-    gallery_card: u8,
-    gallery_radio: u8,
-    gallery_segment: u8,
-    gallery_disabled_on: bool,
+    remote_batch_input: Entity<InputState>,
+    about_update_status: SharedString,
+    about_update_checking: bool,
+    /// Self-update pipeline state (GitHub Releases).
+    update_state: UpdateState,
+    /// Poller task that feeds Downloading progress while curl streams.
+    _update_task: Option<Task<()>>,
+    /// Cached `text_system().all_font_names()` for settings font pickers.
+    settings_font_names: Vec<String>,
+    /// Subset of `settings_font_names` that can render basic CJK probes.
+    settings_font_names_cjk: Vec<String>,
+    settings_font_select_cjk: Entity<SelectState<SearchableVec<SharedString>>>,
+    settings_font_select_western: Entity<SelectState<SearchableVec<SharedString>>>,
+    settings_font_select_mono: Entity<SelectState<SearchableVec<SharedString>>>,
+    settings_font_select_lists_ready: bool,
+}
+
+/// Self-update pipeline state. `Available` turns the titlebar owl green;
+/// `Downloading` drives the progress bar left of it.
+#[derive(Clone)]
+enum UpdateState {
+    Idle,
+    Available(app_update::UpdateInfo),
+    Downloading {
+        version: String,
+        received: u64,
+        total: u64,
+        /// Staged file being written by the curl thread.
+        dest: PathBuf,
+    },
+    Applying,
+    Failed(SharedString),
 }
 
 struct DockAreaTab {
@@ -7600,32 +10441,13 @@ impl StoryWorkspace {
         let mid_left = center_shell.read(cx).mid_left.clone();
         let mid_right = center_shell.read(cx).mid_right.clone();
         let preview_panel_weak = preview_panel.downgrade();
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜索所有磁盘"));
-        cx.subscribe(&search_input, |this, _input, event, cx| {
-            match event {
-                InputEvent::Change => {
-                    this.apply_search_filter(cx);
-                }
-                InputEvent::Blur => {
-                    // Outside click / focus move: stop filter key-capture.
-                    this.active_mid(cx).update(cx, |m, cx| {
-                        if m.filter_focused {
-                            m.filter_focused = false;
-                            cx.notify();
-                        }
-                    });
-                }
-                _ => {}
-            }
-        })
-        .detach();
         cx.subscribe(&pane_sel, |this, sel, _, cx| {
-            let (status, do_refresh, commit_tab) = sel.update(cx, |s, _| {
+            let (status, do_refresh, commit_tab, pending_loc) = sel.update(cx, |s, _| {
                 (
                     s.shell_op_status.take(),
                     std::mem::take(&mut s.pending_refresh_mids),
                     std::mem::take(&mut s.pending_tab_rename_commit),
+                    s.pending_location.take(),
                 )
             });
             if let Some(msg) = status {
@@ -7642,23 +10464,34 @@ impl StoryWorkspace {
             if commit_tab && this.tab_rename_ix.is_some() {
                 this.apply_tab_rename(cx);
             }
+            if let Some(loc) = pending_loc {
+                this.pending_overlay_location = Some(loc);
+            }
             cx.notify();
-        }).detach();
+        })
+        .detach();
+
+        let empty_font_list = SearchableVec::new(Vec::<SharedString>::new());
+        let settings_font_select_cjk = cx
+            .new(|cx| SelectState::new(empty_font_list.clone(), None, window, cx).searchable(true));
+        let settings_font_select_western = cx
+            .new(|cx| SelectState::new(empty_font_list.clone(), None, window, cx).searchable(true));
+        let settings_font_select_mono = cx
+            .new(|cx| SelectState::new(empty_font_list.clone(), None, window, cx).searchable(true));
 
         let mut this = Self {
             dock_area,
             skin,
             last_layout_state: None,
             _save_layout_task: None,
-            search_input,
-            recursive_search: false,
-            search_local_folder: false,
-            search_ph_cache: "搜索所有磁盘".into(),
             pane_sel,
             center_shell,
             mid_left,
             mid_right,
             clipboard: None,
+            remote_clipboard: None,
+            archive_clipboard: None,
+            last_window_title: String::new(),
             status_msg: SharedString::from(""),
             yazi_cfg: yazi_cfg::load_yazi_config(),
             chooser: yazi_chooser::ChooserMode::parse_args(std::env::args()),
@@ -7674,13 +10507,11 @@ impl StoryWorkspace {
             remote_session: yazi_remote::default_session(),
             remote_entries: Vec::new(),
             remote_selected: None,
-            remote_status: SharedString::from(
-                if yazi_remote::ssh_available() {
-                    "填写主机后点「连接」。支持密钥或密码（SSH_ASKPASS）。"
-                } else {
-                    yazi_remote::openssh_install_hint()
-                }
-            ),
+            remote_status: SharedString::from(if yazi_remote::ssh_available() {
+                "Fill in the host and click Connect. Key or password auth supported (SSH_ASKPASS)."
+            } else {
+                yazi_remote::openssh_install_hint()
+            }),
             remote_bookmarks: yazi_remote::load_bookmarks(),
             remote_connected: false,
             keymap_open: false,
@@ -7689,26 +10520,31 @@ impl StoryWorkspace {
             bulk_create_open: false,
             bulk_create_is_dir: false,
             bulk_create_draft: String::new(),
+            shell_cmd_open: false,
+            shell_cmd_draft: String::new(),
+            shell_cmd_block: false,
+            shell_cmd_history: Vec::new(),
+            shell_cmd_candidates: Vec::new(),
+            openers_open: false,
+            opener_draft: String::new(),
             help_open: false,
             quick_look_open: false,
             confirm_prompt: None,
             pick_prompt: None,
-            content_search: false,
             dds_hub: yazi_dds::DdsHub::start().ok(),
             preview_panel: Some(preview_panel_weak),
             pane_list_error: None,
             conflict_prompt: None,
-            search_hits: Vec::new(),
-            search_hits_open: false,
-            search_tree_root: None,
-            search_needle: String::new(),
-            search_gen: 0,
-            search_busy: false,
-            _search_task: None,
-            search_cancel: None,
             bg_tasks: Vec::new(),
             next_task_id: 1,
             tasks_open: false,
+            trash_open: false,
+            trash_entries: Vec::new(),
+            pending_overlay_location: None,
+            sys_trash_entries: Vec::new(),
+            sys_trash_loading: false,
+            pending_ops: HashMap::new(),
+            op_tasks: HashMap::new(),
             layout_cycle: 0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -7719,24 +10555,38 @@ impl StoryWorkspace {
             tab_rename_input: cx.new(|cx| InputState::new(window, cx)),
             tab_rename_commit_on_blur: false,
             spotter_open: false,
-            spotter_input: cx.new(|cx| InputState::new(window, cx).placeholder("快速跳转…")),
-            settings_theme_input: cx.new(|cx| InputState::new(window, cx).placeholder("主题名称")),
-            remote_host_input: cx.new(|cx| InputState::new(window, cx).placeholder("主机")),
+            spotter_input: cx.new(|cx| InputState::new(window, cx).placeholder("Jump to...")),
+            settings_theme_input: cx.new(|cx| InputState::new(window, cx).placeholder("Theme name")),
+            remote_host_input: cx.new(|cx| InputState::new(window, cx).placeholder("Host")),
             remote_port_input: cx.new(|cx| InputState::new(window, cx).placeholder("22")),
-            remote_user_input: cx.new(|cx| InputState::new(window, cx).placeholder("用户")),
-            remote_key_input: cx.new(|cx| InputState::new(window, cx).placeholder("密钥路径")),
-            remote_pass_input: cx.new(|cx| InputState::new(window, cx).placeholder("密码")),
-            remote_path_input: cx.new(|cx| InputState::new(window, cx).placeholder("远程路径")),
-            gallery_toggle_a: true,
-            gallery_toggle_b: false,
-            gallery_select: 1,
-            gallery_input: cx.new(|cx| InputState::new(window, cx).placeholder("示例占位文字…")),
-            gallery_step: 4,
-            gallery_card: 1,
-            gallery_radio: 0,
-            gallery_segment: 1,
-            gallery_disabled_on: false,
+            remote_user_input: cx.new(|cx| InputState::new(window, cx).placeholder("User")),
+            remote_key_input: cx.new(|cx| InputState::new(window, cx).placeholder("Key path")),
+            remote_pass_input: cx.new(|cx| InputState::new(window, cx).placeholder("Password")),
+            remote_path_input: cx.new(|cx| InputState::new(window, cx).placeholder("Remote path")),
+            remote_batch_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("sftp batch: mkdir x; -rm y")),
+            about_update_status: SharedString::default(),
+            about_update_checking: false,
+            update_state: UpdateState::Idle,
+            _update_task: None,
+            settings_font_names: Vec::new(),
+            settings_font_names_cjk: Vec::new(),
+            settings_font_select_cjk,
+            settings_font_select_western,
+            settings_font_select_mono,
+            settings_font_select_lists_ready: false,
             spotter_index: 0,
+            search_pop_open: false,
+            search_pop_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search file names...")),
+            search_pop_index: 0,
+            search_pop_hits: Vec::new(),
+            search_pop_gen: 0,
+            search_pop_running: false,
+            search_pop_loading: false,
+            search_pop_backend: None,
+            search_pop_armed_at: None,
+            search_pop_refocus: false,
+            _search_pop_task: None,
             which_key_open: false,
             _which_key_task: None,
             _session_save_task: None,
@@ -7747,7 +10597,11 @@ impl StoryWorkspace {
             fs_debounce_right: None,
             _dir_watch_left: None,
             _dir_watch_right: None,
-            appearance: if cx.theme().mode.is_dark() { "dark".into() } else { "light".into() },
+            appearance: if cx.theme().mode.is_dark() {
+                "dark".into()
+            } else {
+                "light".into()
+            },
             remote_rename_draft: String::new(),
             remote_mkdir_name: "new_folder".into(),
             app_settings: app_settings::load(),
@@ -7755,19 +10609,32 @@ impl StoryWorkspace {
             settings_tab: 0,
             settings_appearance_page: None,
             settings_menu_page: None,
-            settings_float: ui_float_win::FloatWin::new("设置", 900., 600.),
-            remote_float: ui_float_win::FloatWin::new("远程 / SFTP", 780., 640.),
+            settings_float: ui_float_win::FloatWin::new("Settings", 900., 600.),
+            remote_float: ui_float_win::FloatWin::new("Remote / SFTP", 780., 640.),
             settings_color_pickers: None,
             // inputs already set above
         };
         yazi_remote::apply_last_to_session(&mut this.remote_session);
         if let Some(g) = this.app_settings.settings_float.clone() {
-            this.settings_float.x = g.x; this.settings_float.y = g.y;
-            this.settings_float.w = g.w; this.settings_float.h = g.h;
+            this.settings_float.x = g.x;
+            this.settings_float.y = g.y;
+            this.settings_float.w = g.w;
+            this.settings_float.h = g.h;
         }
         if let Some(g) = this.app_settings.remote_float.clone() {
-            this.remote_float.x = g.x; this.remote_float.y = g.y;
-            this.remote_float.w = g.w; this.remote_float.h = g.h;
+            this.remote_float.x = g.x;
+            this.remote_float.y = g.y;
+            this.remote_float.w = g.w;
+            this.remote_float.h = g.h;
+        }
+        install_manage::ensure_portable_manifest();
+        if let Ok(old) = std::env::var("OWL_RELOCATE_FROM") {
+            if !old.is_empty() {
+                this.set_status(format!("Install moved. You may delete the old directory after verifying: {old}"), cx);
+                unsafe {
+                    std::env::remove_var("OWL_RELOCATE_FROM");
+                }
+            }
         }
         this.sync_session_to_remote_inputs(window, cx);
         this.subscribe_remote_inputs(cx);
@@ -7778,20 +10645,20 @@ impl StoryWorkspace {
         if this.app_settings.appearance == "dark" || this.app_settings.appearance == "light" {
             this.appearance = this.app_settings.appearance.clone();
         }
-        // Keep GPUI theme mode aligned with app_settings so body matches chrome.
+        // Always Theme::change so light_theme/dark_theme actually apply (reload
+        // even when mode already matches). Skip-if-equal left the first frame on
+        // kit Default Light / Dark tokens until the user clicked Theme.
         {
             let want_dark = this.appearance == "dark";
-            if want_dark != cx.theme().mode.is_dark() {
-                Theme::change(
-                    if want_dark {
-                        ThemeMode::Dark
-                    } else {
-                        ThemeMode::Light
-                    },
-                    Some(window),
-                    cx,
-                );
-            }
+            Theme::change(
+                if want_dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                },
+                Some(window),
+                cx,
+            );
             let kami = matches!(
                 this.app_settings.active_theme.as_deref(),
                 Some("Kami") | Some("Kami Light") | None
@@ -7801,26 +10668,34 @@ impl StoryWorkspace {
             }
             sync_chrome_surfaces(&this.app_settings, cx);
         }
-        // Re-pin Kami after story themes::init watch applies Default Light on ./themes.
+        // Window is not always in the refresh list during `open_window`. Re-apply
+        // on the next tick the same way Theme does (Theme::change + chrome pin).
         {
             let appearance = this.appearance.clone();
             let kami = matches!(
                 this.app_settings.active_theme.as_deref(),
                 Some("Kami") | Some("Kami Light") | None
             );
-            if kami {
-                this._kami_repin_task = Some(cx.spawn(async move |this, mut cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(120))
-                        .await;
-                    this.update(cx, |this, cx| {
+            this._kami_repin_task = Some(cx.spawn_in(window, async move |this, window| {
+                window
+                    .background_executor()
+                    .timer(Duration::from_millis(0))
+                    .await;
+                this.update_in(window, |this, window, cx| {
+                    let mode = if appearance == "dark" {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    };
+                    Theme::change(mode, Some(window), cx);
+                    if kami {
                         Self::select_registry_kami(&appearance, cx);
-                        sync_chrome_surfaces(&this.app_settings, cx);
-                        cx.notify();
-                    })
-                    .ok();
-                }));
-            }
+                    }
+                    sync_chrome_surfaces(&this.app_settings, cx);
+                    cx.notify();
+                })
+                .ok();
+            }));
         }
         // Pane layout verbs (context/settings menus) need StoryWorkspace APIs.
         {
@@ -7833,9 +10708,40 @@ impl StoryWorkspace {
         }
         this.sync_cfg_to_mids(cx);
         this.sync_app_settings_to_mids(cx);
+        typography::apply_theme_globals(&this.app_settings, cx);
+        typography::apply_window(window, &this.app_settings);
         this.load_session_into_shell(cx);
+        if let Ok(mut g) = PENDING_OPEN.lock() {
+            if let Some(path) = g.take() {
+                this.active_mid(cx)
+                    .update(cx, |m, cx| m.navigate_to(path, cx));
+            }
+        }
         this.apply_session_appearance(window, cx);
         this.spawn_fs_watchers(window, cx);
+        // Silent update check shortly after startup (green owl when newer).
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            this.update(cx, |this, cx| this.start_update_check(cx)).ok();
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                if this
+                    .update(cx, |this, cx| {
+                        this.poll_ops(cx);
+                        this.poll_dds(cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.subscribe(&this.spotter_input, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) && this.spotter_open {
                 this.spotter_index = 0;
@@ -7845,8 +10751,36 @@ impl StoryWorkspace {
         })
         .detach();
 
-        cx.subscribe(&this.tab_rename_input, |this, input, event: &InputEvent, cx| {
-            match event {
+        cx.subscribe(
+            &this.search_pop_input,
+            |this, _input, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    if !this.search_pop_open {
+                        return;
+                    }
+                    // Swallow the replayed `f` of the opening Ctrl+F: during the
+                    // arm window the Change is dropped and render resets the box.
+                    if this
+                        .search_pop_armed_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+                    {
+                        return;
+                    }
+                    this.kick_search_pop(cx);
+                }
+                InputEvent::PressEnter { .. } => {
+                    if this.search_pop_open {
+                        this.activate_search_pop(cx);
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
+
+        cx.subscribe(
+            &this.tab_rename_input,
+            |this, input, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
                     if this.tab_rename_ix.is_some() {
                         this.tab_rename_draft = input.read(cx).value().to_string();
@@ -7864,18 +10798,54 @@ impl StoryWorkspace {
                     }
                 }
                 _ => {}
-            }
-        })
+            },
+        )
         .detach();
         // Persist session when mid paths change (debounced).
         let mid_l = this.mid_left.clone();
         let mid_r = this.mid_right.clone();
-        cx.observe(&mid_l, |this, _, cx| this.schedule_session_save(cx)).detach();
-        cx.observe(&mid_r, |this, _, cx| this.schedule_session_save(cx)).detach();
+        cx.observe(&mid_l, |this, _, cx| this.schedule_session_save(cx))
+            .detach();
+        cx.observe(&mid_r, |this, _, cx| this.schedule_session_save(cx))
+            .detach();
         if this.chooser.enabled() {
-            this.status_msg = SharedString::from("选择器模式：选中后 Enter 确认 / Esc 取消");
+            this.status_msg = SharedString::from("Chooser mode: Enter confirms selection / Esc cancels");
         }
+        this.subscribe_settings_font_selects(window, cx);
         this
+    }
+
+    fn subscribe_settings_font_selects(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(
+            &self.settings_font_select_cjk,
+            window,
+            |this, _, event: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    this.set_ui_font_family(0, value.to_string(), window, cx);
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.settings_font_select_western,
+            window,
+            |this, _, event: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    this.set_ui_font_family(1, value.to_string(), window, cx);
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.settings_font_select_mono,
+            window,
+            |this, _, event: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                if let SelectEvent::Confirm(Some(value)) = event {
+                    this.set_ui_font_family(2, value.to_string(), window, cx);
+                }
+            },
+        )
+        .detach();
     }
 
     fn sync_cfg_to_mids(&mut self, cx: &mut Context<Self>) {
@@ -7883,7 +10853,9 @@ impl StoryWorkspace {
         let dir_first = self.yazi_cfg.sort_dir_first;
         let linemode = self.yazi_cfg.linemode.clone();
         let sort_col = yazi_cfg::sort_col_from_by(&self.yazi_cfg.sort_by);
-        let sort_asc = yazi_cfg::sort_asc_from_cfg(&self.yazi_cfg.sort_by, self.yazi_cfg.sort_reverse);
+        let sort_asc =
+            yazi_cfg::sort_asc_from_cfg(&self.yazi_cfg.sort_by, self.yazi_cfg.sort_reverse);
+        let sensitive = self.yazi_cfg.sort_sensitive == "true";
         for mid in &self.all_mids(cx) {
             mid.update(cx, |m, cx| {
                 m.show_hidden = show;
@@ -7891,12 +10863,12 @@ impl StoryWorkspace {
                 m.linemode = linemode.clone();
                 m.sort_col = sort_col;
                 m.sort_asc = sort_asc;
+                m.sort_sensitive = sensitive;
                 if win_owner::linemode_wants_attrs(&linemode) {
                     m.col_w_kind = m.col_w_kind.max(96.);
                 }
                 cx.notify();
             });
-
         }
     }
 
@@ -7918,18 +10890,19 @@ impl StoryWorkspace {
 
     fn add_pane_relative(&mut self, side: PaneSplitSide, cx: &mut Context<Self>) {
         let pane_sel = self.pane_sel.clone();
-        let result = self.center_shell.update(cx, |shell, cx| {
-            shell.add_pane_relative(side, &pane_sel, cx)
-        });
+        let result = self
+            .center_shell
+            .update(cx, |shell, cx| shell.add_pane_relative(side, &pane_sel, cx));
         match result {
             Ok(id) => {
                 // Observe new mid for session persist (primary two already observed at init).
                 if let Some(mid) = self.center_shell.read(cx).pane_by_id(id.as_ref()) {
-                    cx.observe(&mid, |this, _, cx| this.schedule_session_save(cx)).detach();
+                    cx.observe(&mid, |this, _, cx| this.schedule_session_save(cx))
+                        .detach();
                 }
                 // Re-push menu_system / custom_menu_items so blank+file menus match originals.
                 self.sync_app_settings_to_mids(cx);
-                self.set_status(format!("已添加窗格 {id}"), cx);
+                self.set_status(format!("added pane {id}"), cx);
             }
             Err(msg) => self.set_status(msg, cx),
         }
@@ -7938,11 +10911,11 @@ impl StoryWorkspace {
 
     fn close_active_pane(&mut self, cx: &mut Context<Self>) {
         let pane_sel = self.pane_sel.clone();
-        let result = self.center_shell.update(cx, |shell, cx| {
-            shell.close_active_pane(&pane_sel, cx)
-        });
+        let result = self
+            .center_shell
+            .update(cx, |shell, cx| shell.close_active_pane(&pane_sel, cx));
         match result {
-            Ok(()) => self.set_status("已关闭窗格", cx),
+            Ok(()) => self.set_status("pane closed", cx),
             Err(msg) => self.set_status(msg, cx),
         }
         cx.notify();
@@ -7952,10 +10925,11 @@ impl StoryWorkspace {
         self.center_shell.update(cx, |shell, cx| {
             shell.equalize_panes(cx);
         });
-        self.set_status("已均分窗格", cx);
+            self.set_status("panes equalized", cx);
         cx.notify();
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn save_layout(
         &mut self,
         dock_area: &Entity<DockArea>,
@@ -7975,23 +10949,24 @@ impl StoryWorkspace {
                     return;
                 }
                 this.last_layout_state = Some(state.clone());
-                Self::save_state(&state).unwrap();
+                let _ = Self::save_state(&state);
             });
         }));
     }
 
     fn save_state(state: &DockAreaState) -> Result<()> {
+        let path = dock_state_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         let json = serde_json::to_string_pretty(state)?;
-        std::fs::write(STATE_FILE, json)?;
+        std::fs::write(path, json)?;
         Ok(())
     }
 
-    fn load_layout(
-        dock_area: Entity<DockArea>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<()> {
-        let json = std::fs::read_to_string(STATE_FILE)?;
+    #[allow(dead_code)] // implemented; UI wiring pending
+    fn load_layout(dock_area: Entity<DockArea>, window: &mut Window, cx: &mut App) -> Result<()> {
+        let json = std::fs::read_to_string(dock_state_path())?;
         let state: DockAreaState = serde_json::from_str(&json)?;
         if state.version != Some(MAIN_DOCK_AREA.version) {
             anyhow::bail!("layout version mismatch");
@@ -8022,7 +10997,8 @@ impl StoryWorkspace {
         mid_right_e.update(cx, |m, _| {
             m.left_dock = Some(left.downgrade());
         });
-        let preview = PreviewPanel::new(pane_sel, center_shell.clone(), mid_left_e, mid_right_e, cx);
+        let preview =
+            PreviewPanel::new(pane_sel, center_shell.clone(), mid_left_e, mid_right_e, cx);
 
         let left_panels = DockLayout::tabs().panel_view(panel_handle(left), cx);
 
@@ -8038,12 +11014,17 @@ impl StoryWorkspace {
             view.set_dock(DockPlacement::Right, right_panels, window, cx);
             view.set_dock_size(DockPlacement::Right, px(260.), window, cx);
             view.set_dock_collapsible(DockPlacement::Right, true, window, cx);
+            // Hidden by default — search results live in a pane now; the
+            // preview dock opens on demand (layout-toggle-right).
+            if view.is_dock_open(DockPlacement::Right) {
+                view.toggle_dock(DockPlacement::Right, window, cx);
+            }
 
             if view.has_dock(DockPlacement::Bottom) {
                 view.remove_dock(DockPlacement::Bottom, window, cx);
             }
 
-            Self::save_state(&view.dump(cx)).unwrap();
+            let _ = Self::save_state(&view.dump(cx));
         });
         (center_shell, preview)
     }
@@ -8067,22 +11048,65 @@ impl StoryWorkspace {
                 }),
                 #[cfg(target_os = "linux")]
                 window_background: gpui_kit::WindowBackgroundAppearance::Transparent,
+                #[cfg(target_os = "windows")]
+                window_background: gpui_kit::WindowBackgroundAppearance::Opaque,
                 #[cfg(target_os = "linux")]
                 window_decorations: Some(gpui_kit::WindowDecorations::Client),
+                // Custom titlebar + DirectComposition (WS_EX_NOREDIRECTIONBITMAP)
+                // leaves the HWND fully glass until the first GPU present. Keep it
+                // hidden and reveal after that present so the desktop never shows
+                // through.
+                #[cfg(target_os = "windows")]
+                show: false,
                 kind: WindowKind::Normal,
                 ..TitleBar::window_options()
             };
 
             let window = cx.open_window(options, |window, cx| {
                 let story_view = cx.new(|cx| StoryWorkspace::new(window, cx));
-                cx.new(|cx| Root::new(story_view, window, cx))
+                cx.new(|cx| {
+                    let root = Root::new(story_view, window, cx);
+                    // Windows uses server decorations; the CSD wrapper paints
+                    // transparent_black behind the chrome and flashes as glass.
+                    #[cfg(target_os = "windows")]
+                    {
+                        root.bordered(false)
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        root
+                    }
+                })
             })?;
 
             window
                 .update(cx, |_, window, cx| {
-                    window.set_rem_size(px(14.));
-                    // Show without forcing foreground — avoids covering the user's current app.
-                    let title = if yazi_chooser::ChooserMode::parse_args(std::env::args()).enabled() {
+                    let settings = app_settings::load();
+                    typography::apply_window(window, &settings);
+                    let mode = if settings.appearance == "dark" {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    };
+                    Theme::change(mode, Some(window), cx);
+                    let kami = matches!(
+                        settings.active_theme.as_deref(),
+                        Some("Kami") | Some("Kami Light") | None
+                    );
+                    if kami {
+                        ensure_registry_kami(&settings.appearance, cx);
+                    }
+                    sync_chrome_surfaces(&settings, cx);
+                    #[cfg(target_os = "windows")]
+                    {
+                        // Hidden windows do not receive vsync, so waiting on
+                        // `on_next_frame` never shows the HWND. Reveal as soon
+                        // as chrome is ready; the remaining present gap is
+                        // much shorter than constructing the workspace.
+                        window.activate_window();
+                    }
+                    let title = if yazi_chooser::ChooserMode::parse_args(std::env::args()).enabled()
+                    {
                         "OwlCommander [Chooser]"
                     } else {
                         "OwlCommander"
@@ -8104,7 +11128,7 @@ impl StoryWorkspace {
             .read(cx)
             .selected
             .as_ref()
-            .map(|s| PathBuf::from(s.as_ref()))
+            .map(|s| PathBuf::from(s.path.as_ref()))
     }
 
     fn set_status(&mut self, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -8112,7 +11136,13 @@ impl StoryWorkspace {
         cx.notify();
     }
 
-    fn push_bg_task(&mut self, kind: &str, label: impl Into<SharedString>, total: u64, cx: &mut Context<Self>) -> u64 {
+    fn push_bg_task(
+        &mut self,
+        kind: &str,
+        label: impl Into<SharedString>,
+        total: u64,
+        cx: &mut Context<Self>,
+    ) -> u64 {
         let id = self.next_task_id;
         self.next_task_id += 1;
         self.bg_tasks.push(BgTask {
@@ -8121,10 +11151,11 @@ impl StoryWorkspace {
             detail: SharedString::from(""),
             done: 0,
             total: total.max(1),
-            eta: SharedString::from("计算中…"),
+            eta: SharedString::from("computing..."),
             kind: SharedString::from(kind),
             state: BgTaskState::Running,
             cancel: Arc::new(AtomicBool::new(false)),
+            output: None,
         });
         // Keep queue bounded: drop oldest finished beyond last 5.
         let finished: Vec<u64> = self
@@ -8144,7 +11175,21 @@ impl StoryWorkspace {
         id
     }
 
-    fn update_bg_task(&mut self, id: u64, done: u64, detail: impl Into<SharedString>, eta: impl Into<SharedString>, cx: &mut Context<Self>) {
+    fn set_bg_task_output(&mut self, id: u64, output: SharedString, cx: &mut Context<Self>) {
+        if let Some(t) = self.bg_tasks.iter_mut().find(|t| t.id == id) {
+            t.output = Some(output);
+        }
+        cx.notify();
+    }
+
+    fn update_bg_task(
+        &mut self,
+        id: u64,
+        done: u64,
+        detail: impl Into<SharedString>,
+        eta: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(t) = self.bg_tasks.iter_mut().find(|t| t.id == id) {
             t.done = done.min(t.total);
             t.detail = detail.into();
@@ -8157,7 +11202,7 @@ impl StoryWorkspace {
         if let Some(t) = self.bg_tasks.iter_mut().find(|t| t.id == id) {
             if t.state == BgTaskState::Running {
                 t.state = BgTaskState::Done;
-                t.eta = SharedString::from("完成");
+                t.eta = SharedString::from("done");
                 t.done = t.total;
             }
         }
@@ -8180,7 +11225,7 @@ impl StoryWorkspace {
             if t.state == BgTaskState::Running {
                 t.cancel.store(true, Ordering::Relaxed);
                 t.state = BgTaskState::Cancelled;
-                t.eta = SharedString::from("已取消");
+                t.eta = SharedString::from("cancelled");
             }
         }
         cx.notify();
@@ -8200,7 +11245,12 @@ impl StoryWorkspace {
                 finished.into_iter().take(drop_n).collect();
             self.bg_tasks.retain(|t| !drop_ids.contains(&t.id));
         }
-        if self.bg_tasks.iter().all(|t| t.state != BgTaskState::Running) && self.bg_tasks.is_empty() {
+        if self
+            .bg_tasks
+            .iter()
+            .all(|t| t.state != BgTaskState::Running)
+            && self.bg_tasks.is_empty()
+        {
             self.tasks_open = false;
         }
         cx.notify();
@@ -8211,7 +11261,9 @@ impl StoryWorkspace {
         let mut count = 0usize;
         fn walk(p: &std::path::Path, total: &mut u64, count: &mut usize) {
             *count += 1;
-            if *count > 10_000 { return; }
+            if *count > 10_000 {
+                return;
+            }
             if p.is_file() {
                 if let Ok(m) = std::fs::metadata(p) {
                     *total = total.saturating_add(m.len());
@@ -8220,7 +11272,9 @@ impl StoryWorkspace {
                 if let Ok(rd) = std::fs::read_dir(p) {
                     for e in rd.flatten() {
                         walk(&e.path(), total, count);
-                        if *count > 10_000 { return; }
+                        if *count > 10_000 {
+                            return;
+                        }
                     }
                 }
             }
@@ -8249,9 +11303,6 @@ impl StoryWorkspace {
         }
     }
 
-
-
-
     fn link_selection(&mut self, symbolic: bool, cx: &mut Context<Self>) {
         self.link_selection_ex(symbolic, false, cx);
     }
@@ -8259,7 +11310,7 @@ impl StoryWorkspace {
     fn link_selection_ex(&mut self, symbolic: bool, relative: bool, cx: &mut Context<Self>) {
         let paths = self.selected_paths(cx);
         if paths.is_empty() {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         }
         let dest_dir = PathBuf::from(self.active_mid(cx).read(cx).path.as_ref());
@@ -8267,7 +11318,10 @@ impl StoryWorkspace {
         let mut err = String::new();
         let mut priv_fail = false;
         for src in paths {
-            let name = src.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+            let name = src
+                .file_name()
+                .map(|n| n.to_os_string())
+                .unwrap_or_default();
             let dest = yazi_ops::unique_child_path(&dest_dir, &name.to_string_lossy());
             let link_src: PathBuf = if symbolic && relative {
                 path_relative_to(&dest_dir, &src)
@@ -8299,98 +11353,121 @@ impl StoryWorkspace {
                     {
                         priv_fail = true;
                     }
-                    if !err.is_empty() { err.push_str("; "); }
+                    if !err.is_empty() {
+                        err.push_str("; ");
+                    }
                     err.push_str(&es);
                 }
             }
         }
         let kind = if !symbolic {
-            "硬链接"
+            "hard link"
         } else if relative {
-            "相对符号链接"
+            "relative symlink"
         } else {
-            "符号链接"
+            "symlink"
         };
         if err.is_empty() {
-            self.set_status(format!("已创建 {ok} 个{kind}"), cx);
+            self.set_status(format!("created {ok} {kind}"), cx);
         } else if priv_fail {
             self.set_status(
                 format!(
-                    "链接部分失败 ({ok} 成功): {err} — Windows 创建符号链接需要「开发人员模式」或管理员权限"
+                    "link partially failed ({ok} ok): {err} — creating symlinks on Windows needs Developer Mode or admin"
                 ),
                 cx,
             );
         } else {
-            self.set_status(format!("链接部分失败 ({ok} 成功): {err}"), cx);
+            self.set_status(format!("link partially failed ({ok} ok): {err}"), cx);
         }
     }
 
     fn bulk_rename_apply(&mut self, cx: &mut Context<Self>) {
         let paths = self.selected_paths(cx);
         if paths.is_empty() {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         }
         let pattern = self.bulk_rename_pattern.clone();
-        let mut ok = 0usize;
-        let mut err = String::new();
-        for (i, src) in paths.iter().enumerate() {
-            let original = src.file_name().and_then(|s| s.to_str()).unwrap_or("file");
-            let new_name = yazi_ops::apply_bulk_rename_pattern(original, &pattern, i + 1);
-            let dest = src.with_file_name(new_name);
-            if dest == *src { continue; }
-            match std::fs::rename(src, &dest) {
-                Ok(()) => ok += 1,
-                Err(e) => {
-                    if !err.is_empty() { err.push_str("; "); }
-                    err.push_str(&format!("{e}"));
-                }
-            }
-        }
+        let pairs: Vec<(PathBuf, PathBuf)> = paths
+            .iter()
+            .enumerate()
+            .filter_map(|(i, src)| {
+                let original = src.file_name().and_then(|s| s.to_str()).unwrap_or("file");
+                let new_name = yazi_ops::apply_bulk_rename_pattern(original, &pattern, i + 1);
+                let dest = src.with_file_name(new_name);
+                (dest != *src).then(|| (src.clone(), dest))
+            })
+            .collect();
         self.bulk_rename_open = false;
-        self.active_mid(cx).update(cx, |m, cx| { m.selected = None; m.selected_set.clear(); cx.notify(); });
-        if err.is_empty() {
-            self.set_status(format!("批量重命名 {ok} 项"), cx);
-        } else {
-            self.set_status(format!("批量重命名部分失败 ({ok}): {err}"), cx);
+        self.active_mid(cx).update(cx, |m, cx| {
+            m.selected = None;
+            m.selected_set.clear();
+            cx.notify();
+        });
+        if pairs.is_empty() {
+            self.set_status("pattern produced no renames", cx);
+            return;
         }
+        let n = pairs.len();
+        self.enqueue_op(
+            yazi_ops::FileOp::RenameBatch(pairs),
+            PendingOpKind::RenameBatch,
+            format!("bulk rename {n} items"),
+            "Rename",
+            n.max(1) as u64,
+            cx,
+        );
     }
 
     fn confirm_chooser(&mut self, cx: &mut Context<Self>) {
         if !self.chooser.enabled() {
-            self.set_status("当前不是 chooser 模式", cx);
+            self.set_status("not in chooser mode", cx);
             return;
         }
         let paths = self.selected_paths(cx);
         let cwd = PathBuf::from(self.active_mid(cx).read(cx).path.as_ref());
         match self.chooser.write_selection(&paths, Some(cwd.as_path())) {
             Ok(()) => {
-                self.set_status("已写入 chooser 输出，即将退出", cx);
+                self.set_status("wrote chooser output; exiting", cx);
                 cx.quit();
             }
-            Err(e) => self.set_status(format!("chooser 失败: {e}"), cx),
+            Err(e) => self.set_status(format!("chooser failed: {e}"), cx),
         }
     }
 
-    fn run_palette_action(&mut self, action: yazi_palette::PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_palette_action(
+        &mut self,
+        action: yazi_palette::PaletteAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use yazi_palette::PaletteAction::*;
         self.palette_open = false;
         match action {
             NewTab => {
-                self.center_shell.update(cx, |s, cx| { s.add_workspace_tab(cx); });
+                self.center_shell.update(cx, |s, cx| {
+                    s.add_workspace_tab(cx);
+                });
             }
             CloseTab => {
                 let ix = self.center_shell.read(cx).active_tab;
-                self.center_shell.update(cx, |s, cx| { s.close_workspace_tab(ix, cx); });
+                self.center_shell.update(cx, |s, cx| {
+                    s.close_workspace_tab(ix, cx);
+                });
             }
             Up => self.active_mid(cx).update(cx, |m, cx| m.go_up(cx)),
             Refresh => {
                 self.active_mid(cx).update(cx, |_m, cx| cx.notify());
-                self.set_status("已刷新", cx);
+                self.set_status("refreshed", cx);
             }
-            SelectAll => self.active_mid(cx).update(cx, |m, cx| m.select_all_visible(cx)),
+            SelectAll => self
+                .active_mid(cx)
+                .update(cx, |m, cx| m.select_all_visible(cx)),
             ClearSelection => self.active_mid(cx).update(cx, |m, cx| {
-                m.selected = None; m.selected_set.clear(); m.range_anchor = None; cx.notify();
+                m.selected = None;
+                m.selected_set.clear();
+                m.range_anchor = None;
+                cx.notify();
             }),
             CopySelection => self.copy_selection(false, cx),
             CutSelection => self.copy_selection(true, cx),
@@ -8398,12 +11475,11 @@ impl StoryWorkspace {
             DeleteSelection => self.delete_selection(cx),
             RenameSelection => self.rename_selection(window, cx),
             OpenSelection => self.open_selection(cx),
+            OpenWith => self.open_with_picker(cx),
             HardLinkSelection => self.link_selection(false, cx),
             SymlinkSelection => self.link_selection(true, cx),
             OpenRecycleBin => {
-                #[cfg(windows)]
-                { let _ = std::process::Command::new("explorer").arg("shell:RecycleBinFolder").spawn(); }
-                self.set_status("已打开回收站", cx);
+                self.open_trash_overlay(cx);
             }
             ToggleTheme => {
                 self.toggle_native_theme(window, cx);
@@ -8412,32 +11488,58 @@ impl StoryWorkspace {
                 self.yazi_cfg.show_hidden = !self.yazi_cfg.show_hidden;
                 let _ = yazi_cfg::write_user_mgr_overrides(&self.yazi_cfg);
                 self.sync_cfg_to_mids(cx);
-                self.set_status(format!("隐藏项: {}", if self.yazi_cfg.show_hidden {"显示"} else {"隐藏"}), cx);
+                self.set_status(
+                    format!(
+                        "hidden items: {}",
+                        if self.yazi_cfg.show_hidden {
+                            "show"
+                        } else {
+                            "hide"
+                        }
+                    ),
+                    cx,
+                );
             }
             ToggleSortDirFirst => {
                 self.yazi_cfg.sort_dir_first = !self.yazi_cfg.sort_dir_first;
                 let _ = yazi_cfg::write_user_mgr_overrides(&self.yazi_cfg);
                 self.sync_cfg_to_mids(cx);
-                self.set_status(format!("目录优先: {}", self.yazi_cfg.sort_dir_first), cx);
+                self.set_status(format!("dirs first: {}", self.yazi_cfg.sort_dir_first), cx);
             }
-            OpenKeymap => { self.keymap_open = true; cx.notify(); }
+            OpenKeymap => {
+                self.keymap_open = true;
+                cx.notify();
+            }
+            OpenerRules => self.open_opener_editor(cx),
             OpenSettings => {
                 self.open_settings_float(window, cx);
             }
             OpenRemote => self.open_remote_overlay(window, cx),
             ConfirmChooser => self.confirm_chooser(cx),
-            CancelChooser => { if self.chooser.enabled() { cx.quit(); } }
+            CancelChooser => {
+                if self.chooser.enabled() {
+                    cx.quit();
+                }
+            }
             NewFile => self.create_in_active(false, window, cx),
             NewFolder => self.create_in_active(true, window, cx),
-            BulkRename => { self.bulk_rename_open = true; cx.notify(); }
+            BulkRename => {
+                if self.active_mid(cx).read(cx).is_special() {
+                    self.set_status("archives/remote are read-only; bulk rename not supported", cx);
+                } else {
+                    self.bulk_rename_open = true;
+                    cx.notify();
+                }
+            }
             FocusSearch => {
-                self.set_status(SharedString::from("请点击标题栏搜索框"), cx);
-                let _ = window;
+                self.open_search_pop(window, cx);
             }
             CopyFullPath => self.copy_path_kind(0, cx),
             CopyParentPath => self.copy_path_kind(1, cx),
             CopyFileName => self.copy_path_kind(2, cx),
             CopyFileUrl => self.copy_path_kind(3, cx),
+            CopyNameStem => self.copy_path_kind(4, cx),
+            CopyDirUrl => self.copy_path_kind(5, cx),
             ToggleHelp => self.toggle_help_overlay(cx),
             ToggleQuickLook => self.toggle_quick_look(cx),
             EmptyRecycleBin => self.request_empty_recycle_bin(cx),
@@ -8445,27 +11547,92 @@ impl StoryWorkspace {
             BulkCreate => self.open_bulk_create(false, cx),
             ExtractArchive => self.extract_selected_archives(cx),
             OpenSpotter => self.open_spotter(window, cx),
+            InvertSelection => self.invert_selection_active(cx),
+            Unyank => self.unyank(cx),
+            PasteOverwrite => self.paste_clipboard_with(true, cx),
+            FollowSymlink => self.follow_symlink(cx),
+            RevealInExplorer => self.reveal_in_explorer_selection(cx),
+            RenameTab => {
+                let ix = self.center_shell.read(cx).active_tab;
+                self.begin_tab_rename(ix, window, cx);
+            }
+            TabSwapPrev => self.swap_tab_relative(-1, cx),
+            TabSwapNext => self.swap_tab_relative(1, cx),
+            TabPrev => self.switch_tab_relative(-1, cx),
+            TabNext => self.switch_tab_relative(1, cx),
+            CancelSearch => self.cancel_search(cx),
+            FindNext => self.find_next_prev(true, cx),
+            FindPrev => self.find_next_prev(false, cx),
+            CycleLinemode => self.cycle_linemode(cx),
+            ToggleSortReverse => self.toggle_sort_reverse(cx),
+            ToggleSortSensitive => self.toggle_sort_sensitive(cx),
+            RunShellCommand => self.open_shell_cmd(false, cx),
+            RunShellCommandBlock => self.open_shell_cmd(true, cx),
+            EmitDdsRefresh => self.emit_dds_refresh(cx),
+            SpotFileDetails => self.open_spot_tab(cx),
+            ToggleTasksPanel => {
+                if self.bg_tasks.is_empty() {
+                    self.set_status("no background tasks", cx);
+                } else {
+                    self.tasks_open = !self.tasks_open;
+                }
+            }
         }
         cx.notify();
     }
 
     fn create_in_active(&mut self, is_dir: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(
+            self.active_mid(cx).read(cx).provider,
+            PaneProvider::Archive { .. }
+        ) {
+            self.set_status("archives are read-only; extract first to modify", cx);
+            return;
+        }
+        if matches!(
+            self.active_mid(cx).read(cx).provider,
+            PaneProvider::Search { .. }
+        ) {
+            self.set_status("search results have no directory context; switch to a normal pane to create", cx);
+            return;
+        }
+        if self.active_mid(cx).read(cx).is_remote() {
+            if !is_dir {
+                self.set_status("remote file creation unsupported (folders OK)", cx);
+                return;
+            }
+            let _ = window;
+            self.active_mid(cx).update(cx, |m, cx| {
+                m.run_remote_op(
+                    move |s| {
+                        yazi_remote::remote_mkdir(s, "New folder")
+                            .map(|_| "created remote directory New folder".to_string())
+                    },
+                    cx,
+                );
+            });
+            return;
+        }
         let dir = PathBuf::from(self.active_mid(cx).read(cx).path.as_ref());
-        let base = if is_dir { "新建文件夹" } else { "新建文件.txt" };
+        let base = if is_dir {
+            "New folder"
+        } else {
+            "New file.txt"
+        };
         let mut dest = dir.join(base);
         let mut i = 1u32;
         while dest.exists() {
             dest = dir.join(if is_dir {
-                format!("新建文件夹 ({i})")
+                format!("New folder ({i})")
             } else {
-                format!("新建文件 ({i}).txt")
+                format!("New file ({i}).txt")
             });
             i += 1;
         }
         let res = if is_dir {
-            std::fs::create_dir_all(&dest).map(|_| ())
+            yazi_ops::run_sync(&yazi_ops::FileOp::Mkdir(dest.clone())).map(|_| ())
         } else {
-            std::fs::write(&dest, b"")
+            yazi_ops::run_sync(&yazi_ops::FileOp::Touch(dest.clone())).map(|_| ())
         };
         match res {
             Ok(()) => {
@@ -8474,24 +11641,23 @@ impl StoryWorkspace {
                     mid.begin_inline_rename(path, window, cx);
                 });
                 self.set_status(
-                    format!("已创建: {}（输入新名称后 Enter 确认）", dest.display()),
+                    format!("created: {} (type a new name then Enter)", dest.display()),
                     cx,
                 );
             }
-            Err(e) => self.set_status(format!("创建失败: {e}"), cx),
+            Err(e) => self.set_status(format!("create failed: {e}"), cx),
         }
     }
-
 
     fn selected_paths(&self, cx: &App) -> Vec<PathBuf> {
         let mid = self.active_mid(cx).read(cx);
         if !mid.selected_set.is_empty() {
             mid.selected_set
                 .iter()
-                .map(|s| PathBuf::from(s.as_ref()))
+                .map(|s| PathBuf::from(s.path.as_ref()))
                 .collect()
         } else if let Some(s) = mid.selected.as_ref() {
-            vec![PathBuf::from(s.as_ref())]
+            vec![PathBuf::from(s.path.as_ref())]
         } else {
             Vec::new()
         }
@@ -8500,26 +11666,73 @@ impl StoryWorkspace {
     fn copy_selection(&mut self, cut: bool, cx: &mut Context<Self>) {
         let paths = self.selected_paths(cx);
         if paths.is_empty() {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         }
+        if let PaneProvider::Archive { zip, .. } = self.active_mid(cx).read(cx).provider.clone() {
+            let inners: Vec<String> = {
+                let m = self.active_mid(cx).read(cx);
+                if !m.selected_set.is_empty() {
+                    m.selected_set.iter().map(|s| s.path.to_string()).collect()
+                } else {
+                    m.selected.iter().map(|s| s.path.to_string()).collect()
+                }
+            };
+            let n = inners.len();
+            self.archive_clipboard = Some((zip, inners));
+            self.remote_clipboard = None;
+            self.clipboard = None;
+            self.set_status(format!("staged {n} archive entries (paste in a local pane to extract)"), cx);
+            return;
+        }
+        if let Some(sess) = self.active_mid(cx).read(cx).remote_session() {
+            let rpaths: Vec<String> = {
+                let mid = self.active_mid(cx);
+                let m = mid.read(cx);
+                if !m.selected_set.is_empty() {
+                    m.selected_set.iter().map(|s| s.path.to_string()).collect()
+                } else {
+                    m.selected.iter().map(|s| s.path.to_string()).collect()
+                }
+            };
+            let n = rpaths.len();
+            self.remote_clipboard = Some((sess, rpaths));
+            self.clipboard = None;
+            self.set_status(format!("staged {n} remote paths (paste in a local pane to download)"), cx);
+            return;
+        }
+        self.remote_clipboard = None;
+        self.archive_clipboard = None;
         let kind = if cut { ClipKind::Cut } else { ClipKind::Copy };
         let n = paths.len();
         let clip_paths = paths.clone();
         self.clipboard = Some((kind, paths));
         match win_clipboard::set_files_on_clipboard(&clip_paths, cut) {
             Ok(()) => self.set_status(
-                format!("{}已暂存 {} 项（系统剪贴板）", if cut { "剪切" } else { "复制" }, n),
+                format!(
+                    "{} {} items staged (system clipboard)",
+                    if cut { "Cut" } else { "Copied" },
+                    n
+                ),
                 cx,
             ),
             Err(e) => self.set_status(
-                format!("{}已暂存 {} 项（系统剪贴板失败: {e}）", if cut { "剪切" } else { "复制" }, n),
+                format!(
+                    "{} {} items staged (system clipboard failed: {e})",
+                    if cut { "Cut" } else { "Copied" },
+                    n
+                ),
                 cx,
             ),
         }
     }
 
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        self.paste_clipboard_with(false, cx);
+    }
+
+    /// yazi `paste --force`: overwrite collisions without prompting.
+    fn paste_clipboard_with(&mut self, force: bool, cx: &mut Context<Self>) {
         let (kind, paths) = if let Some((kind, paths)) = self.clipboard.clone() {
             (kind, paths)
         } else {
@@ -8529,13 +11742,132 @@ impl StoryWorkspace {
                     (kind, paths)
                 }
                 Err(e) => {
-                    self.set_status(format!("剪贴板为空（{e}）"), cx);
+                    self.set_status(format!("clipboard empty ({e})"), cx);
                     return;
                 }
             }
         };
+        let dest_mid = self.active_mid(cx);
+        if matches!(dest_mid.read(cx).provider, PaneProvider::Archive { .. }) {
+            self.set_status("archives are read-only; paste into a local directory", cx);
+            return;
+        }
+        if matches!(dest_mid.read(cx).provider, PaneProvider::Search { .. }) {
+            self.set_status("search results have no target directory; paste in a normal pane", cx);
+            return;
+        }
+        if let Some((zip, inners)) = self.archive_clipboard.clone() {
+            let dest_dir = PathBuf::from(dest_mid.read(cx).path.as_ref());
+            let n = inners.len();
+            self.set_status(format!("extracting {n} archive entries..."), cx);
+            let mid_e = dest_mid.clone();
+            cx.spawn(async move |this, cx| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = std::thread::Builder::new()
+                    .name("archive-extract".into())
+                    .spawn(move || {
+                        let files =
+                            yazi_archive::expand_inner_files(&zip, &inners).unwrap_or_default();
+                        let r = yazi_archive::extract_zip_entries(&zip, &files, &dest_dir);
+                        let _ = tx.send(r.map_err(|e| vec![e]));
+                    });
+                let res = loop {
+                    match rx.try_recv() {
+                        Ok(r) => break r,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(80))
+                                .await;
+                        }
+                        Err(_) => break Err(vec!["extract thread interrupted".to_string()]),
+                    }
+                };
+                let _ = this.update(cx, |this, cx| {
+                    match res {
+                        Ok(n) => {
+                            this.archive_clipboard = None;
+                            this.set_status(format!("extracted {n} files"), cx);
+                        }
+                        Err(errs) => this.set_status(errs.join("; "), cx),
+                    }
+                    mid_e.update(cx, |m, cx| m.refresh(cx));
+                });
+            })
+            .detach();
+            return;
+        }
+        if let Some(sess) = dest_mid.read(cx).remote_session() {
+            if paths.is_empty() {
+                self.set_status("clipboard empty", cx);
+                return;
+            }
+            let cwd = sess.cwd.clone();
+            let n = paths.len();
+            dest_mid.update(cx, |m, cx| {
+                m.run_remote_op(
+                    move |s| {
+                        let mut errs = Vec::new();
+                        for p in &paths {
+                            if let Err(e) = yazi_remote::upload_file(s, p, &cwd) {
+                                errs.push(format!("{}: {e}", p.display()));
+                            }
+                        }
+                        if errs.is_empty() {
+                            Ok(format!("uploaded {n} items to remote"))
+                        } else {
+                            Err(errs.join("; "))
+                        }
+                    },
+                    cx,
+                );
+            });
+            self.clipboard = None;
+            return;
+        }
+        if let Some((sess, rpaths)) = self.remote_clipboard.clone() {
+            let dest_dir = PathBuf::from(dest_mid.read(cx).path.as_ref());
+            let n = rpaths.len();
+            self.set_status(format!("downloading {n} remote files..."), cx);
+            let mid_e = dest_mid.clone();
+            cx.spawn(async move |this, cx| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _ = std::thread::Builder::new()
+                    .name("remote-download".into())
+                    .spawn(move || {
+                        let mut errs = Vec::new();
+                        for rp in &rpaths {
+                            if let Err(e) = yazi_remote::download_file(&sess, rp, &dest_dir) {
+                                errs.push(format!("{rp}: {e}"));
+                            }
+                        }
+                        let _ = tx.send(errs);
+                    });
+                let errs = loop {
+                    match rx.try_recv() {
+                        Ok(e) => break e,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(80))
+                                .await;
+                        }
+                        Err(_) => break vec!["download thread interrupted".to_string()],
+                    }
+                };
+                this.update(cx, |this, cx| {
+                    if errs.is_empty() {
+                        this.set_status(format!("downloaded {n} remote files"), cx);
+                    } else {
+                        this.set_status(format!("download failed: {}", errs.join("; ")), cx);
+                    }
+                    mid_e.update(cx, |m, cx| m.refresh(cx));
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
         if paths.is_empty() {
-            self.set_status("剪贴板为空", cx);
+            self.set_status("clipboard empty", cx);
             return;
         }
         let dest_dir = PathBuf::from(self.active_mid(cx).read(cx).path.as_ref());
@@ -8549,17 +11881,156 @@ impl StoryWorkspace {
                 colliding.push(name);
             }
         }
-        if !colliding.is_empty() {
+        if !colliding.is_empty() && !force {
             self.conflict_prompt = Some(PasteConflict {
                 kind,
                 paths,
                 dest_dir,
                 colliding,
             });
-            self.set_status("粘贴冲突：请选择 跳过 / 覆盖 / 重命名", cx);
+            self.set_status("paste conflict: choose Skip / Overwrite / Rename", cx);
             return;
         }
-        self.execute_paste(kind, &paths, &dest_dir, PasteConflictPolicy::Rename, cx);
+        let policy = if force {
+            PasteConflictPolicy::Overwrite
+        } else {
+            PasteConflictPolicy::Rename
+        };
+        self.execute_paste(kind, &paths, &dest_dir, policy, cx);
+    }
+
+    /// yazi `unyank`: drop the internal yank/cut state (system clipboard kept).
+    fn unyank(&mut self, cx: &mut Context<Self>) {
+        self.remote_clipboard = None;
+        self.archive_clipboard = None;
+        if self.clipboard.take().is_some() {
+            self.set_status("copy/cut staging cancelled", cx);
+        } else {
+            self.set_status("clipboard staging empty", cx);
+        }
+    }
+
+    fn invert_selection_active(&mut self, cx: &mut Context<Self>) {
+        self.active_mid(cx)
+            .update(cx, |m, cx| m.invert_selection(cx));
+        self.set_status("selection inverted", cx);
+    }
+
+    /// yazi `follow`: navigate to the hovered symlink's target.
+    fn follow_symlink(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.selected_path(cx) else {
+            self.set_status("no file selected", cx);
+            return;
+        };
+        let target = match std::fs::read_link(&path) {
+            Ok(t) => {
+                if t.is_absolute() {
+                    t
+                } else {
+                    path.parent().map(|p| p.join(&t)).unwrap_or(t)
+                }
+            }
+            Err(e) => {
+                self.set_status(format!("not a symlink or unresolvable: {e}"), cx);
+                return;
+            }
+        };
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let sel = target.to_string_lossy().to_string();
+        self.active_mid(cx).update(cx, |m, cx| {
+            if target.is_dir() {
+                m.navigate_to(sel.clone(), cx);
+            } else if let Some(parent) = target.parent() {
+                m.navigate_to(parent.to_string_lossy().to_string(), cx);
+                m.select_one(SelKey::new(sel.clone(), false), cx);
+            }
+        });
+        self.set_status(format!("jumped to link target: {}", name), cx);
+    }
+
+    fn switch_tab_relative(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let (count, active) = {
+            let s = self.center_shell.read(cx);
+            (s.workspace_tabs.len() as i32, s.active_tab as i32)
+        };
+        if count <= 0 {
+            return;
+        }
+        let ix = (active + delta).rem_euclid(count) as usize;
+        self.center_shell
+            .update(cx, |s, cx| s.set_active_tab(ix, cx));
+        self.schedule_session_save(cx);
+    }
+
+    fn swap_tab_relative(&mut self, delta: i32, cx: &mut Context<Self>) {
+        self.center_shell
+            .update(cx, |s, cx| s.swap_active_tab(delta, cx));
+        self.schedule_session_save(cx);
+    }
+
+    /// yazi `escape --search`: close the search results pane.
+    fn cancel_search(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, _)) = self.center_shell.read(cx).search_pane(cx) {
+            let pane_sel = self.pane_sel.clone();
+            pane_sel.update(cx, |sel, cx| sel.set_active(id, cx));
+            match self
+                .center_shell
+                .update(cx, |shell, cx| shell.close_active_pane(&pane_sel, cx))
+            {
+                Ok(()) => self.set_status("search pane closed", cx),
+                Err(msg) => self.set_status(msg.to_string(), cx),
+            }
+        } else {
+            self.set_status("no search pane open", cx);
+        }
+        cx.notify();
+    }
+
+    fn cycle_linemode(&mut self, cx: &mut Context<Self>) {
+        self.yazi_cfg.linemode = yazi_cfg::cycle_linemode(&self.yazi_cfg.linemode).to_string();
+        let _ = yazi_cfg::write_user_mgr_overrides(&self.yazi_cfg);
+        self.sync_cfg_to_mids(cx);
+        self.set_status(format!("line info: {}", self.yazi_cfg.linemode), cx);
+    }
+
+    fn toggle_sort_reverse(&mut self, cx: &mut Context<Self>) {
+        self.yazi_cfg.sort_reverse = !self.yazi_cfg.sort_reverse;
+        let _ = yazi_cfg::write_user_mgr_overrides(&self.yazi_cfg);
+        self.sync_cfg_to_mids(cx);
+        self.set_status(
+            format!(
+                "sort order: {}",
+                if self.yazi_cfg.sort_reverse {
+                    "descending"
+                } else {
+                    "ascending"
+                }
+            ),
+            cx,
+        );
+    }
+
+    fn toggle_sort_sensitive(&mut self, cx: &mut Context<Self>) {
+        let on = self.yazi_cfg.sort_sensitive != "true";
+        self.yazi_cfg.sort_sensitive = if on { "true".into() } else { "false".into() };
+        let _ = yazi_cfg::write_user_mgr_overrides(&self.yazi_cfg);
+        self.sync_cfg_to_mids(cx);
+        self.set_status(
+            format!("case-sensitive sort: {}", if on { "on" } else { "off" }),
+            cx,
+        );
+    }
+
+    fn reveal_in_explorer_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.selected_path(cx) else {
+            self.set_status("no file selected", cx);
+            return;
+        };
+        reveal_in_explorer(&path.to_string_lossy());
+        self.set_status("shown in Explorer", cx);
     }
 
     fn execute_paste(
@@ -8571,11 +12042,15 @@ impl StoryWorkspace {
         cx: &mut Context<Self>,
     ) {
         let (track, total_bytes, _count) = Self::should_track_paths(paths);
-        let kind_label = if matches!(kind, ClipKind::Cut) { "移动" } else { "复制" };
+        let kind_label = if matches!(kind, ClipKind::Cut) {
+            "move"
+        } else {
+            "copy"
+        };
         let task_id = if track {
             Some(self.push_bg_task(
                 kind_label,
-                format!("到 {}", dest_dir.display()),
+                format!("to {}", dest_dir.display()),
                 total_bytes.max(1),
                 cx,
             ))
@@ -8628,10 +12103,9 @@ impl StoryWorkspace {
         #[cfg(windows)]
         {
             // SHFileOperation must NOT run on the GPUI thread (UAC freezes UI).
-            self.set_status(format!("正在{kind_label}…"), cx);
+            self.set_status(format!("{kind_label} in progress..."), cx);
             let dest_dir = dest_dir.clone();
             let kind_label_s = kind_label.to_string();
-            let total_bytes = total_bytes;
             let n = jobs.len();
             let (tx, rx) = std::sync::mpsc::channel::<(usize, usize, String, u64, bool)>();
             let cancel_flag_w = cancel_flag.clone();
@@ -8647,20 +12121,16 @@ impl StoryWorkspace {
                     const S_OK: i32 = 0;
                     const S_FALSE: i32 = 1;
                     const RPC_E_CHANGED_MODE: i32 = -2147417850;
-                    let hr = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+                    let hr =
+                        unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
                     let need_uninit = hr == S_OK || hr == S_FALSE;
                     let mut ok = 0usize;
                     let mut err = String::new();
                     let mut done_bytes = 0u64;
                     let mut cancelled = false;
                     if hr < 0 && hr != RPC_E_CHANGED_MODE {
-                        let _ = tx.send((
-                            0,
-                            0,
-                            format!("CoInitializeEx failed: {hr:#x}"),
-                            0,
-                            false,
-                        ));
+                        let _ =
+                            tx.send((0, 0, format!("CoInitializeEx failed: {hr:#x}"), 0, false));
                         return;
                     }
                     for (i, (src, dest, file_bytes)) in jobs.into_iter().enumerate() {
@@ -8689,7 +12159,9 @@ impl StoryWorkspace {
                                 done_bytes = done_bytes.saturating_add(file_bytes);
                             }
                             Err(e) => {
-                                if e.contains("取消") || e.contains("aborted") || e.contains("Aborted")
+                                if e.contains("cancel")
+                                    || e.contains("aborted")
+                                    || e.contains("Aborted")
                                 {
                                     cancelled = true;
                                     break;
@@ -8708,9 +12180,8 @@ impl StoryWorkspace {
                     }
                 });
 
-            let task_id = task_id;
             let skipped_ui = skipped;
-            cx.spawn(async move |this, mut cx| {
+            cx.spawn(async move |this, cx| {
                 let (ok, skipped, err, done_bytes, cancelled) = loop {
                     match rx.try_recv() {
                         Ok(r) => break r,
@@ -8719,7 +12190,7 @@ impl StoryWorkspace {
                                 .timer(Duration::from_millis(40))
                                 .await;
                         }
-                        Err(_) => break (0, skipped_ui, "已中断".into(), 0, true),
+                        Err(_) => break (0, skipped_ui, "interrupted".into(), 0, true),
                     }
                 };
                 this.update(cx, |this, cx| {
@@ -8732,27 +12203,27 @@ impl StoryWorkspace {
                                 Self::format_bytes_ui(done_bytes),
                                 Self::format_bytes_ui(total_bytes.max(1)),
                             );
-                            this.update_bg_task(id, done_bytes, detail, "完成", cx);
+                            this.update_bg_task(id, done_bytes, detail, "done", cx);
                             this.finish_bg_task(id, cx);
                         } else {
-                            this.fail_bg_task(id, "部分失败", cx);
+                            this.fail_bg_task(id, "partial failure", cx);
                         }
                     }
                     if cancelled {
                         this.set_status(
                             if ok == 0 && err.is_empty() {
-                                "已取消".into()
+                                "cancelled".into()
                             } else {
-                                format!("{kind_label_s}已取消（完成 {ok} 项）")
+                                format!("{kind_label_s} cancelled ({ok} done)")
                             },
                             cx,
                         );
                     } else if err.is_empty() {
                         this.set_status(
                             format!(
-                                "{kind_label_s}完成 {ok} 项{}",
+                                "{kind_label_s} finished {ok} items{}",
                                 if skipped > 0 {
-                                    format!("，跳过 {skipped}")
+                                    format!(", skipped {skipped}")
                                 } else {
                                     String::new()
                                 }
@@ -8760,10 +12231,7 @@ impl StoryWorkspace {
                             cx,
                         );
                     } else {
-                        this.set_status(
-                            format!("{kind_label_s}部分失败 ({ok}): {err}"),
-                            cx,
-                        );
+                        this.set_status(format!("{kind_label_s} partially failed ({ok}): {err}"), cx);
                     }
                     for mid in this.all_mids(cx) {
                         mid.update(cx, |m, cx| {
@@ -8829,7 +12297,7 @@ impl StoryWorkspace {
                         done_bytes = done_bytes.saturating_add(*file_bytes);
                     }
                     Err(e) => {
-                        if e == "已取消" {
+                        if e == "cancelled" {
                             cancelled = true;
                             break;
                         }
@@ -8849,9 +12317,9 @@ impl StoryWorkspace {
                     );
                     let left = n.saturating_sub(i + 1);
                     let eta = if left == 0 {
-                        "即将完成".into()
+                        "finishing".into()
                     } else {
-                        format!("约剩 {left} 项")
+                        format!("~{left} items left")
                     };
                     self.update_bg_task(id, done_bytes, detail, eta, cx);
                 }
@@ -8862,20 +12330,17 @@ impl StoryWorkspace {
                 } else if err.is_empty() {
                     self.finish_bg_task(id, cx);
                 } else {
-                    self.fail_bg_task(id, "部分失败", cx);
+                    self.fail_bg_task(id, "partial failure", cx);
                 }
             }
             if cancelled {
-                self.set_status(
-                    format!("{kind_label}已取消（完成 {ok} 项）"),
-                    cx,
-                );
+                self.set_status(format!("{kind_label} cancelled ({ok} done)"), cx);
             } else if err.is_empty() {
                 self.set_status(
                     format!(
-                        "{kind_label}完成 {ok} 项{}",
+                        "{kind_label} finished {ok} items{}",
                         if skipped > 0 {
-                            format!("，跳过 {skipped}")
+                            format!(", skipped {skipped}")
                         } else {
                             String::new()
                         }
@@ -8883,7 +12348,7 @@ impl StoryWorkspace {
                     cx,
                 );
             } else {
-                self.set_status(format!("{kind_label}部分失败 ({ok}): {err}"), cx);
+                self.set_status(format!("{kind_label} partially failed ({ok}): {err}"), cx);
             }
             for mid in self.all_mids(cx) {
                 mid.update(cx, |_m, cx| cx.notify());
@@ -8907,141 +12372,265 @@ impl StoryWorkspace {
         }
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn cycle_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.layout_cycle = self.layout_cycle.wrapping_add(1);
         if self.layout_cycle % 2 == 1 {
             self.dock_area.update(cx, |dock, cx| {
                 dock.toggle_dock(DockPlacement::Left, window, cx);
             });
-            self.set_status("已切换左侧停靠栏", cx);
+            self.set_status("left dock toggled", cx);
         } else {
             self.dock_area.update(cx, |dock, cx| {
                 dock.toggle_dock(DockPlacement::Right, window, cx);
             });
-            self.set_status("已切换右侧预览栏", cx);
+            self.set_status("right preview toggled", cx);
         }
     }
 
     /// Delete → recycle (app trash, undoable).
+    /// Route a filesystem write through the op queue (decision 0027):
+    /// non-blocking, single serial worker, cancellable via the task panel.
+    fn enqueue_op(
+        &mut self,
+        op: yazi_ops::FileOp,
+        kind: PendingOpKind,
+        label: impl Into<String>,
+        task_kind: &str,
+        total: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let label = label.into();
+        let (op_id, cancel) = yazi_ops::submit(op, label.clone());
+        let task_id = self.push_bg_task(task_kind, label, total, cx);
+        if let Some(t) = self.bg_tasks.iter_mut().find(|t| t.id == task_id) {
+            t.cancel = cancel;
+        }
+        self.pending_ops.insert(op_id, kind);
+        self.op_tasks.insert(op_id, task_id);
+    }
+
+    /// Drain op-queue events: progress -> task rows, Finished -> undo/status.
+    fn poll_ops(&mut self, cx: &mut Context<Self>) {
+        for ev in yazi_ops::drain_events() {
+            let yazi_ops::OpEventKind::Finished { result, cancelled } = ev.kind else {
+                if let yazi_ops::OpEventKind::Progress { done, total } = ev.kind {
+                    if let Some(&tid) = self.op_tasks.get(&ev.id) {
+                        self.update_bg_task(
+                            tid,
+                            done,
+                            SharedString::from(format!("{done}/{total}")),
+                            SharedString::from("queue running"),
+                            cx,
+                        );
+                    }
+                }
+                continue;
+            };
+            let kind = self.pending_ops.remove(&ev.id);
+            let tid = self.op_tasks.remove(&ev.id);
+            let payload = result.unwrap_or_default();
+            let ok_lines: Vec<&str> = payload
+                .lines()
+                .filter(|l| !l.is_empty() && !l.starts_with('!'))
+                .collect();
+            let err_lines: Vec<String> = payload
+                .lines()
+                .filter(|l| l.starts_with('!'))
+                .map(|l| l.trim_start_matches('!').to_string())
+                .collect();
+            match kind {
+                Some(PendingOpKind::Recycle) => {
+                    let items: Vec<(PathBuf, PathBuf)> = ok_lines
+                        .iter()
+                        .filter_map(|l| {
+                            let mut it = l.splitn(2, '\u{1f}');
+                            Some((PathBuf::from(it.next()?), PathBuf::from(it.next()?)))
+                        })
+                        .collect();
+                    let n = items.len();
+                    if !items.is_empty() {
+                        self.push_undo(EditOp::Recycle { items });
+                    }
+                    self.set_status(
+                        if cancelled {
+                            format!("recycle move cancelled ({n} done)")
+                        } else if err_lines.is_empty() {
+                            format!("moved {n} items to recycle bin (Ctrl+Z to undo)")
+                        } else {
+                            format!("recycle partially failed ({n} ok): {}", err_lines.join("; "))
+                        },
+                        cx,
+                    );
+                    self.active_mid(cx).update(cx, |m, cx| m.refresh(cx));
+                }
+                Some(PendingOpKind::Purge) => {
+                    self.set_status(
+                        if cancelled {
+                            "purge cancelled".into()
+                        } else if err_lines.is_empty() {
+                            "purged".into()
+                        } else {
+                            format!("delete partially failed: {}", err_lines.join("; "))
+                        },
+                        cx,
+                    );
+                    self.refresh_trash_entries();
+                    self.active_mid(cx).update(cx, |m, cx| m.refresh(cx));
+                }
+                Some(PendingOpKind::Restore) => {
+                    if err_lines.is_empty() && !ok_lines.is_empty() {
+                        self.set_status(format!("restored {}", ok_lines[0]), cx);
+                    } else {
+                        self.set_status(format!("restore failed: {}", err_lines.join("; ")), cx);
+                    }
+                    self.refresh_trash_entries();
+                    self.active_mid(cx).update(cx, |m, cx| m.refresh(cx));
+                }
+                Some(PendingOpKind::RenameBatch) => {
+                    let pairs: Vec<(PathBuf, PathBuf)> = ok_lines
+                        .iter()
+                        .filter_map(|l| {
+                            let mut it = l.splitn(2, '\u{1f}');
+                            Some((PathBuf::from(it.next()?), PathBuf::from(it.next()?)))
+                        })
+                        .collect();
+                    let n = pairs.len();
+                    if !pairs.is_empty() {
+                        self.push_undo(EditOp::Move { pairs });
+                    }
+                    self.set_status(
+                        if cancelled {
+                            format!("bulk rename cancelled ({n} done)")
+                        } else if err_lines.is_empty() {
+                            format!("bulk rename finished {n} items (Ctrl+Z to undo)")
+                        } else {
+                            format!("bulk rename partially failed ({n} ok): {}", err_lines.join("; "))
+                        },
+                        cx,
+                    );
+                    self.active_mid(cx).update(cx, |m, cx| m.refresh(cx));
+                }
+                None => {
+                    if !err_lines.is_empty() {
+                        self.set_status(format!("operation failed: {}", err_lines.join("; ")), cx);
+                    }
+                }
+            }
+            if let Some(tid) = tid {
+                if cancelled {
+                    if let Some(t) = self.bg_tasks.iter_mut().find(|t| t.id == tid) {
+                        t.state = BgTaskState::Cancelled;
+                        t.eta = SharedString::from("cancelled");
+                    }
+                } else if !err_lines.is_empty() && ok_lines.is_empty() {
+                    self.fail_bg_task(tid, SharedString::from("failed"), cx);
+                } else {
+                    self.finish_bg_task(tid, cx);
+                }
+            }
+            cx.notify();
+        }
+    }
+
     fn delete_selection(&mut self, cx: &mut Context<Self>) {
         let paths = self.selected_paths(cx);
         if paths.is_empty() {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         }
-        let mut ok_items: Vec<(PathBuf, PathBuf)> = Vec::new();
-        let mut err = String::new();
-        for path in &paths {
-            match recycle_path_local(path) {
-                Ok(staged) => ok_items.push((path.clone(), staged)),
-                Err(e) => {
-                    if !err.is_empty() {
-                        err.push_str("; ");
-                    }
-                    err.push_str(&format!("{}: {e}", path.display()));
-                }
-            }
+        if self.active_mid(cx).read(cx).is_remote() {
+            self.remote_delete_selected(cx);
+            return;
         }
-        let ok = ok_items.len();
-        if !ok_items.is_empty() {
-            self.push_undo(EditOp::Recycle { items: ok_items });
+        if matches!(
+            self.active_mid(cx).read(cx).provider,
+            PaneProvider::Archive { .. }
+        ) {
+            self.set_status("archives are read-only; extract first to modify", cx);
+            return;
         }
+        let n = paths.len();
         self.active_mid(cx).update(cx, |p, cx| {
             p.selected = None;
             p.selected_set.clear();
             p.range_anchor = None;
             cx.notify();
         });
-        if err.is_empty() {
-            self.set_status(format!("已移至回收站 {ok} 项（可 Ctrl+Z 撤销）"), cx);
-        } else {
-            self.set_status(format!("回收站部分失败 ({ok} 成功): {err}"), cx);
+        self.enqueue_op(
+            yazi_ops::FileOp::TrashBatch(paths),
+            PendingOpKind::Recycle,
+            format!("recycle {n} items"),
+            "Delete",
+            n.max(1) as u64,
+            cx,
+        );
+    }
+
+    /// Remote-pane delete: permanent via sftp rm/rmdir (no trash, not undoable).
+    fn remote_delete_selected(&mut self, cx: &mut Context<Self>) {
+        let mid = self.active_mid(cx);
+        let pairs: Vec<(String, bool)> = {
+            let m = mid.read(cx);
+            let sel: Vec<SelKey> = if !m.selected_set.is_empty() {
+                m.selected_set.clone()
+            } else {
+                m.selected.iter().cloned().collect()
+            };
+            sel.into_iter()
+                .map(|k| (k.path.to_string(), k.is_dir))
+                .collect()
+        };
+        if pairs.is_empty() {
+            self.set_status("no remote item selected", cx);
+            return;
         }
+        mid.update(cx, |m, cx| {
+            m.selected = None;
+            m.selected_set.clear();
+            m.range_anchor = None;
+            m.remote_delete_paths(pairs, cx);
+        });
     }
 
     /// Shift+Delete → permanent delete (not undoable).
     fn permanent_delete_selection(&mut self, cx: &mut Context<Self>) {
         let paths = self.selected_paths(cx);
         if paths.is_empty() {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         }
-        let (track, _total, count) = Self::should_track_paths(&paths);
-        let task_id = if track {
-            Some(self.push_bg_task("删除", format!("{count} 项"), count.max(1) as u64, cx))
-        } else {
-            None
-        };
-        let cancel_flag = task_id.and_then(|id| {
-            self.bg_tasks
-                .iter()
-                .find(|t| t.id == id)
-                .map(|t| t.cancel.clone())
-        });
-        let mut ok = 0usize;
-        let mut err = String::new();
-        let mut cancelled = false;
+        if self.active_mid(cx).read(cx).is_remote() {
+            self.remote_delete_selected(cx);
+            return;
+        }
+        if matches!(
+            self.active_mid(cx).read(cx).provider,
+            PaneProvider::Archive { .. }
+        ) {
+            self.set_status("archives are read-only; extract first to modify", cx);
+            return;
+        }
         let n = paths.len();
-        for (i, path) in paths.iter().enumerate() {
-            if cancel_flag
-                .as_ref()
-                .map(|c| c.load(Ordering::Relaxed))
-                .unwrap_or(false)
-            {
-                cancelled = true;
-                break;
-            }
-            let result = if path.is_dir() {
-                std::fs::remove_dir_all(path)
-            } else {
-                std::fs::remove_file(path)
-            };
-            match result {
-                Ok(()) => ok += 1,
-                Err(e) => {
-                    if !err.is_empty() {
-                        err.push_str("; ");
-                    }
-                    err.push_str(&format!("{}: {e}", path.display()));
-                }
-            }
-            if let Some(id) = task_id {
-                self.update_bg_task(
-                    id,
-                    (i + 1) as u64,
-                    format!("{}/{n}", i + 1),
-                    if i + 1 >= n { "即将完成" } else { "删除中…" },
-                    cx,
-                );
-            }
-        }
-        if let Some(id) = task_id {
-            if cancelled {
-                self.cancel_bg_task(id, cx);
-            } else if err.is_empty() {
-                self.finish_bg_task(id, cx);
-            } else {
-                self.fail_bg_task(id, "部分失败", cx);
-            }
-        }
         self.active_mid(cx).update(cx, |p, cx| {
             p.selected = None;
             p.selected_set.clear();
             p.range_anchor = None;
             cx.notify();
         });
-        if cancelled {
-            self.set_status(format!("永久删除已取消（完成 {ok} 项）"), cx);
-        } else if err.is_empty() {
-            self.set_status(format!("已永久删除 {ok} 项"), cx);
-        } else {
-            self.set_status(format!("永久删除部分失败 ({ok} 成功): {err}"), cx);
-        }
+        self.enqueue_op(
+            yazi_ops::FileOp::PurgeBatch(paths),
+            PendingOpKind::Purge,
+            format!("permanently delete {n} items"),
+            "Delete",
+            n.max(1) as u64,
+            cx,
+        );
     }
 
     fn undo_edit(&mut self, cx: &mut Context<Self>) {
         let Some(op) = self.undo_stack.pop() else {
-            self.set_status("没有可撤销的操作", cx);
+            self.set_status("nothing to undo", cx);
             return;
         };
         match &op {
@@ -9060,24 +12649,24 @@ impl StoryWorkspace {
                     }
                 }
                 if err.is_empty() {
-                    self.set_status(format!("已撤销删除 {restored} 项"), cx);
+                    self.set_status(format!("undid delete of {restored} items"), cx);
                 } else {
-                    self.set_status(format!("撤销删除部分失败: {err}"), cx);
+                    self.set_status(format!("undo delete partially failed: {err}"), cx);
                 }
             }
-            EditOp::Rename { from, to } => {
-                match std::fs::rename(to, from) {
-                    Ok(()) => {
-                        self.active_mid(cx).update(cx, |p, cx| {
-                            p.selected =
-                                Some(SharedString::from(from.to_string_lossy().to_string()));
-                            cx.notify();
-                        });
-                        self.set_status(format!("已撤销重命名: {}", from.display()), cx);
-                    }
-                    Err(e) => self.set_status(format!("撤销重命名失败: {e}"), cx),
+            EditOp::Rename { from, to } => match std::fs::rename(to, from) {
+                Ok(()) => {
+                    self.active_mid(cx).update(cx, |p, cx| {
+                        p.selected = Some(SelKey::new(
+                            from.to_string_lossy().to_string(),
+                            from.is_dir(),
+                        ));
+                        cx.notify();
+                    });
+                    self.set_status(format!("undid rename: {}", from.display()), cx);
                 }
-            }
+                Err(e) => self.set_status(format!("undo rename failed: {e}"), cx),
+            },
             EditOp::Move { pairs } => {
                 let mut ok = 0usize;
                 let mut err = String::new();
@@ -9093,9 +12682,9 @@ impl StoryWorkspace {
                     }
                 }
                 if err.is_empty() {
-                    self.set_status(format!("已撤销移动 {ok} 项"), cx);
+                    self.set_status(format!("undid move of {ok} items"), cx);
                 } else {
-                    self.set_status(format!("撤销移动部分失败: {err}"), cx);
+                    self.set_status(format!("undo move partially failed: {err}"), cx);
                 }
             }
         }
@@ -9105,7 +12694,7 @@ impl StoryWorkspace {
 
     fn redo_edit(&mut self, cx: &mut Context<Self>) {
         let Some(op) = self.redo_stack.pop() else {
-            self.set_status("没有可重做的操作", cx);
+            self.set_status("nothing to redo", cx);
             return;
         };
         match &op {
@@ -9128,25 +12717,23 @@ impl StoryWorkspace {
                     self.undo_stack.push(EditOp::Recycle { items: ok_items });
                 }
                 if err.is_empty() {
-                    self.set_status(format!("已重做删除 {n} 项"), cx);
+                    self.set_status(format!("redid delete of {n} items"), cx);
                 } else {
-                    self.set_status(format!("重做删除部分失败: {err}"), cx);
+                    self.set_status(format!("redo delete partially failed: {err}"), cx);
                 }
             }
-            EditOp::Rename { from, to } => {
-                match std::fs::rename(from, to) {
-                    Ok(()) => {
-                        self.active_mid(cx).update(cx, |p, cx| {
-                            p.selected =
-                                Some(SharedString::from(to.to_string_lossy().to_string()));
-                            cx.notify();
-                        });
-                        self.set_status(format!("已重做重命名: {}", to.display()), cx);
-                        self.undo_stack.push(op.clone());
-                    }
-                    Err(e) => self.set_status(format!("重做重命名失败: {e}"), cx),
+            EditOp::Rename { from, to } => match std::fs::rename(from, to) {
+                Ok(()) => {
+                    self.active_mid(cx).update(cx, |p, cx| {
+                        p.selected =
+                            Some(SelKey::new(to.to_string_lossy().to_string(), to.is_dir()));
+                        cx.notify();
+                    });
+                    self.set_status(format!("redid rename: {}", to.display()), cx);
+                    self.undo_stack.push(op.clone());
                 }
-            }
+                Err(e) => self.set_status(format!("redo rename failed: {e}"), cx),
+            },
             EditOp::Move { pairs } => {
                 let mut ok = Vec::new();
                 let mut err = String::new();
@@ -9166,9 +12753,9 @@ impl StoryWorkspace {
                     self.undo_stack.push(EditOp::Move { pairs: ok });
                 }
                 if err.is_empty() {
-                    self.set_status(format!("已重做移动 {n} 项"), cx);
+                    self.set_status(format!("redid move of {n} items"), cx);
                 } else {
-                    self.set_status(format!("重做移动部分失败: {err}"), cx);
+                    self.set_status(format!("redo move partially failed: {err}"), cx);
                 }
             }
         }
@@ -9177,7 +12764,7 @@ impl StoryWorkspace {
 
     fn open_selection(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.selected_path(cx) else {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         };
         match yazi_cfg::open_with_opener_or_system(&self.yazi_cfg, &path) {
@@ -9186,20 +12773,48 @@ impl StoryWorkspace {
         }
     }
 
+    /// `open --interactive`: pick among matching opener rules + system default.
+    fn open_with_picker(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.selected_path(cx) else {
+            self.set_status("no file selected", cx);
+            return;
+        };
+        if path.is_dir() {
+            self.set_status("press Enter to enter directories", cx);
+            return;
+        }
+        let rules: Vec<yazi_cfg::OpenerRule> = yazi_cfg::openers_matching(&self.yazi_cfg, &path)
+            .into_iter()
+            .cloned()
+            .collect();
+        let mut items: Vec<SharedString> = rules
+            .iter()
+            .map(|r| SharedString::from(format!("{} — {}", r.name, r.run)))
+            .collect();
+        items.push(SharedString::from("Open with system default"));
+        let title = format!(
+            "Open with: {}",
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        );
+        self.open_pick_prompt_for(title, items, PickAction::OpenWith { path, rules }, cx);
+    }
+
     fn rename_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.selected_path(cx) else {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         };
         if path.as_os_str() == ".." {
-            self.set_status("无法重命名上级项", cx);
+            self.set_status("cannot rename the parent item", cx);
             return;
         }
         let s = SharedString::from(path.to_string_lossy().to_string());
         self.active_mid(cx).update(cx, |m, cx| {
             m.begin_inline_rename(s, window, cx);
         });
-        self.set_status("重命名中：输入后 Enter 确认 / 点别处确认 / Esc 取消", cx);
+        self.set_status("renaming: type then Enter to confirm, click elsewhere to confirm, Esc cancels", cx);
     }
 
     fn begin_tab_rename(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -9273,17 +12888,197 @@ impl StoryWorkspace {
             .spawn();
         match r {
             Ok(_) => self.set_status(
-                "已打开回收站（应用软删除可用 Ctrl+Z 撤销；系统回收站还原请在资源管理器中操作）",
+                "opened recycle bin (Ctrl+Z undoes app soft-deletes; restore system items via Explorer)",
                 cx,
             ),
-            Err(e) => self.set_status(format!("打开回收站失败: {e}"), cx),
+            Err(e) => self.set_status(format!("failed to open recycle bin: {e}"), cx),
         }
+    }
+
+    /// Open the app-trash browser overlay (soft-delete slots, undoable restores).
+    fn open_trash_overlay(&mut self, cx: &mut Context<Self>) {
+        self.refresh_trash_entries();
+        self.trash_open = true;
+        self.load_sys_trash(cx);
+        cx.notify();
+    }
+
+    /// Background-load system recycle bin rows (Shell.Application is slow).
+    fn load_sys_trash(&mut self, cx: &mut Context<Self>) {
+        if self.sys_trash_loading {
+            return;
+        }
+        self.sys_trash_loading = true;
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new()
+                .name("sys-trash-enum".into())
+                .spawn(move || {
+                    let _ = tx.send(win_recycle::list_recycle_bin());
+                });
+            let result = loop {
+                match rx.try_recv() {
+                    Ok(v) => break v,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(60))
+                            .await;
+                    }
+                    Err(_) => break Err("enum thread interrupted".into()),
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.sys_trash_loading = false;
+                match result {
+                    Ok(items) => this.sys_trash_entries = items,
+                    Err(e) => {
+                        this.sys_trash_entries.clear();
+                        this.set_status(format!("failed to read system recycle bin: {e}"), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Run a Shell verb on a bin row, then reload both lists.
+    fn sys_trash_op(&mut self, ix: usize, purge: bool, cx: &mut Context<Self>) {
+        let Some(item) = self.sys_trash_entries.get(ix).cloned() else {
+            return;
+        };
+        let bin_path = item.bin_path.clone();
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let r = if purge {
+                    win_recycle::purge_item(&bin_path)
+                } else {
+                    win_recycle::restore_item(&bin_path)
+                };
+                let _ = tx.send(r);
+            });
+            let result = loop {
+                match rx.try_recv() {
+                    Ok(v) => break v,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(60))
+                            .await;
+                    }
+                    Err(_) => break Err("verb thread interrupted".into()),
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.set_status(
+                            if purge {
+                                "purged"
+                            } else {
+                                "restored to original location"
+                            },
+                            cx,
+                        );
+                    }
+                    Err(e) => this.set_status(format!("operation failed: {e}"), cx),
+                }
+                this.refresh_trash_entries();
+                this.load_sys_trash(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn request_sys_trash_purge(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(item) = self.sys_trash_entries.get(ix) else {
+            return;
+        };
+        self.confirm_prompt = Some(ConfirmPrompt {
+            title: SharedString::from("Permanently delete (system Recycle Bin)"),
+            body: SharedString::from(format!("Permanently delete {}? This cannot be undone.", item.name)),
+            kind: SharedString::from(format!("sys_purge:{ix}")),
+        });
+        cx.notify();
+    }
+
+    fn refresh_trash_entries(&mut self) {
+        self.trash_entries = enumerate_app_trash();
+    }
+
+    fn trash_restore(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(e) = self.trash_entries.get(ix).cloned() else {
+            return;
+        };
+        self.enqueue_op(
+            yazi_ops::FileOp::RestoreSlot {
+                staged: e.staged.clone(),
+                original: e.original.clone(),
+            },
+            PendingOpKind::Restore,
+            format!("Restore {}", e.name),
+            "Restore",
+            1,
+            cx,
+        );
+    }
+
+    fn request_trash_purge(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(e) = self.trash_entries.get(ix) else {
+            return;
+        };
+        self.confirm_prompt = Some(ConfirmPrompt {
+            title: SharedString::from("Permanently delete"),
+            body: SharedString::from(format!("Permanently delete {}? This cannot be undone.", e.name)),
+            kind: SharedString::from(format!("trash_purge:{ix}")),
+        });
+        cx.notify();
+    }
+
+    fn request_trash_empty(&mut self, cx: &mut Context<Self>) {
+        self.confirm_prompt = Some(ConfirmPrompt {
+            title: SharedString::from("Empty app recycle bin"),
+            body: SharedString::from("Permanently delete everything in the app recycle bin? This cannot be undone."),
+            kind: SharedString::from("trash_empty"),
+        });
+        cx.notify();
+    }
+
+    fn trash_purge_slot(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(e) = self.trash_entries.get(ix).cloned() else {
+            return;
+        };
+        self.enqueue_op(
+            yazi_ops::FileOp::PurgeSlot(e.slot.clone()),
+            PendingOpKind::Purge,
+            format!("Permanently delete {}", e.name),
+            "Delete",
+            1,
+            cx,
+        );
+    }
+
+    fn trash_empty_all(&mut self, cx: &mut Context<Self>) {
+        let slots: Vec<PathBuf> = self.trash_entries.iter().map(|e| e.slot.clone()).collect();
+        if slots.is_empty() {
+            self.set_status("app recycle bin already empty", cx);
+            return;
+        }
+        let n = slots.len();
+        self.enqueue_op(
+            yazi_ops::FileOp::PurgeBatch(slots),
+            PendingOpKind::Purge,
+            format!("empty app recycle bin ({n} items)"),
+            "Delete",
+            n.max(1) as u64,
+            cx,
+        );
     }
 
     fn request_empty_recycle_bin(&mut self, cx: &mut Context<Self>) {
         self.confirm_prompt = Some(ConfirmPrompt {
-            title: SharedString::from("清空回收站"),
-            body: SharedString::from("确定清空系统回收站？此操作通常不可撤销。"),
+            title: SharedString::from("Empty Recycle Bin"),
+            body: SharedString::from("Empty the system Recycle Bin? This usually cannot be undone."),
             kind: SharedString::from("empty_recycle"),
         });
         cx.notify();
@@ -9294,35 +13089,107 @@ impl StoryWorkspace {
             return;
         };
         if !yes {
-            self.set_status(SharedString::from("已取消"), cx);
+            self.set_status(SharedString::from("cancelled"), cx);
             return;
         }
         match prompt.kind.as_ref() {
             "empty_recycle" => self.empty_recycle_bin(cx),
-            other => self.set_status(format!("未知确认项: {other}"), cx),
+            "trash_empty" => self.trash_empty_all(cx),
+            "run_as_admin_on" => self.apply_run_as_administrator(true, cx),
+            "run_as_admin_off" => self.apply_run_as_administrator(false, cx),
+            other if other.starts_with("sys_purge:") => {
+                if let Ok(ix) = other["sys_purge:".len()..].parse::<usize>() {
+                    self.sys_trash_op(ix, true, cx);
+                }
+            }
+            other if other.starts_with("trash_purge:") => {
+                if let Ok(ix) = other["trash_purge:".len()..].parse::<usize>() {
+                    self.trash_purge_slot(ix, cx);
+                }
+            }
+            other => self.set_status(format!("unknown confirmation: {other}"), cx),
         }
+    }
+
+    fn apply_run_as_administrator(&mut self, enable: bool, cx: &mut Context<Self>) {
+        self.app_settings.run_as_administrator = enable;
+        let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
+        cx.notify();
+        #[cfg(windows)]
+        {
+            let ok = if enable {
+                win_elevation::try_elevated_relaunch()
+            } else {
+                win_elevation::try_normal_relaunch()
+            };
+            if ok {
+                std::process::exit(0);
+            }
+            self.set_status(SharedString::from("cannot restart the process; close it and reopen manually"), cx);
+            return;
+        }
+        #[cfg(not(windows))]
+        self.set_status(SharedString::from("saved (elevation is Windows-only)"), cx);
+    }
+
+    fn request_run_as_admin_toggle(&mut self, enable: bool, cx: &mut Context<Self>) {
+        if enable {
+            self.confirm_prompt = Some(ConfirmPrompt {
+                title: SharedString::from("Administrator privileges"),
+                body: SharedString::from(
+                    "OwlCommander will restart as administrator (UAC prompt).\
+More system directories become readable, but deleting or modifying system files is riskier. Continue?",
+                ),
+                kind: SharedString::from("run_as_admin_on"),
+            });
+        } else {
+            self.confirm_prompt = Some(ConfirmPrompt {
+                title: SharedString::from("Administrator privileges"),
+                body: SharedString::from(
+                    "It will restart as a normal user. Some protected directories may not be scannable or deletable. Continue?",
+                ),
+                kind: SharedString::from("run_as_admin_off"),
+            });
+        }
+        cx.notify();
     }
 
     fn toggle_quick_look(&mut self, cx: &mut Context<Self>) {
         if self.quick_look_open {
             self.quick_look_open = false;
-            self.set_status(SharedString::from("已关闭快速预览"), cx);
+            self.set_status(SharedString::from("quick look closed"), cx);
         } else {
             if self.selected_path(cx).is_none() {
-                self.set_status(SharedString::from("未选中文件"), cx);
+                self.set_status(SharedString::from("no file selected"), cx);
                 return;
             }
             self.quick_look_open = true;
-            self.set_status(SharedString::from("快速预览 · Esc 关闭"), cx);
+            self.set_status(SharedString::from("quick look - Esc closes"), cx);
         }
         cx.notify();
     }
 
-    fn open_pick_prompt(&mut self, title: impl Into<SharedString>, items: Vec<SharedString>, cx: &mut Context<Self>) {
+    fn open_pick_prompt(
+        &mut self,
+        title: impl Into<SharedString>,
+        items: Vec<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_pick_prompt_for(title, items, PickAction::Navigate, cx);
+    }
+
+    fn open_pick_prompt_for(
+        &mut self,
+        title: impl Into<SharedString>,
+        items: Vec<SharedString>,
+        action: PickAction,
+        cx: &mut Context<Self>,
+    ) {
         self.pick_prompt = Some(PickPrompt {
             title: title.into(),
             items,
             index: 0,
+            action,
         });
         cx.notify();
     }
@@ -9336,10 +13203,47 @@ impl StoryWorkspace {
         }
         let idx = pick.index.min(pick.items.len() - 1);
         let chosen = pick.items[idx].to_string();
-        self.active_mid(cx).update(cx, |m, cx| {
-            m.navigate_to(chosen, cx);
-        });
-        self.set_status(SharedString::from("已跳转到所选路径"), cx);
+        match pick.action {
+            PickAction::Navigate => {
+                self.active_mid(cx).update(cx, |m, cx| {
+                    m.navigate_to(chosen, cx);
+                });
+                self.set_status(SharedString::from("jumped to the chosen path"), cx);
+            }
+            PickAction::OpenWith { path, rules } => {
+                if let Some(rule) = rules.get(idx) {
+                    let cmd = yazi_cfg::expand_opener_command(rule, &path);
+                    let name = rule.name.clone();
+                    #[cfg(windows)]
+                    let r = std::process::Command::new("cmd")
+                        .args(["/C", &cmd])
+                        .spawn()
+                        .map(|_| ());
+                    #[cfg(not(windows))]
+                    let r = std::process::Command::new("sh")
+                        .args(["-c", &cmd])
+                        .spawn()
+                        .map(|_| ());
+                    match r {
+                        Ok(()) => self.set_status(format!("opened with opener '{name}'"), cx),
+                        Err(_) => self.set_status("opener launch failed", cx),
+                    }
+                } else {
+                    // Last row: system default / shell open-with.
+                    #[cfg(windows)]
+                    {
+                        let _ = win_spawn::quiet(std::process::Command::new("cmd").args([
+                            "/C",
+                            "start",
+                            "",
+                            &path.to_string_lossy(),
+                        ]))
+                        .spawn();
+                    }
+                    self.set_status("handed to the system default", cx);
+                }
+            }
+        }
     }
 
     fn open_zoxide_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -9348,43 +13252,45 @@ impl StoryWorkspace {
             .map(|e| SharedString::from(e.path))
             .collect();
         if items.is_empty() {
-            self.set_status(SharedString::from("暂无访问历史（浏览文件夹后会记录）"), cx);
+            self.set_status(SharedString::from("no visit history yet (recorded after browsing folders)"), cx);
             self.open_spotter(window, cx);
             return;
         }
-        self.open_pick_prompt("最近/常用目录 (z)", items, cx);
-        self.set_status(SharedString::from("zoxide 跳转：↑↓ 选择 · Enter 跳转 · Esc 取消"), cx);
+        self.open_pick_prompt("Recent/frequent dirs (z)", items, cx);
+        self.set_status(
+            SharedString::from("zoxide jump: up/down select - Enter jump - Esc cancel"),
+            cx,
+        );
     }
 
     fn empty_recycle_bin(&mut self, cx: &mut Context<Self>) {
-        let task_id = self.push_bg_task("清空回收站", "Clear-RecycleBin", 1, cx);
-        let r = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Clear-RecycleBin -Force -ErrorAction SilentlyContinue",
-            ])
-            .status();
+        let task_id = self.push_bg_task("Empty Recycle Bin", "Clear-RecycleBin", 1, cx);
+        let r = win_spawn::quiet(std::process::Command::new("powershell").args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Clear-RecycleBin -Force -ErrorAction SilentlyContinue",
+        ]))
+        .status();
         match r {
             Ok(st) if st.success() => {
                 self.finish_bg_task(task_id, cx);
-                self.set_status("已清空系统回收站（应用软删除请用 Ctrl+Z 还原）", cx);
+                self.set_status("system Recycle Bin emptied (use Ctrl+Z for app soft-deletes)", cx);
             }
             Ok(st) => {
                 self.fail_bg_task(task_id, format!("exit {st}"), cx);
-                self.set_status(format!("清空回收站失败 (exit {st})"), cx);
+                self.set_status(format!("empty recycle bin failed (exit {st})"), cx);
             }
             Err(e) => {
                 self.fail_bg_task(task_id, format!("{e}"), cx);
-                self.set_status(format!("清空回收站失败: {e}"), cx);
+                self.set_status(format!("empty recycle bin failed: {e}"), cx);
             }
         }
     }
 
     fn copy_path_kind(&mut self, kind: u8, cx: &mut Context<Self>) {
         let Some(path) = self.selected_path(cx) else {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         };
         let text = match kind {
@@ -9397,19 +13303,29 @@ impl StoryWorkspace {
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_default(),
             3 => path_to_file_url(&path.to_string_lossy()),
+            4 => path
+                .file_stem()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            5 => path
+                .parent()
+                .map(|p| path_to_file_url(&p.to_string_lossy()))
+                .unwrap_or_default(),
             _ => path.to_string_lossy().to_string(),
         };
         match win_clipboard::set_text(&text) {
             Ok(()) => {
                 let label = match kind {
-                    1 => "父目录",
-                    2 => "文件名",
-                    3 => "文件 URL",
-                    _ => "完整路径",
+                    1 => "parent dir",
+                    2 => "file name",
+                    3 => "file URL",
+                    4 => "file name (no ext)",
+                    5 => "dir URL",
+                    _ => "full path",
                 };
-                self.set_status(format!("已复制{label}: {text}"), cx);
+                self.set_status(format!("copied {label}: {text}"), cx);
             }
-            Err(e) => self.set_status(format!("复制到剪贴板失败: {e}"), cx),
+            Err(e) => self.set_status(format!("clipboard copy failed: {e}"), cx),
         }
     }
 
@@ -9419,20 +13335,32 @@ impl StoryWorkspace {
             return;
         }
         let ix = n - 1;
-        self.center_shell.update(cx, |s, cx| s.set_active_tab(ix, cx));
+        self.center_shell
+            .update(cx, |s, cx| s.set_active_tab(ix, cx));
         self.schedule_session_save(cx);
-        self.set_status(format!("切换到页签 {n}"), cx);
+        self.set_status(format!("switched to tab {n}"), cx);
     }
 
     fn swap_tab(&mut self, delta: i32, cx: &mut Context<Self>) {
-        self.center_shell.update(cx, |s, cx| s.swap_active_tab(delta, cx));
+        self.center_shell
+            .update(cx, |s, cx| s.swap_active_tab(delta, cx));
         self.schedule_session_save(cx);
-        self.set_status(if delta < 0 { "已与上一页签交换" } else { "已与下一页签交换" }, cx);
+        self.set_status(
+            if delta < 0 {
+                "swapped with previous tab"
+            } else {
+                "swapped with next tab"
+            },
+            cx,
+        );
     }
 
     fn focus_find_needle(&mut self, cx: &mut Context<Self>) {
         self.active_mid(cx).update(cx, |m, cx| m.focus_find(cx));
-        self.set_status("查找模式：输入字符，Enter/n 下一个 · N 上一个 · Esc 清除", cx);
+        self.set_status(
+            "find mode: type chars, Enter/n next - N prev - Esc clears",
+            cx,
+        );
     }
 
     fn find_next_prev(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -9446,10 +13374,10 @@ impl StoryWorkspace {
         });
         let q = self.active_mid(cx).read(cx).find_query.clone();
         if q.trim().is_empty() {
-            self.set_status("查找：先按 ? 输入关键词，或先用 / 过滤后按 n", cx);
+            self.set_status("find: press ? for a keyword first, or filter with / then press n", cx);
         } else {
             self.set_status(
-                format!("查找{}: {q}", if forward { "下一个" } else { "上一个" }),
+                format!("find {}: {q}", if forward { "next" } else { "prev" }),
                 cx,
             );
         }
@@ -9461,9 +13389,9 @@ impl StoryWorkspace {
         self.bulk_create_draft.clear();
         self.set_status(
             if is_dir {
-                "批量新建文件夹：输入数量（如 5）或每行一个名称，Enter 创建"
+                "Bulk-create folders: enter a count (e.g. 5) or one name per line, Enter to create"
             } else {
-                "批量新建文件：输入数量（如 5）或每行一个名称，Enter 创建"
+                "Bulk-create files: enter a count (e.g. 5) or one name per line, Enter to create"
             },
             cx,
         );
@@ -9474,7 +13402,7 @@ impl StoryWorkspace {
         if !self.bulk_create_open {
             return;
         }
-        if ch == "\x08" || ch == "\u{8}" || ch == "Backspace" {
+        if ch == "\x08" || ch == "Backspace" {
             self.bulk_create_draft.pop();
         } else if ch == "\n" || ch == "\r" || ch == "Enter" {
             // handled by Enter action
@@ -9490,6 +13418,216 @@ impl StoryWorkspace {
         cx.notify();
     }
 
+    /// Focus the preview tab — item details now live under the preview body.
+    fn open_spot_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(panel) = self.preview_panel.as_ref().and_then(|w| w.upgrade()) {
+            panel.update(cx, |p, cx| p.set_tab(0, cx));
+            self.set_status("Details: bottom of the right preview tab", cx);
+        } else {
+            self.set_status("preview dock unavailable", cx);
+        }
+    }
+
+    fn open_shell_cmd(&mut self, block: bool, cx: &mut Context<Self>) {
+        self.shell_cmd_open = true;
+        self.shell_cmd_block = block;
+        self.shell_cmd_draft.clear();
+        self.shell_cmd_candidates.clear();
+        self.set_status(
+            if block {
+                "run command (blocking, captured): $0..$9 selected - $@ all selected"
+            } else {
+                "run command: $0..$9 selected - $@ all selected - Enter runs"
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn append_shell_cmd_char(&mut self, ch: &str, cx: &mut Context<Self>) {
+        if !self.shell_cmd_open {
+            return;
+        }
+        if ch == "\x08" || ch == "Backspace" {
+            self.shell_cmd_draft.pop();
+        } else if ch == "\n" || ch == "\r" || ch == "Enter" {
+            // handled by Enter action
+        } else {
+            for c in ch.chars() {
+                if !c.is_control() && c != '\n' && c != '\r' {
+                    self.shell_cmd_draft.push(c);
+                }
+            }
+        }
+        self.shell_cmd_candidates = yazi_cli::command_candidates(&self.shell_cmd_draft, 8);
+        cx.notify();
+    }
+
+    /// Opener rules editor: overlay listing yazi.toml rules, single-line add.
+    fn open_opener_editor(&mut self, cx: &mut Context<Self>) {
+        self.openers_open = true;
+        self.opener_draft.clear();
+        self.set_status(
+            "Opener rules: 'name;exts;command template' Enter adds ({} is the path placeholder)",
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn append_opener_char(&mut self, ch: &str, cx: &mut Context<Self>) {
+        if !self.openers_open {
+            return;
+        }
+        if ch == "\x08" || ch == "Backspace" {
+            self.opener_draft.pop();
+        } else if ch == "\n" || ch == "\r" || ch == "Enter" {
+            // Enter handled by the Enter action.
+        } else {
+            for c in ch.chars() {
+                if !c.is_control() && c != '\n' && c != '\r' {
+                    self.opener_draft.push(c);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Draft format: `name;ext1,ext2;command template` — `{}` is the path slot.
+    fn commit_opener_draft(&mut self, cx: &mut Context<Self>) {
+        if !self.openers_open {
+            return;
+        }
+        let draft = self.opener_draft.trim().to_string();
+        self.opener_draft.clear();
+        if draft.is_empty() {
+            cx.notify();
+            return;
+        }
+        let mut parts = draft.splitn(3, ';');
+        let name = parts.next().unwrap_or("").trim().to_string();
+        let exts: Vec<String> = parts
+            .next()
+            .unwrap_or("")
+            .split([',', ' '])
+            .map(|e| {
+                e.trim()
+                    .trim_start_matches("*.")
+                    .trim_start_matches('.')
+                    .to_string()
+            })
+            .filter(|e| !e.is_empty())
+            .collect();
+        let run = parts.next().unwrap_or("").trim().to_string();
+        if name.is_empty() || run.is_empty() {
+            self.set_status("format: name;exts;command template ({} is the path placeholder)", cx);
+            return;
+        }
+        self.yazi_cfg
+            .openers
+            .push(yazi_cfg::OpenerRule { name, run, exts });
+        match yazi_cfg::write_user_mgr_overrides(&self.yazi_cfg) {
+            Ok(_) => self.set_status("added opener rule and wrote yazi.toml", cx),
+            Err(e) => self.set_status(format!("rule added in memory; write failed: {e}"), cx),
+        }
+        cx.notify();
+    }
+
+    fn opener_remove(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.yazi_cfg.openers.len() {
+            let r = self.yazi_cfg.openers.remove(ix);
+            let _ = yazi_cfg::write_user_mgr_overrides(&self.yazi_cfg);
+            self.set_status(format!("deleted opener '{}'", r.name), cx);
+        }
+        cx.notify();
+    }
+
+    fn run_shell_cmd(&mut self, cx: &mut Context<Self>) {
+        if !self.shell_cmd_open {
+            return;
+        }
+        let tpl = self.shell_cmd_draft.trim().to_string();
+        let block = self.shell_cmd_block;
+        self.shell_cmd_open = false;
+        self.shell_cmd_draft.clear();
+        self.shell_cmd_candidates.clear();
+        if tpl.is_empty() {
+            self.set_status("command input cancelled", cx);
+            return;
+        }
+        if self.shell_cmd_history.last().map(|h| h.as_str()) != Some(tpl.as_str()) {
+            self.shell_cmd_history.push(tpl.clone());
+            if self.shell_cmd_history.len() > 30 {
+                self.shell_cmd_history.remove(0);
+            }
+        }
+        let sel = self.selected_paths(cx);
+        let cwd = PathBuf::from(self.active_mid(cx).read(cx).path.as_ref());
+        let expanded = yazi_cli::expand_shell_template(&tpl, &sel);
+        let label = tpl.chars().take(48).collect::<String>();
+        let task_id = self.push_bg_task(
+            "Command",
+            if tpl.chars().count() > 48 {
+                format!("{label}…")
+            } else {
+                label
+            },
+            1,
+            cx,
+        );
+        let cancel = self
+            .bg_tasks
+            .iter()
+            .find(|t| t.id == task_id)
+            .map(|t| t.cancel.clone())
+            .unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::channel::<Result<(i32, String), String>>();
+            let _ = std::thread::Builder::new()
+                .name("shell-cmd".into())
+                .spawn(move || {
+                    let r = yazi_cli::run_shell_template(&expanded, &cwd, block, &cancel);
+                    let _ = tx.send(r);
+                });
+            let result = loop {
+                match rx.try_recv() {
+                    Ok(v) => break v,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(40))
+                            .await;
+                    }
+                    Err(_) => break Err("command thread interrupted".to_string()),
+                }
+            };
+            this.update(cx, |this, cx| match result {
+                Ok((0, out)) => {
+                    if !out.is_empty() {
+                        this.set_bg_task_output(task_id, SharedString::from(out), cx);
+                    }
+                    this.finish_bg_task(task_id, cx);
+                    this.set_status("command finished", cx);
+                    this.active_mid(cx).update(cx, |m, cx| m.refresh(cx));
+                }
+                Ok((code, out)) => {
+                    if !out.is_empty() {
+                        this.set_bg_task_output(task_id, SharedString::from(out), cx);
+                    }
+                    this.fail_bg_task(task_id, format!("exit {code}"), cx);
+                    this.set_status(format!("command failed (exit {code})"), cx);
+                }
+                Err(e) if e == "cancelled" => {
+                    this.set_status("command cancelled", cx);
+                }
+                Err(e) => {
+                    this.fail_bg_task(task_id, e.clone(), cx);
+                    this.set_status(format!("command failed: {e}"), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn apply_bulk_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.bulk_create_open {
             return;
@@ -9502,19 +13640,19 @@ impl StoryWorkspace {
         let mut names: Vec<String> = Vec::new();
         let trimmed = draft.trim();
         if trimmed.is_empty() {
-            self.set_status("已取消批量新建", cx);
+            self.set_status("bulk create cancelled", cx);
             return;
         }
         if let Ok(n) = trimmed.parse::<u32>() {
             if n == 0 || n > 500 {
-                self.set_status("数量需在 1..=500", cx);
+            self.set_status("count must be within 1..=500", cx);
                 return;
             }
             for i in 1..=n {
                 names.push(if is_dir {
-                    format!("新建文件夹_{i}")
+                    format!("New folder_{i}")
                 } else {
-                    format!("新建文件_{i}.txt")
+                    format!("New file_{i}.txt")
                 });
             }
         } else {
@@ -9554,24 +13692,24 @@ impl StoryWorkspace {
             }
         }
         if let Some(p) = last {
-            let path = SharedString::from(p.to_string_lossy().to_string());
+            let key = SelKey::new(p.to_string_lossy().to_string(), p.is_dir());
             self.active_mid(cx).update(cx, |m, cx| {
-                m.select_one(path, cx);
+                m.select_one(key, cx);
                 m.refresh(cx);
             });
         }
         let _ = window;
         if err.is_empty() {
-            self.set_status(format!("批量新建 {ok} 项"), cx);
+            self.set_status(format!("bulk created {ok} items"), cx);
         } else {
-            self.set_status(format!("批量新建部分失败 ({ok}): {err}"), cx);
+            self.set_status(format!("bulk create partially failed ({ok}): {err}"), cx);
         }
     }
 
     fn extract_selected_archives(&mut self, cx: &mut Context<Self>) {
         let paths = self.selected_paths(cx);
         if paths.is_empty() {
-            self.set_status("未选中文件", cx);
+            self.set_status("no file selected", cx);
             return;
         }
         let mut zip_n = 0usize;
@@ -9591,16 +13729,22 @@ impl StoryWorkspace {
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
                 .join(path.file_stem().unwrap_or_default());
-            let label = format!("解压 {}", path.file_name().and_then(|s| s.to_str()).unwrap_or("zip"));
-            let task_id = self.push_bg_task("解压", label, 1, cx);
+            let label = format!(
+                "extract {}",
+                path.file_name().and_then(|s| s.to_str()).unwrap_or("zip")
+            );
+            let task_id = self.push_bg_task("Extract", label, 1, cx);
             let src_s = path.to_string_lossy().replace("'", "''");
             let dest_s = dest.to_string_lossy().replace("'", "''");
-            let ps = format!(
-                "Expand-Archive -LiteralPath '{src_s}' -DestinationPath '{dest_s}' -Force"
-            );
-            let r = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
-                .status();
+            let ps =
+                format!("Expand-Archive -LiteralPath '{src_s}' -DestinationPath '{dest_s}' -Force");
+            let r = win_spawn::quiet(std::process::Command::new("powershell").args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &ps,
+            ]))
+            .status();
             match r {
                 Ok(st) if st.success() => self.finish_bg_task(task_id, cx),
                 Ok(st) => self.fail_bg_task(task_id, format!("exit {st}"), cx),
@@ -9611,44 +13755,39 @@ impl StoryWorkspace {
         if zip_n == 0 {
             self.set_status(
                 if skip > 0 {
-                    SharedString::from("选中项不是 .zip；.7z/.rar 暂不支持 Expand-Archive")
+                    SharedString::from("selection is not .zip; .7z/.rar unsupported via Expand-Archive")
                 } else {
-                    SharedString::from("无归档可解压")
+                    SharedString::from("no archive to extract")
                 },
                 cx,
             );
         } else {
             let extra = if skip > 0 {
-                format!("（跳过 {skip} 个非 zip）")
+                format!(" (skipped {skip} non-zip)")
             } else {
                 String::new()
             };
-            self.set_status(
-                format!("已提交 {zip_n} 个 zip 解压任务{extra}"),
-                cx,
-            );
+            self.set_status(format!("queued {zip_n} zip extraction task(s){extra}"), cx);
         }
     }
 
     fn move_selection_range(&mut self, delta: i32, cx: &mut Context<Self>) {
         self.active_mid(cx).update(cx, |m, cx| {
-            let mut entries =
-                list_dir_entries(m.path.as_str(), &m.filter, m.show_hidden, m.sort_dir_first);
-            sort_entries(&mut entries, m.sort_col, m.sort_asc, m.sort_dir_first);
-            if entries.is_empty() {
+            m.ensure_listed();
+            if m.listed.is_empty() {
                 return;
             }
             let cur = m
                 .selected
                 .as_ref()
-                .and_then(|s| entries.iter().position(|e| e.full == s.as_ref()))
+                .and_then(|s| m.listed.iter().position(|e| s.is(e)))
                 .unwrap_or(0);
             let next = if delta < 0 {
                 cur.saturating_sub((-delta) as usize)
             } else {
-                (cur + delta as usize).min(entries.len() - 1)
+                (cur + delta as usize).min(m.listed.len() - 1)
             };
-            let path = SharedString::from(entries[next].full.clone());
+            let path = SelKey::of(&m.listed[next]);
             if m.range_anchor.is_none() {
                 m.range_anchor = m.selected.clone();
             }
@@ -9664,277 +13803,10 @@ impl StoryWorkspace {
         self.help_open = !self.help_open;
         if self.help_open {
             self.which_key_open = false;
-            self.set_status("帮助 · Esc / F1 关闭", cx);
+            self.set_status("help - Esc / F1 closes", cx);
         }
         cx.notify();
     }
-
-    fn active_pane_folder_name(&self, cx: &App) -> String {
-        let path = PathBuf::from(self.active_mid(cx).read(cx).path.as_ref());
-        if let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) {
-            if !name.is_empty() {
-                return name;
-            }
-        }
-        // Drive root → use the path string (e.g. "C:")
-        let raw = path.to_string_lossy();
-        let s = raw.trim_end_matches('\\').trim_end_matches('/').to_string();
-        if s.is_empty() {
-            "当前文件夹".into()
-        } else {
-            s
-        }
-    }
-
-    fn sync_search_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ph = if self.search_local_folder {
-            format!("搜索{}", self.active_pane_folder_name(cx))
-        } else {
-            "搜索所有磁盘".to_string()
-        };
-        if ph != self.search_ph_cache {
-            self.search_ph_cache = ph.clone();
-            self.search_input.update(cx, |s, cx| {
-                s.set_placeholder(ph, window, cx);
-            });
-        }
-    }
-
-    fn apply_search_filter(&mut self, cx: &mut Context<Self>) {
-        let needle = self.search_input.read(cx).value().to_string();
-        self.search_needle = needle.clone();
-        // Never use the mid-pane「过滤」bar for chrome search — results live in the dropdown.
-        self.active_mid(cx).update(cx, |p, cx| {
-            if !p.filter.is_empty() {
-                p.filter.clear();
-                cx.notify();
-            }
-        });
-
-        // Cancel any in-flight fd/rg walk.
-        if let Some(c) = self.search_cancel.take() {
-            c.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-
-        let req_id = self.search_gen.wrapping_add(1);
-        self.search_gen = req_id;
-
-        if needle.trim().is_empty() {
-            self.search_hits.clear();
-            self.search_hits_open = false;
-            self.search_tree_root = None;
-            self.search_busy = false;
-            self._search_task = None;
-            cx.notify();
-            return;
-        }
-
-        self.search_hits_open = true;
-        self.search_busy = true;
-        // Keep prior hits until the first progressive batch arrives (feels snappier).
-
-        let local = self.search_local_folder;
-        let content = self.content_search;
-        let active_path = PathBuf::from(self.active_mid(cx).read(cx).path.as_ref());
-        let tree_root = if local {
-            Some(active_path.clone())
-        } else {
-            None
-        };
-        self.search_tree_root = tree_root.clone();
-
-        let mut roots: Vec<PathBuf> = if local {
-            tree_root.into_iter().collect()
-        } else {
-            // Prefer the active pane's drive first so first results arrive quickly.
-            let mut drives: Vec<PathBuf> = list_drive_letters()
-                .into_iter()
-                .map(|d| PathBuf::from(format!("{d}\\")))
-                .collect();
-            if let Some(drive) = active_path.components().next().and_then(|c| {
-                let s = c.as_os_str().to_string_lossy();
-                // "C:" / "C:\" style
-                if s.len() >= 2 && s.as_bytes().get(1) == Some(&b':') {
-                    Some(PathBuf::from(format!("{}\\", &s[..2])))
-                } else {
-                    None
-                }
-            }) {
-                if let Some(ix) = drives.iter().position(|d| {
-                    d.to_string_lossy().eq_ignore_ascii_case(&drive.to_string_lossy())
-                }) {
-                    let preferred = drives.remove(ix);
-                    drives.insert(0, preferred);
-                }
-            }
-            drives
-        };
-        // Drop roots that aren't directories (empty optical, etc.).
-        roots.retain(|r| r.is_dir());
-
-        let scope_label = if local {
-            format!("文件夹「{}」", self.active_pane_folder_name(cx))
-        } else {
-            "所有磁盘".into()
-        };
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.search_cancel = Some(cancel.clone());
-        cx.notify();
-
-        self._search_task = Some(cx.spawn(async move |this, mut cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(120))
-                .await;
-
-            let still = this
-                .update(cx, |this, _| this.search_gen == req_id)
-                .unwrap_or(false);
-            if !still {
-                return;
-            }
-
-            let (tx, rx) = std::sync::mpsc::channel::<yazi_search::SearchBatch>();
-            let needle_bg = needle.clone();
-            let cancel_bg = cancel.clone();
-            let _ = std::thread::Builder::new()
-                .name("chrome-search".into())
-                .spawn(move || {
-                    if content {
-                        let mut hits = Vec::new();
-                        let mut truncated = false;
-                        let mut backend = String::from("none");
-                        for root in &roots {
-                            if cancel_bg.load(std::sync::atomic::Ordering::Relaxed) {
-                                break;
-                            }
-                            if hits.len() >= yazi_search::MAX_RESULTS {
-                                truncated = true;
-                                break;
-                            }
-                            let out = yazi_search::search_content(root, &needle_bg);
-                            backend = out.backend.clone();
-                            truncated |= out.truncated;
-                            for h in out.hits {
-                                hits.push(h);
-                                if hits.len() >= yazi_search::MAX_RESULTS {
-                                    truncated = true;
-                                    break;
-                                }
-                            }
-                            let _ = tx.send(yazi_search::SearchBatch {
-                                hits: hits.clone(),
-                                truncated,
-                                backend: backend.clone(),
-                                done: false,
-                            });
-                        }
-                        let _ = tx.send(yazi_search::SearchBatch {
-                            hits,
-                            truncated,
-                            backend,
-                            done: true,
-                        });
-                    } else {
-                        let _ = yazi_search::search_names_roots_streaming(
-                            &roots,
-                            &needle_bg,
-                            12,
-                            Some(cancel_bg),
-                            Some(tx),
-                        );
-                    }
-                });
-
-            // Throttle UI paints: SearchBatch can arrive ~every 30ms; notifying that often
-            // re-renders both panes (list_dir_entries each). Apply at most ~every 150ms,
-            // always apply the final `done` batch immediately.
-            let mut last_search_paint = Instant::now()
-                .checked_sub(Duration::from_millis(200))
-                .unwrap_or_else(Instant::now);
-            loop {
-                let batch = loop {
-                    match rx.try_recv() {
-                        Ok(v) => break v,
-                        Err(std::sync::mpsc::TryRecvError::Empty) => {
-                            cx.background_executor()
-                                .timer(Duration::from_millis(30))
-                                .await;
-                        }
-                        Err(_) => return,
-                    }
-                };
-
-                let done = batch.done;
-                let n = batch.hits.len();
-                let backend = batch.backend.clone();
-                let truncated = batch.truncated;
-                let due = done
-                    || last_search_paint.elapsed() >= Duration::from_millis(150);
-                if !due {
-                    continue;
-                }
-                last_search_paint = Instant::now();
-                this.update(cx, |this, cx| {
-                    if this.search_gen != req_id {
-                        return;
-                    }
-                    this.search_hits = batch.hits;
-                    this.search_hits_open = true;
-                    if done {
-                        this.search_busy = false;
-                        let mode = if content { "内容" } else { "名称" };
-                        let extra = if truncated { "（已截断）" } else { "" };
-                        let hint = if content && backend == "none" {
-                            " · 未找到 rg，内容搜索不可用"
-                        } else {
-                            ""
-                        };
-                        // Status bar is size-only; keep status_msg for diagnostics but
-                        // do not append it after 已选 in the chrome status left text.
-                        this.status_msg = SharedString::from(format!(
-                            "{scope_label}{mode}搜索 {n} 条 via {backend}{extra}{hint}"
-                        ));
-                    } else {
-                        this.search_busy = true;
-                        this.status_msg = SharedString::from(format!(
-                            "{scope_label}搜索中… {n} 条 via {backend}"
-                        ));
-                    }
-                    cx.notify();
-                })
-                .ok();
-
-                if done {
-                    break;
-                }
-            }
-        }));
-    }
-
-    fn navigate_search_hit(&mut self, path: PathBuf, is_dir: bool, cx: &mut Context<Self>) {
-        let _ = is_dir;
-        // Reveal in parent folder and select the hit; keep the search popover open (X only).
-        self.active_mid(cx).update(cx, |m, cx| {
-            if let Some(parent) = path.parent() {
-                let parent_s = parent.to_string_lossy().to_string();
-                // Avoid empty parent on drive roots like "C:\file".
-                if !parent_s.is_empty()
-                    && parent_s != path.to_string_lossy().as_ref()
-                {
-                    m.navigate_to(parent_s, cx);
-                }
-                m.select_one(
-                    SharedString::from(path.to_string_lossy().to_string()),
-                    cx,
-                );
-                m.start_selection_pulse(cx);
-            } else {
-                m.navigate_to(path.to_string_lossy().to_string(), cx);
-            }
-        });
-        cx.notify();
-    }
-
 
     fn overlays_block_keys(&self, cx: &App) -> bool {
         if self.palette_open
@@ -9944,6 +13816,9 @@ impl StoryWorkspace {
             || self.remote_open
             || self.bulk_rename_open
             || self.bulk_create_open
+            || self.shell_cmd_open
+            || self.trash_open
+            || self.openers_open
             || self.help_open
             || self.quick_look_open
             || self.confirm_prompt.is_some()
@@ -9951,6 +13826,7 @@ impl StoryWorkspace {
             // search_hits_open must NOT block here: letter keybindings would
             // consume keystrokes and the search Input never receives them.
             || self.spotter_open
+            || self.search_pop_open
             || self.tab_rename_ix.is_some()
         {
             return true;
@@ -9976,16 +13852,26 @@ impl StoryWorkspace {
             self.append_bulk_create_char(ch, cx);
             return true;
         }
+        if self.shell_cmd_open {
+            self.append_shell_cmd_char(ch, cx);
+            return true;
+        }
+        if self.openers_open {
+            self.append_opener_char(ch, cx);
+            return true;
+        }
         let mid = self.active_mid(cx).read(cx);
         if mid.find_focused {
-            self.active_mid(cx).update(cx, |m, cx| m.append_find_char(ch, cx));
+            self.active_mid(cx)
+                .update(cx, |m, cx| m.append_find_char(ch, cx));
             return true;
         }
         let focused = mid.filter_focused;
         if !focused {
             return false;
         }
-        self.active_mid(cx).update(cx, |m, cx| m.append_filter_char(ch, cx));
+        self.active_mid(cx)
+            .update(cx, |m, cx| m.append_filter_char(ch, cx));
         true
     }
 
@@ -9995,11 +13881,17 @@ impl StoryWorkspace {
         if !renaming {
             return false;
         }
-        self.active_mid(cx).update(cx, |m, cx| m.append_rename_char(ch, cx));
+        self.active_mid(cx)
+            .update(cx, |m, cx| m.append_rename_char(ch, cx));
         true
     }
 
-    fn dispatch_wired(&mut self, cmd: yazi_keymap::WiredCommand, window: &mut Window, cx: &mut Context<Self>) {
+    fn dispatch_wired(
+        &mut self,
+        cmd: yazi_keymap::WiredCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use yazi_keymap::WiredCommand::*;
         match cmd {
             Escape => {
@@ -10007,12 +13899,14 @@ impl StoryWorkspace {
             }
             CloseTab => {
                 let ix = self.center_shell.read(cx).active_tab;
-                self.center_shell.update(cx, |s, cx| s.close_workspace_tab(ix, cx));
+                self.center_shell
+                    .update(cx, |s, cx| s.close_workspace_tab(ix, cx));
                 self.schedule_session_save(cx);
             }
             Leave => self.active_mid(cx).update(cx, |m, cx| m.go_up(cx)),
             EnterOrOpen => self.enter_or_open_selection(cx),
             Open => self.open_selection(cx),
+            OpenInteractive => self.open_with_picker(cx),
             Yank => self.copy_selection(false, cx),
             YankCut => self.copy_selection(true, cx),
             Paste => self.paste_clipboard(cx),
@@ -10020,19 +13914,21 @@ impl StoryWorkspace {
             Rename => self.rename_selection(window, cx),
             Refresh => {
                 self.active_mid(cx).update(cx, |m, cx| m.refresh(cx));
-                self.set_status("已刷新", cx);
+                self.set_status("refreshed", cx);
             }
             Back => self.active_mid(cx).update(cx, |m, cx| m.go_back(cx)),
             Forward => self.active_mid(cx).update(cx, |m, cx| m.go_forward(cx)),
             ArrowPrev => self.move_selection(-1, cx),
             ArrowNext => self.move_selection(1, cx),
             NewTab => {
-                self.center_shell.update(cx, |s, cx| s.add_workspace_tab(cx));
+                self.center_shell
+                    .update(cx, |s, cx| s.add_workspace_tab(cx));
                 self.schedule_session_save(cx);
             }
             SelectAll => {
-                self.active_mid(cx).update(cx, |m, cx| m.select_all_visible(cx));
-                self.set_status("已全选", cx);
+                self.active_mid(cx)
+                    .update(cx, |m, cx| m.select_all_visible(cx));
+                self.set_status("selected all", cx);
             }
             ToggleHidden => {
                 self.yazi_cfg.show_hidden = !self.yazi_cfg.show_hidden;
@@ -10040,11 +13936,11 @@ impl StoryWorkspace {
                 self.sync_cfg_to_mids(cx);
                 self.set_status(
                     format!(
-                        "隐藏项: {}",
+                        "hidden items: {}",
                         if self.yazi_cfg.show_hidden {
-                            "显示"
+                            "show"
                         } else {
-                            "隐藏"
+                            "hide"
                         }
                     ),
                     cx,
@@ -10052,32 +13948,61 @@ impl StoryWorkspace {
             }
             Find | FocusFilter => {
                 self.active_mid(cx).update(cx, |m, cx| m.focus_filter(cx));
-                self.set_status("过滤模式：输入字符过滤，Esc 清除", cx);
+                self.set_status("filter mode: type to filter, Esc clears", cx);
             }
             Search => {
-                self.recursive_search = true;
-                self.set_status("搜索：请在标题栏搜索框输入", cx);
+                self.open_search_pop(window, cx);
             }
             Cd => {
                 self.spotter_open = true;
                 self.spotter_index = 0;
-                self.set_status("跳转：Spotter 快速定位", cx);
+                self.set_status("jump: Spotter quick locate", cx);
             }
             Sort => {
                 self.yazi_cfg.sort_by = yazi_cfg::cycle_sort_by(&self.yazi_cfg.sort_by).to_string();
                 let _ = yazi_cfg::write_user_mgr_overrides(&self.yazi_cfg);
                 self.sync_cfg_to_mids(cx);
-                self.set_status(format!("排序: {}", self.yazi_cfg.sort_by), cx);
+                self.set_status(format!("sort: {}", self.yazi_cfg.sort_by), cx);
             }
             ToggleVisual => {
-                self.active_mid(cx).update(cx, |m, cx| m.toggle_visual_mode(cx));
+                self.active_mid(cx)
+                    .update(cx, |m, cx| m.toggle_visual_mode(cx));
                 let on = self.active_mid(cx).read(cx).visual_mode;
-                self.set_status(if on { "可视模式开启" } else { "可视模式关闭" }, cx);
+                self.set_status(
+                    if on {
+                        "visual mode on"
+                    } else {
+                        "visual mode off"
+                    },
+                    cx,
+                );
             }
             ToggleSelect => {
                 let cur = self.active_mid(cx).read(cx).selected.clone();
                 if let Some(p) = cur {
-                    self.active_mid(cx).update(cx, |m, cx| m.toggle_select(p, cx));
+                    self.active_mid(cx)
+                        .update(cx, |m, cx| m.toggle_select(p, cx));
+                }
+            }
+            Unyank => self.unyank(cx),
+            InvertSelection => self.invert_selection_active(cx),
+            ClearSelection => self.active_mid(cx).update(cx, |m, cx| {
+                m.selected = None;
+                m.selected_set.clear();
+                m.range_anchor = None;
+                cx.notify();
+            }),
+            FindNext => self.find_next_prev(true, cx),
+            FindPrev => self.find_next_prev(false, cx),
+            Follow => self.follow_symlink(cx),
+            SortReverse => self.toggle_sort_reverse(cx),
+            RunShell { block } => self.open_shell_cmd(block, cx),
+            SpotFile => self.open_spot_tab(cx),
+            ToggleTasks => {
+                if self.bg_tasks.is_empty() {
+                    self.set_status("no background tasks", cx);
+                } else {
+                    self.tasks_open = !self.tasks_open;
                 }
             }
         }
@@ -10089,6 +14014,7 @@ impl StoryWorkspace {
         let shell = self.center_shell.read(cx);
         // Ensure active paths are reflected.
         let mut tabs = Vec::new();
+        let mut active_slot = 0usize;
         for (ix, (id, title)) in shell.workspace_tabs.iter().enumerate() {
             let state = if ix == shell.active_tab {
                 session::SessionTab {
@@ -10118,10 +14044,18 @@ impl StoryWorkspace {
                     right_path: shell.mid_right.read(cx).path.to_string(),
                 }
             };
+            // search:// panes are ephemeral — never persisted.
+            if state.left_path.starts_with("search://") || state.right_path.starts_with("search://")
+            {
+                continue;
+            }
+            if ix == shell.active_tab {
+                active_slot = tabs.len();
+            }
             tabs.push(state);
         }
         session::make_state_with_appearance(
-            shell.active_tab,
+            active_slot,
             shell.next_tab_id,
             tabs,
             Some(self.appearance.clone()),
@@ -10143,11 +14077,11 @@ impl StoryWorkspace {
         self.set_appearance_mode(mode, window, cx);
         self.set_status(
             format!(
-                "主题: {}",
+                "theme: {}",
                 if self.appearance == "dark" {
-                    "深色"
+                    "dark"
                 } else {
-                    "浅色"
+                    "light"
                 }
             ),
             cx,
@@ -10155,13 +14089,18 @@ impl StoryWorkspace {
     }
 
     fn apply_session_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // app_settings.appearance is the durable user choice and was already
+        // applied above — a stale session snapshot must not clobber it (stale
+        // "dark" + light chrome = near-white titlebar glyphs).
+        if self.app_settings.appearance == "dark" || self.app_settings.appearance == "light" {
+            return;
+        }
         let Some(sess) = session::load_session() else {
             return;
         };
         let Some(app) = sess.appearance.as_deref() else {
             return;
         };
-        // Prefer app_settings if already reconciled; still honor session mode.
         if app == "dark" || app == "light" {
             self.appearance = app.to_string();
             self.app_settings.appearance = app.to_string();
@@ -10177,7 +14116,7 @@ impl StoryWorkspace {
             };
             Theme::change(next, Some(window), cx);
         }
-    
+
         let kami = matches!(
             self.app_settings.active_theme.as_deref(),
             Some("Kami") | Some("Kami Light") | None
@@ -10193,7 +14132,7 @@ impl StoryWorkspace {
         self.yazi_cfg = yazi_cfg::load_yazi_config();
         self.sync_cfg_to_mids(cx);
         self.set_status(
-            format!("已重载配置 · opener {} 条", self.yazi_cfg.openers.len()),
+            format!("config reloaded - {} opener(s)", self.yazi_cfg.openers.len()),
             cx,
         );
     }
@@ -10208,7 +14147,7 @@ impl StoryWorkspace {
         for id in ids {
             self.cancel_bg_task(id, cx);
         }
-        self.set_status("已取消全部运行中任务", cx);
+        self.set_status("cancelled all running tasks", cx);
     }
 
     fn clear_finished_bg_tasks(&mut self, cx: &mut Context<Self>) {
@@ -10216,13 +14155,14 @@ impl StoryWorkspace {
         if self.bg_tasks.is_empty() {
             self.tasks_open = false;
         }
-        self.set_status("已清除已完成任务历史", cx);
+        self.set_status("cleared finished task history", cx);
         cx.notify();
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn focus_pane_filter(&mut self, cx: &mut Context<Self>) {
         self.active_mid(cx).update(cx, |m, cx| m.focus_filter(cx));
-        self.set_status("过滤模式：输入过滤，Esc 清除", cx);
+        self.set_status("filter mode: type to filter, Esc clears", cx);
     }
 
     fn preview_page_step(&mut self, next: bool, cx: &mut Context<Self>) {
@@ -10242,20 +14182,193 @@ impl StoryWorkspace {
         if ok {
             self.set_status(
                 if next {
-                    SharedString::from("预览：下一页/帧")
+                    SharedString::from("preview: next page/frame")
                 } else {
-                    SharedString::from("预览：上一页/帧")
+                    SharedString::from("preview: prev page/frame")
                 },
                 cx,
             );
         } else {
-            self.set_status(SharedString::from("预览面板不可用"), cx);
+            self.set_status(SharedString::from("preview panel unavailable"), cx);
+        }
+    }
+
+    /// Query the releases repo (startup + settings button). On a newer
+    /// version the titlebar owl turns green (`UpdateState::Available`).
+    fn start_update_check(&mut self, cx: &mut Context<Self>) {
+        if self.about_update_checking
+            || matches!(
+                self.update_state,
+                UpdateState::Downloading { .. } | UpdateState::Applying
+            )
+        {
+            return;
+        }
+        self.about_update_checking = true;
+        self.about_update_status = SharedString::from("Checking for updates...");
+        cx.notify();
+        let current = settings_about::PRODUCT_VERSION;
+        self._update_task = Some(cx.spawn(async move |this, cx| {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            std::thread::Builder::new()
+                .name("owl-update-check".into())
+                .spawn(move || {
+                    let _ = tx.send(app_update::fetch_latest());
+                })
+                .ok();
+            let res = loop {
+                match rx.try_recv() {
+                    Ok(r) => break r,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(40))
+                            .await;
+                    }
+                    Err(_) => break Err("update check interrupted".to_string()),
+                }
+            };
+            this.update(cx, |this, cx| {
+                this.about_update_checking = false;
+                match res {
+                    Ok(Some(info)) => {
+                        if app_update::version_newer(&info.tag, current) {
+                            this.about_update_status = SharedString::from(format!(
+                                "New version {} found — click the owl in the title bar to update.",
+                                info.tag
+                            ));
+                            this.update_state = UpdateState::Available(info);
+                        } else {
+                            this.about_update_status =
+                                SharedString::from(format!("Already on the latest version (v{current})."));
+                            this.update_state = UpdateState::Idle;
+                        }
+                    }
+                    Ok(None) => {
+                        this.about_update_status =
+                            SharedString::from(format!("Current version v{current} (no release source configured)."));
+                    }
+                    Err(e) => {
+                        this.about_update_status = SharedString::from(format!("update check failed: {e}"));
+                        this.update_state = UpdateState::Failed(SharedString::from(e));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Owl click while `Available` → stage the new exe via curl; progress is
+    /// polled from the growing file size (asset_size from the release JSON).
+    fn start_update_download(&mut self, cx: &mut Context<Self>) {
+        let UpdateState::Available(info) = self.update_state.clone() else {
+            return;
+        };
+        let dir = app_update::update_dir();
+        if std::fs::create_dir_all(&dir).is_err() {
+            self.update_state = UpdateState::Failed(SharedString::from("cannot create temp dir"));
+            cx.notify();
+            return;
+        }
+        let dest = dir.join("OwlCommander.new.exe");
+        let _ = std::fs::remove_file(&dest);
+        let dest_dl = dest.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let url = info.asset_url.clone();
+        std::thread::Builder::new()
+            .name("owl-update-dl".into())
+            .spawn(move || {
+                let _ = tx.send(app_update::download(&url, &dest_dl));
+            })
+            .ok();
+        self.update_state = UpdateState::Downloading {
+            version: info.tag.clone(),
+            received: 0,
+            total: info.asset_size,
+            dest: dest.clone(),
+        };
+        cx.notify();
+        self._update_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        this.update(cx, |this, cx| {
+                            this.finish_update_download(&info, res, cx);
+                        })
+                        .ok();
+                        return;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        this.update(cx, |this, cx| {
+                            this.update_state =
+                                UpdateState::Failed(SharedString::from("download thread interrupted"));
+                            cx.notify();
+                        })
+                        .ok();
+                        return;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+                let received = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+                if this
+                    .update(cx, |this, cx| {
+                        if let UpdateState::Downloading { received: r, .. } = &mut this.update_state
+                        {
+                            *r = received;
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+            }
+        }));
+    }
+
+    /// Download finished: optional sha256 verify, then swap exe and relaunch.
+    /// Session was already persisted continuously; force one last save so the
+    /// new process restores the exact same tabs/paths.
+    fn finish_update_download(
+        &mut self,
+        info: &app_update::UpdateInfo,
+        res: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        let UpdateState::Downloading { dest, .. } = self.update_state.clone() else {
+            return;
+        };
+        if let Err(e) = res {
+            self.update_state = UpdateState::Failed(SharedString::from(e));
+            cx.notify();
+            return;
+        }
+        if let Some(sha_url) = &info.sha256_url {
+            if let Err(e) = app_update::verify_sha256(&dest, sha_url) {
+                self.update_state = UpdateState::Failed(SharedString::from(e));
+                cx.notify();
+                return;
+            }
+        }
+        self.update_state = UpdateState::Applying;
+        cx.notify();
+        self.save_session_now(cx);
+        match app_update::apply_and_restart(&dest) {
+            Ok(()) => cx.quit(),
+            Err(e) => {
+                self.update_state = UpdateState::Failed(SharedString::from(e));
+                cx.notify();
+            }
         }
     }
 
     fn save_session_now(&mut self, cx: &mut Context<Self>) {
         // Refresh active tab paths before save.
-        self.center_shell.update(cx, |s, cx| s.save_active_tab_paths(cx));
+        self.center_shell
+            .update(cx, |s, cx| s.save_active_tab_paths(cx));
         let state = self.capture_session_state(cx);
         let mut fp = state.active_tab as u64;
         fp = fp.wrapping_mul(31).wrapping_add(state.next_tab_id as u64);
@@ -10292,22 +14405,77 @@ impl StoryWorkspace {
         if msgs.is_empty() {
             return;
         }
-        let mut refreshed = false;
+        let mut handled = 0usize;
         for m in msgs {
-            if m.kind == "refresh" {
-                refreshed = true;
-                if !m.path.is_empty() {
-                    let p = m.path.clone();
-                    self.active_mid(cx).update(cx, |mid, cx| {
-                        mid.navigate_to(p, cx);
-                    });
-                } else {
-                    self.active_mid(cx).update(cx, |mid, cx| mid.refresh(cx));
+            match m.kind.as_str() {
+                "refresh" => {
+                    handled += 1;
+                    if !m.path.is_empty() {
+                        let p = m.path.clone();
+                        self.active_mid(cx).update(cx, |mid, cx| {
+                            mid.navigate_to(p, cx);
+                        });
+                    } else {
+                        self.active_mid(cx).update(cx, |mid, cx| mid.refresh(cx));
+                    }
+                }
+                "cd" | "reveal" => {
+                    handled += 1;
+                    if !m.path.is_empty() {
+                        let p = m.path.clone();
+                        self.active_mid(cx).update(cx, |mid, cx| {
+                            mid.navigate_to(p, cx);
+                        });
+                        self.set_status(SharedString::from(format!("DDS: navigated to {}", m.path)), cx);
+                    }
+                }
+                "yank" => {
+                    // External tools can push files onto the user clipboard so
+                    // Ctrl+V in any pane pastes them.
+                    handled += 1;
+                    let p = PathBuf::from(m.path.trim());
+                    if p.exists() {
+                        match win_clipboard::set_files_on_clipboard(std::slice::from_ref(&p), false)
+                        {
+                            Ok(()) => self.set_status(format!("DDS: copied {}", p.display()), cx),
+                            Err(e) => self.set_status(format!("DDS yank failed: {e}"), cx),
+                        }
+                    } else {
+                        self.set_status(format!("DDS yank path missing: {}", m.path), cx);
+                    }
+                }
+                "trash" => {
+                    // Move the path into the app recycle bin (recoverable).
+                    handled += 1;
+                    let p = PathBuf::from(m.path.trim());
+                    if p.exists() {
+                        self.enqueue_op(
+                            yazi_ops::FileOp::TrashBatch(vec![p]),
+                            PendingOpKind::Recycle,
+                            "DDS recycle".to_string(),
+                            "Delete",
+                            1,
+                            cx,
+                        );
+                    } else {
+                        self.set_status(format!("DDS trash path missing: {}", m.path), cx);
+                    }
+                }
+                "quit" => {
+                    handled += 1;
+                    cx.quit();
+                }
+                other => {
+                    handled += 1;
+                    self.set_status(
+                        SharedString::from(format!("DDS event {other}: {}", m.path)),
+                        cx,
+                    );
                 }
             }
         }
-        if refreshed {
-            self.set_status(SharedString::from("DDS：收到刷新消息"), cx);
+        if handled > 0 {
+            cx.notify();
         }
     }
 
@@ -10315,16 +14483,13 @@ impl StoryWorkspace {
         let path = self.active_mid(cx).read(cx).path.to_string();
         if let Some(hub) = self.dds_hub.as_ref() {
             hub.emit_refresh(&path);
-            self.set_status(
-                format!("DDS：已广播刷新 (port {})", hub.port()),
-                cx,
-            );
+            self.set_status(format!("DDS: refresh broadcast (port {})", hub.port()), cx);
         } else {
             let drop = yazi_dds::ensure_drop_folder();
             let stamp = drop.join("refresh.ping");
             let _ = std::fs::write(&stamp, path.as_bytes());
             self.set_status(
-                SharedString::from(format!("DDS UDP 不可用；已写入 {}", stamp.display())),
+                SharedString::from(format!("DDS UDP unavailable; wrote {}", stamp.display())),
                 cx,
             );
         }
@@ -10340,9 +14505,15 @@ impl StoryWorkspace {
         self.center_shell.update(cx, |shell, cx| {
             let mut tab_states = std::collections::HashMap::new();
             let mut pinned = std::collections::HashSet::new();
-            let mut colors_map: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+            let mut colors_map: std::collections::HashMap<usize, String> =
+                std::collections::HashMap::new();
             let mut workspace_tabs = Vec::new();
             for t in &sess.tabs {
+                // search:// panes are ephemeral — a stale saved path must
+                // never turn a browser pane into a search pane on restore.
+                if t.left_path.starts_with("search://") || t.right_path.starts_with("search://") {
+                    continue;
+                }
                 workspace_tabs.push((t.id, SharedString::from(t.title.clone())));
                 tab_states.insert(
                     t.id,
@@ -10370,13 +14541,15 @@ impl StoryWorkspace {
                     .max()
                     .unwrap_or(1),
             );
-            let active = sess.active_tab.min(shell.workspace_tabs.len().saturating_sub(1));
+            let active = sess
+                .active_tab
+                .min(shell.workspace_tabs.len().saturating_sub(1));
             shell.active_tab = active;
             shell.tab_anim_from = active;
             shell.apply_tab_paths(active, cx);
             cx.notify();
         });
-        self.set_status("已恢复上次会话", cx);
+        self.set_status("restored previous session", cx);
     }
 
     fn spawn_fs_watchers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -10428,13 +14601,25 @@ impl StoryWorkspace {
                                         m.dir_watch_gen = g;
                                     }
                                 }
+                                if !matches!(m.provider, PaneProvider::Local) {
+                                    return;
+                                }
                                 let fp = fs_watch::dir_fingerprint(m.path.as_str());
                                 if m.fs_fingerprint == 0 {
                                     m.fs_fingerprint = fp;
                                     return;
                                 }
-                                if fp != m.fs_fingerprint || native_bump {
+                                if fp != m.fs_fingerprint || native_bump || m.watch_pending {
+                                    // Directory churn can bump the native watch
+                                    // every poll tick; coalesce bursts into one
+                                    // refresh instead of repainting each cycle.
+                                    if m.last_fs_refresh.elapsed() < Duration::from_millis(1500) {
+                                        m.watch_pending = true;
+                                        return;
+                                    }
                                     m.fs_fingerprint = fp;
+                                    m.watch_pending = false;
+                                    m.last_fs_refresh = Instant::now();
                                     m.refresh(cx);
                                 }
                             });
@@ -10459,15 +14644,15 @@ impl StoryWorkspace {
     fn remote_mkdir(&mut self, cx: &mut Context<Self>) {
         let name = self.remote_mkdir_name.trim().to_string();
         if name.is_empty() {
-            self.remote_status = SharedString::from("请填写新目录名");
+            self.remote_status = SharedString::from("enter the new directory name");
             cx.notify();
             return;
         }
-        self.remote_status = SharedString::from("创建目录中…");
+            self.remote_status = SharedString::from("creating directory...");
         cx.notify();
         match yazi_remote::remote_mkdir(&self.remote_session, &name) {
             Ok(()) => {
-                self.remote_status = SharedString::from(format!("已创建目录 {name}"));
+                self.remote_status = SharedString::from(format!("created directory {name}"));
                 self.remote_refresh(cx);
             }
             Err(e) => {
@@ -10479,7 +14664,7 @@ impl StoryWorkspace {
 
     fn remote_rm_selected(&mut self, cx: &mut Context<Self>) {
         let Some(sel) = self.remote_selected.clone() else {
-            self.remote_status = SharedString::from("未选择远程项");
+            self.remote_status = SharedString::from("no remote item selected");
             cx.notify();
             return;
         };
@@ -10489,7 +14674,7 @@ impl StoryWorkspace {
             .find(|e| e.path == sel)
             .map(|e| e.is_dir)
             .unwrap_or(false);
-        self.remote_status = SharedString::from("删除中…");
+            self.remote_status = SharedString::from("deleting...");
         cx.notify();
         let res = if is_dir {
             yazi_remote::remote_rm_dir(&self.remote_session, &sel)
@@ -10499,7 +14684,7 @@ impl StoryWorkspace {
         match res {
             Ok(()) => {
                 self.remote_selected = None;
-                self.remote_status = SharedString::from(format!("已删除 {sel}"));
+                self.remote_status = SharedString::from(format!("deleted {sel}"));
                 self.remote_refresh(cx);
             }
             Err(e) => {
@@ -10511,19 +14696,19 @@ impl StoryWorkspace {
 
     fn remote_rename_selected(&mut self, cx: &mut Context<Self>) {
         let Some(sel) = self.remote_selected.clone() else {
-            self.remote_status = SharedString::from("未选择远程项");
+            self.remote_status = SharedString::from("no remote item selected");
             cx.notify();
             return;
         };
         let new_name = self.remote_rename_draft.trim().to_string();
         if new_name.is_empty() {
-            self.remote_status = SharedString::from("请填写新名称（remote_rename_draft）");
+            self.remote_status = SharedString::from("enter the new name (remote_rename_draft)");
             cx.notify();
             return;
         }
         match yazi_remote::remote_rename(&self.remote_session, &sel, &new_name) {
             Ok(()) => {
-                self.remote_status = SharedString::from(format!("已重命名 → {new_name}"));
+                self.remote_status = SharedString::from(format!("renamed -> {new_name}"));
                 self.remote_rename_draft.clear();
                 self.remote_refresh(cx);
             }
@@ -10536,7 +14721,7 @@ impl StoryWorkspace {
 
     fn remote_delete_bookmark(&mut self, ix: usize, cx: &mut Context<Self>) {
         match yazi_remote::delete_bookmark(&mut self.remote_bookmarks, ix) {
-            Ok(()) => self.remote_status = SharedString::from("书签已删除"),
+            Ok(()) => self.remote_status = SharedString::from("bookmark deleted"),
             Err(e) => self.remote_status = SharedString::from(e),
         }
         cx.notify();
@@ -10549,7 +14734,10 @@ impl StoryWorkspace {
         self.spotter_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
         });
-        self.spotter_input.read(cx).focus_handle(cx).focus(window, cx);
+        self.spotter_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
         cx.notify();
     }
 
@@ -10572,7 +14760,8 @@ impl StoryWorkspace {
                 .unwrap_or_else(|| fr.path.clone());
             out.push((format!("★ {name}"), fr.path, true));
         }
-        let mut entries = list_dir_entries(mid.path.as_str(), "", mid.show_hidden, mid.sort_dir_first);
+        let mut entries =
+            list_dir_entries(mid.path.as_str(), "", mid.show_hidden, mid.sort_dir_first);
         let mut extra = Vec::new();
         for e in entries.iter().filter(|e| e.is_dir).take(40) {
             let kids = list_dir_entries(&e.full, "", mid.show_hidden, mid.sort_dir_first);
@@ -10611,11 +14800,196 @@ impl StoryWorkspace {
         cx.notify();
     }
 
+    /// Ctrl+F popup: 500px-ish query box with live filename hits underneath.
+    fn open_search_pop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays(cx);
+        self.search_pop_open = true;
+        self.search_pop_index = 0;
+        self.search_pop_hits.clear();
+        self.search_pop_backend = None;
+        self.search_pop_loading = false;
+        self.search_pop_running = false;
+        // gen is the session token: open/close invalidate in-flight workers.
+        self.search_pop_gen = self.search_pop_gen.wrapping_add(1);
+        self.search_pop_armed_at = Some(Instant::now());
+        self.search_pop_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.search_pop_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        owl_log("== open_search_pop ==");
+        // Prewarm the elevated indexer at Ctrl+F time (UAC/build starts while
+        // the user types, not after the first query thread spins up).
+        std::thread::Builder::new()
+            .name("indexer-prewarm".into())
+            .spawn(|| {
+                let _ = win_index_client::ensure_indexer(30_000);
+            })
+            .ok();
+        cx.notify();
+    }
+
+    fn close_search_pop(&mut self, cx: &mut Context<Self>) {
+        self.search_pop_open = false;
+        self.search_pop_index = 0;
+        self.search_pop_gen = self.search_pop_gen.wrapping_add(1);
+        self.search_pop_running = false;
+        self.search_pop_loading = false;
+        self.search_pop_hits.clear();
+        // Input unmounts with the overlay — hand focus back to the pane in the
+        // next render so keybindings never die on a stale focus-id.
+        self.search_pop_refocus = true;
+        cx.notify();
+    }
+
+    /// Live query: one worker per popup session. Keystrokes while it runs do
+    /// not stack threads — on completion the worker re-reads the input and
+    /// re-queries with the latest needle until it converges.
+    fn kick_search_pop(&mut self, cx: &mut Context<Self>) {
+        let needle = self.search_pop_input.read(cx).value().to_string();
+        if needle.trim().is_empty() {
+            self.search_pop_hits.clear();
+            self.search_pop_loading = false;
+            self.search_pop_backend = None;
+            cx.notify();
+            return;
+        }
+        self.search_pop_loading = true;
+        cx.notify();
+        if self.search_pop_running {
+            return;
+        }
+        owl_log(&format!("== pop kick q={:?} ==", needle.trim()));
+        self.search_pop_running = true;
+        let seq = self.search_pop_gen;
+        self._search_pop_task = Some(cx.spawn(async move |this, cx| {
+            let mut needle = needle;
+            loop {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let needle_q = needle.clone();
+                let _ = std::thread::Builder::new()
+                    .name("search-pop".into())
+                    .spawn(move || {
+                        let t0 = Instant::now();
+                        let res = run_name_query(&needle_q, None);
+                        owl_log(&format!(
+                            "== pop res q={:?} {:?}ms {:?} ==",
+                            needle_q,
+                            t0.elapsed().as_millis(),
+                            res.as_ref().map(|(b, h)| (b.clone(), h.len()))
+                        ));
+                        let res = res.map(|(backend, hits)| {
+                            let rows = hits
+                                .into_iter()
+                                .take(300)
+                                .map(|h| {
+                                    let p = PathBuf::from(&h.path);
+                                    let name = p
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| h.path.clone());
+                                    let dir = p
+                                        .parent()
+                                        .map(|d| d.to_string_lossy().into_owned())
+                                        .unwrap_or_default();
+                                    // Index hits carry size but no mtime — stat the
+                                    // top rows only, off the UI thread.
+                                    let mtime = std::fs::metadata(&h.path)
+                                        .ok()
+                                        .and_then(|m| m.modified().ok());
+                                    SearchPopHit {
+                                        path: h.path,
+                                        name,
+                                        dir,
+                                        is_dir: h.is_dir,
+                                        size: h.size,
+                                        mtime: format_mtime(mtime),
+                                    }
+                                })
+                                .collect();
+                            (backend, rows)
+                        });
+                        let _ = tx.send(res);
+                    });
+                let res = loop {
+                    match rx.try_recv() {
+                        Ok(r) => break r,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(60))
+                                .await;
+                        }
+                        Err(_) => break Err("search thread interrupted".to_string()),
+                    }
+                };
+                let next = this
+                    .update(cx, |this, cx| {
+                        if !this.search_pop_open || this.search_pop_gen != seq {
+                            return None;
+                        }
+                        let latest =
+                            this.search_pop_input.read(cx).value().trim().to_string();
+                        if latest != needle.trim() {
+                            // Superseded while in-flight — skip applying stale
+                            // results and re-run with the latest needle.
+                            return (!latest.is_empty()).then_some(latest);
+                        }
+                        match res {
+                            Ok((backend, rows)) => {
+                                this.search_pop_hits = rows;
+                                this.search_pop_backend =
+                                    Some(SharedString::from(backend));
+                                this.search_pop_index = 0;
+                            }
+                            Err(e) => {
+                                this.search_pop_hits.clear();
+                                this.search_pop_backend =
+                                    Some(SharedString::from(format!("failed: {e}")));
+                            }
+                        }
+                        this.search_pop_loading = false;
+                        cx.notify();
+                        None
+                    })
+                    .ok()
+                    .flatten();
+                match next {
+                    Some(n) => needle = n,
+                    None => break,
+                }
+            }
+            this.update(cx, |this, cx| {
+                // Only the current session's worker owns the running flag.
+                if this.search_pop_gen == seq {
+                    this.search_pop_running = false;
+                    this.search_pop_loading = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Enter on a hit: file → system-open, dir → navigate the active pane.
+    fn activate_search_pop(&mut self, cx: &mut Context<Self>) {
+        if self.search_pop_hits.is_empty() {
+            return;
+        }
+        let idx = self.search_pop_index.min(self.search_pop_hits.len() - 1);
+        let hit = self.search_pop_hits[idx].clone();
+        self.close_search_pop(cx);
+        self.active_mid(cx)
+            .update(cx, |m, cx| m.open_path(hit.path, hit.is_dir, cx));
+        self.schedule_session_save(cx);
+    }
+
     fn toggle_which_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlays_block_keys(cx) && !self.which_key_open {
             // Don't open while typing in overlays/rename (except closing existing).
             if self.palette_open
                 || self.spotter_open
+                || self.search_pop_open
                 || self.keymap_open
                 || self.settings_open
                 || self.bulk_rename_open
@@ -10655,6 +15029,7 @@ impl StoryWorkspace {
         }
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn open_palette(&mut self, cx: &mut Context<Self>) {
         self.palette_open = true;
         self.palette_query.clear();
@@ -10667,6 +15042,559 @@ impl StoryWorkspace {
         cx.notify();
     }
 
+    fn ensure_settings_fonts(&mut self, cx: &App) {
+        if self.settings_font_names.is_empty() {
+            self.settings_font_names = cx.text_system().all_font_names().to_vec();
+            self.settings_font_names.sort();
+            self.settings_font_names_cjk =
+                typography::filter_cjk_capable_fonts(cx, &self.settings_font_names);
+            self.settings_font_select_lists_ready = false;
+        }
+    }
+
+    fn apply_typography(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.app_settings.normalize_typography();
+        typography::apply_theme_globals(&self.app_settings, cx);
+        typography::apply_window(window, &self.app_settings);
+        for mid in self.all_mids(cx) {
+            mid.update(cx, |_, cx| cx.notify());
+        }
+        self.center_shell.update(cx, |_, cx| cx.notify());
+        self.dock_area.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    fn set_ui_font_family(
+        &mut self,
+        slot: u8,
+        family: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match slot {
+            0 => {
+                self.app_settings.font_cjk = family;
+                self.app_settings.font_cjk_enabled = true;
+            }
+            1 => {
+                self.app_settings.font_western = family;
+                self.app_settings.font_western_enabled = true;
+                self.app_settings.font_custom_enabled = false;
+            }
+            _ => {
+                self.app_settings.font_custom = family;
+                self.app_settings.font_custom_enabled = true;
+                self.app_settings.font_western_enabled = false;
+            }
+        }
+        let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
+        self.apply_typography(window, cx);
+        self.sync_settings_font_selects(window, cx);
+    }
+
+    fn bump_ui_font_size(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let next =
+            app_settings::AppSettings::clamp_ui_font_size(self.app_settings.ui_font_size + delta);
+        if next == self.app_settings.ui_font_size {
+            return;
+        }
+        self.app_settings.ui_font_size = next;
+        let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
+        self.apply_typography(window, cx);
+    }
+
+    fn set_font_slot_enabled(
+        &mut self,
+        slot: u8,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match slot {
+            0 => self.app_settings.font_cjk_enabled = enabled,
+            1 => {
+                self.app_settings.font_western_enabled = enabled;
+                if enabled {
+                    self.app_settings.font_custom_enabled = false;
+                }
+            }
+            _ => {
+                self.app_settings.font_custom_enabled = enabled;
+                if enabled {
+                    self.app_settings.font_western_enabled = false;
+                }
+            }
+        }
+        let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
+        self.apply_typography(window, cx);
+        self.sync_settings_font_selects(window, cx);
+    }
+
+    fn reset_font_families(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.app_settings.reset_font_families();
+        let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
+        self.apply_typography(window, cx);
+        self.sync_settings_font_selects(window, cx);
+    }
+
+    fn prompt_relocate_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose the new install directory".into()),
+        });
+        cx.spawn_in(window, async move |story, window| {
+            let dest = paths
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .flatten()
+                .and_then(|p| p.into_iter().next());
+            let Some(dest) = dest else { return };
+            let msg = match install_manage::begin_relocate(dest) {
+                Ok(m) => m,
+                Err(e) => {
+                    story
+                        .update_in(window, |this, _, cx| {
+                            this.set_status(e, cx);
+                        })
+                        .ok();
+                    return;
+                }
+            };
+            story
+                .update_in(window, |this, _, cx| {
+                    this.set_status(msg, cx);
+                })
+                .ok();
+            window.update(|_, cx| cx.quit()).ok();
+        })
+        .detach();
+    }
+
+    fn launch_uninstall(&mut self, cx: &mut Context<Self>) {
+        match std::env::current_exe() {
+            Ok(path) => {
+                let _ = std::process::Command::new(path)
+                    .args(["--uninstall", "--remove-user-data"])
+                    .spawn();
+                cx.quit();
+            }
+            Err(e) => self.set_status(format!("cannot start uninstall: {e}"), cx),
+        }
+    }
+
+    fn sync_settings_font_selects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_settings_fonts(cx);
+        self.settings_font_names_cjk =
+            typography::filter_cjk_capable_fonts(cx, &self.settings_font_names);
+
+        if !self.settings_font_select_lists_ready {
+            let names: Vec<SharedString> = self
+                .settings_font_names
+                .iter()
+                .map(|n| SharedString::from(n.as_str()))
+                .collect();
+            let cjk_names: Vec<SharedString> = self
+                .settings_font_names_cjk
+                .iter()
+                .map(|n| SharedString::from(n.as_str()))
+                .collect();
+            let mono_names: Vec<SharedString> = {
+                let bundled = SharedString::from(typography::bundled_mono_label());
+                let mut list = vec![bundled];
+                for n in &names {
+                    if n.as_ref() != typography::bundled_mono_label() {
+                        list.push(n.clone());
+                    }
+                }
+                list
+            };
+            self.settings_font_select_cjk.update(cx, |s, cx| {
+                s.set_items(SearchableVec::new(cjk_names.clone()), window, cx);
+            });
+            self.settings_font_select_western.update(cx, |s, cx| {
+                s.set_items(SearchableVec::new(names.clone()), window, cx);
+            });
+            self.settings_font_select_mono.update(cx, |s, cx| {
+                s.set_items(SearchableVec::new(mono_names), window, cx);
+            });
+            self.settings_font_select_lists_ready = true;
+        } else {
+            let cjk_names: Vec<SharedString> = self
+                .settings_font_names_cjk
+                .iter()
+                .map(|n| SharedString::from(n.as_str()))
+                .collect();
+            self.settings_font_select_cjk.update(cx, |s, cx| {
+                s.set_items(SearchableVec::new(cjk_names), window, cx);
+            });
+        }
+
+        if self.font_select_menu_open(cx) {
+            return;
+        }
+
+        let cjk = SharedString::from(self.app_settings.font_cjk.as_str());
+        let western = SharedString::from(self.app_settings.font_western.as_str());
+        let mono = SharedString::from(self.app_settings.font_custom.as_str());
+        self.settings_font_select_cjk.update(cx, |s, cx| {
+            if s.selected_value().map(|v| v.as_ref()) != Some(cjk.as_ref()) {
+                s.set_selected_value(&cjk, window, cx);
+            }
+        });
+        self.settings_font_select_western.update(cx, |s, cx| {
+            if s.selected_value().map(|v| v.as_ref()) != Some(western.as_ref()) {
+                s.set_selected_value(&western, window, cx);
+            }
+        });
+        self.settings_font_select_mono.update(cx, |s, cx| {
+            if s.selected_value().map(|v| v.as_ref()) != Some(mono.as_ref()) {
+                s.set_selected_value(&mono, window, cx);
+            }
+        });
+    }
+
+    fn font_select_menu_open(&self, cx: &App) -> bool {
+        self.settings_font_select_cjk.read(cx).is_menu_open()
+            || self.settings_font_select_western.read(cx).is_menu_open()
+            || self.settings_font_select_mono.read(cx).is_menu_open()
+    }
+
+    fn render_settings_font_select(
+        &self,
+        id: &'static str,
+        select: &Entity<SelectState<SearchableVec<SharedString>>>,
+        disabled: bool,
+    ) -> impl IntoElement {
+        Select::new(select)
+            .id(id)
+            .w(px(220.))
+            .h(px(28.))
+            .with_size(Size::Small)
+            .menu_width(px(260.))
+            .menu_max_h(rems(16.))
+            .search_placeholder("Search fonts...")
+            .focus_ring(false)
+            .disabled(disabled)
+    }
+
+    fn render_appearance_typography(
+        &mut self,
+        _hover_bg: Hsla,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.sync_settings_font_selects(window, cx);
+        let sz = self.app_settings.ui_font_size;
+
+        const FONT_LABEL_W: f32 = 88.;
+        const FONT_ROW_H: f32 = 32.;
+        const FONT_TOGGLE_W: f32 = 28.;
+        const FONT_SELECT_H: f32 = 28.;
+        const FONT_SELECT_W: f32 = 220.;
+
+        let font_rows: [AnyElement; 3] = [
+            {
+                let enabled = self.app_settings.font_cjk_enabled;
+                let toggle_id = settings_menu::leak_id("settings-font-en-0".into());
+                div()
+                    .id("settings-font-row-0")
+                    .w_full()
+                    .h(px(FONT_ROW_H))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .child(
+                        div()
+                            .w(px(FONT_LABEL_W))
+                            .flex_shrink_0()
+                            .text_sm()
+                            .child("CJK font"),
+                    )
+                    .child(
+                        div()
+                            .w(px(FONT_TOGGLE_W))
+                            .h(px(FONT_SELECT_H))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                settings_menu::settings_toggle(toggle_id, enabled, true)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            let on = this.app_settings.font_cjk_enabled;
+                                            this.set_font_slot_enabled(0, !on, window, cx);
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(FONT_SELECT_W))
+                            .h(px(FONT_SELECT_H))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .child(self.render_settings_font_select(
+                                "settings-font-select-cjk",
+                                &self.settings_font_select_cjk,
+                                !enabled,
+                            )),
+                    )
+                    .into_any_element()
+            },
+            {
+                let enabled = self.app_settings.font_western_enabled;
+                let follow = self.app_settings.font_western_follow_cjk;
+                let western_select_disabled = !enabled || follow;
+                let toggle_id = settings_menu::leak_id("settings-font-en-1".into());
+                let muted = cx.theme().muted_foreground;
+                div()
+                    .id("settings-font-row-1")
+                    .w_full()
+                    .h(px(FONT_ROW_H))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .child(
+                        div()
+                            .w(px(FONT_LABEL_W))
+                            .flex_shrink_0()
+                            .text_sm()
+                            .child("Latin font"),
+                    )
+                    .child(
+                        div()
+                            .w(px(FONT_TOGGLE_W))
+                            .h(px(FONT_SELECT_H))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                settings_menu::settings_toggle(toggle_id, enabled, true)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            let on = this.app_settings.font_western_enabled;
+                                            this.set_font_slot_enabled(1, !on, window, cx);
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w(px(FONT_SELECT_W))
+                                    .h(px(FONT_SELECT_H))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .child(self.render_settings_font_select(
+                                        "settings-font-select-western",
+                                        &self.settings_font_select_western,
+                                        western_select_disabled,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-font-follow-cjk")
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .h(px(FONT_SELECT_H))
+                                    .cursor_default()
+                                    .when(!enabled, |d| d.opacity(0.45))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            if !this.app_settings.font_western_enabled {
+                                                return;
+                                            }
+                                            cx.stop_propagation();
+                                            this.app_settings.font_western_follow_cjk =
+                                                !this.app_settings.font_western_follow_cjk;
+                                            let _ = app_settings::save_preserving_sidebar(
+                                                &mut this.app_settings,
+                                            );
+                                            this.apply_typography(window, cx);
+                                            this.sync_settings_font_selects(window, cx);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(if follow {
+                                        Icon::new(IconName::Check)
+                                            .xsmall()
+                                            .text_color(cx.theme().foreground)
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .w(px(12.))
+                                            .h(px(12.))
+                                            .border_1()
+                                            .border_color(muted)
+                                            .rounded(px(2.))
+                                            .into_any_element()
+                                    })
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .whitespace_nowrap()
+                                            .child("Follow CJK"),
+                                    ),
+                            ),
+                    )
+                    .into_any_element()
+            },
+            {
+                let enabled = self.app_settings.font_custom_enabled;
+                let toggle_id = settings_menu::leak_id("settings-font-en-2".into());
+                div()
+                    .id("settings-font-row-2")
+                    .w_full()
+                    .h(px(FONT_ROW_H))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .child(
+                        div()
+                            .w(px(FONT_LABEL_W))
+                            .flex_shrink_0()
+                            .text_sm()
+                            .child("Custom mono"),
+                    )
+                    .child(
+                        div()
+                            .w(px(FONT_TOGGLE_W))
+                            .h(px(FONT_SELECT_H))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                settings_menu::settings_toggle(toggle_id, enabled, true)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            let on = this.app_settings.font_custom_enabled;
+                                            this.set_font_slot_enabled(2, !on, window, cx);
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(FONT_SELECT_W))
+                            .h(px(FONT_SELECT_H))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .child(self.render_settings_font_select(
+                                "settings-font-select-mono",
+                                &self.settings_font_select_mono,
+                                !enabled,
+                            )),
+                    )
+                    .into_any_element()
+            },
+        ];
+
+        div()
+            .id("settings-appearance-typography")
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .mb_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_1()
+                    .child(div().text_sm().child("Font & size"))
+                    .child(
+                        Button::new("settings-font-reset")
+                            .ghost()
+                            .label("Restore default font")
+                            .cursor_default()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.reset_font_families(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .px_1()
+                    .child(
+                        "Latin and mono are mutually exclusive; Latin parts of file names follow the Latin font (enable 'follow CJK' to use it); UI font size always applies.",
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .child(div().w(px(FONT_LABEL_W)).text_sm().child("UI font size"))
+                    .child(div().w(px(FONT_TOGGLE_W)).flex_shrink_0())
+                    .child(
+                        Button::new("settings-font-size-dec")
+                            .ghost()
+                            .label("−")
+                            .cursor_default()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.bump_ui_font_size(-1., window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .w(px(48.))
+                            .text_center()
+                            .text_sm()
+                            .child(format!("{:.0} px", sz)),
+                    )
+                    .child(
+                        Button::new("settings-font-size-inc")
+                            .ghost()
+                            .label("+")
+                            .cursor_default()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.bump_ui_font_size(1., window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!(
+                                "min {} px (current default), max {} px",
+                                app_settings::MIN_UI_FONT_SIZE as u32,
+                                app_settings::MAX_UI_FONT_SIZE as u32
+                            )),
+                    ),
+            )
+            .children(font_rows)
+            .into_any_element()
+    }
 
     fn sync_app_settings_to_mids(&mut self, cx: &mut Context<Self>) {
         if app_settings::migrate_cool_kami_light_selection(&mut self.app_settings)
@@ -10674,7 +15602,10 @@ impl StoryWorkspace {
         {
             let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
         }
-        let single = matches!(self.app_settings.pane_click, app_settings::PaneClickMode::Open);
+        let single = matches!(
+            self.app_settings.pane_click,
+            app_settings::PaneClickMode::Open
+        );
         let system = self.app_settings.is_system_menu();
         let items = self.app_settings.visible_custom_items();
         // Keep selection_rgb for settings UI; mid panes paint pane_selected_bg (token).
@@ -10732,7 +15663,7 @@ impl StoryWorkspace {
         self.settings_closing = true;
         self.settings_fade_epoch = self.settings_fade_epoch.wrapping_add(1);
         cx.notify();
-        self._settings_close_task = Some(cx.spawn(async move |this, mut cx| {
+        self._settings_close_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
                 .await;
@@ -10762,6 +15693,7 @@ impl StoryWorkspace {
         self.set_mids_suppress_tooltips(true, cx);
         self.remote_open = false;
         self.remote_float.close();
+        self.trash_open = false;
         self.palette_open = false;
         self.keymap_open = false;
 
@@ -10780,7 +15712,7 @@ impl StoryWorkspace {
         self.settings_float.dragging = false;
         self.settings_float.resizing = None;
 
-        self.set_status("设置已打开", cx);
+        self.set_status("settings opened", cx);
 
         // Defer color pickers — never block opening. Failure leaves pickers None
         // and appearance tab shows hex + placeholder swatches.
@@ -10797,7 +15729,9 @@ impl StoryWorkspace {
         let mut map = std::collections::HashMap::new();
         for role in app_settings::ColorRole::ALL {
             let hex = self.app_settings.colors.role_hex(role).to_string();
-            let default = app_settings::parse_hex_u32(&hex).map(rgb).unwrap_or_else(|| cx.theme().primary.into());
+            let default = app_settings::parse_hex_u32(&hex)
+                .map(rgb)
+                .unwrap_or_else(|| cx.theme().primary.into());
             let state = cx.new(|cx| ColorPickerState::new(window, cx).default_value(default));
             let role_key = role.key().to_string();
             cx.subscribe(&state, {
@@ -10806,16 +15740,28 @@ impl StoryWorkspace {
                     match ev {
                         ColorPickerEvent::Change(Some(c)) => {
                             let hex = c.to_hex();
-                            if let Some(role) = app_settings::ColorRole::ALL.iter().find(|r| r.key() == role_key) {
+                            if let Some(role) = app_settings::ColorRole::ALL
+                                .iter()
+                                .find(|r| r.key() == role_key)
+                            {
                                 this.app_settings.colors.set_role(*role, hex);
                                 // Keep named theme in sync when editing from appearance detail.
                                 if let Some(ref tname) = this.settings_appearance_page {
-                                    if let Some(t) = this.app_settings.themes.iter_mut().find(|t| t.name == *tname) {
-                                        t.colors.set_role(*role, this.app_settings.colors.role_hex(*role).to_string());
+                                    if let Some(t) = this
+                                        .app_settings
+                                        .themes
+                                        .iter_mut()
+                                        .find(|t| t.name == *tname)
+                                    {
+                                        t.colors.set_role(
+                                            *role,
+                                            this.app_settings.colors.role_hex(*role).to_string(),
+                                        );
                                         t.mode = this.app_settings.appearance.clone();
                                     }
                                 }
-                                let _ = app_settings::save_preserving_sidebar(&mut this.app_settings);
+                                let _ =
+                                    app_settings::save_preserving_sidebar(&mut this.app_settings);
                                 this.sync_app_settings_to_mids(cx);
                                 cx.notify();
                             }
@@ -10833,7 +15779,11 @@ impl StoryWorkspace {
     fn set_appearance_mode(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.app_settings.appearance = mode.to_string();
         self.appearance = mode.to_string();
-        let next = if mode == "dark" { ThemeMode::Dark } else { ThemeMode::Light };
+        let next = if mode == "dark" {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
         Theme::change(next, Some(window), cx);
         // Prefer Kami ↔ Kami Light; fall back to Default pair.
         let active = self.app_settings.active_theme.as_deref();
@@ -10863,31 +15813,17 @@ impl StoryWorkspace {
         ensure_registry_kami(mode, cx);
     }
 
-    fn blur_search_if_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = self
-            .search_input
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
-        if !focused {
-            return;
-        }
-        window.blur(cx);
-        self.active_mid(cx).update(cx, |m, cx| {
-            if m.filter_focused {
-                m.filter_focused = false;
-                cx.notify();
-            }
-        });
-    }
-
     fn apply_settings_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.app_settings.apply_named_theme(name) {
             return;
         }
         let mode = self.app_settings.appearance.clone();
         self.appearance = mode.clone();
-        let next = if mode == "dark" { ThemeMode::Dark } else { ThemeMode::Light };
+        let next = if mode == "dark" {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
         Theme::change(next, Some(window), cx);
         let kami = matches!(name, "Kami" | "Kami Light")
             || matches!(
@@ -10902,12 +15838,14 @@ impl StoryWorkspace {
         let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
         self.schedule_session_save(cx);
         self.refresh_color_pickers_from_settings(window, cx);
-        self.set_status(format!("已应用主题: {name}"), cx);
+        self.set_status(format!("theme applied: {name}"), cx);
         cx.notify();
     }
 
     fn refresh_color_pickers_from_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(map) = self.settings_color_pickers.clone() else { return; };
+        let Some(map) = self.settings_color_pickers.clone() else {
+            return;
+        };
         for role in app_settings::ColorRole::ALL {
             if let Some(state) = map.get(role.key()) {
                 let hex = self.app_settings.colors.role_hex(role).to_string();
@@ -10918,12 +15856,20 @@ impl StoryWorkspace {
         }
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn menu_item_move(&mut self, index: usize, delta: i32, cx: &mut Context<Self>) {
         let scheme_id = self.app_settings.active_menu_scheme.clone();
-        if let Some(s) = self.app_settings.menu_schemes.iter_mut().find(|s| s.id == scheme_id) {
+        if let Some(s) = self
+            .app_settings
+            .menu_schemes
+            .iter_mut()
+            .find(|s| s.id == scheme_id)
+        {
             let len = s.items.len() as i32;
             let to = index as i32 + delta;
-            if to < 0 || to >= len { return; }
+            if to < 0 || to >= len {
+                return;
+            }
             s.items.swap(index, to as usize);
         }
         let _ = app_settings::save_preserving_sidebar(&mut self.app_settings);
@@ -10931,13 +15877,20 @@ impl StoryWorkspace {
         cx.notify();
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn menu_item_hide(&mut self, index: usize, cx: &mut Context<Self>) {
         self.menu_item_set_visible(index, false, cx);
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn menu_item_set_visible(&mut self, index: usize, visible: bool, cx: &mut Context<Self>) {
         let scheme_id = self.app_settings.active_menu_scheme.clone();
-        if let Some(s) = self.app_settings.menu_schemes.iter_mut().find(|s| s.id == scheme_id) {
+        if let Some(s) = self
+            .app_settings
+            .menu_schemes
+            .iter_mut()
+            .find(|s| s.id == scheme_id)
+        {
             if let Some(item) = s.items.get_mut(index) {
                 item.visible = visible;
             }
@@ -10947,9 +15900,15 @@ impl StoryWorkspace {
         cx.notify();
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn menu_item_remove(&mut self, index: usize, cx: &mut Context<Self>) {
         let scheme_id = self.app_settings.active_menu_scheme.clone();
-        if let Some(s) = self.app_settings.menu_schemes.iter_mut().find(|s| s.id == scheme_id) {
+        if let Some(s) = self
+            .app_settings
+            .menu_schemes
+            .iter_mut()
+            .find(|s| s.id == scheme_id)
+        {
             if index < s.items.len() {
                 s.items.remove(index);
             }
@@ -10959,9 +15918,15 @@ impl StoryWorkspace {
         cx.notify();
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn menu_item_insert_sep_after(&mut self, index: usize, cx: &mut Context<Self>) {
         let scheme_id = self.app_settings.active_menu_scheme.clone();
-        if let Some(s) = self.app_settings.menu_schemes.iter_mut().find(|s| s.id == scheme_id) {
+        if let Some(s) = self
+            .app_settings
+            .menu_schemes
+            .iter_mut()
+            .find(|s| s.id == scheme_id)
+        {
             let id = format!("sep-{}", s.items.len() + 1);
             let item = app_settings::MenuItem {
                 scope: app_settings::MenuScope::Universal,
@@ -10970,7 +15935,7 @@ impl StoryWorkspace {
                 kind: app_settings::MenuItemKind::Separator,
                 visible: true,
                 group: String::new(),
-                                    description: String::new(),
+                description: String::new(),
             };
             let at = (index + 1).min(s.items.len());
             s.items.insert(at, item);
@@ -10980,53 +15945,84 @@ impl StoryWorkspace {
         cx.notify();
     }
 
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn menu_item_add(&mut self, kind: &str, cx: &mut Context<Self>) {
         let scheme_id = self.app_settings.active_menu_scheme.clone();
-        let Some(s) = self.app_settings.menu_schemes.iter_mut().find(|s| s.id == scheme_id) else { return; };
-        if s.is_system { return; }
+        let Some(s) = self
+            .app_settings
+            .menu_schemes
+            .iter_mut()
+            .find(|s| s.id == scheme_id)
+        else {
+            return;
+        };
+        if s.is_system {
+            return;
+        }
         let id = format!("item-{}", s.items.len() + 1);
         let item = match kind {
             "sep" => app_settings::MenuItem {
                 scope: app_settings::MenuScope::Universal,
-                id, label: String::new(), kind: app_settings::MenuItemKind::Separator,
-                visible: true, group: String::new(),
-                                    description: String::new(),
+                id,
+                label: String::new(),
+                kind: app_settings::MenuItemKind::Separator,
+                visible: true,
+                group: String::new(),
+                description: String::new(),
             },
             "open" => app_settings::MenuItem {
                 scope: app_settings::MenuScope::Universal,
-                id, label: "打开".into(), kind: app_settings::MenuItemKind::Open,
-                visible: true, group: "file".into(),
-                                    description: String::new(),
+                id,
+                label: "Open".into(),
+                kind: app_settings::MenuItemKind::Open,
+                visible: true,
+                group: "file".into(),
+                description: String::new(),
             },
             "rename" => app_settings::MenuItem {
                 scope: app_settings::MenuScope::Universal,
-                id, label: "重命名".into(), kind: app_settings::MenuItemKind::Rename,
-                visible: true, group: "file".into(),
-                                    description: String::new(),
+                id,
+                label: "Rename".into(),
+                kind: app_settings::MenuItemKind::Rename,
+                visible: true,
+                group: "file".into(),
+                description: String::new(),
             },
             "copy" => app_settings::MenuItem {
                 scope: app_settings::MenuScope::Universal,
-                id, label: "复制".into(), kind: app_settings::MenuItemKind::Copy,
-                visible: true, group: "edit".into(),
-                                    description: String::new(),
+                id,
+                label: "Copy".into(),
+                kind: app_settings::MenuItemKind::Copy,
+                visible: true,
+                group: "edit".into(),
+                description: String::new(),
             },
             "cut" => app_settings::MenuItem {
                 scope: app_settings::MenuScope::Universal,
-                id, label: "剪切".into(), kind: app_settings::MenuItemKind::Cut,
-                visible: true, group: "edit".into(),
-                                    description: String::new(),
+                id,
+                label: "Cut".into(),
+                kind: app_settings::MenuItemKind::Cut,
+                visible: true,
+                group: "edit".into(),
+                description: String::new(),
             },
             "paste" => app_settings::MenuItem {
                 scope: app_settings::MenuScope::Universal,
-                id, label: "粘贴".into(), kind: app_settings::MenuItemKind::Paste,
-                visible: true, group: "edit".into(),
-                                    description: String::new(),
+                id,
+                label: "Paste".into(),
+                kind: app_settings::MenuItemKind::Paste,
+                visible: true,
+                group: "edit".into(),
+                description: String::new(),
             },
             "delete" => app_settings::MenuItem {
                 scope: app_settings::MenuScope::Universal,
-                id, label: "删除".into(), kind: app_settings::MenuItemKind::Delete,
-                visible: true, group: "file".into(),
-                                    description: String::new(),
+                id,
+                label: "Delete".into(),
+                kind: app_settings::MenuItemKind::Delete,
+                visible: true,
+                group: "file".into(),
+                description: String::new(),
             },
             _ => return,
         };
@@ -11041,7 +16037,8 @@ impl StoryWorkspace {
             if matches!(ev, InputEvent::Change) {
                 this.remote_session.host = input.read(cx).value().to_string();
             }
-        }).detach();
+        })
+        .detach();
         cx.subscribe(&self.remote_port_input, |this, input, ev, cx| {
             if matches!(ev, InputEvent::Change) {
                 let v = input.read(cx).value().to_string();
@@ -11049,27 +16046,32 @@ impl StoryWorkspace {
                     this.remote_session.port = p;
                 }
             }
-        }).detach();
+        })
+        .detach();
         cx.subscribe(&self.remote_user_input, |this, input, ev, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.remote_session.user = input.read(cx).value().to_string();
             }
-        }).detach();
+        })
+        .detach();
         cx.subscribe(&self.remote_key_input, |this, input, ev, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.remote_session.key_path = input.read(cx).value().to_string();
             }
-        }).detach();
+        })
+        .detach();
         cx.subscribe(&self.remote_pass_input, |this, input, ev, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.remote_session.password = input.read(cx).value().to_string();
             }
-        }).detach();
+        })
+        .detach();
         cx.subscribe(&self.remote_path_input, |this, input, ev, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.remote_session.cwd = input.read(cx).value().to_string();
             }
-        }).detach();
+        })
+        .detach();
     }
 
     fn sync_session_to_remote_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -11079,12 +16081,18 @@ impl StoryWorkspace {
         let key = self.remote_session.key_path.clone();
         let pass = self.remote_session.password.clone();
         let cwd = self.remote_session.cwd.clone();
-        self.remote_host_input.update(cx, |s, cx| s.set_value(host, window, cx));
-        self.remote_port_input.update(cx, |s, cx| s.set_value(port, window, cx));
-        self.remote_user_input.update(cx, |s, cx| s.set_value(user, window, cx));
-        self.remote_key_input.update(cx, |s, cx| s.set_value(key, window, cx));
-        self.remote_pass_input.update(cx, |s, cx| s.set_value(pass, window, cx));
-        self.remote_path_input.update(cx, |s, cx| s.set_value(cwd, window, cx));
+        self.remote_host_input
+            .update(cx, |s, cx| s.set_value(host, window, cx));
+        self.remote_port_input
+            .update(cx, |s, cx| s.set_value(port, window, cx));
+        self.remote_user_input
+            .update(cx, |s, cx| s.set_value(user, window, cx));
+        self.remote_key_input
+            .update(cx, |s, cx| s.set_value(key, window, cx));
+        self.remote_pass_input
+            .update(cx, |s, cx| s.set_value(pass, window, cx));
+        self.remote_path_input
+            .update(cx, |s, cx| s.set_value(cwd, window, cx));
     }
 
     fn sync_remote_inputs_to_session(&mut self, cx: &mut Context<Self>) {
@@ -11108,6 +16116,10 @@ impl StoryWorkspace {
         self.pick_prompt = None;
         self.bulk_create_open = false;
         self.bulk_create_draft.clear();
+        self.shell_cmd_open = false;
+        self.shell_cmd_draft.clear();
+        self.openers_open = false;
+        self.opener_draft.clear();
         if self.settings_open || self.settings_float.open {
             self.request_close_settings(cx);
         } else {
@@ -11124,6 +16136,7 @@ impl StoryWorkspace {
         self.bulk_rename_open = false;
         // Search popover closes only via its × (not Esc / outside click).
         self.spotter_open = false;
+        self.search_pop_open = false;
         self.which_key_open = false;
         self._which_key_task = None;
         self.tab_rename_ix = None;
@@ -11149,32 +16162,100 @@ impl StoryWorkspace {
         if !yazi_remote::ssh_available() {
             self.remote_status = SharedString::from(yazi_remote::openssh_install_hint());
         } else if !self.remote_connected {
-            self.remote_status = SharedString::from("填写主机后点「连接」。支持密钥（-i）或密码。");
+            self.remote_status = SharedString::from("Fill in the host and click Connect. Key (-i) or password auth.");
         }
         cx.notify();
     }
 
+    fn remote_test_connect(&mut self, cx: &mut Context<Self>) {
+        if self.remote_session.host.trim().is_empty() {
+            self.remote_status = SharedString::from("enter the host");
+            cx.notify();
+            return;
+        }
+        self.remote_status = SharedString::from("testing connection...");
+        cx.notify();
+        match yazi_remote::test_connect(&self.remote_session) {
+            Ok(()) => {
+                self.remote_status = SharedString::from("connection OK");
+            }
+            Err(e) => {
+                self.remote_status = SharedString::from(format!("connection failed: {e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Bridge overlay credentials into pane-level remote browsing (0028).
+    fn remote_open_in_pane(&mut self, cx: &mut Context<Self>) {
+        if self.remote_session.host.trim().is_empty() {
+            self.remote_status = SharedString::from("enter the host");
+            cx.notify();
+            return;
+        }
+        let sess = self.remote_session.clone();
+        self.active_mid(cx)
+            .update(cx, |m, cx| m.attach_remote(sess, cx));
+        self.remote_open = false;
+        self.remote_float.close();
+        cx.notify();
+    }
+
+    /// Run `;`-separated sftp batch commands typed into remote_batch_input.
+    fn remote_run_batch(&mut self, cx: &mut Context<Self>) {
+        let raw = self.remote_batch_input.read(cx).value().to_string();
+        let cmds: Vec<String> = raw
+            .split(';')
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect();
+        if cmds.is_empty() {
+            self.remote_status = SharedString::from("enter sftp commands (separated by ;)");
+            cx.notify();
+            return;
+        }
+        self.remote_status = SharedString::from("running batch...");
+        cx.notify();
+        match yazi_remote::sftp_batch(&self.remote_session, &cmds) {
+            Ok(out) => {
+                let tail = out.trim().lines().last().unwrap_or("done").to_string();
+                self.remote_status = SharedString::from(format!(
+                    "batch done: {}",
+                    tail.chars().take(80).collect::<String>()
+                ));
+                self.remote_refresh(cx);
+            }
+            Err(e) => {
+                self.remote_status = SharedString::from(format!("batch failed: {e}"));
+                cx.notify();
+            }
+        }
+    }
+
     fn remote_connect(&mut self, cx: &mut Context<Self>) {
         if self.remote_session.host.trim().is_empty() {
-            self.remote_status = SharedString::from("请填写主机");
+            self.remote_status = SharedString::from("enter the host");
             cx.notify();
             return;
         }
         if self.remote_session.user.trim().is_empty() {
-            self.remote_status = SharedString::from("请填写用户名");
+            self.remote_status = SharedString::from("enter the user name");
             cx.notify();
             return;
         }
-        self.remote_status = SharedString::from("连接中…");
+        self.remote_status = SharedString::from("connecting...");
         cx.notify();
-        match yazi_remote::list_remote_with_timeout(&self.remote_session, std::time::Duration::from_secs(20)) {
+        match yazi_remote::list_remote_with_timeout(
+            &self.remote_session,
+            std::time::Duration::from_secs(20),
+        ) {
             Ok(entries) => {
                 self.remote_entries = entries;
                 self.remote_connected = true;
                 self.remote_selected = None;
                 let _ = yazi_remote::save_last_connection(&self.remote_session);
                 self.remote_status = SharedString::from(format!(
-                    "已连接 {}@{}:{} · {} 项",
+                    "connected {}@{}:{} - {} items",
                     self.remote_session.user,
                     self.remote_session.host,
                     self.remote_session.port,
@@ -11195,11 +16276,14 @@ impl StoryWorkspace {
             self.remote_connect(cx);
             return;
         }
-        match yazi_remote::list_remote_with_timeout(&self.remote_session, std::time::Duration::from_secs(20)) {
+        match yazi_remote::list_remote_with_timeout(
+            &self.remote_session,
+            std::time::Duration::from_secs(20),
+        ) {
             Ok(entries) => {
                 self.remote_entries = entries;
                 self.remote_status = SharedString::from(format!(
-                    "{} · {} 项",
+                    "{} - {} items",
                     self.remote_session.cwd,
                     self.remote_entries.len()
                 ));
@@ -11211,7 +16295,7 @@ impl StoryWorkspace {
 
     fn remote_enter_selected(&mut self, cx: &mut Context<Self>) {
         let Some(sel) = self.remote_selected.clone() else {
-            self.remote_status = SharedString::from("未选择远程项");
+            self.remote_status = SharedString::from("no remote item selected");
             cx.notify();
             return;
         };
@@ -11225,7 +16309,7 @@ impl StoryWorkspace {
             self.remote_session.cwd = sel;
             self.remote_refresh(cx);
         } else {
-            self.remote_status = SharedString::from(format!("已选文件：{sel}（可下载）"));
+            self.remote_status = SharedString::from(format!("selected file: {sel} (downloadable)"));
             cx.notify();
         }
     }
@@ -11237,7 +16321,7 @@ impl StoryWorkspace {
 
     fn remote_download_selected(&mut self, cx: &mut Context<Self>) {
         let Some(sel) = self.remote_selected.clone() else {
-            self.remote_status = SharedString::from("未选择远程文件");
+            self.remote_status = SharedString::from("no remote file selected");
             cx.notify();
             return;
         };
@@ -11248,23 +16332,24 @@ impl StoryWorkspace {
             .map(|e| e.is_dir)
             .unwrap_or(false)
         {
-            self.remote_status = SharedString::from("请选择文件（目录请先进入）");
+            self.remote_status = SharedString::from("select a file (enter directories first)");
             cx.notify();
             return;
         }
         let local = PathBuf::from(self.active_mid(cx).read(cx).path.as_ref());
-        let task_id = self.push_bg_task("下载", format!("scp ← {sel}"), 1, cx);
+        let task_id = self.push_bg_task("Download", format!("scp <- {sel}"), 1, cx);
         let session = self.remote_session.clone();
         match yazi_remote::download_file(&session, &sel, &local) {
             Ok(dest) => {
                 self.finish_bg_task(task_id, cx);
-                self.remote_status = SharedString::from(format!("已下载 → {}", dest.display()));
+                self.remote_status = SharedString::from(format!("downloaded -> {}", dest.display()));
                 self.active_mid(cx).update(cx, |m, cx| m.refresh(cx));
-                self.set_status(format!("远程下载完成: {}", dest.display()), cx);
+                self.set_status(format!("remote download done: {}", dest.display()), cx);
             }
             Err(e) => {
                 self.fail_bg_task(task_id, e.clone(), cx);
-                self.remote_status = SharedString::from(yazi_vfs::ListingError::remote_auth(&e).status_line());
+                self.remote_status =
+                    SharedString::from(yazi_vfs::ListingError::remote_auth(&e).status_line());
                 cx.notify();
             }
         }
@@ -11273,29 +16358,30 @@ impl StoryWorkspace {
     fn remote_upload_local_selection(&mut self, cx: &mut Context<Self>) {
         let paths = self.selected_paths(cx);
         let Some(src) = paths.first().cloned() else {
-            self.remote_status = SharedString::from("请先在本地窗格选中要上传的文件");
+            self.remote_status = SharedString::from("select the file to upload in a local pane first");
             cx.notify();
             return;
         };
         if src.is_dir() {
-            self.remote_status = SharedString::from("首版仅支持上传单个文件（非目录）");
+            self.remote_status = SharedString::from("only single-file upload (not directories) for now");
             cx.notify();
             return;
         }
         let name = src.file_name().and_then(|s| s.to_str()).unwrap_or("file");
-        let task_id = self.push_bg_task("上传", format!("scp → {name}"), 1, cx);
+        let task_id = self.push_bg_task("Upload", format!("scp -> {name}"), 1, cx);
         let session = self.remote_session.clone();
         let cwd = session.cwd.clone();
         match yazi_remote::upload_file(&session, &src, &cwd) {
             Ok(remote) => {
                 self.finish_bg_task(task_id, cx);
-                self.remote_status = SharedString::from(format!("已上传 → {remote}"));
+                self.remote_status = SharedString::from(format!("uploaded -> {remote}"));
                 self.remote_refresh(cx);
-                self.set_status(format!("远程上传完成: {remote}"), cx);
+                self.set_status(format!("remote upload done: {remote}"), cx);
             }
             Err(e) => {
                 self.fail_bg_task(task_id, e.clone(), cx);
-                self.remote_status = SharedString::from(yazi_vfs::ListingError::remote_auth(&e).status_line());
+                self.remote_status =
+                    SharedString::from(yazi_vfs::ListingError::remote_auth(&e).status_line());
                 cx.notify();
             }
         }
@@ -11305,7 +16391,7 @@ impl StoryWorkspace {
         self.remote_connected = false;
         self.remote_entries.clear();
         self.remote_selected = None;
-        self.remote_status = SharedString::from("已断开");
+        self.remote_status = SharedString::from("disconnected");
         cx.notify();
     }
 
@@ -11326,14 +16412,16 @@ impl StoryWorkspace {
             key_path: self.remote_session.key_path.clone(),
             remote_path: self.remote_session.cwd.clone(),
         };
-        self.remote_bookmarks.retain(|b| !(b.host == bm.host && b.user == bm.user && b.remote_path == bm.remote_path));
+        self.remote_bookmarks.retain(|b| {
+            !(b.host == bm.host && b.user == bm.user && b.remote_path == bm.remote_path)
+        });
         self.remote_bookmarks.insert(0, bm);
         if self.remote_bookmarks.len() > 20 {
             self.remote_bookmarks.truncate(20);
         }
         match yazi_remote::save_bookmarks(&self.remote_bookmarks) {
-            Ok(()) => self.remote_status = SharedString::from("书签已保存"),
-            Err(e) => self.remote_status = SharedString::from(format!("书签保存失败: {e}")),
+            Ok(()) => self.remote_status = SharedString::from("bookmark saved"),
+            Err(e) => self.remote_status = SharedString::from(format!("bookmark save failed: {e}")),
         }
         cx.notify();
     }
@@ -11348,28 +16436,29 @@ impl StoryWorkspace {
         self.remote_session.user = bm.user;
         self.remote_session.key_path = bm.key_path;
         self.remote_session.cwd = bm.remote_path;
-        self.remote_status = SharedString::from(format!("已载入书签：{label}"));
+        self.remote_status = SharedString::from(format!("loaded bookmark: {label}"));
         cx.notify();
     }
 
     fn move_selection(&mut self, delta: i32, cx: &mut Context<Self>) {
         self.active_mid(cx).update(cx, |m, cx| {
-            let mut entries = list_dir_entries(m.path.as_str(), &m.filter, m.show_hidden, m.sort_dir_first);
-            sort_entries(&mut entries, m.sort_col, m.sort_asc, m.sort_dir_first);
-            if entries.is_empty() {
+            m.ensure_listed();
+            if m.listed.is_empty() {
                 return;
             }
             let cur = m
                 .selected
                 .as_ref()
-                .and_then(|s| entries.iter().position(|e| e.full == s.as_ref()))
+                .and_then(|s| m.listed.iter().position(|e| s.is(e)))
                 .unwrap_or(0);
             let next = if delta < 0 {
                 cur.saturating_sub((-delta) as usize)
             } else {
-                (cur + delta as usize).min(entries.len() - 1)
+                (cur + delta as usize).min(m.listed.len() - 1)
             };
-            let path = SharedString::from(entries[next].full.clone());
+            let path = SelKey::of(&m.listed[next]);
+            // Keep the target row visible in the virtualized list.
+            m.list_scroll.scroll_to_item(next, ScrollStrategy::Nearest);
             if m.visual_mode {
                 if m.visual_anchor.is_none() {
                     m.visual_anchor = m.selected.clone();
@@ -11397,8 +16486,12 @@ impl StoryWorkspace {
         });
     }
 
-
-    fn tool_btn(id: &'static str, icon: IconName, tip: &'static str, cx: &App) -> Button {
+    fn tool_btn(
+        id: &'static str,
+        icon: impl gpui_kit::component::IconNamed,
+        tip: &'static str,
+        cx: &App,
+    ) -> Button {
         let hover = chrome_hover_bg(cx);
         let fg = cx.theme().foreground;
         let transparent = cx.theme().transparent;
@@ -11416,7 +16509,7 @@ impl StoryWorkspace {
             .cursor_default()
     }
 
-
+    #[allow(dead_code)] // implemented; UI wiring pending
     fn column_widths(&self, cx: &App) -> (f32, f32, f32, f32) {
         let state = self.dock_area.read(cx).dump(cx);
         let left = state
@@ -11456,6 +16549,70 @@ pub fn open_new(
 
 impl Render for StoryWorkspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Post-close refocus: the popup's Input unmounted; hand keys back to
+        // the active pane so dispatch never lands on a dead focus-id.
+        if self.search_pop_refocus {
+            self.search_pop_refocus = false;
+            let h = self.active_mid(cx).read(cx).focus_handle.clone();
+            h.focus(window, cx);
+        }
+        // Ctrl+F arm window: GPUI replays the chord's pending keystroke into
+        // the freshly focused input — drop the stray `f` until it lapses.
+        if self.search_pop_open {
+            let armed = self
+                .search_pop_armed_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(300));
+            if armed {
+                if !self.search_pop_input.read(cx).value().is_empty() {
+                    self.search_pop_input
+                        .update(cx, |i, cx| i.set_value("", window, cx));
+                }
+            } else {
+                self.search_pop_armed_at = None;
+            }
+        }
+        if let Some(loc) = self.pending_overlay_location.take() {
+            let low = loc.to_ascii_lowercase();
+            if low.starts_with("trash:") {
+                self.open_trash_overlay(cx);
+            } else if low.starts_with("sftp://") || low.starts_with("ssh://") {
+                if let Some((user, host, port, cwd)) = yazi_cli::parse_sftp_url(&loc) {
+                    // URL fields override; stored auth (password/key) is reused
+                    // only when the endpoint matches (decision 0028).
+                    if self.remote_session.host != host || self.remote_session.port != port {
+                        self.remote_session.password.clear();
+                        self.remote_session.key_path.clear();
+                    }
+                    if !user.is_empty() {
+                        self.remote_session.user = user;
+                    }
+                    self.remote_session.host = host;
+                    self.remote_session.port = port;
+                    self.remote_session.cwd = cwd;
+                    let sess = self.remote_session.clone();
+                    self.active_mid(cx)
+                        .update(cx, |m, cx| m.attach_remote(sess, cx));
+                }
+            }
+        }
+        // yazi `title_format` — {cwd}/{app} substitution; empty keeps product name.
+        {
+            let fmt = self.yazi_cfg.title_format.trim().to_string();
+            let cwd = self.active_mid(cx).read(cx).path.to_string();
+            let title = if self.chooser.enabled() {
+                "OwlCommander [Chooser]".to_string()
+            } else if fmt.is_empty() {
+                "OwlCommander".to_string()
+            } else {
+                fmt.replace("{cwd}", &cwd)
+                    .replace("{app}", "OwlCommander")
+                    .replace("{name}", &cwd)
+            };
+            if title != self.last_window_title {
+                self.last_window_title = title.clone();
+                window.set_window_title(&title);
+            }
+        }
         let sheet_layer = Root::render_sheet_layer(window, cx);
         let dialog_layer = Root::render_dialog_layer(window, cx);
         let notification_layer = Root::render_notification_layer(window, cx);
@@ -11479,11 +16636,20 @@ impl Render for StoryWorkspace {
         let chrome_divider = app_settings::parse_hex_u32(&self.app_settings.colors.divider)
             .map(rgb)
             .unwrap_or_else(|| chrome_border);
-        // Titlebar / chrome glyph color: light theme → dark glyph; dark → light. No Button gray hover.
-        let icon_fg: Hsla = if cx.theme().mode.is_dark() {
-            rgb(0xf0f0f0).into()
-        } else {
-            rgb(0x222222).into()
+        // Titlebar/toolbar glyphs follow the *rendered* titlebar luminance — the
+        // appearance string can go stale (e.g. session.json vs app-settings.json
+        // disagreeing) and must not whiten icons on light chrome.
+        let icon_fg: Hsla = {
+            let tb =
+                app_settings::parse_hex_u32(&self.app_settings.colors.titlebar).unwrap_or(0x1e1e1e);
+            let luma = 0.2126 * ((tb >> 16) & 0xff) as f32
+                + 0.7152 * ((tb >> 8) & 0xff) as f32
+                + 0.0722 * (tb & 0xff) as f32;
+            if luma < 128. {
+                rgb(0xf0f0f0).into()
+            } else {
+                rgb(0x222222).into()
+            }
         };
         div()
             .id("story-workspace")
@@ -11514,13 +16680,13 @@ impl Render for StoryWorkspace {
                 });
             }))
             .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
-                // Ctrl+P → settings · 快捷键 (command palette removed).
+                // Ctrl+P -> settings - keys (command palette removed).
                 this.settings_tab = 3;
                 this.open_settings_float(window, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectAllFiles, _, cx| {
                 this.active_mid(cx).update(cx, |m, cx| m.select_all_visible(cx));
-                this.set_status("已全选", cx);
+                this.set_status("selected all", cx);
             }))
             .on_action(cx.listener(|this, _: &CopyFiles, _, cx| {
                 if this.active_mid(cx).read(cx).path_editing {
@@ -11580,6 +16746,10 @@ impl Render for StoryWorkspace {
                     this.activate_spotter_hit(cx);
                     return;
                 }
+                if this.search_pop_open {
+                    this.activate_search_pop(cx);
+                    return;
+                }
                 if this.palette_open {
                     let items = yazi_palette::builtin_palette_items();
                     let filtered = yazi_palette::filter_palette(&items, &this.palette_query);
@@ -11610,12 +16780,20 @@ impl Render for StoryWorkspace {
                     this.apply_bulk_create(window, cx);
                     return;
                 }
+                if this.shell_cmd_open {
+                    this.run_shell_cmd(cx);
+                    return;
+                }
+                if this.openers_open {
+                    this.commit_opener_draft(cx);
+                    return;
+                }
                 if this.active_mid(cx).read(cx).find_focused {
                     this.active_mid(cx).update(cx, |m, cx| {
                         m.find_focused = false;
                         m.find_arrow(true, cx);
                     });
-                    this.set_status("查找下一个", cx);
+                    this.set_status("find next", cx);
                     return;
                 }
                 let renaming = this.active_mid(cx).read(cx).renaming_path.is_some();
@@ -11626,13 +16804,8 @@ impl Render for StoryWorkspace {
                 this.enter_or_open_selection(cx);
             }))
             .on_action(cx.listener(|this, _: &FocusFind, window, cx| {
-                // Ctrl+F: focus title-bar search; select existing query for quick replace.
-                this.active_mid(cx).update(cx, |m, cx| m.focus_filter(cx));
-                this.search_input.update(cx, |s, cx| {
-                    s.select_all(window, cx);
-                });
-                this.search_input.read(cx).focus_handle(cx).focus(window, cx);
-                this.set_status("搜索已聚焦（Ctrl+F）", cx);
+                // Ctrl+F: centered filename-search popup (MFT index / walker).
+                this.open_search_pop(window, cx);
             }))
 
             .on_action(cx.listener(|this, _: &LeaveDir, window, cx| {
@@ -11640,6 +16813,9 @@ impl Render for StoryWorkspace {
                 if this.try_filter_type("h", cx) { return; }
                 if this.try_rename_type("h", cx) { return; }
                 if this.spotter_open {
+                    return;
+                }
+                if this.search_pop_open {
                     return;
                 }
                 if this.which_key_open {
@@ -11672,6 +16848,10 @@ impl Render for StoryWorkspace {
                     this.activate_spotter_hit(cx);
                     return;
                 }
+                if this.search_pop_open {
+                    this.activate_search_pop(cx);
+                    return;
+                }
                 if this.which_key_open {
                     this.note_which_key_key(cx);
                     this.dispatch_wired(yazi_keymap::WiredCommand::EnterOrOpen, window, cx);
@@ -11693,6 +16873,13 @@ impl Render for StoryWorkspace {
                 if this.spotter_open {
                     if this.spotter_index > 0 {
                         this.spotter_index -= 1;
+                        cx.notify();
+                    }
+                    return;
+                }
+                if this.search_pop_open {
+                    if this.search_pop_index > 0 {
+                        this.search_pop_index -= 1;
                         cx.notify();
                     }
                     return;
@@ -11723,6 +16910,11 @@ impl Render for StoryWorkspace {
                     cx.notify();
                     return;
                 }
+                if this.search_pop_open {
+                    this.search_pop_index = this.search_pop_index.saturating_add(1);
+                    cx.notify();
+                    return;
+                }
                 if this.palette_open {
                     this.palette_index = this.palette_index.saturating_add(1);
                     cx.notify();
@@ -11731,7 +16923,11 @@ impl Render for StoryWorkspace {
                 this.note_which_key_key(cx);
                 this.move_selection(1, cx);
             }))
-            .on_action(cx.listener(|this, _: &EscapeOverlay, _, cx| {
+            .on_action(cx.listener(|this, _: &EscapeOverlay, window, cx| {
+                if this.search_pop_open {
+                    this.close_search_pop(cx);
+                    return;
+                }
                 if this.conflict_prompt.is_some() {
                     this.conflict_prompt = None;
                     cx.notify();
@@ -11739,6 +16935,20 @@ impl Render for StoryWorkspace {
                 }
                 {
                     let mid = this.active_mid(cx);
+                    // Search pane: Esc first releases the query input; the
+                    // next Esc falls through to selection/pane handling.
+                    let search_focused = mid
+                        .read(cx)
+                        .search_input
+                        .as_ref()
+                        .is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window));
+                    if search_focused {
+                        mid.update(cx, |m, cx| {
+                            m.search_input_blur = true;
+                            cx.notify();
+                        });
+                        return;
+                    }
                     if mid.read(cx).path_editing {
                         mid.update(cx, |m, cx| m.cancel_path_edit(cx));
                         return;
@@ -11774,7 +16984,7 @@ impl Render for StoryWorkspace {
                 }
                 if this.confirm_prompt.is_some() {
                     this.confirm_prompt = None;
-                    this.set_status(SharedString::from("已取消确认"), cx);
+                    this.set_status(SharedString::from("confirmation cancelled"), cx);
                     return;
                 }
                 if this.pick_prompt.is_some() {
@@ -11785,26 +16995,38 @@ impl Render for StoryWorkspace {
                 if this.bulk_create_open {
                     this.bulk_create_open = false;
                     this.bulk_create_draft.clear();
-                    this.set_status("已取消批量新建", cx);
+                    this.set_status("bulk create cancelled", cx);
+                    return;
+                }
+                if this.shell_cmd_open {
+                    this.shell_cmd_open = false;
+                    this.shell_cmd_draft.clear();
+                    this.set_status("command input cancelled", cx);
+                    return;
+                }
+                if this.openers_open {
+                    this.openers_open = false;
+                    this.opener_draft.clear();
+                    this.set_status("rule editor closed", cx);
                     return;
                 }
                 if this.active_mid(cx).read(cx).find_focused
                     || !this.active_mid(cx).read(cx).find_query.is_empty()
                 {
                     this.active_mid(cx).update(cx, |m, cx| m.clear_find(cx));
-                    this.set_status("已清除查找", cx);
+                    this.set_status("find cleared", cx);
                     return;
                 }
                 if this.active_mid(cx).read(cx).filter_focused
                     || !this.active_mid(cx).read(cx).filter.is_empty()
                 {
                     this.active_mid(cx).update(cx, |m, cx| m.clear_filter(cx));
-                    this.set_status("已清除过滤", cx);
+                    this.set_status("filter cleared", cx);
                     return;
                 }
                 if this.active_mid(cx).read(cx).visual_mode {
                     this.active_mid(cx).update(cx, |m, cx| m.clear_visual_mode(cx));
-                    this.set_status("已退出可视模式", cx);
+                    this.set_status("exited visual mode", cx);
                     return;
                 }
                 if this.palette_open
@@ -11814,9 +17036,13 @@ impl Render for StoryWorkspace {
                     || this.remote_open
                     || this.bulk_rename_open
                     || this.tasks_open
+                    || this.trash_open
+                    || this.openers_open
                 {
                     this.close_overlays(cx);
                     this.tasks_open = false;
+                    this.trash_open = false;
+                    this.openers_open = false;
                     return;
                 }
                 if this.chooser.enabled() {
@@ -12185,9 +17411,8 @@ impl Render for StoryWorkspace {
                                 let ctx_tab_ix = std::rc::Rc::new(std::cell::Cell::new(active));
                                 let mut tab_bar = TabBar::new("ws-workspace-tabs")
                                     .with_variant(kit_variant)
-                                    // ChromeSurfaces.toolbar overrides kit Theme
-                                    // tab_bar_segmented so workspace tabs track Kami.
-                                    .bg(tab_bar_bg(cx))
+                                    // Segmented track (tab_track); indicator stays pane background.
+                                    .bg(workspace_tab_track_bg(cx))
                                     .selected_index(active)
                                     .on_click(cx.listener(|this, ix: &usize, _, cx| {
                                         let ix = *ix;
@@ -12201,8 +17426,8 @@ impl Render for StoryWorkspace {
                                     }));
                                 let tab_ren_ix = self.tab_rename_ix;
                                 let tab_ren_draft = self.tab_rename_draft.clone();
-                                let tab_ren_sel = self.tab_rename_selected;
-                                let tab_sel_bg = pane_selected_bg(cx);
+                                let _tab_ren_sel = self.tab_rename_selected;
+                                let _tab_sel_bg = pane_selected_bg(cx);
                                 for (ix, (id, title)) in tabs.into_iter().enumerate() {
                                     let is_sel = ix == active;
                                     let is_pinned = pinned.contains(&id);
@@ -12302,7 +17527,7 @@ impl Render for StoryWorkspace {
                                         );
                                     }
                                     let ctx_tab_ix2 = ctx_tab_ix.clone();
-                                    // 「调色」 left accent strip (~3px) via Tab::tint.
+                                    // 'Tint' left accent strip (~3px) via Tab::tint.
                                     if let Some(hex) = tab_colors_for_render.get(&id) {
                                         if let Some(u) = app_settings::parse_hex_u32(hex) {
                                             tab = tab.tint(rgb(u));
@@ -12355,19 +17580,19 @@ impl Render for StoryWorkspace {
                                                         .map(|(id, _)| pinned_for_menu.contains(id))
                                                         .unwrap_or(false);
                                                     let pinned_label = if is_pinned {
-                                                        "取消固定"
+                                                        "Unpin"
                                                     } else {
-                                                        "固定"
+                                                        "Pin"
                                                     };
                                                     let entity = mid_entity.clone();
                                                     let entity2 = mid_entity.clone();
                                                     let entity3 = mid_entity.clone();
-                                                    // Pinned: 重命名/关闭 disabled (grey, no on_click); 取消固定 stays enabled.
+                                                    // Pinned: Rename/Close disabled (grey, no on_click); Unpin stays enabled.
                                                     let entity_paint = mid_entity.clone();
                                                     let entity_clear = mid_entity.clone();
                                                     let mut menu = if is_pinned {
-                                                        menu.item(PopupMenuItem::new("重命名").disabled(true))
-                                                            .item(PopupMenuItem::new("关闭").disabled(true))
+                                                        menu.item(PopupMenuItem::new("Rename").disabled(true))
+                                                            .item(PopupMenuItem::new("Close").disabled(true))
                                                             .item(PopupMenuItem::new(pinned_label).on_click({
                                                                 window.listener_for(&entity3, move |this, _, _, cx| {
                                                                     this.center_shell.update(cx, |shell, cx| {
@@ -12377,12 +17602,12 @@ impl Render for StoryWorkspace {
                                                                 })
                                                             }))
                                                     } else {
-                                                        menu.item(PopupMenuItem::new("重命名").on_click({
+                                                        menu.item(PopupMenuItem::new("Rename").on_click({
                                                             window.listener_for(&entity, move |this, _, window, cx| {
                                                                 this.begin_tab_rename(ix, window, cx);
                                                             })
                                                         }))
-                                                        .item(PopupMenuItem::new("关闭").on_click({
+                                                        .item(PopupMenuItem::new("Close").on_click({
                                                             window.listener_for(&entity2, move |this, _, _, cx| {
                                                                 this.center_shell.update(cx, |shell, cx| {
                                                                     shell.close_workspace_tab(ix, cx);
@@ -12399,7 +17624,7 @@ impl Render for StoryWorkspace {
                                                             })
                                                         }))
                                                     };
-                                                                                                        menu = menu.submenu("调色", window, cx, move |menu, window, cx| {
+                                                                                                        menu = menu.submenu("Tint", window, cx, move |menu, window, cx| {
                                                         let submenu_entity = cx.entity().clone();
                                                         // Hue columns: horizontal family order, vertical dark→light.
                                                         let mut menu = menu.min_w(px(220.)).max_w(px(520.));
@@ -12445,7 +17670,7 @@ impl Render for StoryWorkspace {
                                                         menu = menu.separator();
                                                         let ent = entity_clear.clone();
                                                         menu = menu.item(
-                                                            PopupMenuItem::new("清除颜色").on_click({
+                                                            PopupMenuItem::new("Clear color").on_click({
                                                                 window.listener_for(&ent, move |this, _, _, cx| {
                                                                     this.center_shell.update(cx, |shell, cx| {
                                                                         shell.set_tab_color(ix, None, cx);
@@ -12479,7 +17704,7 @@ impl Render for StoryWorkspace {
                                                     .hover(|s| s.bg(chrome_hover_bg(cx)))
                                                     .active(|s| s.bg(chrome_active_bg(cx)))
                                                     .tooltip(|window, cx| {
-                                                        Tooltip::new("添加页签").build(window, cx)
+                                                        Tooltip::new("Add tab").build(window, cx)
                                                     })
                                                     .child(
                                                         Icon::new(IconName::Plus).text_color(icon_fg),
@@ -12525,6 +17750,71 @@ impl Render for StoryWorkspace {
                                     .pr_1()
                                     // Glyph-only titlebar actions: no Button ghost gray hover.
                                     // on_mouse_down + stop_propagation so TitleBar drag does not eat the click.
+                                    // Update progress bar — sits left of the owl while downloading.
+                                    .when(
+                                        matches!(
+                                            self.update_state,
+                                            UpdateState::Downloading { .. } | UpdateState::Applying
+                                        ),
+                                        |el| {
+                                            let (received, total, version) =
+                                                match &self.update_state {
+                                                    UpdateState::Downloading {
+                                                        received,
+                                                        total,
+                                                        version,
+                                                        ..
+                                                    } => (*received, *total, version.clone()),
+                                                    UpdateState::Applying => {
+                                                        (1, 1, "Installing".to_string())
+                                                    }
+                                                    _ => (0, 0, String::new()),
+                                                };
+                                            let frac = if total > 0 {
+                                                (received as f32 / total as f32).clamp(0., 1.)
+                                            } else {
+                                                0.
+                                            };
+                                            el.child(
+                                                div()
+                                                    .id("update-progress")
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .tooltip({
+                                                        let pct = (frac * 100.).round() as u32;
+                                                        move |window, cx| {
+                                                            Tooltip::new(format!(
+                                                                "downloading update {pct}%"
+                                                            ))
+                                                            .build(window, cx)
+                                                        }
+                                                    })
+                                                    .child(
+                                                        div()
+                                                            .w(px(96.))
+                                                            .h(px(4.))
+                                                            .rounded(px(2.))
+                                                            .bg(cx.theme().border)
+                                                            .overflow_hidden()
+                                                            .child(
+                                                                div()
+                                                                    .h_full()
+                                                                    .w(relative(frac))
+                                                                    .bg(rgb(0x22c55e)),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(
+                                                                cx.theme().muted_foreground,
+                                                            )
+                                                            .child(version),
+                                                    ),
+                                            )
+                                        },
+                                    )
                                     .child(
                                         div()
                                             .id("owl-logo")
@@ -12536,13 +17826,48 @@ impl Render for StoryWorkspace {
                                             .cursor_default()
                                             .hover(|s| s.bg(chrome_hover_bg(cx)))
                                             .active(|s| s.bg(chrome_active_bg(cx)))
-                                            .tooltip(|window, cx| {
-                                                Tooltip::new("OwlCommander").build(window, cx)
+                                            .tooltip({
+                                                let tip = match &self.update_state {
+                                                    UpdateState::Available(info) => format!(
+                                                        "New version {} — click to update",
+                                                        info.tag
+                                                    ),
+                                                    UpdateState::Downloading { .. } => {
+                                                        "downloading update...".to_string()
+                                                    }
+                                                    UpdateState::Applying => {
+                                                        "installing update...".to_string()
+                                                    }
+                                                    UpdateState::Failed(e) => {
+                                                        format!("update failed: {e}")
+                                                    }
+                                                    UpdateState::Idle => {
+                                                        "OwlCommander".to_string()
+                                                    }
+                                                };
+                                                move |window, cx| {
+                                                    Tooltip::new(tip.clone()).build(window, cx)
+                                                }
                                             })
-                                            .child(titlebar_owl_logo(icon_fg))
+                                            .child(titlebar_owl_logo(if matches!(
+                                                self.update_state,
+                                                UpdateState::Available(_)
+                                                    | UpdateState::Downloading { .. }
+                                                    | UpdateState::Applying
+                                            ) {
+                                                rgb(0x22c55e).into()
+                                            } else {
+                                                icon_fg
+                                            }))
                                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                                 if this.tab_rename_ix.is_some() {
                                                     this.apply_tab_rename(cx);
+                                                }
+                                                if matches!(
+                                                    this.update_state,
+                                                    UpdateState::Available(_)
+                                                ) {
+                                                    this.start_update_download(cx);
                                                 }
                                                 cx.stop_propagation();
                                             })),
@@ -12559,7 +17884,7 @@ impl Render for StoryWorkspace {
                                             .hover(|s| s.bg(chrome_hover_bg(cx)))
                                                     .active(|s| s.bg(chrome_active_bg(cx)))
                                             .tooltip(|window, cx| {
-                                                Tooltip::new("主题").build(window, cx)
+                                                Tooltip::new("Theme").build(window, cx)
                                             })
                                             .child(
                                                 Icon::new(IconName::Sun).text_color(icon_fg),
@@ -12587,7 +17912,7 @@ impl Render for StoryWorkspace {
                                             .hover(|s| s.bg(chrome_hover_bg(cx)))
                                                     .active(|s| s.bg(chrome_active_bg(cx)))
                                             .tooltip(|window, cx| {
-                                                Tooltip::new("设置").build(window, cx)
+                                                Tooltip::new("Settings").build(window, cx)
                                             })
                                             .child(
                                                 Icon::new(IconName::Settings2).text_color(icon_fg),
@@ -12610,6 +17935,7 @@ impl Render for StoryWorkspace {
                 div()
                     .id("chrome-toolbar-row")
                     .h(CHROME_TOOLBAR_HEIGHT)
+                    .flex_shrink_0()
                     .w_full()
                     .flex()
                     .items_center()
@@ -12628,95 +17954,118 @@ impl Render for StoryWorkspace {
                         }),
                     )
                     .child(
-                        Self::tool_btn("back", IconName::ArrowLeft, "后退", cx).on_click(
+                        Self::tool_btn("back", IconName::ArrowLeft, "Back", cx).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.active_mid(cx).update(cx, |panel, cx| panel.go_back(cx));
                             }),
                         ),
                     )
                     .child(
-                        Self::tool_btn("forward", IconName::ArrowRight, "前进", cx).on_click(
+                        Self::tool_btn("forward", IconName::ArrowRight, "Forward", cx).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.active_mid(cx).update(cx, |panel, cx| panel.go_forward(cx));
                             }),
                         ),
                     )
                     .child(
-                        Self::tool_btn("up", IconName::ArrowUp, "上级", cx).on_click(cx.listener(
+                        Self::tool_btn("up", IconName::ArrowUp, "Up", cx).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.active_mid(cx).update(cx, |panel, cx| panel.go_up(cx));
                             },
                         )),
                     )
                     .child(
-                        Self::tool_btn("refresh", IconName::RotateCw, "刷新", cx).on_click(
+                        Self::tool_btn("refresh", IconName::RotateCw, "Refresh", cx).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.active_mid(cx).update(cx, |panel, cx| panel.refresh(cx));
                             }),
                         ),
                     )
+                    .child(
+                        Self::tool_btn(
+                            "toggle-hidden",
+                            if self.yazi_cfg.show_hidden {
+                                IconName::Eye
+                            } else {
+                                IconName::EyeOff
+                            },
+                            if self.yazi_cfg.show_hidden {
+                                "hide . items and system-hidden files"
+                            } else {
+                                "show hidden items"
+                            },
+                            cx,
+                        )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dispatch_wired(
+                                    yazi_keymap::WiredCommand::ToggleHidden,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
                     .child(Separator::vertical().h(px(20.)))
                     .child(
-                        Self::tool_btn("undo", IconName::Undo, "撤销 Ctrl+Z", cx).on_click(
+                        Self::tool_btn("undo", IconName::Undo, "Undo Ctrl+Z", cx).on_click(
                             cx.listener(|this, _, _, cx| this.undo_edit(cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("redo", IconName::Redo, "重做 Ctrl+Y", cx).on_click(
+                        Self::tool_btn("redo", IconName::Redo, "Redo Ctrl+Y", cx).on_click(
                             cx.listener(|this, _, _, cx| this.redo_edit(cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("copy", IconName::Copy, "复制", cx).on_click(cx.listener(
+                        Self::tool_btn("copy", IconName::Copy, "Copy", cx).on_click(cx.listener(
                             |this, _, _, cx| this.copy_selection(false, cx),
                         )),
                     )
                     .child(
-                        Self::tool_btn("cut", IconName::Replace, "剪切", cx).on_click(cx.listener(
+                        Self::tool_btn("cut", IconName::Replace, "Cut", cx).on_click(cx.listener(
                             |this, _, _, cx| this.copy_selection(true, cx),
                         )),
                     )
                     .child(
-                        Self::tool_btn("paste", IconName::Inbox, "粘贴", cx).on_click(cx.listener(
+                        Self::tool_btn("paste", IconName::Inbox, "Paste", cx).on_click(cx.listener(
                             |this, _, _, cx| this.paste_clipboard(cx),
                         )),
                     )
                     .child(
-                        Self::tool_btn("delete", IconName::Delete, "删除到回收站", cx).on_click(cx.listener(
+                        Self::tool_btn("delete", IconName::Delete, "Recycle", cx).on_click(cx.listener(
                             |this, _, _, cx| this.delete_selection(cx),
                         )),
                     )
                     .child(
-                        Self::tool_btn("rename", IconName::FileText, "重命名", cx).on_click(
+                        Self::tool_btn("rename", IconName::FileText, "Rename", cx).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.rename_selection(window, cx);
                             }),
                         ),
                     )
                     .child(
-                        Self::tool_btn("open", IconName::ExternalLink, "打开", cx).on_click(
+                        Self::tool_btn("open", IconName::ExternalLink, "Open", cx).on_click(
                             cx.listener(|this, _, _, cx| this.open_selection(cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("select-all", IconName::Check, "全选", cx).on_click(
+                        Self::tool_btn("select-all", IconName::Check, "Select all", cx).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.active_mid(cx).update(cx, |mid, cx| {
                                     mid.select_all_visible(cx);
                                 });
-                                this.set_status("已全选当前列表", cx);
+                                this.set_status("selected the whole list", cx);
                             }),
                         ),
                     )
                     .child(
-                        Self::tool_btn("new-file", IconName::FileText, "新建文件", cx).on_click(
+                        Self::tool_btn("new-file", IconName::FileText, "New file", cx).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.create_in_active(false, window, cx);
                             }),
                         ),
                     )
                     .child(
-                        Self::tool_btn("new-folder", IconName::Folder, "新建文件夹", cx).on_click(
+                        Self::tool_btn("new-folder", IconName::Folder, "New folder", cx).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.create_in_active(true, window, cx);
                             }),
@@ -12724,66 +18073,70 @@ impl Render for StoryWorkspace {
                     )
                     .child(Separator::vertical().h(px(20.)))
                     .child(
-                        Self::tool_btn("symlink", IconName::Network, "符号链接", cx).on_click(cx.listener(
+                        Self::tool_btn("symlink", IconName::Network, "Symlink", cx).on_click(cx.listener(
                             |this, _, _, cx| this.link_selection(true, cx),
                         )),
                     )
                     .child(
-                        Self::tool_btn("hardlink", IconName::Replace, "硬链接", cx).on_click(cx.listener(
+                        Self::tool_btn("hardlink", IconName::Replace, "Hard link", cx).on_click(cx.listener(
                             |this, _, _, cx| this.link_selection(false, cx),
                         )),
                     )
                     .child(
-                        Self::tool_btn("recycle", IconName::Folder, "回收站", cx).on_click(
-                            cx.listener(|this, _, _, cx| this.open_recycle_bin(cx)),
+                        Self::tool_btn("recycle", IconName::Folder, "Recycle Bin", cx).on_click(
+                            cx.listener(|this, _, _, cx| this.open_trash_overlay(cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("empty-recycle", IconName::Delete, "清空回收站", cx).on_click(
+                        Self::tool_btn("empty-recycle", IconName::Delete, "Empty Recycle Bin", cx).on_click(
                             cx.listener(|this, _, _, cx| this.request_empty_recycle_bin(cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("copy-path", IconName::FileText, "复制完整路径", cx).on_click(
+                        Self::tool_btn("copy-path", IconName::FileText, "Copy full path", cx).on_click(
                             cx.listener(|this, _, _, cx| this.copy_path_kind(0, cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("rel-symlink", IconName::Network, "相对符号链接", cx).on_click(
+                        Self::tool_btn("rel-symlink", IconName::Network, "Relative symlink", cx).on_click(
                             cx.listener(|this, _, _, cx| this.link_selection_ex(true, true, cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("bulk-create", IconName::FileText, "批量新建", cx).on_click(
+                        Self::tool_btn("bulk-create", IconName::FileText, "Bulk create", cx).on_click(
                             cx.listener(|this, _, _, cx| this.open_bulk_create(false, cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("extract", IconName::Inbox, "解压 zip", cx).on_click(
+                        Self::tool_btn("extract", IconName::Inbox, "Extract zip", cx).on_click(
                             cx.listener(|this, _, _, cx| this.extract_selected_archives(cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("quick-look", IconName::Eye, "快速预览 Ctrl+Shift+P", cx).on_click(
+                        Self::tool_btn("quick-look", IconName::Eye, "Quick look Ctrl+Shift+P", cx).on_click(
                             cx.listener(|this, _, _, cx| this.toggle_quick_look(cx)),
                         ),
                     )
                     .child(
-                        Self::tool_btn("help", IconName::Settings2, "快捷键帮助 F1", cx).on_click(
-                            cx.listener(|this, _, _, cx| this.toggle_help_overlay(cx)),
-                        ),
+                        Self::tool_btn(
+                            "help",
+                            gpui_kit::assets::IconName::CircleQuestionMark,
+                            "Keyboard help F1",
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_help_overlay(cx))),
                     )
                     .child(Separator::vertical().h(px(20.)))
                     .child({
                         let entity = cx.entity().clone();
-                        Self::tool_btn("layout", IconName::LayoutDashboard, "布局切换", cx)
+                        Self::tool_btn("layout", IconName::LayoutDashboard, "Layout", cx)
                             .dropdown_menu(move |menu, window, _cx| {
                                 let mut menu = menu;
                                 let add_verbs = [
-                                    (PaneSplitSide::Left, "layout-add-left", "左侧添加窗格"),
-                                    (PaneSplitSide::Right, "layout-add-right", "右侧添加窗格"),
-                                    (PaneSplitSide::Up, "layout-add-up", "上方添加窗格"),
-                                    (PaneSplitSide::Down, "layout-add-down", "下方添加窗格"),
+                                    (PaneSplitSide::Left, "layout-add-left", "Add pane left"),
+                                    (PaneSplitSide::Right, "layout-add-right", "Add pane right"),
+                                    (PaneSplitSide::Up, "layout-add-up", "Add pane above"),
+                                    (PaneSplitSide::Down, "layout-add-down", "Add pane below"),
                                 ];
                                 for (side, verb_id, label) in add_verbs {
                                     let entity = entity.clone();
@@ -12806,7 +18159,7 @@ impl Render for StoryWorkspace {
                                 menu = menu
                                     .separator()
                                     .item(
-                                        PopupMenuItem::new("关闭窗格").icon(menu_icons::icon_for_verb("layout-close")).on_click(
+                                        PopupMenuItem::new("Close pane").icon(menu_icons::icon_for_verb("layout-close")).on_click(
                                             window.listener_for(&entity, |_this, _, window, cx| {
                                                 let ws = cx.weak_entity();
                                                 window.defer(cx, move |_, cx| {
@@ -12818,7 +18171,7 @@ impl Render for StoryWorkspace {
                                         ),
                                     )
                                     .item(
-                                        PopupMenuItem::new("均分窗格").icon(menu_icons::icon_for_verb("layout-equalize")).on_click(
+                                        PopupMenuItem::new("Equalize panes").icon(menu_icons::icon_for_verb("layout-equalize")).on_click(
                                             window.listener_for(&entity, |_this, _, window, cx| {
                                                 let ws = cx.weak_entity();
                                                 window.defer(cx, move |_, cx| {
@@ -12831,7 +18184,7 @@ impl Render for StoryWorkspace {
                                     )
                                     .separator()
                                     .item(
-                                        PopupMenuItem::new("切换左侧栏").icon(menu_icons::icon_for_verb("layout-toggle-left")).on_click(
+                                        PopupMenuItem::new("Toggle left dock").icon(menu_icons::icon_for_verb("layout-toggle-left")).on_click(
                                             window.listener_for(&entity, |_this, _, window, cx| {
                                                 let ws = cx.weak_entity();
                                                 window.defer(cx, move |window, cx| {
@@ -12840,7 +18193,7 @@ impl Render for StoryWorkspace {
                                                             this.dock_area.update(cx, |dock, cx| {
                                                                 dock.toggle_dock(DockPlacement::Left, window, cx);
                                                             });
-                                                            this.set_status("已切换左侧停靠栏", cx);
+                                                            this.set_status("left dock toggled", cx);
                                                         });
                                                     }
                                                 });
@@ -12848,7 +18201,7 @@ impl Render for StoryWorkspace {
                                         ),
                                     )
                                     .item(
-                                        PopupMenuItem::new("切换右侧预览").icon(menu_icons::icon_for_verb("layout-toggle-right")).on_click(
+                                        PopupMenuItem::new("Toggle right preview").icon(menu_icons::icon_for_verb("layout-toggle-right")).on_click(
                                             window.listener_for(&entity, |_this, _, window, cx| {
                                                 let ws = cx.weak_entity();
                                                 window.defer(cx, move |window, cx| {
@@ -12857,7 +18210,7 @@ impl Render for StoryWorkspace {
                                                             this.dock_area.update(cx, |dock, cx| {
                                                                 dock.toggle_dock(DockPlacement::Right, window, cx);
                                                             });
-                                                            this.set_status("已切换右侧预览栏", cx);
+                                                            this.set_status("right preview toggled", cx);
                                                         });
                                                     }
                                                 });
@@ -12868,158 +18221,31 @@ impl Render for StoryWorkspace {
                             })
                     })
                     .child(
-                        div()
-                            .id("settings-toolbar")
-                            .size(px(28.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.))
-                            .cursor_default()
-                            .hover(|s| s.bg(chrome_hover_bg(cx)))
-                                                    .active(|s| s.bg(chrome_active_bg(cx)))
-                            .tooltip(|window, cx| Tooltip::new("设置").build(window, cx))
-                            .child(Icon::new(IconName::Settings2).text_color(icon_fg))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_settings_float(window, cx);
-                                }),
-                            ),
-                    )
-                    .child(
-                        Self::tool_btn("remote", IconName::Globe, "远程 / SFTP", cx).on_click(
+                        Self::tool_btn("remote", IconName::Globe, "Remote / SFTP", cx).on_click(
                             cx.listener(|this, _, window, cx| this.open_remote_overlay(window, cx)),
                         ),
                     )
-                    .child(Self::tool_btn("scan", IconName::ChartPie, "扫描", cx))
+                    .child(Self::tool_btn("scan", IconName::ChartPie, "Scan", cx))
+                    .child(
+                        Self::tool_btn("bulk-rename", IconName::Replace, "Bulk rename", cx)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.bulk_rename_open = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Self::tool_btn("palette", IconName::SquareTerminal, "Command palette", cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_palette(cx))),
+                    )
+                    .child(
+                        Self::tool_btn("keymap", IconName::BookOpen, "Keymap", cx).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.keymap_open = true;
+                                cx.notify();
+                            }),
+                        ),
+                    )
                     .child(div().flex_1())
-                                                            .child({
-                        // Keep placeholder in sync with magnifier mode + active pane cwd.
-                        self.sync_search_placeholder(window, cx);
-                        let local_on = self.search_local_folder;
-                        let icon_color = if local_on {
-                            rgb(0xf5f5f5).into()
-                        } else {
-                            cx.theme().muted_foreground
-                        };
-                        let tip = if local_on {
-                            "搜索当前文件夹（点击切换为所有磁盘）"
-                        } else {
-                            "搜索所有磁盘（点击切换为当前文件夹）"
-                        };
-                        // Results popover is rendered at workspace root (toolbar is only 38px
-                        // tall and would clip an absolute dropdown).
-                        // Fixed 260px wrap; 28px bar − 2×3px = 22px chip.
-                        div()
-                            .id("chrome-search-wrap")
-                            .relative()
-                            .w(px(260.))
-                            .flex_shrink_0()
-                            .child(
-                                div()
-                                    .id("chrome-search")
-                                    .w_full()
-                                    .h(px(28.))
-                                    .border_1()
-                                    .border_color(rgb(0xd0d0d0))
-                                    .flex()
-                                    .items_center()
-                                    .p(px(3.))
-                                    .overflow_hidden()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.search_input
-                                                .read(cx)
-                                                .focus_handle(cx)
-                                                .focus(window, cx);
-                                        }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("chrome-search-magnifier")
-                                            .size(px(22.))
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(4.))
-                                            .cursor_default()
-                                            .when(local_on, |d| d.bg(rgb(0x454545)))
-                                            .tooltip(move |window, cx| {
-                                                Tooltip::new(tip).build(window, cx)
-                                            })
-                                            .child(
-                                                Icon::new(IconName::Search).text_color(icon_color),
-                                            )
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(
-                                                    |this, ev: &MouseDownEvent, window, cx| {
-                                                        cx.stop_propagation();
-                                                        if ev.button == MouseButton::Right {
-                                                            this.content_search =
-                                                                !this.content_search;
-                                                            let mode = if this.content_search {
-                                                                "内容搜索 (rg)"
-                                                            } else {
-                                                                "名称搜索 (fd/walker)"
-                                                            };
-                                                            this.set_status(
-                                                                format!("已切换为{mode}"),
-                                                                cx,
-                                                            );
-                                                            this.apply_search_filter(cx);
-                                                            this.search_input
-                                                                .read(cx)
-                                                                .focus_handle(cx)
-                                                                .focus(window, cx);
-                                                            cx.notify();
-                                                            return;
-                                                        }
-                                                        this.search_local_folder =
-                                                            !this.search_local_folder;
-                                                        this.recursive_search = true;
-                                                        this.sync_search_placeholder(window, cx);
-                                                        this.apply_search_filter(cx);
-                                                        this.search_input
-                                                            .read(cx)
-                                                            .focus_handle(cx)
-                                                            .focus(window, cx);
-                                                        let msg = if this.search_local_folder {
-                                                            format!(
-                                                                "搜索范围：当前文件夹「{}」",
-                                                                this.active_pane_folder_name(cx)
-                                                            )
-                                                        } else {
-                                                            "搜索范围：所有磁盘".into()
-                                                        };
-                                                        this.set_status(msg, cx);
-                                                        cx.notify();
-                                                    },
-                                                ),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .h_full()
-                                            .flex()
-                                            .items_center()
-                                            .child(
-                                                Input::new(&self.search_input)
-                                                    .appearance(false)
-                                                    .cleanable(true),
-                                            ),
-                                    ),
-                            )
-
-                    })
-
-
             })
             .when(self.chooser.enabled(), |el| {
                 el.child(
@@ -13039,11 +18265,11 @@ impl Render for StoryWorkspace {
                             div()
                                 .text_sm()
                                 .text_color(rgb(0x92400e))
-                                .child("「选择器模式」— 选中文件后按 Enter 确认写入，Esc 取消"),
+                                .child("'Chooser mode' - select a file then Enter to write it, Esc cancels"),
                         )
                         .child(
                             Button::new("chooser-confirm-banner")
-                                .label("确认选择")
+                                .label("Confirm selection")
                                 .on_click(cx.listener(|this, _, _, cx| this.confirm_chooser(cx))),
                         ),
                 )
@@ -13052,9 +18278,6 @@ impl Render for StoryWorkspace {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                        this.blur_search_if_focused(window, cx);
-                    }))
                     .child(self.dock_area.clone()),
             )
             .child({
@@ -13064,6 +18287,7 @@ impl Render for StoryWorkspace {
                 div()
                     .relative()
                     .w_full()
+                    .flex_shrink_0()
                     .child(
                         StatusBar::new()
                             .border_color(chrome_divider)
@@ -13102,7 +18326,7 @@ impl Render for StoryWorkspace {
                                                         let letter2 = letter.clone();
                                                         let letter_menu = letter.clone();
                                                         let space = disk_space_cached(letter.as_ref());
-                                                        let (label, used_ratio) = if let Some((total, free)) = space {
+                                                        let (name, size_txt, used_ratio) = if let Some((total, free)) = space {
                                                             let used = total.saturating_sub(free);
                                                             let ratio = if total == 0 {
                                                                 0.0_f32
@@ -13110,15 +18334,12 @@ impl Render for StoryWorkspace {
                                                                 (used as f64 / total as f64).clamp(0.0, 1.0) as f32
                                                             };
                                                             (
-                                                                format!(
-                                                                    "{} {}",
-                                                                    display,
-                                                                    format_bytes_ratio(used, total),
-                                                                ),
+                                                                display.to_string(),
+                                                                Some(format_bytes_ratio(used, total)),
                                                                 ratio,
                                                             )
                                                         } else {
-                                                            (display.to_string(), 0.0_f32)
+                                                            (display.to_string(), None, 0.0_f32)
                                                         };
                                                         let used_w = relative(used_ratio);
                                                         let free_w = relative((1.0 - used_ratio).max(0.0));
@@ -13152,7 +18373,13 @@ impl Render for StoryWorkspace {
                                                                                 cx.theme().muted_foreground,
                                                                             )
                                                                             .whitespace_nowrap()
-                                                                            .child(SharedString::from(label)),
+                                                                            .flex()
+                                                                            .items_baseline()
+                                                                            .gap_1()
+                                                                            .child(SharedString::from(name))
+                                                                            .when_some(size_txt, |d, s| {
+                                                                                d.child(colored_size_label(&s, cx))
+                                                                            }),
                                                                     )
                                                                     .child(
                                                                         div()
@@ -13208,7 +18435,7 @@ impl Render for StoryWorkspace {
                                             }),
                                     )
                             )
-                            
+
                             .child(
                                 div().flex_1(),
                             )
@@ -13222,49 +18449,96 @@ impl Render for StoryWorkspace {
                                     .text_xs()
                                     .font_family(mono.clone())
                                     .text_color(cx.theme().muted_foreground)
+                                    .flex()
+                                    .flex_row()
+                                    .items_baseline()
+                                    .flex_wrap()
                                     .child({
-                                        let mut s = String::new();
+                                        let mut prefix = String::new();
                                         if self.chooser.enabled() {
-                                            s.push_str("「选择器模式」 ");
+                                            prefix.push_str("[chooser] ");
                                         }
-                                        let mid = self.active_mid(cx).read(cx);
-                                        if mid.visual_mode {
-                                            s.push_str("「可视」 ");
+                                        let nsel;
+                                        let folder_size;
+                                        let sel_size;
+                                        let folder_scanning;
+                                        {
+                                            let mid = self.active_mid(cx).read(cx);
+                                            if mid.visual_mode {
+                                                prefix.push_str("[visual] ");
+                                            }
+                                            nsel = mid.selected_set.len();
+                                            folder_size = mid.folder_bytes;
+                                            sel_size = mid.sel_bytes;
+                                            folder_scanning = mid._folder_bytes_task.is_some()
+                                                && mid.folder_bytes_path == mid.path.as_str()
+                                                && folder_size == 0;
                                         }
-                                        let nsel = mid.selected_set.len();
-                                        // Use pane-cached sizes — never list_dir_entries here.
-                                        let folder_size = mid.folder_bytes;
-                                        let sel_size = mid.sel_bytes;
-                                        let folder_scanning = mid._folder_bytes_task.is_some()
-                                            && mid.folder_bytes_path == mid.path.as_str()
-                                            && folder_size == 0;
-                                        let folder_size_s = if folder_scanning {
-                                            "计算中".to_string()
-                                        } else {
-                                            format_bytes_compact(folder_size)
-                                        };
-                                        let _ = mid;
-                                        // Pure size line for active pane — do not append status_msg.
+                                        let mut parts: Vec<AnyElement> = Vec::new();
+                                        if !prefix.is_empty() {
+                                            parts.push(
+                                                div()
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::from(prefix))
+                                                    .into_any_element(),
+                                            );
+                                        }
                                         if nsel >= 1 {
-                                            s.push_str(&format!(
-                                                "已选 {nsel} · 大小合计{} · 文件夹大小{}",
-                                                format_bytes_compact(sel_size),
-                                                folder_size_s,
+                                            parts.push(
+                                                div()
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::from(format!(
+                                                        "selected {nsel} - total size"
+                                                    )))
+                                                    .into_any_element(),
+                                            );
+                                            parts.push(colored_size_label(
+                                                &format_bytes_compact(sel_size),
+                                                cx,
                                             ));
+                                            parts.push(
+                                                div()
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::from(" - folder size"))
+                                                    .into_any_element(),
+                                            );
                                         } else {
-                                            s.push_str(&format!(
-                                                "文件夹大小{}",
-                                                folder_size_s,
+                                            parts.push(
+                                                div()
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::from("folder size"))
+                                                    .into_any_element(),
+                                            );
+                                        }
+                                        if folder_scanning {
+                                            parts.push(
+                                                div()
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::from("computing"))
+                                                    .into_any_element(),
+                                            );
+                                        } else {
+                                            parts.push(colored_size_label(
+                                                &format_bytes_compact(folder_size),
+                                                cx,
                                             ));
                                         }
-                                        SharedString::from(s)
+                                        if win_elevation::is_elevated() {
+                                            parts.push(
+                                                div()
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::from(" - elevated"))
+                                                    .into_any_element(),
+                                            );
+                                        }
+                                        div().flex().flex_row().items_baseline().children(parts)
                                     }),)
                                     .child(
                                         Button::new("bg-tasks")
                                             .ghost()
                                             .xsmall()
                                             .child(Icon::default().data(STOPWATCH_SVG).w(px(14.)).h(px(14.)))
-                                            .tooltip("后台任务")
+                                            .tooltip("background tasks")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 if this.bg_tasks.is_empty() {
                                                     this.tasks_open = false;
@@ -13323,7 +18597,7 @@ impl Render for StoryWorkspace {
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .child(div().text_sm().child(format!("任务 ({task_n})")))
+                                        .child(div().text_sm().child(format!("tasks ({task_n})")))
                                         .child(
                                             div()
                                                 .flex()
@@ -13332,7 +18606,7 @@ impl Render for StoryWorkspace {
                                                     Button::new("tasks-cancel-all")
                                                         .ghost()
                                                         .xsmall()
-                                                        .label("全部取消")
+                                                        .label("Cancel all")
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.cancel_all_bg_tasks(cx);
                                                         })),
@@ -13341,7 +18615,7 @@ impl Render for StoryWorkspace {
                                                     Button::new("tasks-clear-done")
                                                         .ghost()
                                                         .xsmall()
-                                                        .label("清除历史")
+                                                        .label("Clear history")
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.clear_finished_bg_tasks(cx);
                                                         })),
@@ -13350,7 +18624,7 @@ impl Render for StoryWorkspace {
                                                     Button::new("tasks-close")
                                                         .ghost()
                                                         .xsmall()
-                                                        .label("关闭")
+                                                        .label("Close")
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.tasks_open = false;
                                                             cx.notify();
@@ -13363,7 +18637,7 @@ impl Render for StoryWorkspace {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("暂无任务。复制/移动大文件时会出现进度。"),
+                                            .child("No tasks. Progress appears here when copying or moving large files."),
                                     )
                                 })
                                 .children(tasks.into_iter().map(|task| {
@@ -13434,12 +18708,269 @@ impl Render for StoryWorkspace {
                                                 Button::new(format!("bg-cancel-{tid}"))
                                                     .ghost()
                                                     .xsmall()
-                                                    .label("取消")
+                                                    .label("Cancel")
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.cancel_bg_task(tid, cx);
                                                     })),
                                             )
                                         })
+                                        .when_some(task.output.clone(), |row, out| {
+                                            row.child(
+                                                div()
+                                                    .w_full()
+                                                    .max_h(px(120.))
+                                                    .overflow_hidden()
+                                                    .p_1()
+                                                    .rounded(px(4.))
+                                                    .bg(cx.theme().secondary)
+                                                    .font_family(
+                                                        cx.theme().mono_font_family.clone(),
+                                                    )
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(out),
+                                            )
+                                        })
+                                })),
+                        )
+                    })
+                    .when(self.trash_open, |this| {
+                        let entries = self.trash_entries.clone();
+                        this.child(
+                            div()
+                                .id("trash-popover")
+                                .absolute()
+                                .right(px(8.))
+                                .bottom(px(36.))
+                                .w(px(480.))
+                                .max_h(px(360.))
+                                .overflow_y_scrollbar()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .p_3()
+                                .rounded(px(0.))
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(pane_surface_bg(cx))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .child(format!("App recycle bin ({})", entries.len())),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new("trash-explorer")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("System Recycle Bin")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.open_recycle_bin(cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("trash-empty")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Empty")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.request_trash_empty(cx);
+                                                        })),
+                                                )
+                                                .child(
+                                                    Button::new("trash-close")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Close")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.trash_open = false;
+                                                            cx.notify();
+                                                        })),
+                                                ),
+                                        ),
+                                )
+                                .when(entries.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(
+                                                "App recycle bin is empty. Deleted files move here first and can be restored.",
+                                            ),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .border_t_1()
+                                        .border_color(cx.theme().border)
+                                        .pt_2()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "System Recycle Bin ({}){}",
+                                            self.sys_trash_entries.len(),
+                                            if self.sys_trash_loading {
+                                                " - loading..."
+                                            } else {
+                                                ""
+                                            }
+                                        )),
+                                )
+                                .children(
+                                    self.sys_trash_entries
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(ix, it)| {
+                                            div()
+                                                .id(format!("sys-trash-{ix}"))
+                                                .w_full()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .p_2()
+                                                .rounded(px(6.))
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
+                                                                .truncate()
+                                                                .child(it.name.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(
+                                                                    cx.theme()
+                                                                        .muted_foreground,
+                                                                )
+                                                                .truncate()
+                                                                .child(format!(
+                                                                    "{} · {}",
+                                                                    it.original, it.deleted
+                                                                )),
+                                                        ),
+                                                )
+                                                .child(
+                                                    Button::new(format!("sys-restore-{ix}"))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Restore")
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.sys_trash_op(ix, false, cx);
+                                                            },
+                                                        )),
+                                                )
+                                                .child(
+                                                    Button::new(format!("sys-purge-{ix}"))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Delete permanently")
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.request_sys_trash_purge(
+                                                                    ix, cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                )
+                                        }),
+                                )
+                                .children(entries.into_iter().enumerate().map(|(ix, e)| {
+                                    let deleted = format_system_time(
+                                        std::time::UNIX_EPOCH
+                                            + Duration::from_millis(e.deleted_ms as u64),
+                                    );
+                                    div()
+                                        .id(format!("trash-entry-{ix}"))
+                                        .w_full()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .p_2()
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(pane_surface_bg(cx))
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .text_sm()
+                                                        .truncate()
+                                                        .child(e.name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(
+                                                            cx.theme().muted_foreground,
+                                                        )
+                                                        .child(deleted),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .truncate()
+                                                .child(format!(
+                                                    "original location: {}",
+                                                    e.original.display()
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new(format!("trash-restore-{ix}"))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Restore")
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.trash_restore(ix, cx);
+                                                            },
+                                                        )),
+                                                )
+                                                .child(
+                                                    Button::new(format!("trash-purge-{ix}"))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label("Delete permanently")
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.request_trash_purge(ix, cx);
+                                                            },
+                                                        )),
+                                                ),
+                                        )
                                 })),
                         )
                     })
@@ -13459,9 +18990,9 @@ impl Render for StoryWorkspace {
                     .take(16)
                     .map(|(index, (name, full, is_dir))| {
                         let label = if *is_dir {
-                            format!("[目录] {name}")
+                            format!("[dir] {name}")
                         } else {
-                            format!("[文件] {name}")
+                            format!("[file] {name}")
                         };
                         let full = full.clone();
                         let is_dir = *is_dir;
@@ -13505,7 +19036,7 @@ impl Render for StoryWorkspace {
                                 .border_color(rgb(0x38bdf8))
                                 .bg(pane_surface_bg(cx))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(div().text_sm().child("快速跳转（Ctrl+Shift+O）"))
+                                .child(div().text_sm().child("Quick jump (Ctrl+Shift+O)"))
                                 .child(
                                     Input::new(&self.spotter_input)
                                         .appearance(false)
@@ -13525,9 +19056,205 @@ impl Render for StoryWorkspace {
                                 )
                                 .child(
                                     Button::new("spotter-close")
-                                        .label("关闭 Esc")
+                                        .label("Close Esc")
                                         .on_click(cx.listener(|this, _, _, cx| this.close_spotter(cx))),
                                 ),
+                        ),
+                )
+            })
+            .when(self.search_pop_open, |el| {
+                let needle = self.search_pop_input.read(cx).value().to_string();
+                let hits = &self.search_pop_hits;
+                let selected = if hits.is_empty() {
+                    0
+                } else {
+                    self.search_pop_index.min(hits.len() - 1)
+                };
+                let muted = cx.theme().muted_foreground;
+                let sel_bg = pane_selected_bg(cx);
+                let sel_fg = pane_selected_fg(cx);
+                let sel_muted = pane_selected_muted_fg(cx);
+                let needle_t = needle.trim().to_string();
+                let rows: Vec<AnyElement> = hits
+                    .iter()
+                    .enumerate()
+                    .map(|(index, h)| {
+                        let is_sel = index == selected;
+                        let (row_fg, row_muted) = if is_sel {
+                            (sel_fg, sel_muted)
+                        } else {
+                            (cx.theme().foreground, muted)
+                        };
+                        let name_el = highlight_keyword_spans(&h.name, &needle_t);
+                        div()
+                            .id(SharedString::from(format!("search-pop-hit-{index}")))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py(px(3.))
+                            .rounded(px(4.))
+                            .when(is_sel, |d| d.bg(sel_bg))
+                            .text_color(row_fg)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.search_pop_index = index;
+                                    cx.notify();
+                                }),
+                            )
+                            .on_double_click(cx.listener(move |this, _, _, cx| {
+                                this.search_pop_index = index;
+                                this.activate_search_pop(cx);
+                            }))
+                            // name — match-highlighted
+                            .child(
+                                div()
+                                    .w(px(170.))
+                                    .flex_shrink_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_sm()
+                                    .child(name_el),
+                            )
+                            // path
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_xs()
+                                    .text_color(row_muted)
+                                    .child(h.dir.clone()),
+                            )
+                            // size
+                            .child(
+                                div()
+                                    .w(px(64.))
+                                    .flex_shrink_0()
+                                    .text_right()
+                                    .text_xs()
+                                    .child(format_size(h.size, h.is_dir)),
+                            )
+                            // time
+                            .child(
+                                div()
+                                    .w(px(118.))
+                                    .flex_shrink_0()
+                                    .text_right()
+                                    .text_xs()
+                                    .text_color(row_muted)
+                                    .child(h.mtime.clone()),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
+                el.child(
+                    div()
+                        .id("search-pop-overlay")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_start()
+                        .justify_center()
+                        .pt(px(96.))
+                        .bg(rgba(0x00000066))
+                        // Row keys while typing: input-focused arrows/Enter/Esc
+                        // are captured here — bindings resolve BEFORE key_down
+                        // listeners, and stop_propagation keeps the text path
+                        // from seeing them.
+                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                            if !this.search_pop_open {
+                                return;
+                            }
+                            match ev.keystroke.key.as_str() {
+                                "up" => {
+                                    if this.search_pop_index > 0 {
+                                        this.search_pop_index -= 1;
+                                    }
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                                "down" => {
+                                    let max = this.search_pop_hits.len().saturating_sub(1);
+                                    if this.search_pop_index < max {
+                                        this.search_pop_index += 1;
+                                    }
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                                "enter" => {
+                                    cx.stop_propagation();
+                                    this.activate_search_pop(cx);
+                                }
+                                "escape" => {
+                                    cx.stop_propagation();
+                                    this.close_search_pop(cx);
+                                }
+                                _ => {}
+                            }
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_search_pop(cx);
+                            }),
+                        )
+                        .child(
+                            div()
+                                .id("search-pop-panel")
+                                .w(px(560.))
+                                .max_h(px(440.))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .p_2()
+                                .rounded(px(12.))
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(pane_surface_bg(cx))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .child(
+                                    Input::new(&self.search_pop_input)
+                                        .appearance(false)
+                                        .cleanable(true),
+                                )
+                                .when(
+                                    hits.is_empty() && !needle_t.is_empty(),
+                                    |d| {
+                                        d.child(
+                                            div()
+                                                .px_2()
+                                                .py(px(4.))
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(if self.search_pop_loading {
+                                                    "Searching..."
+                                                } else {
+                                                    "No results"
+                                                }),
+                                        )
+                                    },
+                                )
+                                .when(!hits.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .id("search-pop-list")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .max_h(px(320.))
+                                            .overflow_y_scrollbar()
+                                            .flex()
+                                            .flex_col()
+                                            .children(rows),
+                                    )
+                                }),
                         ),
                 )
             })
@@ -13574,7 +19301,7 @@ impl Render for StoryWorkspace {
                                 .border_1()
                                 .border_color(rgb(0x38bdf8))
                                 .bg(pane_surface_bg(cx))
-                                .child(div().text_sm().child("which-key · 再按键执行（Esc/; 取消）"))
+                                .child(div().text_sm().child("which-key - press next key to run (Esc/; cancels)"))
                                 .child(
                                     div()
                                         .flex()
@@ -13626,7 +19353,7 @@ impl Render for StoryWorkspace {
                     _ => false,
                 };
                 let show_dest_tip = (over_folder || cross_other) && !dest_same_as_source;
-                let tip_action = if move_mode { "移动到" } else { "复制到" };
+                let tip_action = if move_mode { "move to" } else { "copy to" };
                 let tip_text = if show_dest_tip {
                     dest_path.as_ref().map(|p| {
                         SharedString::from(format!(
@@ -13643,7 +19370,7 @@ impl Render for StoryWorkspace {
                     let label = sel
                         .drag_label
                         .clone()
-                        .unwrap_or_else(|| SharedString::from("文件"));
+                        .unwrap_or_else(|| SharedString::from("File"));
                     let icon_path = sel.drag_icon_path.clone().unwrap_or_default();
                     vec![(label, icon_path, sel.drag_icon_is_dir)]
                 } else {
@@ -13831,18 +19558,20 @@ impl Render for StoryWorkspace {
                 )
             })
             .when(self.settings_open || self.settings_float.open || self.settings_closing, |el| {
-                let fade_epoch = self.settings_fade_epoch;
+                let _fade_epoch = self.settings_fade_epoch;
                 let fading_out = self.settings_closing;
                 let tab = self.settings_tab;
                 let appearance_page = self.settings_appearance_page.clone();
-                let menu_page = self.settings_menu_page.clone();
+                let _menu_page = self.settings_menu_page.clone();
                 let colors = self.app_settings.colors.clone();
                 let themes = self.app_settings.themes.clone();
                 let active_theme = self.app_settings.active_theme.clone();
                 let pane_click = self.app_settings.pane_click;
                 let cross_pane = self.app_settings.cross_pane_drag;
-                let schemes = self.app_settings.menu_schemes.clone();
-                let active_scheme = self.app_settings.active_menu_scheme.clone();
+                let run_as_admin = self.app_settings.run_as_administrator;
+                let process_elevated = win_elevation::is_elevated();
+                let _schemes = self.app_settings.menu_schemes.clone();
+                let _active_scheme = self.app_settings.active_menu_scheme.clone();
                 let fw_w = self.settings_float.w.clamp(420.0, 1200.0);
                 let fw_h = self.settings_float.h.clamp(320.0, 900.0);
                 let show_hidden = self.yazi_cfg.show_hidden;
@@ -13865,7 +19594,7 @@ impl Render for StoryWorkspace {
                             let mut color_rows: Vec<AnyElement> = Vec::new();
                             for (i, role) in app_settings::ColorRole::ALL.into_iter().enumerate() {
                                 let hex = colors.role_hex(role).to_string();
-                                let label = role.label_zh();
+                                let label = role.label();
                                 let swatch = app_settings::parse_hex_u32(&hex)
                                     .map(rgb)
                                     .unwrap_or(rgb(0x888888));
@@ -13945,7 +19674,7 @@ impl Render for StoryWorkspace {
                                         .rounded(px(0.))
                                         .hover(|s| s.bg(hover_bg))
                                         .cursor_default()
-                                        .child(div().text_sm().child("← 主题列表"))
+                                        .child(div().text_sm().child("<- theme list"))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|this, _, _, cx| {
@@ -13958,18 +19687,20 @@ impl Render for StoryWorkspace {
                                     div()
                                         .text_sm()
                                         .px_1()
-                                        .child(format!("主题：{tname}")),
+                                        .child(format!("theme: {tname}")),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .px_1()
-                                        .child("角色名 | 色块 | #hex（点击色块选择颜色）"),
+                                        .child("role | swatch | #hex (click a swatch to pick a color)"),
                                 )
                                 .children(color_rows)
                                 .into_any_element()
                         } else {
+                            let typography_panel =
+                                self.render_appearance_typography(hover_bg, window, cx);
                             // Theme name list
                             let mut rows: Vec<AnyElement> = themes
                                 .into_iter()
@@ -14011,7 +19742,7 @@ impl Render for StoryWorkspace {
                                         .child(
                                             Button::new(format!("settings-theme-edit-{i}"))
                                                 .ghost()
-                                                .label("编辑")
+                                                .label("Edit")
                                                 .cursor_default()
                                                 .on_click(cx.listener(move |this, _, window, cx| {
                                                     this.settings_appearance_page = Some(name_edit.clone());
@@ -14040,7 +19771,7 @@ impl Render for StoryWorkspace {
                                     .child(
                                         Button::new("settings-theme-add")
                                             .ghost()
-                                            .label("添加主题")
+                                            .label("Add theme")
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let name = this
@@ -14050,7 +19781,7 @@ impl Render for StoryWorkspace {
                                                     .to_string();
                                                 let name = if name.trim().is_empty() {
                                                     format!(
-                                                        "自定义 {}",
+                                                        "Custom {}",
                                                         this.app_settings.themes.len() + 1
                                                     )
                                                 } else {
@@ -14058,7 +19789,7 @@ impl Render for StoryWorkspace {
                                                 };
                                                 this.app_settings.add_theme_from_current(name);
                                                 let _ = app_settings::save_preserving_sidebar(&mut this.app_settings);
-                                                this.set_status("已保存主题预设", cx);
+                                                this.set_status("theme preset saved", cx);
                                                 cx.notify();
                                             })),
                                     )
@@ -14071,13 +19802,14 @@ impl Render for StoryWorkspace {
                                 .flex_col()
                                 .gap_1()
                                 .w_full()
-                                .child(div().text_sm().px_1().child("主题列表"))
+                                .child(typography_panel)
+                                .child(div().text_sm().px_1().child("theme list"))
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .px_1()
-                                        .child("点击主题名称以应用；右侧「编辑」进入颜色编辑。"),
+                                        .child("Click a theme name to apply; 'Edit' on the right opens color editing."),
                                 )
                                 .children(rows)
                                 .child(
@@ -14086,7 +19818,7 @@ impl Render for StoryWorkspace {
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .px_1()
-                                        .child("工作区页签样式默认 Segmented（可在 app-settings.json 的 workspace_tab_style 调整）。"),
+                                        .child("Workspace tab style defaults to Segmented (adjustable via workspace_tab_style in app-settings.json)."),
                                 )
                                 .into_any_element()
                         }
@@ -14099,8 +19831,8 @@ impl Render for StoryWorkspace {
                             .flex_col()
                             .gap_2()
                             .w_full()
-                            .child(div().text_sm().child("操作设置"))
-                            .child(div().text_xs().child("窗格单击："))
+                            .child(div().text_sm().child("Behavior"))
+                            .child(div().text_xs().child("pane single-click:"))
                             .child(
                                 div()
                                     .flex()
@@ -14121,7 +19853,7 @@ impl Render for StoryWorkspace {
                                                 ),
                                                 |b| b.ghost(),
                                             )
-                                            .label("选中")
+                                            .label("Select")
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.app_settings.pane_click =
@@ -14147,7 +19879,7 @@ impl Render for StoryWorkspace {
                                                 ),
                                                 |b| b.ghost(),
                                             )
-                                            .label("打开")
+                                            .label("Open")
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.app_settings.pane_click =
@@ -14163,10 +19895,10 @@ impl Render for StoryWorkspace {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(
-                                        "双击始终打开/进入。单击「打开」时：目录导航，文件打开。",
+                                        "Double-click always opens/enters. With single-click 'Open': directories navigate, files open.",
                                     ),
                             )
-                            .child(div().text_xs().child("不同 pane 间拖动："))
+                            .child(div().text_xs().child("dragging between panes:"))
                             .child(
                                 div()
                                     .flex()
@@ -14187,7 +19919,7 @@ impl Render for StoryWorkspace {
                                                 ),
                                                 |b| b.ghost(),
                                             )
-                                            .label("复制")
+                                            .label("Copy")
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.app_settings.cross_pane_drag =
@@ -14213,7 +19945,7 @@ impl Render for StoryWorkspace {
                                                 ),
                                                 |b| b.ghost(),
                                             )
-                                            .label("移动")
+                                            .label("Move")
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.app_settings.cross_pane_drag =
@@ -14228,14 +19960,62 @@ impl Render for StoryWorkspace {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("拖到文件夹始终移动（剪切）。此选项仅作用于拖到另一窗格空白处。"),
+                                    .child("Dropping on a folder always moves (cut). This option only affects drops on another pane's blank area."),
+                            )
+                            .child(div().text_xs().child("launch privilege:"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("settings-run-admin-on")
+                                            .when(run_as_admin, |b| b.primary())
+                                            .when(!run_as_admin, |b| b.ghost())
+                                            .label("Run as admin")
+                                            .cursor_default()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if this.app_settings.run_as_administrator {
+                                                    return;
+                                                }
+                                                this.request_run_as_admin_toggle(true, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("settings-run-admin-off")
+                                            .when(!run_as_admin, |b| b.primary())
+                                            .when(run_as_admin, |b| b.ghost())
+                                            .label("Normal user")
+                                            .cursor_default()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if !this.app_settings.run_as_administrator {
+                                                    return;
+                                                }
+                                                this.request_run_as_admin_toggle(false, cx);
+                                            })),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(
+                                        if run_as_admin && process_elevated {
+                                            "Elevated (UAC). Next launch will request admin again; higher risk of damaging system files."
+                                        } else if run_as_admin {
+                                            "'Run as admin' is checked but this process is not elevated. Exit fully and click Yes at the UAC prompt."
+                                        } else if process_elevated {
+                                            "This process is elevated but 'run as admin' is unchecked. Switch to 'normal user' above and restart."
+                                        } else {
+                                            "Normal privilege. Enabling admin allows scanning protected directories, requires UAC, and carries higher risk."
+                                        },
+                                    ),
                             )
                             .child(Separator::horizontal())
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("高级 · yazi.toml"),
+                                    .child("advanced - yazi.toml"),
                             )
                             .child(
                                 div()
@@ -14245,9 +20025,9 @@ impl Render for StoryWorkspace {
                                     .child(
                                         Button::new("settings-hidden")
                                             .label(if show_hidden {
-                                                "隐藏 . 项"
+                                                "hide . items"
                                             } else {
-                                                "显示 . 项"
+                                                "show . items"
                                             })
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -14263,9 +20043,9 @@ impl Render for StoryWorkspace {
                                     .child(
                                         Button::new("settings-dir-first")
                                             .label(if dir_first {
-                                                "目录不置顶"
+                                                "no dirs first"
                                             } else {
-                                                "目录优先"
+                                                "dirs first"
                                             })
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -14280,7 +20060,7 @@ impl Render for StoryWorkspace {
                                     )
                                     .child(
                                         Button::new("settings-sort-rev")
-                                            .label(if sort_rev { "正序" } else { "反序" })
+                                            .label(if sort_rev { "asc" } else { "desc" })
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.yazi_cfg.sort_reverse =
@@ -14294,7 +20074,7 @@ impl Render for StoryWorkspace {
                                     )
                                     .child(
                                         Button::new("settings-cycle-sort")
-                                            .label(format!("排序: {sort_by}"))
+                                            .label(format!("sort: {sort_by}"))
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.yazi_cfg.sort_by =
@@ -14325,17 +20105,86 @@ impl Render for StoryWorkspace {
                                     .child(
                                         Button::new("settings-reload")
                                             .ghost()
-                                            .label("重新加载配置")
+                                            .label("Reload config")
                                             .cursor_default()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.reload_yazi_config(cx);
                                             })),
                                     ),
                             )
+                            .child(Separator::horizontal())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("dependency check - preview/remote/search"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .children(
+                                        [
+                                            (
+                                                "fd (name search)",
+                                                yazi_search::fd_available(),
+                                                "bundled fd; falls back to directory walking",
+                                            ),
+                                            (
+                                                "rg (content search)",
+                                                yazi_search::rg_available(),
+                                                "bundled rg; needed for content search",
+                                            ),
+                                            (
+                                                "pdftoppm / mutool (PDF preview)",
+                                                yazi_preview::pdftoppm_available()
+                                                    || yazi_preview::mutool_available(),
+                                                "install poppler-utils or mupdf-tools to render PDFs",
+                                            ),
+                                            (
+                                                "ffmpeg (video frame grab)",
+                                                yazi_preview::ffmpeg_available(),
+                                                "video preview falls back to system thumbnails",
+                                            ),
+                                            (
+                                                "OpenSSH ssh/sftp (remote)",
+                                                yazi_remote::ssh_available(),
+                                                "Windows optional feature 'OpenSSH Client'",
+                                            ),
+                                        ]
+                                        .into_iter()
+                                        .map(|(label, ok, hint)| {
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .size(px(8.))
+                                                        .rounded_full()
+                                                        .flex_shrink_0()
+                                                        .bg(if ok {
+                                                            rgb(0x22c55e)
+                                                        } else {
+                                                            rgb(0xf59e0b)
+                                                        }),
+                                                )
+                                                .child(div().text_xs().w(px(220.)).child(label))
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(if ok { "available" } else { hint }),
+                                                )
+                                        })
+                                        .collect::<Vec<_>>(),
+                                ),
+                            )
                             .into_any_element()
                     }
                     2 => {
-                        // 菜单 — system gate + native verb toggles (square tables)
+                        // Menus — system gate + native verb toggles (square tables)
                         let m_border = app_settings::parse_hex_u32(&colors.border)
                             .map(rgb)
                             .unwrap_or_else(|| cx.theme().border.into());
@@ -14390,12 +20239,12 @@ impl Render for StoryWorkspace {
                             .flex_col()
                             .gap_2()
                             .w_full()
-                            .child(div().text_sm().child("快捷键"))
+                            .child(div().text_sm().child("Keys"))
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("只读列表（yazi_keymap 默认 + 常用 Ctrl/F）。暂不支持修改。"),
+                                    .child("Read-only list (yazi_keymap defaults + common Ctrl/F). Editing not supported yet."),
                             )
                             .child(
                                 div()
@@ -14408,32 +20257,10 @@ impl Render for StoryWorkspace {
                             )
                             .into_any_element()
                     }
-                    4 => {
-                        let g_border = app_settings::parse_hex_u32(&colors.border)
-                            .map(rgb)
-                            .unwrap_or_else(|| cx.theme().border.into());
-                        let g_divider = app_settings::parse_hex_u32(&colors.divider)
-                            .map(rgb)
-                            .unwrap_or_else(|| cx.theme().border.into());
-                        let g_card = app_settings::parse_hex_u32(&colors.background)
-                            .map(rgb)
-                            .unwrap_or_else(|| cx.theme().background.into());
-                        self.render_settings_gallery(
-                            settings_gallery::GalleryChrome {
-                                border: g_border.into(),
-                                divider: g_divider.into(),
-                                hover_bg,
-                                sel_bg: sel_bg.into(),
-                                muted: cx.theme().muted_foreground,
-                                fg: cx.theme().foreground,
-                                card_bg: g_card.into(),
-                            },
-                            cx,
-                        )
-                    }
+                    4 => self.render_settings_about(cx),
                     _ => div()
                         .id("settings-unknown-tab")
-                        .child(div().text_sm().child("未知设置页"))
+                        .child(div().text_sm().child("Unknown settings page"))
                         .into_any_element(),
                 };
 
@@ -14499,7 +20326,7 @@ impl Render for StoryWorkspace {
                                                 .map(rgb)
                                                 .unwrap_or_else(|| cx.theme().title_bar.into())
                                         })
-                                        .child(div().flex_1().text_sm().child("设置"))
+                                        .child(div().flex_1().text_sm().child("Settings"))
                                         .child(
                                             Button::new("settings-float-close")
                                                 .ghost()
@@ -14537,7 +20364,7 @@ impl Render for StoryWorkspace {
                                                 })
                                                 .py_1()
                                                 .children(
-                                                    [("外观", 0u8), ("操作", 1), ("菜单", 2), ("快捷键", 3), ("控件 Gallery", 4)]
+                                                    [("Appearance", 0u8), ("Behavior", 1), ("Menus", 2), ("Keys", 3), ("About", 4)]
                                                         .into_iter()
                                                         .map(|(lab, ix)| {
                                                             let on = tab == ix;
@@ -14569,18 +20396,34 @@ impl Render for StoryWorkspace {
                                                         }),
                                                 ),
                                         )
-                                        .child(
-                                            div()
-                                                .id("settings-body")
-                                                .flex_1()
-                                                .min_w_0()
-                                                .min_h_0()
-                                                .overflow_y_scrollbar()
-                                                .p_3()
-                                                .flex()
-                                                .flex_col()
-                                                .child(right_content),
-                                        ),
+                                        .child({
+                                            let content = right_content;
+                                            if tab == 4 {
+                                                div()
+                                                    .id("settings-body")
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .min_h_0()
+                                                    .overflow_hidden()
+                                                    .p_3()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(content)
+                                                    .into_any_element()
+                                            } else {
+                                                div()
+                                                    .id("settings-body")
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .min_h_0()
+                                                    .overflow_y_scrollbar()
+                                                    .p_3()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(content)
+                                                    .into_any_element()
+                                            }
+                                        }),
                                 ),
                         ),
                 )
@@ -14665,7 +20508,7 @@ impl Render for StoryWorkspace {
                                                 f32::from(ev.position.y),
                                             );
                                         }))
-                                        .child(div().flex_1().text_sm().child("远程 / SFTP"))
+                                        .child(div().flex_1().text_sm().child("Remote / SFTP"))
                                         .child(
                                             div()
                                                 .text_xs()
@@ -14701,7 +20544,7 @@ impl Render for StoryWorkspace {
                                                 .flex()
                                                 .gap_2()
                                                 .items_center()
-                                                .child(div().w(px(56.)).text_xs().child("主机"))
+                                                .child(div().w(px(56.)).text_xs().child("Host"))
                                                 .child(Input::new(&self.remote_host_input).appearance(false).w(px(200.)))
                                                 .child(
                                                     div()
@@ -14726,7 +20569,7 @@ impl Render for StoryWorkspace {
                                                                 }),
                                                         ),
                                                 )
-                                                .child(div().w(px(36.)).text_xs().child("端口"))
+                                                .child(div().w(px(36.)).text_xs().child("Port"))
                                                 .child(Input::new(&self.remote_port_input).appearance(false).w(px(64.)))
                                                 .child(
                                                     Button::new("remote-chip-port-22")
@@ -14747,9 +20590,9 @@ impl Render for StoryWorkspace {
                                                 .flex()
                                                 .gap_2()
                                                 .items_center()
-                                                .child(div().w(px(56.)).text_xs().child("用户"))
+                                                .child(div().w(px(56.)).text_xs().child("User"))
                                                 .child(Input::new(&self.remote_user_input).appearance(false).w(px(140.)))
-                                                .child(div().w(px(56.)).text_xs().child("密钥"))
+                                                .child(div().w(px(56.)).text_xs().child("Key"))
                                                 .child(Input::new(&self.remote_key_input).appearance(false).flex_1())
                                                 .child(
                                                     Button::new("remote-key-id-rsa")
@@ -14779,9 +20622,9 @@ impl Render for StoryWorkspace {
                                                 .flex()
                                                 .gap_2()
                                                 .items_center()
-                                                .child(div().w(px(56.)).text_xs().child("密码"))
+                                                .child(div().w(px(56.)).text_xs().child("Pass"))
                                                 .child(Input::new(&self.remote_pass_input).appearance(false).w(px(160.)))
-                                                .child(div().w(px(56.)).text_xs().child("路径"))
+                                                .child(div().w(px(56.)).text_xs().child("Path"))
                                                 .child(Input::new(&self.remote_path_input).appearance(false).flex_1()),
                                         ),
                                 )
@@ -14797,7 +20640,7 @@ impl Render for StoryWorkspace {
                                         .border_color(cx.theme().border)
                                         .child(
                                             Button::new("remote-connect")
-                                                .label(if connected { "刷新" } else { "连接" })
+                                                .label(if connected { "Refresh" } else { "Connect" })
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.sync_remote_inputs_to_session(cx);
                                                     if this.remote_connected {
@@ -14810,35 +20653,35 @@ impl Render for StoryWorkspace {
                                         .child(
                                             Button::new("remote-disconnect")
                                                 .ghost()
-                                                .label("断开")
+                                                .label("Disconnect")
                                                 .on_click(cx.listener(|this, _, _, cx| this.remote_disconnect(cx))),
                                         )
                                         .child(
                                             Button::new("remote-up")
                                                 .ghost()
-                                                .label("上级")
+                                                .label("Up")
                                                 .on_click(cx.listener(|this, _, _, cx| this.remote_go_up(cx))),
                                         )
                                         .child(
                                             Button::new("remote-enter")
                                                 .ghost()
-                                                .label("进入")
+                                                .label("Enter")
                                                 .on_click(cx.listener(|this, _, _, cx| this.remote_enter_selected(cx))),
                                         )
                                         .child(
                                             Button::new("remote-dl")
-                                                .label("下载")
+                                                .label("Download")
                                                 .on_click(cx.listener(|this, _, _, cx| this.remote_download_selected(cx))),
                                         )
                                         .child(
                                             Button::new("remote-ul")
-                                                .label("上传")
+                                                .label("Upload")
                                                 .on_click(cx.listener(|this, _, _, cx| this.remote_upload_local_selection(cx))),
                                         )
                                         .child(
                                             Button::new("remote-mkdir")
                                                 .ghost()
-                                                .label("新建目录")
+                                                .label("New dir")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.sync_remote_inputs_to_session(cx);
                                                     let name = this.remote_mkdir_name.trim();
@@ -14851,13 +20694,13 @@ impl Render for StoryWorkspace {
                                         .child(
                                             Button::new("remote-rm")
                                                 .ghost()
-                                                .label("删除")
+                                                .label("Delete")
                                                 .on_click(cx.listener(|this, _, _, cx| this.remote_rm_selected(cx))),
                                         )
                                         .child(
                                             Button::new("remote-rename")
                                                 .ghost()
-                                                .label("重命名")
+                                                .label("Rename")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     if this.remote_rename_draft.is_empty() {
                                                         if let Some(sel) = this.remote_selected.clone() {
@@ -14871,10 +20714,54 @@ impl Render for StoryWorkspace {
                                         .child(
                                             Button::new("remote-bm-save")
                                                 .ghost()
-                                                .label("存书签")
+                                                .label("Save bookmark")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.sync_remote_inputs_to_session(cx);
                                                     this.remote_save_bookmark(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("remote-test")
+                                                .ghost()
+                                                .label("Test connection")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.sync_remote_inputs_to_session(cx);
+                                                    this.remote_test_connect(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("remote-pane-open")
+                                                .label("Open in pane")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.sync_remote_inputs_to_session(cx);
+                                                    this.remote_open_in_pane(cx);
+                                                })),
+                                        ),
+                                )
+                                // sftp batch one-liner (`;` separated commands)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .px_2()
+                                        .py_1()
+                                        .border_b_1()
+                                        .border_color(cx.theme().border)
+                                        .child(div().w(px(56.)).text_xs().child("Batch"))
+                                        .child(
+                                            Input::new(&self.remote_batch_input)
+                                                .appearance(false)
+                                                .flex_1(),
+                                        )
+                                        .child(
+                                            Button::new("remote-batch-run")
+                                                .ghost()
+                                                .xsmall()
+                                                .label("Run")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.sync_remote_inputs_to_session(cx);
+                                                    this.remote_run_batch(cx);
                                                 })),
                                         ),
                                 )
@@ -14898,7 +20785,7 @@ impl Render for StoryWorkspace {
                                                         .py_1()
                                                         .text_xs()
                                                         .text_color(cx.theme().muted_foreground)
-                                                        .child("书签"),
+                                                        .child("Bookmarks"),
                                                 )
                                                 .child(
                                                     div()
@@ -14987,9 +20874,9 @@ impl Render for StoryWorkspace {
                                                                 .flex()
                                                                 .items_center()
                                                                 .bg(tab_bar_bg(cx))
-                                                                .child(div().w(px(280.)).text_xs().child("名称"))
-                                                                .child(div().w(px(90.)).text_xs().child("大小"))
-                                                                .child(div().flex_1().text_xs().child("修改时间")),
+                                                                 .child(div().w(px(280.)).text_xs().child("Name"))
+                                                                 .child(div().w(px(90.)).text_xs().child("Size"))
+                                                                 .child(div().flex_1().text_xs().child("Modified")),
                                                         )
                                                         .children(entries.into_iter().enumerate().map(|(i, e)| {
                                                             let path = e.path.clone();
@@ -15072,9 +20959,9 @@ impl Render for StoryWorkspace {
                                 .border_1()
                                 .border_color(cx.theme().border)
                                 .bg(pane_surface_bg(cx))
-                                .child(div().text_sm().child("批量重命名"))
+                                .child(div().text_sm().child("Bulk rename"))
                                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                                    format!("模式：{pattern}  （{{name}} {{stem}} {{ext}} {{index}}/{{i}} {{index:03}}）")
+                                    format!("pattern: {pattern}  ({{name}} {{stem}} {{ext}} {{index}}/{{i}} {{index:03}})")
                                 ))
                                 .child(
                                     div()
@@ -15119,8 +21006,8 @@ impl Render for StoryWorkspace {
                                                 .px_2()
                                                 .py_1()
                                                 .bg(cx.theme().secondary)
-                                                .child(div().w(px(240.)).text_xs().child("原名"))
-                                                .child(div().flex_1().text_xs().child("新名")),
+                                                .child(div().w(px(240.)).text_xs().child("Old name"))
+                                                .child(div().flex_1().text_xs().child("New name")),
                                         )
                                         .children(preview.into_iter().enumerate().map(|(i, (old, newn))| {
                                             div()
@@ -15154,7 +21041,7 @@ impl Render for StoryWorkspace {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("请先多选文件（空格 / 可视模式 / Shift+点击）"),
+                                            .child("multi-select files first (Space / visual mode / Shift+click)"),
                                     )
                                 })
                                 .child(
@@ -15163,12 +21050,12 @@ impl Render for StoryWorkspace {
                                         .gap_2()
                                         .child(
                                             Button::new("bulk-apply")
-                                                .label("应用")
+                                                .label("Apply")
                                                 .on_click(cx.listener(|this, _, _, cx| this.bulk_rename_apply(cx))),
                                         )
                                         .child(
                                             Button::new("bulk-cancel")
-                                                .label("取消")
+                                                .label("Cancel")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.bulk_rename_open = false;
                                                     cx.notify();
@@ -15212,14 +21099,14 @@ impl Render for StoryWorkspace {
                                         .gap_2()
                                         .child(
                                             Button::new("confirm-yes")
-                                                .label("确定")
+                                                .label("OK")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.resolve_confirm(true, cx)
                                                 })),
                                         )
                                         .child(
                                             Button::new("confirm-no")
-                                                .label("取消")
+                                                .label("Cancel")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.resolve_confirm(false, cx)
                                                 })),
@@ -15246,6 +21133,14 @@ impl Render for StoryWorkspace {
                             .px_2()
                             .py_1()
                             .when(selected, |d| d.bg(pane_selected_bg(cx)))
+                            .on_mouse_down(MouseButton::Left, cx.listener(
+                                move |this, _, _, cx| {
+                                    if let Some(pick) = this.pick_prompt.as_mut() {
+                                        pick.index = i;
+                                    }
+                                    this.activate_pick(cx);
+                                },
+                            ))
                             .child(div().text_xs().child(it.to_string()))
                     })
                     .collect();
@@ -15279,14 +21174,14 @@ impl Render for StoryWorkspace {
                                         .gap_2()
                                         .child(
                                             Button::new("pick-ok")
-                                                .label("跳转")
+                                                .label("Jump")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.activate_pick(cx)
                                                 })),
                                         )
                                         .child(
                                             Button::new("pick-cancel")
-                                                .label("取消")
+                                                .label("Cancel")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.pick_prompt = None;
                                                     cx.notify();
@@ -15297,16 +21192,89 @@ impl Render for StoryWorkspace {
                 )
             })
             .when(self.quick_look_open, |el| {
-                let path_s = self
-                    .selected_path(cx)
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                // Non-local selections resolve through the archive preview
+                // cache; remote entries have no local file at all.
+                let (path_s, local, source_hint) = {
+                    let m = self.active_mid(cx).read(cx);
+                    let sel = m
+                        .selected
+                        .clone()
+                        .map(|s| s.path.to_string())
+                        .unwrap_or_default();
+                    match &m.provider {
+                        PaneProvider::Archive { zip, .. } => (
+                            yazi_archive::archive_url(zip, &sel),
+                            if sel.is_empty() {
+                                None
+                            } else {
+                                yazi_archive::cached_preview_path(zip, &sel)
+                            },
+                            Some("archive entry extracting to temp cache - see right preview dock"),
+                        ),
+                        PaneProvider::Remote(_) => {
+                            (sel, None, Some("remote locations do not support preview yet"))
+                        }
+                        PaneProvider::Local | PaneProvider::Search { .. } => (
+                            sel.clone(),
+                            if sel.is_empty() {
+                                None
+                            } else {
+                                Some(PathBuf::from(&sel))
+                            },
+                            None,
+                        ),
+                    }
+                };
                 let muted = cx.theme().muted_foreground;
                 let mono = cx.theme().mono_font_family.clone();
                 let body = if path_s.is_empty() {
-                    "未选中文件".to_string()
+                    "no file selected".to_string()
                 } else {
-                    let path = PathBuf::from(&path_s);
+                    let Some(path) = local else {
+                        return el.child(
+                            div()
+                                .id("quick-look-overlay")
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(rgba(0x00000099))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.quick_look_open = false;
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(
+                                    div()
+                                        .id("quick-look-panel")
+                                        .w(px(560.))
+                                        .p_4()
+                                        .rounded(px(12.))
+                                        .border_1()
+                                        .border_color(rgb(0xf59e0b))
+                                        .bg(pane_surface_bg(cx))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .child(div().text_sm().child("Quick look"))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(path_s),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_family(mono)
+                                                .child(source_hint.unwrap_or("no local file")),
+                                        ),
+                                ),
+                        );
+                    };
                     let class = yazi_preview::classify_name(&path_s);
                     match class {
                         yazi_preview::PreviewClass::Text => {
@@ -15318,7 +21286,7 @@ impl Render for StoryWorkspace {
                             if yazi_preview::image_exceeds_bound(&path) {
                                 yazi_preview::image_bound_message(&path)
                             } else {
-                                format!("图片 · {}\n（完整渲染见右侧预览栏）", path_s)
+                                format!("image - {}\n(full render in the right preview dock)", path_s)
                             }
                         }
                         yazi_preview::PreviewClass::Pdf => {
@@ -15332,7 +21300,7 @@ impl Render for StoryWorkspace {
                         yazi_preview::PreviewClass::Font => {
                             yazi_preview::read_font_summary(&path).unwrap_or_else(|e| e)
                         }
-                        _ => format!("快速预览 · {:?}\n{path_s}", class),
+                        _ => format!("quick look - {:?}\n{path_s}", class),
                     }
                 };
                 el.child(
@@ -15366,7 +21334,7 @@ impl Render for StoryWorkspace {
                                 .border_color(rgb(0xf59e0b))
                                 .bg(pane_surface_bg(cx))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(div().text_sm().child("快速预览 · Esc / 点击外部关闭"))
+                                .child(div().text_sm().child("quick look - Esc / click outside to close"))
                                 .child(div().text_xs().text_color(muted).child(path_s))
                                 .child(
                                     div()
@@ -15379,28 +21347,31 @@ impl Render for StoryWorkspace {
             })
             .when(self.help_open, |el| {
                 let rows: &[(&str, &str)] = &[
-                    ("j / k · ↑/↓", "上下移动"),
-                    ("Shift+↑/↓", "可视范围扩展"),
-                    ("h / l", "上级 / 进入"),
-                    ("Space", "切换选中"),
-                    ("v", "可视模式"),
-                    ("y / x / p", "复制 / 剪切 / 粘贴"),
-                    ("d / Delete", "删除到应用回收站"),
-                    ("Shift+Delete", "永久删除"),
-                    ("/ · Ctrl+G", "过滤"),
-                    ("? · n/N · F3", "查找 / 下一个 / 上一个"),
-                    ("1-9", "切换页签"),
-                    ("{ } · Ctrl+Shift+PgUp/Dn", "交换页签"),
-                    ("Ctrl+Shift+C", "复制完整路径"),
-                    ("_", "相对符号链接"),
-                    ("Shift+A", "批量新建"),
-                    ("Ctrl+Shift+E", "解压 zip"),
-                    ("Ctrl+Shift+B", "清空回收站"),
-                    ("F1 · Ctrl+/", "本帮助"),
-                    ("Ctrl+Shift+P", "快速预览 Quick Look"),
-                    ("z", "zoxide 常用目录"),
+                    ("j / k · ↑/↓", "move down/up"),
+                    ("Shift+↑/↓", "extend visual range"),
+                    ("h / l", "parent / enter"),
+                    ("Space", "toggle select"),
+                    ("v", "visual mode"),
+                    ("y / x / p", "copy / cut / paste"),
+                    ("d / Delete", "delete to app recycle bin"),
+                    ("Shift+Delete", "delete permanently"),
+                    ("/ · Ctrl+G", "filter"),
+                    ("? · n/N · F3", "find / next / prev"),
+                    ("1-9", "switch tab"),
+                    ("{ } · Ctrl+Shift+PgUp/Dn", "swap tabs"),
+                    ("Ctrl+Shift+C", "copy full path"),
+                    ("_", "relative symlink"),
+                    ("Shift+A", "bulk create"),
+                    ("Ctrl+Shift+E", "extract zip"),
+                    ("Ctrl+Shift+B", "empty recycle bin"),
+                    ("F1 · Ctrl+/", "this help"),
+                    ("Ctrl+Shift+P", "quick look"),
+                    ("z", "zoxide frequent dirs"),
                     (";", "which-key"),
-                    ("Ctrl+Shift+T", "任务面板"),
+                    ("Ctrl+Shift+T", "task panel"),
+                    (";", "run command ($0..$9 selected - $@ all)"),
+                    (":", "run command capturing output"),
+                    ("w", "task panel"),
                 ];
                 let chips: Vec<_> = rows
                     .iter()
@@ -15452,11 +21423,11 @@ impl Render for StoryWorkspace {
                                 .border_color(rgb(0x38bdf8))
                                 .bg(pane_surface_bg(cx))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(div().text_sm().child("快捷键帮助 · Esc / F1 关闭"))
+                                .child(div().text_sm().child("Keyboard help - Esc / F1 closes"))
                                 .children(chips)
                                 .child(
                                     Button::new("help-close")
-                                        .label("关闭")
+                                        .label("Close")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.help_open = false;
                                             cx.notify();
@@ -15465,12 +21436,293 @@ impl Render for StoryWorkspace {
                         ),
                 )
             })
+            .when(self.shell_cmd_open, |el| {
+                let draft = self.shell_cmd_draft.clone();
+                let block = self.shell_cmd_block;
+                let history: Vec<String> = self
+                    .shell_cmd_history
+                    .iter()
+                    .rev()
+                    .take(5)
+                    .cloned()
+                    .collect();
+                el.child(
+                    div()
+                        .id("shell-cmd-overlay")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(rgba(0x00000088))
+                        .child(
+                            div()
+                                .w(px(480.))
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .p_4()
+                                .rounded(px(12.))
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(pane_surface_bg(cx))
+                                .child(div().text_sm().child("Run command"))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(
+                                            "$0..$9 selected - $@ all selected - Enter runs - Esc cancels",
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .p_2()
+                                        .border_1()
+                                        .border_color(rgb(0x38bdf8))
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .child(if draft.is_empty() {
+                                            "(type a command...)".to_string()
+                                        } else {
+                                            draft
+                                        }),
+                                )
+                                .when(
+                                    !self.shell_cmd_candidates.is_empty(),
+                                    |el| {
+                                        let cands = self.shell_cmd_candidates.clone();
+                                        el.child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1()
+                                                .children(cands.into_iter().enumerate().map(
+                                                    |(i, name)| {
+                                                        Button::new(format!("shell-cand-{i}"))
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .label(name.clone())
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.shell_cmd_draft =
+                                                                        name.clone();
+                                                                    this.shell_cmd_candidates
+                                                                        .clear();
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                    },
+                                                )),
+                                        )
+                                    },
+                                )
+                                .when(!history.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .flex()
+                                            .flex_wrap()
+                                            .gap_1()
+                                            .children(history.into_iter().enumerate().map(
+                                                |(i, cmd)| {
+                                                    let label = if cmd.chars().count() > 32 {
+                                                        format!(
+                                                            "{}…",
+                                                            cmd.chars()
+                                                                .take(32)
+                                                                .collect::<String>()
+                                                        )
+                                                    } else {
+                                                        cmd.clone()
+                                                    };
+                                                    Button::new(format!("shell-hist-{i}"))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .label(label)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.shell_cmd_draft =
+                                                                    cmd.clone();
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                },
+                                            )),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("shell-cmd-mode")
+                                                .label(if block {
+                                                    "mode: blocking (captured)"
+                                                } else {
+                                                    "mode: background"
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.shell_cmd_block = !this.shell_cmd_block;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("shell-cmd-run")
+                                                .label("Run")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.run_shell_cmd(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("shell-cmd-cancel")
+                                                .label("Cancel")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.shell_cmd_open = false;
+                                                    this.shell_cmd_draft.clear();
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        ),
+                )
+            })
+            .when(self.openers_open, |el| {
+                let draft = self.opener_draft.clone();
+                let rules = self.yazi_cfg.openers.clone();
+                el.child(
+                    div()
+                        .id("opener-overlay")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(rgba(0x00000088))
+                        .child(
+                            div()
+                                .w(px(560.))
+                                .max_h(px(420.))
+                                .overflow_y_scrollbar()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .p_4()
+                                .rounded(px(12.))
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(pane_surface_bg(cx))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .child(format!("Opener rules ({})", rules.len())),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Extensions (comma separated) -> command template; {} is the path placeholder. Enter adds."),
+                                )
+                                .when(rules.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("No rules yet; or configure [opener.*] in yazi.toml."),
+                                    )
+                                })
+                                .children(rules.into_iter().enumerate().map(|(ix, r)| {
+                                    let exts = if r.exts.is_empty() {
+                                        "(all files)".to_string()
+                                    } else {
+                                        r.exts.join(", ")
+                                    };
+                                    div()
+                                        .id(format!("opener-rule-{ix}"))
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .p_2()
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .child(format!("{} · {}", r.name, exts)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(
+                                                            cx.theme().muted_foreground,
+                                                        )
+                                                        .font_family(
+                                                            cx.theme().mono_font_family.clone(),
+                                                        )
+                                                        .truncate()
+                                                        .child(r.run.clone()),
+                                                ),
+                                        )
+                                        .child(
+                                            Button::new(format!("opener-del-{ix}"))
+                                                .ghost()
+                                                .xsmall()
+                                                .label("Delete")
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.opener_remove(ix, cx);
+                                                })),
+                                        )
+                                }))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .p_2()
+                                        .border_1()
+                                        .border_color(rgb(0x38bdf8))
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .child(if draft.is_empty() {
+                                            "name;txt,md;notepad {}".to_string()
+                                        } else {
+                                            draft
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("opener-add")
+                                                .label("Add rule")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.commit_opener_draft(cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("opener-close")
+                                                .label("Close")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.openers_open = false;
+                                                    this.opener_draft.clear();
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        ),
+                )
+            })
             .when(self.bulk_create_open, |el| {
                 let draft = self.bulk_create_draft.clone();
                 let title = if self.bulk_create_is_dir {
-                    "批量新建文件夹"
+                    "bulk-create folders"
                 } else {
-                    "批量新建文件"
+                    "bulk-create files"
                 };
                 el.child(
                     div()
@@ -15497,7 +21749,7 @@ impl Render for StoryWorkspace {
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("输入数量（如 5）或每行一个名称，Enter 创建 · Esc 取消"),
+                                        .child("Enter a count (e.g. 5) or one name per line - Enter creates - Esc cancels"),
                                 )
                                 .child(
                                     div()
@@ -15508,7 +21760,7 @@ impl Render for StoryWorkspace {
                                         .border_color(rgb(0x38bdf8))
                                         .font_family(cx.theme().mono_font_family.clone())
                                         .child(if draft.is_empty() {
-                                            "（等待输入…）".to_string()
+                                            "(waiting for input...)".to_string()
                                         } else {
                                             draft
                                         }),
@@ -15519,7 +21771,7 @@ impl Render for StoryWorkspace {
                                         .gap_2()
                                         .child(
                                             Button::new("bulk-create-files")
-                                                .label("模式:文件")
+                                                .label("mode: file")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.bulk_create_is_dir = false;
                                                     cx.notify();
@@ -15527,7 +21779,7 @@ impl Render for StoryWorkspace {
                                         )
                                         .child(
                                             Button::new("bulk-create-dirs")
-                                                .label("模式:文件夹")
+                                                .label("mode: folder")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.bulk_create_is_dir = true;
                                                     cx.notify();
@@ -15535,14 +21787,14 @@ impl Render for StoryWorkspace {
                                         )
                                         .child(
                                             Button::new("bulk-create-ok")
-                                                .label("创建")
+                                                .label("Create")
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.apply_bulk_create(window, cx);
                                                 })),
                                         )
                                         .child(
                                             Button::new("bulk-create-cancel")
-                                                .label("取消")
+                                                .label("Cancel")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.bulk_create_open = false;
                                                     this.bulk_create_draft.clear();
@@ -15579,195 +21831,41 @@ impl Render for StoryWorkspace {
                                 .border_1()
                                 .border_color(cx.theme().border)
                                 .bg(pane_surface_bg(cx))
-                                .child(div().text_sm().child(format!("粘贴冲突：{names}")))
-                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child("默认：重命名"))
+                                .child(div().text_sm().child(format!("paste conflict: {names}")))
+                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child("default: rename"))
                                 .child(
                                     div()
                                         .flex()
                                         .gap_2()
                                         .child(
                                             Button::new("conflict-skip")
-                                                .label("跳过")
+                                                .label("Skip")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.resolve_paste_conflict(PasteConflictPolicy::Skip, cx)
                                                 })),
                                         )
                                         .child(
                                             Button::new("conflict-overwrite")
-                                                .label("覆盖")
+                                                .label("Overwrite")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.resolve_paste_conflict(PasteConflictPolicy::Overwrite, cx)
                                                 })),
                                         )
                                         .child(
                                             Button::new("conflict-rename")
-                                                .label("重命名（默认）")
+                                                .label("Rename (default)")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.resolve_paste_conflict(PasteConflictPolicy::Rename, cx)
                                                 })),
                                         )
                                         .child(
                                             Button::new("conflict-cancel")
-                                                .label("取消")
+                                                .label("Cancel")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.conflict_prompt = None;
                                                     cx.notify();
                                                 })),
                                         ),
-                                ),
-                        ),
-                )
-            })
-            
-
-            .when({
-                let n = self.search_input.read(cx).value();
-                self.search_hits_open && !n.trim().is_empty()
-            }, |el| {
-                let needle = self.search_input.read(cx).value().to_string();
-                let hits = self.search_hits.clone();
-                let muted = cx.theme().muted_foreground;
-                let hit_count = hits.len();
-                let search_busy = self.search_busy;
-                let truncated = hit_count >= yazi_search::MAX_RESULTS;
-                let hit_rows: Vec<_> = hits
-                    .into_iter()
-                    .enumerate()
-                    .take(120)
-                    .map(|(i, hit)| {
-                        let path_click = hit.path.clone();
-                        let is_dir = hit.is_directory;
-                        let name = hit.display_name.clone();
-                        let path_s = hit.path.to_string_lossy().to_string();
-                        let needle = needle.clone();
-                        div()
-                            .id(format!("search-hit-{i}"))
-                            .w_full()
-                            .flex_shrink_0()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.))
-                            .hover(|s| s.bg(pane_hover_bg(cx)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .pt(px(2.))
-                                    .text_sm()
-                                    .child(if is_dir { "📁" } else { "📄" }),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_0()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .truncate()
-                                            .child(highlight_keyword_spans(&name, &needle)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .truncate()
-                                            .child(path_s),
-                                    ),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.navigate_search_hit(path_click.clone(), is_dir, cx);
-                            }))
-                    })
-                    .collect();
-                // Right-aligned under search; only the panel captures clicks (no dismiss-on-outside).
-                // Scroll pattern matches gpui Scrollable FlexItemScrollableTest:
-                // fixed-h column → header flex_shrink_0 → body flex_1 + overflow_y_scrollbar,
-                // each row flex_shrink_0. occlude() so wheel hits us, not the pane behind.
-                el.child(
-                    div()
-                        .id("search-hits-layer")
-                        .absolute()
-                        .top(CHROME_TITLE_HEIGHT + CHROME_TOOLBAR_HEIGHT)
-                        .right(px(8.))
-                        .child(
-                            div()
-                                .id("search-hits-popover")
-                                .w(px(360.))
-                                .h(px(340.))
-                                .flex()
-                                .flex_col()
-                                .flex_shrink_0()
-                                .gap_0()
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(pane_surface_bg(cx))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|_, _, _, cx| {
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .px_2()
-                                        .py_1()
-                                        .border_b_1()
-                                        .border_color(cx.theme().border)
-                                        .child(div().text_sm().child({
-                                            if search_busy {
-                                                format!("搜索中… {hit_count}")
-                                            } else if truncated {
-                                                format!("结果 {hit_count}+")
-                                            } else {
-                                                format!("结果 {hit_count}")
-                                            }
-                                        }))
-                                        .child(
-                                            Button::new("search-hits-close")
-                                                .ghost()
-                                                .xsmall()
-                                                .icon(IconName::Close)
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.search_hits_open = false;
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .id("search-hits-scroll")
-                                        .flex_1()
-                                        .min_h_0()
-                                        .w_full()
-                                        .overflow_y_scrollbar()
-                                        .flex()
-                                        .flex_col()
-                                        .when(hit_count == 0, |d| {
-                                            d.child(
-                                                div()
-                                                    .px_2()
-                                                    .py_2()
-                                                    .flex_shrink_0()
-                                                    .text_sm()
-                                                    .text_color(muted)
-                                                    .child(if search_busy {
-                                                        "搜索中…"
-                                                    } else {
-                                                        "无结果"
-                                                    }),
-                                            )
-                                        })
-                                        .children(hit_rows),
                                 ),
                         ),
                 )
@@ -15778,12 +21876,69 @@ impl Render for StoryWorkspace {
     }
 }
 
-
-
 fn app_trash_root_local() -> Result<PathBuf, String> {
-    let base = std::env::temp_dir().join("duckcommander-app-trash");
+    let base = std::env::temp_dir().join("owlcommander-app-trash");
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     Ok(base)
+}
+
+/// One staged soft-delete slot in the app trash.
+#[derive(Clone)]
+struct TrashEntry {
+    /// `{pid}-{millis}` slot directory holding the payload + original_path.txt.
+    slot: PathBuf,
+    /// The staged payload (file or dir) inside the slot.
+    staged: PathBuf,
+    name: String,
+    original: PathBuf,
+    deleted_ms: u128,
+}
+
+/// Enumerate app-trash slots, newest first.
+fn enumerate_app_trash() -> Vec<TrashEntry> {
+    let Ok(root) = app_trash_root_local() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(&root) else {
+        return out;
+    };
+    for ent in rd.flatten() {
+        let slot = ent.path();
+        if !slot.is_dir() {
+            continue;
+        }
+        let original = std::fs::read_to_string(slot.join("original_path.txt"))
+            .map(|s| PathBuf::from(s.trim()))
+            .unwrap_or_default();
+        let staged = std::fs::read_dir(&slot).ok().and_then(|it| {
+            it.flatten().map(|e| e.path()).find(|p| {
+                p.file_name()
+                    .map(|n| n != "original_path.txt")
+                    .unwrap_or(false)
+            })
+        });
+        let Some(staged) = staged else { continue };
+        let name = staged
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let deleted_ms = slot
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.rsplit('-').next())
+            .and_then(|s| s.parse::<u128>().ok())
+            .unwrap_or(0);
+        out.push(TrashEntry {
+            slot,
+            staged,
+            name,
+            original,
+            deleted_ms,
+        });
+    }
+    out.sort_by_key(|a| std::cmp::Reverse(a.deleted_ms));
+    out
 }
 
 fn copy_dir_recursive_local(src: &PathBuf, dest: &PathBuf) -> Result<(), String> {
@@ -15803,7 +21958,7 @@ fn copy_dir_recursive_local(src: &PathBuf, dest: &PathBuf) -> Result<(), String>
 /// Soft-delete into app trash (undoable). Deploy-safe (lives in main.rs).
 fn recycle_path_local(path: &PathBuf) -> Result<PathBuf, String> {
     if !path.exists() {
-        return Err("路径不存在".into());
+        return Err("path does not exist".into());
     }
     let trash_root = app_trash_root_local()?;
     let id = format!(
@@ -15841,7 +21996,7 @@ fn restore_from_trash_local(staged: &PathBuf, original: &PathBuf) -> Result<(), 
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     if original.exists() {
-        return Err(format!("目标已存在: {}", original.display()));
+        return Err(format!("target already exists: {}", original.display()));
     }
     std::fs::rename(staged, original).or_else(|_| {
         if staged.is_dir() {
@@ -15860,6 +22015,7 @@ fn restore_from_trash_local(staged: &PathBuf, original: &PathBuf) -> Result<(), 
 }
 
 /// Flatten search hits into an indented tree (ancestors included) for the dropdown.
+#[allow(dead_code)]
 fn search_hit_tree_rows(
     hits: &[yazi_search::SearchHit],
     root: Option<&Path>,
@@ -15926,11 +22082,7 @@ fn search_hit_tree_rows(
         } else {
             rel.matches('\\').count() as u32
         };
-        let name = rel
-            .rsplit('\\')
-            .next()
-            .unwrap_or(rel.as_str())
-            .to_string();
+        let name = rel.rsplit('\\').next().unwrap_or(rel.as_str()).to_string();
         rows.push((depth, name, full, is_dir));
     }
     rows
@@ -15955,11 +22107,7 @@ fn highlight_keyword_spans(name: &str, needle: &str) -> AnyElement {
         let matched = &after[..match_len];
         let tail = &after[match_len..];
         // Light gray bg + normal foreground (readable; not accent/near-white).
-        row = row.child(
-            div()
-                .bg(rgb(0xe8e8e8))
-                .child(matched.to_string()),
-        );
+        row = row.child(div().bg(rgb(0xe8e8e8)).child(matched.to_string()));
         rest = tail;
         rest_l = &rest_l[pos + needle_l.len()..];
     }
@@ -15969,7 +22117,91 @@ fn highlight_keyword_spans(name: &str, needle: &str) -> AnyElement {
     row.into_any_element()
 }
 
+/// Attach to the parent console so CLI probes (`--index-query`) can print
+/// even though the exe is subsystem=WINDOWS.
+#[cfg(windows)]
+fn attach_console() {
+    unsafe extern "system" {
+        fn AttachConsole(pid: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}
+
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let loc = info.location().map(|l| l.to_string()).unwrap_or_default();
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            String::from("panic")
+        };
+        let body = format!(
+            "{loc}\n{msg}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        );
+        let _ = std::fs::write(std::env::temp_dir().join("owlcommander-panic.log"), body);
+    }));
+
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = install_manage::handle_cli_args(&args) {
+        std::process::exit(code);
+    }
+
+    // Headless elevated index helper + CLI probes for it (testing aid).
+    if args.iter().any(|a| a == "--indexer") {
+        std::process::exit(win_indexer::run());
+    }
+    if args
+        .iter()
+        .any(|a| a == "--index-status" || a == "--index-query")
+    {
+        attach_console();
+        let state = win_index_client::ensure_indexer(60_000);
+        println!("indexer state: {state:?}");
+        if let Some(i) = args.iter().position(|a| a == "--index-query") {
+            if let Some(needle) = args.get(i + 1) {
+                let t = std::time::Instant::now();
+                match win_index_client::query(needle, None, |h| {
+                    println!("{}{}\t{}", h.path, if h.is_dir { "\\" } else { "" }, h.size)
+                }) {
+                    Ok(n) => println!("{n} hits in {:?}", t.elapsed()),
+                    Err(e) => println!("query failed: {e}"),
+                }
+            }
+        }
+        std::process::exit(0);
+    }
+
+    match yazi_cli::parse_startup_request(&args) {
+        yazi_cli::StartupRequest::Emit { kind, payload } => {
+            let _ = yazi_dds::broadcast(&kind, &payload);
+            let stamp = yazi_dds::ensure_drop_folder().join(format!("{kind}.ping"));
+            let _ = std::fs::write(&stamp, payload.as_bytes());
+            return;
+        }
+        yazi_cli::StartupRequest::Open { path } => {
+            if !yazi_dds::primary_port_free() {
+                let _ = yazi_dds::broadcast("reveal", &path);
+                return;
+            }
+            if let Ok(mut g) = PENDING_OPEN.lock() {
+                *g = Some(path);
+            }
+        }
+        yazi_cli::StartupRequest::None => {}
+    }
+
+    win_elevation::maybe_exit_for_configured_elevation();
+    app_update::cleanup_old_exe();
+
     let app = gpui_kit::application().with_assets(Assets);
 
     app.run(move |cx| {

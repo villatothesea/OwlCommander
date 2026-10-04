@@ -1,4 +1,4 @@
-//! step1 Dock shell: Left=收藏|父级, Center=tabs+two panes, Right=preview. No bottom.
+//! step1 Dock shell: Left=Favorites|Parent, Center=tabs+two panes, Right=preview. No bottom.
 
 use std::rc::Rc;
 
@@ -92,15 +92,15 @@ macro_rules! impl_panel_boilerplate {
     };
 }
 
-impl_panel_boilerplate!(FavoritesPanel, "yazigpui.favorites", "收藏");
-impl_panel_boilerplate!(ParentPanel, "yazigpui.parent", "父级");
+impl_panel_boilerplate!(FavoritesPanel, "yazigpui.favorites", "Favorites");
+impl_panel_boilerplate!(ParentPanel, "yazigpui.parent", "Parent");
 impl_panel_boilerplate!(FilesPanel, "yazigpui.center", "");
-impl_panel_boilerplate!(PreviewPanel, "yazigpui.preview", "预览");
+impl_panel_boilerplate!(PreviewPanel, "yazigpui.preview", "Preview");
 
 impl Render for FavoritesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(shell) = self.shell.upgrade() else {
-            return div().child("收藏").into_any_element();
+            return div().child("Favorites").into_any_element();
         };
         shell.update(cx, |shell, cx| shell.render_favorites_pane(window, cx))
     }
@@ -109,7 +109,7 @@ impl Render for FavoritesPanel {
 impl Render for ParentPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(shell) = self.shell.upgrade() else {
-            return div().child("父级").into_any_element();
+            return div().child("Parent").into_any_element();
         };
         shell.update(cx, |shell, cx| shell.render_parent_pane(window, cx))
     }
@@ -118,7 +118,7 @@ impl Render for ParentPanel {
 impl Render for FilesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(shell) = self.shell.upgrade() else {
-            return div().child("文件").into_any_element();
+            return div().child("Files").into_any_element();
         };
         shell.update(cx, |shell, cx| shell.render_center_shell(window, cx))
     }
@@ -127,7 +127,7 @@ impl Render for FilesPanel {
 impl Render for PreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(shell) = self.shell.upgrade() else {
-            return div().child("预览").into_any_element();
+            return div().child("Preview").into_any_element();
         };
         shell.update(cx, |shell, cx| shell.render_preview_pane(window, cx))
     }
@@ -142,7 +142,8 @@ pub struct WorkspaceDock {
     pub preview: Entity<PreviewPanel>,
 }
 
-/// Match step1 reset_default_layout: left 200 收藏|父级, center shell, right 260, no bottom.
+/// Match step1 reset_default_layout: left 200 Favorites|Parent, center shell, right 260, no bottom.
+#[allow(clippy::too_many_arguments)]
 pub fn build_workspace_dock(
     shell: WeakEntity<DesktopShell>,
     _sidebar_width: f32,

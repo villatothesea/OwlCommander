@@ -6,14 +6,14 @@ pub fn set_files_on_clipboard(paths: &[PathBuf], cut: bool) -> Result<(), String
     #[cfg(not(windows))]
     {
         let _ = (paths, cut);
-        Err("仅 Windows 支持系统剪贴板文件".into())
+        Err("system clipboard files are only supported on Windows".into())
     }
     #[cfg(windows)]
     {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
         if paths.is_empty() {
-            return Err("无路径".into());
+            return Err("no path".into());
         }
         // Build DROPFILES + double-null wide path list
         #[repr(C)]
@@ -97,11 +97,7 @@ pub fn set_files_on_clipboard(paths: &[PathBuf], cut: bool) -> Result<(), String
                 if he != 0 {
                     let p = GlobalLock(he);
                     if !p.is_null() {
-                        std::ptr::copy_nonoverlapping(
-                            &effect as *const u32 as *const u8,
-                            p,
-                            4,
-                        );
+                        std::ptr::copy_nonoverlapping(&effect as *const u32 as *const u8, p, 4);
                         GlobalUnlock(he);
                         let _ = SetClipboardData(fmt, he);
                     }
@@ -118,7 +114,7 @@ pub fn set_files_on_clipboard(paths: &[PathBuf], cut: bool) -> Result<(), String
 pub fn get_files_from_clipboard() -> Result<(Vec<PathBuf>, bool), String> {
     #[cfg(not(windows))]
     {
-        Err("仅 Windows 支持系统剪贴板文件".into())
+        Err("system clipboard files are only supported on Windows".into())
     }
     #[cfg(windows)]
     {
@@ -140,7 +136,7 @@ pub fn get_files_from_clipboard() -> Result<(Vec<PathBuf>, bool), String> {
             }
             if IsClipboardFormatAvailable(CF_HDROP) == 0 {
                 CloseClipboard();
-                return Err("剪贴板无文件".into());
+                return Err("no files in clipboard".into());
             }
             let h = GetClipboardData(CF_HDROP);
             if h == 0 {
@@ -153,13 +149,10 @@ pub fn get_files_from_clipboard() -> Result<(Vec<PathBuf>, bool), String> {
                 return Err("GlobalLock failed".into());
             }
             // DROPFILES.pFiles is offset to path list
-            let p_files = u32::from_le_bytes([*ptr, *ptr.add(1), *ptr.add(2), *ptr.add(3)]) as usize;
-            let f_wide = i32::from_le_bytes([
-                *ptr.add(16),
-                *ptr.add(17),
-                *ptr.add(18),
-                *ptr.add(19),
-            ]);
+            let p_files =
+                u32::from_le_bytes([*ptr, *ptr.add(1), *ptr.add(2), *ptr.add(3)]) as usize;
+            let f_wide =
+                i32::from_le_bytes([*ptr.add(16), *ptr.add(17), *ptr.add(18), *ptr.add(19)]);
             let mut paths = Vec::new();
             if f_wide != 0 {
                 let list = ptr.add(p_files) as *const u16;
@@ -216,7 +209,7 @@ pub fn get_files_from_clipboard() -> Result<(Vec<PathBuf>, bool), String> {
             }
             CloseClipboard();
             if paths.is_empty() {
-                Err("剪贴板文件列表为空".into())
+                Err("clipboard file list is empty".into())
             } else {
                 Ok((paths, cut))
             }
@@ -275,9 +268,8 @@ pub fn shell_move_to(paths: &[PathBuf], dest: &Path) -> Result<(), String> {
     shell_move(paths, dest.parent().unwrap_or(dest))
 }
 
-
 /// Run `shell_copy` on a background STA thread. Returns a receiver for the result.
-/// UAC / confirm dialogs appear on the worker (not GPUI); cancel → Err("操作已取消").
+/// UAC / confirm dialogs appear on the worker (not GPUI); cancel -> Err("operation cancelled").
 pub fn shell_copy_async(
     paths: Vec<PathBuf>,
     dest_dir: PathBuf,
@@ -293,7 +285,24 @@ pub fn shell_move_async(
     shell_op_async(paths, dest_dir, true, None)
 }
 
+/// True if the current user can create a file in `dest_dir` without elevation.
+fn dest_dir_writable(dest_dir: &Path) -> bool {
+    let probe = dest_dir.join(".duckcommander-write-probe");
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Async variant of [`shell_copy_to`].
+#[allow(dead_code)]
 pub fn shell_copy_to_async(
     paths: Vec<PathBuf>,
     dest: PathBuf,
@@ -307,6 +316,7 @@ pub fn shell_copy_to_async(
 }
 
 /// Async variant of [`shell_move_to`].
+#[allow(dead_code)]
 pub fn shell_move_to_async(
     paths: Vec<PathBuf>,
     dest: PathBuf,
@@ -327,40 +337,42 @@ fn shell_op_async(
 ) -> std::sync::mpsc::Receiver<Result<(), String>> {
     let (tx, rx) = std::sync::mpsc::channel();
     let name = if is_move { "shell-move" } else { "shell-copy" };
-    let _ = std::thread::Builder::new().name(name.into()).spawn(move || {
-        #[cfg(windows)]
-        {
-            #[link(name = "ole32")]
-            unsafe extern "system" {
-                fn CoInitializeEx(pv: *mut u8, dw: u32) -> i32;
-                fn CoUninitialize();
+    let _ = std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            #[cfg(windows)]
+            {
+                #[link(name = "ole32")]
+                unsafe extern "system" {
+                    fn CoInitializeEx(pv: *mut u8, dw: u32) -> i32;
+                    fn CoUninitialize();
+                }
+                const COINIT_APARTMENTTHREADED: u32 = 0x2;
+                const S_OK: i32 = 0;
+                const S_FALSE: i32 = 1;
+                const RPC_E_CHANGED_MODE: i32 = -2147417850;
+                let hr = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
+                let need_uninit = hr == S_OK || hr == S_FALSE;
+                if hr < 0 && hr != RPC_E_CHANGED_MODE {
+                    let _ = tx.send(Err(format!("CoInitializeEx failed: {hr:#x}")));
+                    return;
+                }
+                let result = if let Some(ref d) = exact_dest {
+                    shell_file_op(&paths, &dest_dir, is_move, Some(d.as_path()))
+                } else {
+                    shell_file_op(&paths, &dest_dir, is_move, None)
+                };
+                let _ = tx.send(result);
+                if need_uninit {
+                    unsafe { CoUninitialize() };
+                }
             }
-            const COINIT_APARTMENTTHREADED: u32 = 0x2;
-            const S_OK: i32 = 0;
-            const S_FALSE: i32 = 1;
-            const RPC_E_CHANGED_MODE: i32 = -2147417850;
-            let hr = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_APARTMENTTHREADED) };
-            let need_uninit = hr == S_OK || hr == S_FALSE;
-            if hr < 0 && hr != RPC_E_CHANGED_MODE {
-                let _ = tx.send(Err(format!("CoInitializeEx failed: {hr:#x}")));
-                return;
+            #[cfg(not(windows))]
+            {
+                let _ = (paths, dest_dir, is_move, exact_dest);
+                let _ = tx.send(Err("SHFileOperation is Windows-only".into()));
             }
-            let result = if let Some(ref d) = exact_dest {
-                shell_file_op(&paths, &dest_dir, is_move, Some(d.as_path()))
-            } else {
-                shell_file_op(&paths, &dest_dir, is_move, None)
-            };
-            let _ = tx.send(result);
-            if need_uninit {
-                unsafe { CoUninitialize() };
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = (paths, dest_dir, is_move, exact_dest);
-            let _ = tx.send(Err("SHFileOperation 仅 Windows".into()));
-        }
-    });
+        });
     rx
 }
 
@@ -373,14 +385,23 @@ fn shell_file_op(
     #[cfg(not(windows))]
     {
         let _ = (paths, dest_dir, is_move, exact_dest);
-        Err("SHFileOperation 仅 Windows".into())
+        Err("SHFileOperation is Windows-only".into())
     }
     #[cfg(windows)]
     {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
         if paths.is_empty() {
-            return Err("无路径".into());
+            return Err("no path".into());
+        }
+        // Avoid the Windows UAC "administrator permission required" prompt when the dest is not writable
+        // for the current user (e.g. C:\ or System32). Fail fast in-app.
+        let check_dir = exact_dest.and_then(|p| p.parent()).unwrap_or(dest_dir);
+        if !dest_dir_writable(check_dir) {
+            return Err(format!(
+                "Destination folder is not writable (admin rights may be required): {}. Copy/move into a user directory instead.",
+                check_dir.display()
+            ));
         }
         let from = paths_to_double_null(paths);
         let to = if let Some(d) = exact_dest {
@@ -432,8 +453,66 @@ fn shell_file_op(
             ));
         }
         if op.fAnyOperationsAborted != 0 {
-            return Err("操作已取消".into());
+            return Err("operation cancelled".into());
         }
+        Ok(())
+    }
+}
+
+/// Copy Unicode text to the Windows clipboard (CF_UNICODETEXT).
+pub fn set_text(text: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        const CF_UNICODETEXT: u32 = 13;
+        const GMEM_MOVEABLE: u32 = 0x0002;
+        let wide: Vec<u16> = std::ffi::OsStr::new(text)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let bytes = wide.len() * 2;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn OpenClipboard(h: isize) -> i32;
+            fn CloseClipboard() -> i32;
+            fn EmptyClipboard() -> i32;
+            fn SetClipboardData(format: u32, mem: isize) -> isize;
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
+            fn GlobalLock(mem: isize) -> *mut u8;
+            fn GlobalUnlock(mem: isize) -> i32;
+        }
+        unsafe {
+            if OpenClipboard(0) == 0 {
+                return Err("OpenClipboard failed".into());
+            }
+            EmptyClipboard();
+            let mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if mem == 0 {
+                CloseClipboard();
+                return Err("GlobalAlloc failed".into());
+            }
+            let ptr = GlobalLock(mem);
+            if ptr.is_null() {
+                CloseClipboard();
+                return Err("GlobalLock failed".into());
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, ptr, bytes);
+            GlobalUnlock(mem);
+            if SetClipboardData(CF_UNICODETEXT, mem) == 0 {
+                CloseClipboard();
+                return Err("SetClipboardData failed".into());
+            }
+            CloseClipboard();
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        // Non-Windows stub so Linux box edits still type-check when modules are scanned.
         Ok(())
     }
 }

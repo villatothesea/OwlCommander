@@ -1,4 +1,4 @@
-<!--
+﻿<!--
 category: Document
 tags: [distribute, allocate, divide, disperse, convey, propagate, transmit, circulate, handout, interaction]
 version: "2.10"
@@ -11,7 +11,7 @@ unicode: "f919"
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
-  stroke-width="2"
+  stroke-width="1.5"
   stroke-linecap="round"
   stroke-linejoin="round"
 >

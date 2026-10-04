@@ -11,7 +11,7 @@ Date: 2026-09-18
 | Pdf | metadata summary + system open |
 | Video/Audio | metadata summary + system open |
 | Archive | zip/central-dir style summary when possible |
-| Font | size/ext summary + system open（光栅化后置） |
+| Font | size/ext summary + system open (rasterization deferred) |
 
 ## Adapter sketch
 

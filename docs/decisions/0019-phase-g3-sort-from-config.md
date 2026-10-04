@@ -1,27 +1,27 @@
-# 0019：阶段 G3 — 按 yazi.toml 排序应用到列表
+# 0019: Phase G3 — apply yazi.toml sorting to the list
 
-日期：2026-09-18
+Date: 2026-09-18
 
-## 状态
+## Status
 
-**G3 有条件通过（2026-09-18 Villa）**。续 [0020](0020-phase-g4-chooser.md)。
+**G3 conditionally accepted (2026-09-18 Villa)**. Continue in [0020](0020-phase-g4-chooser.md).
 
-历史：**G3 进行中**。G2 见 [0018](0018-phase-g2-config-theme.md)。快捷键统一清单仍后置。
+History: **G3 in progress**. G2 in [0018](0018-phase-g2-config-theme.md). The unified shortcut list remains deferred.
 
-## 本切片必须交付
+## This slice must deliver
 
-1. 列表展示顺序尊重已加载配置的 sort_dir_first、sort_reverse（以及 sort_by = alphabetical；其它 sort_by 值本切片仍按名称排并在状态栏注明）。
-2. 配置面板切换「逆序」本会话生效（与 show_hidden 一样，写回 toml 后置）。
-3. 缺用户配置文件时状态栏干净，只显示 show_hidden/sort 摘要。
+1. The list honors the loaded config's sort_dir_first and sort_reverse (plus sort_by = alphabetical; other sort_by values still sort by name in this slice, noted in the status bar).
+2. Toggling "reverse" in the settings panel applies for this session (like show_hidden, writing back to toml is deferred).
+3. With no user config file, the status bar stays clean — only the show_hidden/sort summary.
 
-## 不做
+## Not in scope
 
-* mtime/size 等其它 sort_by 实现
-* 引擎层永久改排序契约（本切片在 GUI viewport 重排）
+* mtime/size and other sort_by implementations
+* A permanent engine-layer sort contract change (this slice re-sorts in the GUI viewport)
 * keymap / Lua
 
-## 手测
+## Manual test
 
-1. 启动后状态栏无「无法读取 … 找不到路径」
-2. 默认目录在前；配置面板点「逆序」后名称倒序
-3. 再点「目录优先」开关（若提供）可关掉目录置顶
+1. After launch, the status bar shows no "cannot read … path not found"
+2. Directories sort first by default; clicking "reverse" in the settings panel reverses name order
+3. Clicking the "dirs first" toggle (if present) disables directory pinning

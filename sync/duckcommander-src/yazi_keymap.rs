@@ -9,6 +9,7 @@ pub enum WiredCommand {
     Leave,
     EnterOrOpen,
     Open,
+    OpenInteractive,
     Yank,
     YankCut,
     Paste,
@@ -29,6 +30,16 @@ pub enum WiredCommand {
     ToggleVisual,
     ToggleSelect,
     FocusFilter,
+    Unyank,
+    InvertSelection,
+    ClearSelection,
+    FindNext,
+    FindPrev,
+    Follow,
+    SortReverse,
+    RunShell { block: bool },
+    ToggleTasks,
+    SpotFile,
 }
 
 pub fn resolve_run(run: &str) -> Option<WiredCommand> {
@@ -39,7 +50,11 @@ pub fn resolve_run(run: &str) -> Option<WiredCommand> {
         "close" => Some(WiredCommand::CloseTab),
         "leave" => Some(WiredCommand::Leave),
         "enter" => Some(WiredCommand::EnterOrOpen),
-        "open" => Some(WiredCommand::Open),
+        "open" => Some(if run.contains("--interactive") {
+            WiredCommand::OpenInteractive
+        } else {
+            WiredCommand::Open
+        }),
         "yank" => Some(if run.contains("--cut") {
             WiredCommand::YankCut
         } else {
@@ -63,9 +78,29 @@ pub fn resolve_run(run: &str) -> Option<WiredCommand> {
         "hidden" => Some(WiredCommand::ToggleHidden),
         "toggle" if run.contains("hidden") => Some(WiredCommand::ToggleHidden),
         "select_all" => Some(WiredCommand::SelectAll),
+        "toggle_all" => Some(if run.contains("--state=on") {
+            WiredCommand::SelectAll
+        } else if run.contains("--state=off") {
+            WiredCommand::ClearSelection
+        } else {
+            WiredCommand::InvertSelection
+        }),
+        "unyank" => Some(WiredCommand::Unyank),
+        "find_arrow" => Some(if run.contains("--previous") {
+            WiredCommand::FindPrev
+        } else {
+            WiredCommand::FindNext
+        }),
+        "follow" => Some(WiredCommand::Follow),
+        "shell" => Some(WiredCommand::RunShell {
+            block: run.contains("--block"),
+        }),
+        "tasks" | "tasks_show" | "tasks:inspect" => Some(WiredCommand::ToggleTasks),
+        "spot" => Some(WiredCommand::SpotFile),
         "find" | "filter" => Some(WiredCommand::Find),
         "search" => Some(WiredCommand::Search),
         "cd" => Some(WiredCommand::Cd),
+        "sort" if run.contains("reverse") => Some(WiredCommand::SortReverse),
         "sort" => Some(WiredCommand::Sort),
         "visual" | "visual_mode" => Some(WiredCommand::ToggleVisual),
         "toggle_selection" | "select" if !run.contains("all") => Some(WiredCommand::ToggleSelect),
@@ -87,6 +122,7 @@ pub fn default_single_keys() -> HashMap<char, WiredCommand> {
         ('d', WiredCommand::Remove),
         ('r', WiredCommand::Rename),
         ('o', WiredCommand::Open),
+        ('O', WiredCommand::OpenInteractive),
         ('q', WiredCommand::CloseTab),
         ('u', WiredCommand::Back),
         ('i', WiredCommand::Forward),
@@ -98,79 +134,125 @@ pub fn default_single_keys() -> HashMap<char, WiredCommand> {
         ('f', WiredCommand::Search),
         ('g', WiredCommand::Cd),
         ('s', WiredCommand::Sort),
+        ('S', WiredCommand::SortReverse),
         ('v', WiredCommand::ToggleVisual),
         (' ', WiredCommand::ToggleSelect),
+        ('Y', WiredCommand::Unyank),
+        ('I', WiredCommand::InvertSelection),
+        ('n', WiredCommand::FindNext),
+        ('N', WiredCommand::FindPrev),
+        ('F', WiredCommand::Follow),
+        (';', WiredCommand::RunShell { block: false }),
+        (':', WiredCommand::RunShell { block: true }),
+        ('w', WiredCommand::ToggleTasks),
     ])
 }
 
 /// Labels for which-key popover (Chinese).
 pub fn which_key_labels() -> Vec<(char, &'static str)> {
     vec![
-        ('h', "上级"),
-        ('l', "进入/打开"),
-        ('j', "下一项"),
-        ('k', "上一项"),
-        ('y', "复制"),
-        ('x', "剪切"),
-        ('p', "粘贴"),
-        ('d', "删除"),
-        ('r', "重命名"),
-        ('o', "打开"),
-        ('q', "关闭页签"),
-        ('u', "后退"),
-        ('i', "前进"),
-        ('t', "新页签"),
-        ('a', "全选"),
-        ('.', "显隐隐藏项"),
-        ('R', "刷新"),
-        ('/', "过滤"),
-        ('f', "搜索"),
-        ('g', "跳转 cd"),
-        ('s', "循环排序"),
-        ('v', "可视模式"),
-        (' ', "切换选中"),
+        ('h', "parent"),
+        ('l', "enter/open"),
+        ('j', "next item"),
+        ('k', "prev item"),
+        ('y', "copy"),
+        ('x', "cut"),
+        ('p', "paste"),
+        ('d', "delete"),
+        ('r', "rename"),
+        ('o', "open"),
+        ('q', "close tab"),
+        ('u', "back"),
+        ('i', "forward"),
+        ('t', "new tab"),
+        ('a', "select all"),
+        ('.', "toggle hidden"),
+        ('R', "refresh"),
+        ('/', "filter"),
+        ('f', "search"),
+        ('g', "go to (cd)"),
+        ('s', "cycle sort"),
+        ('S', "reverse sort"),
+        ('v', "visual mode"),
+        (' ', "toggle select"),
+        ('Y', "unyank"),
+        ('I', "invert selection"),
+        ('n', "find next"),
+        ('N', "find prev"),
+        ('F', "go to link target"),
+        (';', "run command"),
+        (':', "run command (capture)"),
+        ('w', "task panel"),
     ]
 }
 
+#[allow(dead_code)]
 pub fn command_label(cmd: WiredCommand) -> &'static str {
     match cmd {
-        WiredCommand::Escape => "取消",
-        WiredCommand::CloseTab => "关闭页签",
-        WiredCommand::Leave => "上级",
-        WiredCommand::EnterOrOpen => "进入/打开",
-        WiredCommand::Open => "打开",
-        WiredCommand::Yank => "复制",
-        WiredCommand::YankCut => "剪切",
-        WiredCommand::Paste => "粘贴",
-        WiredCommand::Remove => "删除",
-        WiredCommand::Rename => "重命名",
-        WiredCommand::Refresh => "刷新",
-        WiredCommand::Back => "后退",
-        WiredCommand::Forward => "前进",
-        WiredCommand::ArrowPrev => "上一项",
-        WiredCommand::ArrowNext => "下一项",
-        WiredCommand::NewTab => "新页签",
-        WiredCommand::SelectAll => "全选",
-        WiredCommand::ToggleHidden => "显隐隐藏项",
-        WiredCommand::Find => "过滤",
-        WiredCommand::Search => "搜索",
-        WiredCommand::Cd => "跳转",
-        WiredCommand::Sort => "排序",
-        WiredCommand::ToggleVisual => "可视模式",
-        WiredCommand::ToggleSelect => "切换选中",
-        WiredCommand::FocusFilter => "聚焦过滤",
+        WiredCommand::Escape => "cancel",
+        WiredCommand::CloseTab => "close tab",
+        WiredCommand::Leave => "parent",
+        WiredCommand::EnterOrOpen => "enter/open",
+        WiredCommand::Open => "open",
+        WiredCommand::OpenInteractive => "open with...",
+        WiredCommand::Yank => "copy",
+        WiredCommand::YankCut => "cut",
+        WiredCommand::Paste => "paste",
+        WiredCommand::Remove => "delete",
+        WiredCommand::Rename => "rename",
+        WiredCommand::Refresh => "refresh",
+        WiredCommand::Back => "back",
+        WiredCommand::Forward => "forward",
+        WiredCommand::ArrowPrev => "prev item",
+        WiredCommand::ArrowNext => "next item",
+        WiredCommand::NewTab => "new tab",
+        WiredCommand::SelectAll => "select all",
+        WiredCommand::ToggleHidden => "toggle hidden",
+        WiredCommand::Find => "filter",
+        WiredCommand::Search => "search",
+        WiredCommand::Cd => "go to",
+        WiredCommand::Sort => "sort",
+        WiredCommand::ToggleVisual => "visual mode",
+        WiredCommand::ToggleSelect => "toggle select",
+        WiredCommand::FocusFilter => "focus filter",
+        WiredCommand::Unyank => "unyank",
+        WiredCommand::InvertSelection => "invert selection",
+        WiredCommand::ClearSelection => "clear selection",
+        WiredCommand::FindNext => "find next",
+        WiredCommand::FindPrev => "find prev",
+        WiredCommand::Follow => "go to link target",
+        WiredCommand::SortReverse => "reverse sort",
+        WiredCommand::RunShell { block } => {
+            if block {
+                "run command (capture output)"
+            } else {
+                "run command"
+            }
+        }
+        WiredCommand::ToggleTasks => "task panel",
+        WiredCommand::SpotFile => "file details",
     }
 }
 
 pub fn user_keymap_path() -> Option<PathBuf> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        return Some(PathBuf::from(appdata).join("yazi").join("config").join("keymap.toml"));
+        return Some(
+            PathBuf::from(appdata)
+                .join("yazi")
+                .join("config")
+                .join("keymap.toml"),
+        );
     }
     if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
         return Some(PathBuf::from(xdg).join("yazi").join("keymap.toml"));
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return Some(PathBuf::from(home).join(".config").join("yazi").join("keymap.toml"));
+        return Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("yazi")
+                .join("keymap.toml"),
+        );
     }
     None
 }
@@ -187,6 +269,7 @@ fn strip_quotes(s: &str) -> String {
 }
 
 /// Merge defaults + user keymap.toml into single-char map where possible.
+#[allow(dead_code)]
 pub fn load_single_key_map() -> HashMap<char, WiredCommand> {
     let mut map = default_single_keys();
     for e in load_keymap_entries() {
@@ -264,9 +347,7 @@ fn on_to_gpui_chord(on: &str) -> Option<String> {
     let s = s.trim_matches(|c| c == '<' || c == '>');
     let lower = s.to_ascii_lowercase();
     if lower.starts_with("c-") || lower.starts_with("ctrl-") {
-        let key = lower
-            .trim_start_matches("c-")
-            .trim_start_matches("ctrl-");
+        let key = lower.trim_start_matches("c-").trim_start_matches("ctrl-");
         return Some(format!("ctrl-{key}"));
     }
     if lower.starts_with("a-") || lower.starts_with("alt-") {
@@ -274,9 +355,7 @@ fn on_to_gpui_chord(on: &str) -> Option<String> {
         return Some(format!("alt-{key}"));
     }
     if lower.starts_with("s-") || lower.starts_with("shift-") {
-        let key = lower
-            .trim_start_matches("s-")
-            .trim_start_matches("shift-");
+        let key = lower.trim_start_matches("s-").trim_start_matches("shift-");
         return Some(format!("shift-{key}"));
     }
     match lower.as_str() {
@@ -300,38 +379,38 @@ fn on_to_gpui_chord(on: &str) -> Option<String> {
 pub fn load_keymap_entries() -> Vec<KeymapEntry> {
     let mut out = Vec::new();
     for (on, run, desc) in [
-        ("h", "leave", "上级"),
-        ("l", "enter", "进入/打开"),
-        ("j", "arrow next", "下一项"),
-        ("k", "arrow prev", "上一项"),
-        ("y", "yank", "复制"),
-        ("x", "yank --cut", "剪切"),
-        ("p", "paste", "粘贴"),
-        ("d", "remove", "删除"),
-        ("r", "rename", "重命名"),
-        ("o", "open", "打开"),
-        ("u / Alt+Left / Backspace", "back", "后退"),
-        ("i / Alt+Right", "forward", "前进"),
-        ("/", "find", "过滤"),
-        ("Ctrl+G", "find", "过滤"),
-        ("f", "search", "搜索"),
-        ("g", "cd", "跳转"),
-        (".", "hidden", "显隐隐藏项"),
-        ("s", "sort", "循环排序"),
-        ("v", "visual", "可视模式"),
-        ("Space", "toggle_selection", "切换选中"),
-        ("Ctrl+A", "select_all", "全选"),
-        ("Ctrl+P", "settings", "设置 · 快捷键"),
-        ("F2", "rename", "重命名"),
-        ("Ctrl+C", "yank", "复制"),
-        ("Ctrl+X", "yank --cut", "剪切"),
-        ("Ctrl+V", "paste", "粘贴"),
-        ("Delete", "remove", "删除"),
-        ("Ctrl+Z", "undo", "撤销"),
-        ("Ctrl+Y", "redo", "重做"),
-        ("Ctrl+F", "find", "过滤/搜索"),
-        ("Ctrl+Shift+O", "spotter", "快速跳转"),
-        (";", "which-key", "快捷键提示"),
+        ("h", "leave", "parent"),
+        ("l", "enter", "enter/open"),
+        ("j", "arrow next", "next item"),
+        ("k", "arrow prev", "prev item"),
+        ("y", "yank", "copy"),
+        ("x", "yank --cut", "cut"),
+        ("p", "paste", "paste"),
+        ("d", "remove", "delete"),
+        ("r", "rename", "rename"),
+        ("o", "open", "open"),
+        ("u / Alt+Left / Backspace", "back", "back"),
+        ("i / Alt+Right", "forward", "forward"),
+        ("/", "find", "filter"),
+        ("Ctrl+G", "find", "filter"),
+        ("f", "search", "search"),
+        ("g", "cd", "go to"),
+        (".", "hidden", "toggle hidden"),
+        ("s", "sort", "cycle sort"),
+        ("v", "visual", "visual mode"),
+        ("Space", "toggle_selection", "toggle select"),
+        ("Ctrl+A", "select_all", "select all"),
+        ("Ctrl+P", "settings", "settings - keymap"),
+        ("F2", "rename", "rename"),
+        ("Ctrl+C", "yank", "copy"),
+        ("Ctrl+X", "yank --cut", "cut"),
+        ("Ctrl+V", "paste", "paste"),
+        ("Delete", "remove", "delete"),
+        ("Ctrl+Z", "undo", "undo"),
+        ("Ctrl+Y", "redo", "redo"),
+        ("Ctrl+F", "find", "filter/search"),
+        ("Ctrl+Shift+O", "spotter", "quick jump"),
+        (";", "which-key", "key hints"),
     ] {
         out.push(KeymapEntry {
             on: on.into(),
@@ -377,4 +456,62 @@ pub fn load_keymap_entries() -> Vec<KeymapEntry> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_toggle_all_variants() {
+        assert!(matches!(
+            resolve_run("toggle_all --state=on"),
+            Some(WiredCommand::SelectAll)
+        ));
+        assert!(matches!(
+            resolve_run("toggle_all --state=off"),
+            Some(WiredCommand::ClearSelection)
+        ));
+        assert!(matches!(
+            resolve_run("toggle_all"),
+            Some(WiredCommand::InvertSelection)
+        ));
+    }
+
+    #[test]
+    fn resolves_new_commands() {
+        assert!(matches!(resolve_run("unyank"), Some(WiredCommand::Unyank)));
+        assert!(matches!(
+            resolve_run("find_arrow --previous"),
+            Some(WiredCommand::FindPrev)
+        ));
+        assert!(matches!(
+            resolve_run("find_arrow"),
+            Some(WiredCommand::FindNext)
+        ));
+        assert!(matches!(resolve_run("follow"), Some(WiredCommand::Follow)));
+        assert!(matches!(resolve_run("spot"), Some(WiredCommand::SpotFile)));
+        assert!(matches!(
+            resolve_run("sort --reverse"),
+            Some(WiredCommand::SortReverse)
+        ));
+        assert!(matches!(resolve_run("sort"), Some(WiredCommand::Sort)));
+    }
+
+    #[test]
+    fn resolves_shell_block_flag() {
+        assert!(matches!(
+            resolve_run("shell --block"),
+            Some(WiredCommand::RunShell { block: true })
+        ));
+        assert!(matches!(
+            resolve_run("shell"),
+            Some(WiredCommand::RunShell { block: false })
+        ));
+    }
+
+    #[test]
+    fn rejects_unknown() {
+        assert!(resolve_run("definitely_not_a_command").is_none());
+    }
 }

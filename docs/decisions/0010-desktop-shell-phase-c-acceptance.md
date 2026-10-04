@@ -1,63 +1,71 @@
-# 0010：桌面 Shell（阶段 C）接线与验收
+# 0010: Desktop Shell (phase C) wiring and acceptance
 
-日期：2026-09-18
+Date: 2026-09-18
 
-## 决定
+## Decision
 
-产品入口为 `yazi-gui-app`，而不是阶段 A 的 `yazi-gui-poc`。应用只将
-GPUI 输入转换为 `yazi-gui-application::AppAction`；目录枚举和 watcher
-仍由 `Bridge` / `WatchedFolderSession` 完成。窗口层不直接调用文件写入
-API，现有 Shell executor 在本阶段仅提供本地 provider 能力事实。
+The product entry point is `yazi-gui-app`, not phase A's `yazi-gui-poc`. The app only converts
+GPUI input into `yazi-gui-application::AppAction`; directory enumeration and the watcher
+are still done by `Bridge` / `WatchedFolderSession`. The window layer never calls file-write
+APIs directly; the existing Shell executor only supplies local provider capability facts in this phase.
 
-每个 tab 具备独立 Location、后退/前进历史、筛选及 view-mode 状态。导航
-会替换该 tab 的 watcher；所有已到达的 watcher 通知通过 bridge 的
-reconciliation path 重新列举。布局开关（导航、预览、任务 Dock）在 reducer
-中是窗口状态；跨重启持久化属于 storage crate 的后续工作，尚未声称完成。
+Each tab carries an independent Location, back/forward history, filter and view-mode state. Navigation
+replaces that tab's watcher; all delivered watcher notifications re-enumerate through the bridge's
+reconciliation path. Layout toggles (navigation, preview, task Dock) are window state in the reducer;
+cross-restart persistence is future work for the storage crate and is not claimed here.
 
-## 已实现的桌面路径
+## Working desktop paths
 
-* `cargo run --locked --offline -p yazi-gui-app` 启动产品 Shell。
-* 地址输入接受绝对本地路径或完整 provider URI，Enter 后导航。
-* 本地文件夹列表可进入目录；后退、前进、上级、刷新、新建/关闭/切换 tab
-  均走 application reducer。
-* 当前目录筛选、导航栏/预览栏/任务 Dock 显隐已连接到状态机，布局保存到
-  `%APPDATA%\OwlCommander\`（可读旧版 `%APPDATA%\DuckCommander\`）下的布局与设置；损坏配置会安全回退默认值。
-* Windows directory watcher 的变化经 bridge 触发当前 tab 重列举。
-* `Ctrl+N` 新窗口，`Ctrl+T/W` tab，`Alt+←/→/↑` 导航，`F5` 刷新，`Ctrl+L`
-  聚焦地址，`Ctrl+Shift+S/P` 与 `Ctrl+J` 控制区域，`Ctrl+1/2/3` 切换视图状态。
-  `Ctrl+Shift+T` 或工具栏“主题”切换深浅主题。
+* `cargo run --locked --offline -p yazi-gui-app` launches the product shell.
+* The address input accepts absolute local paths or full provider URIs; Enter navigates.
+* The local folder list enters directories; back, forward, up, refresh, and new/close/switch tab
+  all go through the application reducer.
+* Current-directory filter and the nav/preview/task-Dock visibility toggles are wired to the state
+  machine, and layout persists under `%APPDATA%\OwlCommander\` (reads the legacy
+  `%APPDATA%\DuckCommander\` too); corrupt config safely falls back to defaults.
+* Windows directory watcher changes re-enumerate the current tab through the bridge.
+* `Ctrl+N` new window, `Ctrl+T/W` tabs, `Alt+←/→/↑` navigation, `F5` refresh, `Ctrl+L`
+  focuses the address bar, `Ctrl+Shift+S/P` and `Ctrl+J` control regions, `Ctrl+1/2/3` switches
+  view state. `Ctrl+Shift+T` or the toolbar "theme" button toggles light/dark.
 
-## 自动证据
+## Automated evidence
 
-`cargo +1.98.0 test --locked --offline` 覆盖 tab 历史、URI 父级计算、命令
-registry、bridge request/revision 和 watcher lifecycle；全 workspace Clippy
-以 `-D warnings` 通过。
+`cargo +1.98.0 test --locked --offline` covers tab history, URI parent computation, the command
+registry, bridge request/revision and watcher lifecycle; workspace-wide Clippy passes with
+`-D warnings`.
 
-## 尚需在本机完成的手工门槛
+## Manual gates still requiring this machine
 
-下面项目不能从编译或单元测试推断，必须由实际操作者在目标显示器上确认：
+The following cannot be inferred from compilation or unit tests — an operator must confirm them on
+the target display:
 
-1. 启动 `cargo run --locked --offline -p yazi-gui-app`，用鼠标进入目录、切换
-   两个 tab、后退/前进并关闭一个 tab；确认另一个 tab 的历史不变。
-2. 在地址栏用中文 IME 输入本地绝对路径，确认组合文本、候选窗和 Enter
-   导航正常；再输入 Emoji 与完整 remote URI，确认无崩溃且错误可见。
-3. 在 100% / 150% / 200% DPI 下确认工具栏、地址栏和滚动区域可点击且无裁切。
-4. 在当前目录通过 Explorer 新建/重命名一个文件，返回应用确认列表自动刷新。
+1. Launch `cargo run --locked --offline -p yazi-gui-app`, enter a directory with the mouse, switch
+   between two tabs, go back/forward and close one tab; confirm the other tab's history is unchanged.
+2. Type a local absolute path with a Chinese IME in the address bar; confirm composed text, the
+   candidate window and Enter navigation all work; then enter an emoji and a full remote URI and
+   confirm no crash and a visible error.
+3. At 100% / 150% / 200% DPI, confirm the toolbar, address bar and scroll regions are clickable
+   with no clipping.
+4. Create/rename a file in the current directory via Explorer, return to the app and confirm the
+   list refreshes automatically.
 
-## 已取得的设备证据
+## Device evidence obtained
 
-2026-09-18，在 Windows Explorer 对当前目录执行新建、删除和重命名普通文本
-文件后，应用列表均立即更新；本项通过。此前观察到的删除/重命名延迟已在
-watcher 接线修复后消失。地址栏输入 `D:\\` 也已验证能导航到 `D:` 根目录。
+2026-09-18: after creating, deleting and renaming a plain text file in Windows Explorer inside the
+current directory, the app list updated immediately — this item passes. The previously observed
+delete/rename delay disappeared after the watcher wiring fix. Typing `D:\\` in the address bar was
+also verified to navigate to the `D:` root.
 
-2026-09-18，操作者已完成其余设备验收：两个 tab 的历史独立；中文 IME、
-Emoji 与 remote URI 输入不会导致崩溃且错误可见；100% / 150% / 200% DPI 下
-工具栏、地址栏和滚动区域均无裁切且可点击。阶段 C 的全部设备验收通过。
+2026-09-18: the operator completed the remaining device acceptance — the two tabs keep independent
+history; Chinese IME, emoji and remote-URI input cause no crash and errors are visible; at
+100% / 150% / 200% DPI the toolbar, address bar and scroll regions are unclipped and clickable. All
+phase C device acceptance items pass.
 
-阶段 C 的代码交付已完成：多窗口、tab、sidebar、可编辑地址栏、布局持久化、
-主题和命令 registry 均已接线。当前环境的原生窗口自动化未能枚举 GPUI 窗口，
-所以以上四项设备验收仍须在目标机器实际执行后才能标记为“通过”。
+Phase C code delivery is complete: multi-window, tabs, sidebar, editable address bar, layout
+persistence, theme and the command registry are all wired. Native window automation in this
+environment could not enumerate the GPUI window, so the four device items above still had to be
+executed on the target machine before being marked "passed".
 
-阶段 D 才实现 FileViewport 的虚拟化、行/网格选择、框选、缩略图与拖放；阶段
-E 才呈现写操作计划、冲突对话框和完整 TaskCenter。因此这些能力不在本记录中
-宣称可用。
+Phase D implements FileViewport virtualization, row/grid selection, rubber-band select, thumbnails
+and drag & drop; phase E presents write plans, conflict dialogs and the full TaskCenter. None of
+those capabilities are claimed available in this record.

@@ -62,7 +62,7 @@ fd/rg stay embedded until the index path ships.
 
 Scope: `search://<needle>?root=<dir>` (minimal %-encoding) restricts the
 index query to a subtree; Enter in the chrome search box passes the
-active pane path when 「搜索当前文件夹」 mode is on. While the index is
+active pane path when "search current folder" mode is on. While the index is
 building the pane waits for Ready (75 s cap) instead of immediately
 falling back to the slow whole-volume walker.
 

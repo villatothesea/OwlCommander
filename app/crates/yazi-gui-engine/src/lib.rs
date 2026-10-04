@@ -400,7 +400,11 @@ fn local_entry(entry: fs::DirEntry) -> Result<Entry, std::io::Error> {
         location,
         display_name,
         is_directory,
-        size_bytes: if is_directory { None } else { Some(metadata.len()) },
+        size_bytes: if is_directory {
+            None
+        } else {
+            Some(metadata.len())
+        },
     })
 }
 
@@ -483,7 +487,7 @@ mod tests {
                 location,
                 display_name: "a.txt".into(),
                 is_directory: false,
-            size_bytes: None,
+                size_bytes: None,
             }],
         );
         for event in engine.list(request.clone()) {
@@ -562,7 +566,7 @@ mod tests {
                 location: Location::parse("remote://server/home/item").expect("item"),
                 display_name: "item".into(),
                 is_directory: false,
-            size_bytes: None,
+                size_bytes: None,
             }]]),
         }));
         let events = engine.list(request.clone());

@@ -33,8 +33,8 @@ use windows::{
         },
         UI::{
             Shell::{
-                FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT,
-                FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IShellItem,
+                FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_RENAMEONCOLLISION,
+                FOF_SILENT, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IShellItem,
                 SHCreateItemFromParsingName,
             },
             WindowsAndMessaging::{
@@ -51,10 +51,12 @@ use yazi_gui_platform::{
     PlatformOperationExecutor, PlatformWatchEvent, PlatformWatchKind,
 };
 
-mod explorer_drag;
 mod clipboard_os;
+mod explorer_drag;
+pub use clipboard_os::{
+    clipboard_get_hdrop, clipboard_set_hdrop, locations_to_paths, paths_to_locations,
+};
 pub use explorer_drag::drag_location_to_explorer;
-pub use clipboard_os::{clipboard_get_hdrop, clipboard_set_hdrop, locations_to_paths, paths_to_locations};
 
 /// Opens a local `file://` location with the Windows shell default handler.
 pub fn shell_open_location(location: &Location) -> anyhow::Result<()> {
@@ -598,7 +600,6 @@ fn execute_sta(operation: PlatformOperation) -> Result<()> {
     }
 }
 
-
 fn create_symbolic_link(source: &Path, destination: &Path) -> Result<()> {
     let dest_w = wide_null(destination.as_os_str());
     let src_w = wide_null(source.as_os_str());
@@ -607,9 +608,7 @@ fn create_symbolic_link(source: &Path, destination: &Path) -> Result<()> {
         flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
     }
     // CreateSymbolicLinkW returns a BOOLEAN; false means failure (check GetLastError).
-    let ok = unsafe {
-        CreateSymbolicLinkW(PCWSTR(dest_w.as_ptr()), PCWSTR(src_w.as_ptr()), flags)
-    };
+    let ok = unsafe { CreateSymbolicLinkW(PCWSTR(dest_w.as_ptr()), PCWSTR(src_w.as_ptr()), flags) };
     if ok {
         return Ok(());
     }
@@ -617,7 +616,7 @@ fn create_symbolic_link(source: &Path, destination: &Path) -> Result<()> {
     // Privilege missing (1314): tell the user how to enable Developer Mode.
     if err.raw_os_error() == Some(1314) {
         bail!(
-            "创建符号链接需要权限。请在 Windows「设置 → 系统 → 开发者选项」开启开发人员模式后重试，或用管理员运行。目标 {} -> 源 {}",
+            "Creating symlinks requires privilege. Enable Developer Mode in Windows Settings → System → For developers and retry, or run as administrator. Target {} -> source {}",
             destination.display(),
             source.display()
         );

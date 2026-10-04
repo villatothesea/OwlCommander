@@ -39,7 +39,7 @@ impl Default for YaziConfigSummary {
     fn default() -> Self {
         Self {
             source_label: "embedded default".into(),
-            show_hidden: false,
+            show_hidden: true,
             sort_by: "alphabetical".into(),
             sort_reverse: false,
             sort_dir_first: true,
@@ -97,7 +97,7 @@ pub fn load_yazi_config() -> YaziConfigSummary {
             }
             Err(error) => summary
                 .warnings
-                .push(format!("无法读取 {}: {error}", path.display())),
+                .push(format!("cannot read {}: {error}", path.display())),
         }
     }
     if let Some(path) = user_theme_path()
@@ -111,7 +111,7 @@ pub fn load_yazi_config() -> YaziConfigSummary {
             }
             Err(error) => summary
                 .warnings
-                .push(format!("无法读取 {}: {error}", path.display())),
+                .push(format!("cannot read {}: {error}", path.display())),
         }
     }
     summary.source_label = sources.join(" + ");
@@ -343,8 +343,8 @@ fn parse_opener_arrays(summary: &mut YaziConfigSummary, text: &str) {
         if let Some((k, v)) = split_kv(&line) {
             match k {
                 "run" => {
-                    cur_run = parse_string(v)
-                        .unwrap_or_else(|| v.trim().trim_matches('"').to_string());
+                    cur_run =
+                        parse_string(v).unwrap_or_else(|| v.trim().trim_matches('"').to_string());
                 }
                 "desc" => {
                     if cur_name.is_empty() {
@@ -394,7 +394,7 @@ fn push_opener(summary: &mut YaziConfigSummary, name: &str, run: &str, exts: &[S
 }
 
 fn extract_inline_field(line: &str, key: &str) -> Option<String> {
-    let needle = format!("{key}");
+    let needle = key.to_string();
     let idx = line.find(&needle)?;
     let rest = &line[idx + needle.len()..];
     let rest = rest.trim_start().trim_start_matches('=').trim_start();
@@ -502,9 +502,10 @@ fn parse_string(value: &str) -> Option<String> {
     Some(s.to_string())
 }
 
+#[allow(dead_code)]
 pub fn format_summary(summary: &YaziConfigSummary) -> String {
     format!(
-        "来源：{}\n\
+        "Source: {}\n\
 show_hidden = {}\n\
 sort_by = {}  reverse = {}  dir_first = {}\n\
 sort_sensitive = {}\n\
@@ -512,7 +513,7 @@ linemode = {}\n\
 ratio = {}  scrolloff = {}\n\
 preview wrap = {}  max = {}x{}  tab_size = {}\n\
 image_filter = {:?}\n\
-openers = {} 条\n\
+openers = {} entries\n\
 theme flavor dark = {:?}  light = {:?}",
         summary.source_label,
         summary.show_hidden,
@@ -566,7 +567,10 @@ pub fn expand_opener_command(rule: &OpenerRule, path: &Path) -> String {
 }
 
 /// Spawn opener or fall back to system open. Returns status message.
-pub fn open_with_opener_or_system(summary: &YaziConfigSummary, path: &Path) -> Result<String, String> {
+pub fn open_with_opener_or_system(
+    summary: &YaziConfigSummary,
+    path: &Path,
+) -> Result<String, String> {
     if let Some(rule) = opener_for_path(summary, path) {
         let cmd = expand_opener_command(rule, path);
         #[cfg(windows)]
@@ -574,63 +578,70 @@ pub fn open_with_opener_or_system(summary: &YaziConfigSummary, path: &Path) -> R
             let status = std::process::Command::new("cmd")
                 .args(["/C", &cmd])
                 .spawn()
-                .map_err(|e| format!("opener 启动失败: {e}"))?;
+                .map_err(|e| format!("opener launch failed: {e}"))?;
             let _ = status;
-            return Ok(format!("已用 opener「{}」打开", rule.name));
+            return Ok(format!("opened with opener [{}]", rule.name));
         }
         #[cfg(not(windows))]
         {
             let status = std::process::Command::new("sh")
                 .args(["-c", &cmd])
                 .spawn()
-                .map_err(|e| format!("opener 启动失败: {e}"))?;
+                .map_err(|e| format!("opener launch failed: {e}"))?;
             let _ = status;
-            return Ok(format!("已用 opener「{}」打开", rule.name));
+            return Ok(format!("opened with opener [{}]", rule.name));
         }
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path.to_string_lossy()])
-            .spawn()
-            .map_err(|e| format!("打开失败: {e}"))?;
-        Ok(format!("已打开: {}", path.display()))
+        crate::win_spawn::quiet(std::process::Command::new("cmd").args([
+            "/C",
+            "start",
+            "",
+            &path.to_string_lossy(),
+        ]))
+        .spawn()
+        .map_err(|e| format!("open failed: {e}"))?;
+        Ok(format!("opened: {}", path.display()))
     }
     #[cfg(not(windows))]
     {
         std::process::Command::new("xdg-open")
             .arg(path)
             .spawn()
-            .map_err(|e| format!("打开失败: {e}"))?;
-        Ok(format!("已打开: {}", path.display()))
+            .map_err(|e| format!("open failed: {e}"))?;
+        Ok(format!("opened: {}", path.display()))
     }
 }
 
-/// Map yazi `sort_by` → MidColumnPanel sort_col (0=name 1=size 2=mtime 3=kind).
+/// Map yazi `sort_by` → MidColumnPanel sort_col
+/// (0=name 1=size 2=mtime 3=kind 4=btime 5=natural 6=random).
 pub fn sort_col_from_by(sort_by: &str) -> u8 {
     match sort_by.trim().to_ascii_lowercase().as_str() {
         "size" => 1,
         "mtime" | "modified" | "time" => 2,
         "extension" | "ext" | "type" | "kind" => 3,
+        "btime" | "created" | "birth" => 4,
+        "natural" => 5,
+        "random" => 6,
         _ => 0,
     }
 }
 
 pub fn sort_asc_from_cfg(sort_by: &str, reverse: bool) -> bool {
     let col = sort_col_from_by(sort_by);
-    let default_asc = col == 0 || col == 3;
-    if reverse {
-        !default_asc
-    } else {
-        default_asc
-    }
+    let default_asc = matches!(col, 0 | 3 | 5 | 6);
+    if reverse { !default_asc } else { default_asc }
 }
 
 pub fn cycle_sort_by(current: &str) -> &'static str {
     match current.trim().to_ascii_lowercase().as_str() {
-        "alphabetical" | "natural" => "size",
+        "alphabetical" => "natural",
+        "natural" => "size",
         "size" => "mtime",
-        "mtime" | "modified" => "extension",
+        "mtime" | "modified" => "btime",
+        "btime" | "created" | "birth" => "extension",
+        "extension" | "ext" | "type" | "kind" => "random",
         _ => "alphabetical",
     }
 }
@@ -638,7 +649,8 @@ pub fn cycle_sort_by(current: &str) -> &'static str {
 pub fn cycle_linemode(current: &str) -> &'static str {
     match current.trim().to_ascii_lowercase().as_str() {
         "none" | "" => "size",
-        "size" => "mtime",
+        "size" => "btime",
+        "btime" => "mtime",
         "mtime" => "permissions",
         "permissions" => "owner",
         "owner" => "all",
@@ -646,6 +658,7 @@ pub fn cycle_linemode(current: &str) -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn entry_is_dotfile(name: &str) -> bool {
     name.starts_with('.') && name != "." && name != ".."
 }
@@ -655,9 +668,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_hides_hidden() {
-        let summary = load_yazi_config();
-        assert!(!summary.show_hidden);
+    fn default_shows_hidden() {
+        let summary = YaziConfigSummary::default();
+        assert!(summary.show_hidden);
         assert_eq!(summary.sort_by, "alphabetical");
     }
 
@@ -720,7 +733,7 @@ pub fn write_user_mgr_overrides(summary: &YaziConfigSummary) -> Result<PathBuf, 
         }
     }
     let body = format!(
-        "# Written by YaziGPUI (session overrides)\n\
+        "# Written by OwlCommander (session overrides)\n\
 [mgr]\n\
 show_hidden = {}\n\
 sort_by = \"{}\"\n\
@@ -741,8 +754,16 @@ tab_size = {}\n\
 ",
         if summary.show_hidden { "true" } else { "false" },
         summary.sort_by,
-        if summary.sort_reverse { "true" } else { "false" },
-        if summary.sort_dir_first { "true" } else { "false" },
+        if summary.sort_reverse {
+            "true"
+        } else {
+            "false"
+        },
+        if summary.sort_dir_first {
+            "true"
+        } else {
+            "false"
+        },
         if summary.sort_sensitive == "true" || summary.sort_sensitive == "false" {
             summary.sort_sensitive.clone()
         } else {
@@ -764,4 +785,21 @@ tab_size = {}\n\
     );
     std::fs::write(&path, body).map_err(|e| format!("write: {e}"))?;
     Ok(path)
+}
+
+/// All opener rules matching `path` (multi-rule open-with picker support).
+pub fn openers_matching<'a>(summary: &'a YaziConfigSummary, path: &Path) -> Vec<&'a OpenerRule> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext.is_empty() {
+        return Vec::new();
+    }
+    summary
+        .openers
+        .iter()
+        .filter(|o| o.exts.iter().any(|e| e == &ext || e == "*"))
+        .collect()
 }

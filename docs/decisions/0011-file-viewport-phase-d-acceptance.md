@@ -1,18 +1,18 @@
-# 0011：FileViewport（阶段 D）交付与集中验收
+# 0011: FileViewport (phase D) delivery and consolidated acceptance
 
-日期：2026-09-18
+Date: 2026-09-18
 
-## 已交付的实现边界
+## Delivered implementation boundary
 
-`yazi-gui-app` 的 FileViewport 已提供 Details、List、Grid 三种视图，三种视图均由虚拟列表只物化当前可见行。selection 使用 entry 的 stable key，因此 watcher 刷新、重排及筛选变化不会使仍存在的选择错位。支持单击、`Ctrl` 多选、`Shift` 范围选择、`Ctrl+A` 全选、`Esc` 清除与空白区域框选（`Ctrl` 框选为追加）。
+`yazi-gui-app`'s FileViewport provides Details, List and Grid views; all three materialize only the currently visible rows through a virtual list. Selection uses each entry's stable key, so watcher refreshes, re-sorts and filter changes do not misalign selections that still exist. Supported: single click, `Ctrl` multi-select, `Shift` range select, `Ctrl+A` select all, `Esc` clear, and rubber-band selection on empty space (`Ctrl` band-select appends).
 
-Grid 中的图片文件现在使用 GPUI asset loader 异步解码；渲染回调不会执行同步文件 I/O 或解码。每个窗口的缩略图缓存严格限制为 128 个条目，LRU 淘汰时释放完成的 GPU 图片，未完成的加载在条目丢弃时取消；切换目录时整个缓存被清空。因此切换到 5000 图目录不会将全部图片常驻在内存/GPU。
+Image files in Grid now decode asynchronously through the GPUI asset loader; the render callback performs no synchronous file I/O or decoding. The per-window thumbnail cache is hard-capped at 128 entries — LRU eviction releases completed GPU images and unfinished loads are cancelled when their entry is dropped; the whole cache is cleared on directory change. Switching into a 5000-image directory therefore does not pin every image in memory/GPU.
 
-Explorer 拖入只显示接收条目数，绝不在 D 阶段写文件；实际 copy/move/link 会在阶段 E 经 `Intent -> OperationPlan -> Dispatcher` 实现。选中本地项后点击“拖到 Explorer”会开始原生 OLE 拖出会话，操作系统根据落点与修饰键决定 copy/move/link。
+Explorer drag-in only reports the received item count and never writes files in phase D; real copy/move/link arrives in phase E through `Intent -> OperationPlan -> Dispatcher`. With local items selected, clicking "drag to Explorer" starts a native OLE drag-out session where the OS decides copy/move/link from the drop target and modifier keys.
 
-## 自动证据
+## Automated evidence
 
-提交 `4c648c2` 前已执行且通过：
+Ran and passed before commit `4c648c2`:
 
 ```powershell
 .\scripts\bootstrap.ps1 -VerifyOnly
@@ -21,30 +21,30 @@ cargo +1.98.0 clippy --locked --offline -- -D warnings
 git diff --check
 ```
 
-其中 bridge 的 selection 不变量、Windows watcher、OLE 路径前置校验、已有的 5000 项缓存策略测试和全 workspace 单元测试均通过。
+This covered the bridge selection invariants, the Windows watcher, OLE path preflight, the existing 5000-item cache-policy test and all workspace unit tests.
 
-## 一次性设备验收清单
+## One-time device acceptance checklist
 
-请使用新的测试目录，不要用重要文件：
+Use a fresh test directory — no important files:
 
-1. 打开一个包含普通文件、文件夹及至少三张 `jpg/png/webp` 图片的目录；依次点击 **Details / List / Grid**。Grid 中图片应先出现“加载…”再显示真实图片内容，文件夹与非图片文件继续显示普通图标。
-2. 在任一视图：单击一个条目；按住 `Ctrl` 再单击两个非连续条目；按住 `Shift` 单击另一项；确认选择数与高亮正确。按 `Esc` 或点“清除选择”应清空；点“全选”应选中当前筛选结果。
-3. 在列表或网格的空白处按住左键拖出矩形：命中项目被替换选中；按住 `Ctrl` 再框选，原有选择应保留并追加。先滚动再框选一次，确认命中位置没有偏移。
-4. 进入一个含大量项目的目录（能提供多少测多少；目标为 100,000 项）：快速滚动、`Ctrl`/`Shift` 选择与切换三种视图时界面应保持可操作、没有整页卡死或错误选中。
-5. 准备约 5000 张图片（或尽可能多的图片）目录：在 Grid 与 Details 之间连续切换，再迅速进入另一个目录；应用不应卡死、崩溃或持续暴涨内存。离开该目录后回到 Grid，旧目录缩略图不应继续覆盖新目录内容。
-6. 双向 Explorer 拖放：在应用选中一个**临时文件**，点“拖到 Explorer”，把鼠标放到 Explorer 中的临时目标目录后松开；分别用无修饰键、`Ctrl`、`Shift`、`Alt` 和 `Esc` 取消各试一次。记录 Explorer 显示的 copy/move/link 效果。然后从 Explorer 拖一个临时文件到应用窗口；应用只能显示“已接收…；阶段 E 才会创建操作计划”，不得实际复制或移动文件。
+1. Open a directory with regular files, folders and at least three `jpg/png/webp` images; click through **Details / List / Grid**. In Grid, images should show "loading…" then real content; folders and non-image files keep plain icons.
+2. In any view: click one item; `Ctrl`-click two non-adjacent items; `Shift`-click another; confirm the selection count and highlight. `Esc` or "clear selection" should empty it; "select all" should select the current filtered set.
+3. Drag a rubber-band rectangle on empty space in list or grid: hit items become selected (replacing); `Ctrl`-band-select should keep and append. Scroll first, then band-select again to confirm hit positions are not offset.
+4. Enter a very large directory (as many items as available; target 100,000): fast scrolling, `Ctrl`/`Shift` selection and switching all three views should stay responsive with no full-page stalls or wrong selections.
+5. Prepare a directory with ~5000 images (or as many as possible): switch repeatedly between Grid and Details, then quickly enter another directory; the app must not hang, crash or balloon memory. After leaving, returning to Grid must not show the old directory's thumbnails over the new contents.
+6. Bidirectional Explorer drag & drop: select a **temporary file** in the app, click "drag to Explorer", hover over a temp target directory in Explorer and release; try once each with no modifiers, `Ctrl`, `Shift`, `Alt`, and `Esc` to cancel. Record the copy/move/link effect Explorer shows. Then drag a temp file from Explorer into the app window; the app may only show "received…; an operation plan is created in phase E" and must not actually copy or move files.
 
-这六项都通过后，阶段 D 的设备退出条件即可标记为通过；第 6 项中的实际文件写入行为刻意不属于 D，留待阶段 E。
+Once all six pass, phase D's device exit criterion can be marked complete; the actual file writes in item 6 deliberately do not belong to D and wait for phase E.
 
 
-## 设备验收进度（2026-09-18，Villa）
+## Device acceptance progress (2026-09-18, Villa)
 
-| 项 | 状态 | 说明 |
+| Item | Status | Notes |
 |---|---|---|
-| 1. Details/List/Grid + 缩略图 | 通过 | `images-5k` 网格显示相同 1×1 fixture 色块（预期）；曾因 CRC 损坏出现「图片不可用」，已用 `46ad971` 修正生成脚本并重写目录内 PNG |
-| 2. 单击 / Ctrl / Shift / 全选 / 清除 | 通过 | |
-| 3. 框选 | 通过（此前已确认） | 含 focus 修复使启动即可 Ctrl+A（`97c58ab`） |
-| 4–5. 大目录虚拟化与 5000 图 | 通过 | `21e74c3`：虚拟列表需祖先确定像素高度；详情可滚完 5000；网格滚动/点选不卡 |
-| 6. Explorer 双向拖放 | 通过 | Villa 确认一开始已测过；入仍为提示-only（写文件属阶段 E） |
+| 1. Details/List/Grid + thumbnails | Pass | `images-5k` grid shows the same 1×1 fixture block (expected); a CRC-corruption "image unavailable" bug was fixed by `46ad971` (generator script fixed, PNGs rewritten) |
+| 2. Click / Ctrl / Shift / select all / clear | Pass | |
+| 3. Rubber-band select | Pass (confirmed earlier) | includes the focus fix enabling Ctrl+A at startup (`97c58ab`) |
+| 4–5. Large-dir virtualization & 5000 images | Pass | `21e74c3`: virtual list needs an ancestor with a definite pixel height; Details scrolls all 5000; Grid scroll/click does not stall |
+| 6. Explorer bidirectional drag & drop | Pass | Villa confirmed it was tested earlier; inbound remains hint-only (writing belongs to phase E) |
 
-**阶段 D 设备退出：完成（2026-09-18）。** 全面进入阶段 E。
+**Phase D device exit: complete (2026-09-18).** Full speed ahead into phase E.

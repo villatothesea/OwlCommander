@@ -1,12 +1,69 @@
 //! Command palette entries (standalone).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaletteAction {
-    NewTab, CloseTab, Up, Refresh, SelectAll, ClearSelection,
-    CopySelection, CutSelection, PasteClipboard, DeleteSelection,
-    RenameSelection, OpenSelection, HardLinkSelection, SymlinkSelection,
-    OpenRecycleBin, ToggleTheme, ToggleShowHidden, ToggleSortDirFirst,
-    OpenKeymap, OpenSettings, OpenRemote, ConfirmChooser, CancelChooser,
-    NewFile, NewFolder, BulkRename, FocusSearch,
+    NewTab,
+    CloseTab,
+    Up,
+    Refresh,
+    SelectAll,
+    ClearSelection,
+    CopySelection,
+    CutSelection,
+    PasteClipboard,
+    DeleteSelection,
+    RenameSelection,
+    OpenSelection,
+    OpenWith,
+    HardLinkSelection,
+    SymlinkSelection,
+    OpenRecycleBin,
+    ToggleTheme,
+    ToggleShowHidden,
+    ToggleSortDirFirst,
+    OpenKeymap,
+    OpenSettings,
+    OpenerRules,
+    OpenRemote,
+    ConfirmChooser,
+    CancelChooser,
+    NewFile,
+    NewFolder,
+    BulkRename,
+    FocusSearch,
+    CopyFullPath,
+    CopyParentPath,
+    CopyFileName,
+    CopyFileUrl,
+    ToggleHelp,
+    ToggleQuickLook,
+    EmptyRecycleBin,
+    RelSymlink,
+    BulkCreate,
+    ExtractArchive,
+    OpenSpotter,
+    InvertSelection,
+    Unyank,
+    PasteOverwrite,
+    CopyNameStem,
+    CopyDirUrl,
+    FollowSymlink,
+    RevealInExplorer,
+    RenameTab,
+    TabSwapPrev,
+    TabSwapNext,
+    TabPrev,
+    TabNext,
+    CancelSearch,
+    FindNext,
+    FindPrev,
+    CycleLinemode,
+    ToggleSortReverse,
+    ToggleSortSensitive,
+    RunShellCommand,
+    RunShellCommandBlock,
+    ToggleTasksPanel,
+    EmitDdsRefresh,
+    SpotFileDetails,
 }
 
 #[derive(Clone, Debug)]
@@ -19,38 +76,314 @@ pub struct PaletteItem {
 
 pub fn builtin_palette_items() -> Vec<PaletteItem> {
     vec![
-        item("新建页签", "Ctrl+T", "tab new", PaletteAction::NewTab),
-        item("关闭页签", "Ctrl+W", "tab close", PaletteAction::CloseTab),
-        item("上级目录", "Backspace", "up parent", PaletteAction::Up),
-        item("刷新", "Ctrl+R", "refresh", PaletteAction::Refresh),
-        item("全选", "Ctrl+A", "select all", PaletteAction::SelectAll),
-        item("清除选择", "Esc", "clear selection", PaletteAction::ClearSelection),
-        item("复制", "Ctrl+C", "copy", PaletteAction::CopySelection),
-        item("剪切", "Ctrl+X", "cut", PaletteAction::CutSelection),
-        item("粘贴", "Ctrl+V", "paste", PaletteAction::PasteClipboard),
-        item("删除", "Delete", "delete trash", PaletteAction::DeleteSelection),
-        item("重命名", "F2", "rename", PaletteAction::RenameSelection),
-        item("批量重命名", "", "bulk rename pattern", PaletteAction::BulkRename),
-        item("打开", "Enter", "open", PaletteAction::OpenSelection),
-        item("硬链接", "", "hardlink", PaletteAction::HardLinkSelection),
-        item("符号链接", "", "symlink", PaletteAction::SymlinkSelection),
-        item("新建文件", "", "new file", PaletteAction::NewFile),
-        item("新建文件夹", "", "new folder mkdir", PaletteAction::NewFolder),
-        item("打开回收站", "", "recycle bin trash", PaletteAction::OpenRecycleBin),
-        item("切换主题", "", "theme dark light", PaletteAction::ToggleTheme),
-        item("显示/隐藏隐藏项", "", "show hidden dotfiles", PaletteAction::ToggleShowHidden),
-        item("目录优先排序", "", "sort dir first", PaletteAction::ToggleSortDirFirst),
-        item("快捷键一览", "", "keymap", PaletteAction::OpenKeymap),
-        item("设置", "", "settings config yazi", PaletteAction::OpenSettings),
-        item("远程 / SFTP", "", "remote sftp ssh scp", PaletteAction::OpenRemote),
-        item("聚焦搜索", "Ctrl+F", "search find", PaletteAction::FocusSearch),
-        item("确认选择器", "Enter", "chooser confirm", PaletteAction::ConfirmChooser),
-        item("取消选择器", "Esc", "chooser cancel", PaletteAction::CancelChooser),
+        item("New tab", "Ctrl+T", "tab new", PaletteAction::NewTab),
+        item("Close tab", "Ctrl+W", "tab close", PaletteAction::CloseTab),
+        item("Parent directory", "Backspace", "up parent", PaletteAction::Up),
+        item("Refresh", "Ctrl+R", "refresh", PaletteAction::Refresh),
+        item("Select all", "Ctrl+A", "select all", PaletteAction::SelectAll),
+        item(
+            "Clear selection",
+            "Esc",
+            "clear selection",
+            PaletteAction::ClearSelection,
+        ),
+        item("Copy", "Ctrl+C", "copy", PaletteAction::CopySelection),
+        item("Cut", "Ctrl+X", "cut", PaletteAction::CutSelection),
+        item("Paste", "Ctrl+V", "paste", PaletteAction::PasteClipboard),
+        item(
+            "Delete",
+            "Delete",
+            "delete trash",
+            PaletteAction::DeleteSelection,
+        ),
+        item("Rename", "F2", "rename", PaletteAction::RenameSelection),
+        item(
+            "Bulk rename",
+            "",
+            "bulk rename pattern",
+            PaletteAction::BulkRename,
+        ),
+        item("Open", "Enter", "open", PaletteAction::OpenSelection),
+        item(
+            "Open with...",
+            "O",
+            "open with interactive",
+            PaletteAction::OpenWith,
+        ),
+        item("Hard link", "", "hardlink", PaletteAction::HardLinkSelection),
+        item("Symlink", "", "symlink", PaletteAction::SymlinkSelection),
+        item(
+            "Relative symlink",
+            "_",
+            "relative symlink",
+            PaletteAction::RelSymlink,
+        ),
+        item("New file", "", "new file", PaletteAction::NewFile),
+        item(
+            "New folder",
+            "",
+            "new folder mkdir",
+            PaletteAction::NewFolder,
+        ),
+        item(
+            "Bulk create",
+            "Shift+A",
+            "bulk create",
+            PaletteAction::BulkCreate,
+        ),
+        item(
+            "Opener rules",
+            "",
+            "opener rules open with",
+            PaletteAction::OpenerRules,
+        ),
+        item(
+            "Open Recycle Bin",
+            "",
+            "recycle bin trash",
+            PaletteAction::OpenRecycleBin,
+        ),
+        item(
+            "Empty Recycle Bin",
+            "Ctrl+Shift+B",
+            "empty recycle",
+            PaletteAction::EmptyRecycleBin,
+        ),
+        item(
+            "Extract zip",
+            "Ctrl+Shift+E",
+            "extract archive zip",
+            PaletteAction::ExtractArchive,
+        ),
+        item(
+            "Copy full path",
+            "Ctrl+Shift+C",
+            "copy path full",
+            PaletteAction::CopyFullPath,
+        ),
+        item(
+            "Copy parent directory",
+            "",
+            "copy parent dirpath",
+            PaletteAction::CopyParentPath,
+        ),
+        item(
+            "Copy file name",
+            "",
+            "copy filename name",
+            PaletteAction::CopyFileName,
+        ),
+        item(
+            "Copy file URL",
+            "",
+            "copy url file://",
+            PaletteAction::CopyFileUrl,
+        ),
+        item(
+            "Quick look",
+            "Ctrl+Shift+P",
+            "quick look peek preview",
+            PaletteAction::ToggleQuickLook,
+        ),
+        item(
+            "Quick jump",
+            "Ctrl+Shift+O",
+            "spotter zoxide cd jump",
+            PaletteAction::OpenSpotter,
+        ),
+        item("Keyboard help", "F1", "help keymap", PaletteAction::ToggleHelp),
+        item(
+            "Toggle theme",
+            "",
+            "theme dark light",
+            PaletteAction::ToggleTheme,
+        ),
+        item(
+            "Show/hide hidden items",
+            "",
+            "show hidden dotfiles",
+            PaletteAction::ToggleShowHidden,
+        ),
+        item(
+            "Directories first",
+            "",
+            "sort dir first",
+            PaletteAction::ToggleSortDirFirst,
+        ),
+        item("Keymap", "", "keymap", PaletteAction::OpenKeymap),
+        item(
+            "Settings",
+            "",
+            "settings config yazi",
+            PaletteAction::OpenSettings,
+        ),
+        item(
+            "Remote / SFTP",
+            "",
+            "remote sftp ssh scp",
+            PaletteAction::OpenRemote,
+        ),
+        item(
+            "Focus search",
+            "Ctrl+F",
+            "search find",
+            PaletteAction::FocusSearch,
+        ),
+        item(
+            "Confirm picker",
+            "Enter",
+            "chooser confirm",
+            PaletteAction::ConfirmChooser,
+        ),
+        item(
+            "Cancel picker",
+            "Esc",
+            "chooser cancel",
+            PaletteAction::CancelChooser,
+        ),
+        item(
+            "Invert selection",
+            "",
+            "invert selection toggle all",
+            PaletteAction::InvertSelection,
+        ),
+        item(
+            "Cancel copy/cut staging",
+            "Y",
+            "unyank cancel clipboard",
+            PaletteAction::Unyank,
+        ),
+        item(
+            "Force paste (overwrite)",
+            "",
+            "paste force overwrite",
+            PaletteAction::PasteOverwrite,
+        ),
+        item(
+            "Copy file name (no extension)",
+            "",
+            "copy name stem without ext",
+            PaletteAction::CopyNameStem,
+        ),
+        item(
+            "Copy directory URL",
+            "",
+            "copy dir url file://",
+            PaletteAction::CopyDirUrl,
+        ),
+        item(
+            "Go to link target",
+            "F",
+            "follow symlink target",
+            PaletteAction::FollowSymlink,
+        ),
+        item(
+            "Show in Explorer",
+            "",
+            "reveal explorer shell",
+            PaletteAction::RevealInExplorer,
+        ),
+        item(
+            "Rename tab",
+            "",
+            "tab rename title",
+            PaletteAction::RenameTab,
+        ),
+        item(
+            "Move tab left",
+            "{",
+            "tab swap prev left",
+            PaletteAction::TabSwapPrev,
+        ),
+        item(
+            "Move tab right",
+            "}",
+            "tab swap next right",
+            PaletteAction::TabSwapNext,
+        ),
+        item("Previous tab", "[", "tab prev", PaletteAction::TabPrev),
+        item("Next tab", "]", "tab next", PaletteAction::TabNext),
+        item(
+            "Cancel search",
+            "",
+            "cancel stop search escape",
+            PaletteAction::CancelSearch,
+        ),
+        item(
+            "Find next",
+            "n",
+            "find next arrow",
+            PaletteAction::FindNext,
+        ),
+        item(
+            "Find previous",
+            "N",
+            "find prev previous arrow",
+            PaletteAction::FindPrev,
+        ),
+        item(
+            "Cycle row info",
+            "",
+            "linemode size mtime btime permissions owner",
+            PaletteAction::CycleLinemode,
+        ),
+        item(
+            "Reverse sort order",
+            "S",
+            "sort reverse asc desc",
+            PaletteAction::ToggleSortReverse,
+        ),
+        item(
+            "Toggle case-sensitive sort",
+            "",
+            "sort sensitive case",
+            PaletteAction::ToggleSortSensitive,
+        ),
+        item(
+            "Run command",
+            ";",
+            "shell run command exec",
+            PaletteAction::RunShellCommand,
+        ),
+        item(
+            "Run command (capture output)",
+            ":",
+            "shell run block output",
+            PaletteAction::RunShellCommandBlock,
+        ),
+        item(
+            "Task panel",
+            "w",
+            "tasks jobs inspect cancel",
+            PaletteAction::ToggleTasksPanel,
+        ),
+        item(
+            "Broadcast DDS refresh",
+            "",
+            "dds emit refresh broadcast",
+            PaletteAction::EmitDdsRefresh,
+        ),
+        item(
+            "File details",
+            "",
+            "spot details metadata info",
+            PaletteAction::SpotFileDetails,
+        ),
     ]
 }
 
-fn item(label: &'static str, shortcut: &'static str, keywords: &'static str, action: PaletteAction) -> PaletteItem {
-    PaletteItem { label, shortcut, keywords, action }
+fn item(
+    label: &'static str,
+    shortcut: &'static str,
+    keywords: &'static str,
+    action: PaletteAction,
+) -> PaletteItem {
+    PaletteItem {
+        label,
+        shortcut,
+        keywords,
+        action,
+    }
 }
 
 pub fn filter_palette(items: &[PaletteItem], q: &str) -> Vec<PaletteItem> {
@@ -58,9 +391,13 @@ pub fn filter_palette(items: &[PaletteItem], q: &str) -> Vec<PaletteItem> {
     if q.is_empty() {
         return items.to_vec();
     }
-    items.iter().filter(|it| {
-        it.label.to_ascii_lowercase().contains(&q)
-            || it.keywords.to_ascii_lowercase().contains(&q)
-            || it.shortcut.to_ascii_lowercase().contains(&q)
-    }).cloned().collect()
+    items
+        .iter()
+        .filter(|it| {
+            it.label.to_ascii_lowercase().contains(&q)
+                || it.keywords.to_ascii_lowercase().contains(&q)
+                || it.shortcut.to_ascii_lowercase().contains(&q)
+        })
+        .cloned()
+        .collect()
 }

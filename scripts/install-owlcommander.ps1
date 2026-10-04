@@ -22,4 +22,4 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "Installed to: $InstallDir"
-Write-Host "Uninstall from: 设置 → 应用 → 已安装的应用，或 设置 → 关于 → 卸载"
+Write-Host "Uninstall from: Settings -> Apps -> Installed apps, or Settings -> About -> Uninstall"

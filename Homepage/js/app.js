@@ -37,7 +37,7 @@ if (stage) {
     }
     html += `<button class="scene-item" data-scene-id="${s.id}" role="tab" aria-selected="false">
         <span class="scene-num">${String(i + 1).padStart(2, '0')}</span>
-        <span class="scene-name">${s.zh}<small>${s.en}</small></span>
+        <span class="scene-name">${s.title}<small>${s.sub}</small></span>
       </button>`;
   });
   listEl.innerHTML = html;
@@ -68,10 +68,10 @@ if (stage) {
     const s = sceneMeta(id);
     metaEl.innerHTML = `
       <div class="meta-tag">${s.cat} · ${String(SCENES.indexOf(s) + 1).padStart(2, '0')} / ${SCENES.length}</div>
-      <h3>${s.zh}<span>${s.en}</span></h3>
+      <h3>${s.title}<span>${s.sub}</span></h3>
       <dl>
-        <div><dt>对应界面</dt><dd>${s.source}</dd></div>
-        <div><dt>说明</dt><dd>${s.note}</dd></div>
+        <div><dt>Interface</dt><dd>${s.source}</dd></div>
+        <div><dt>Notes</dt><dd>${s.note}</dd></div>
       </dl>`;
     mountEl.innerHTML = renderScene(id, mode);
     updateUrl();

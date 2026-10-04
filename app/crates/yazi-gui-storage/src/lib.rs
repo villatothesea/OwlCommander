@@ -36,12 +36,14 @@ impl LayoutStore {
         fs::write(
             &self.path,
             format!(
-                "version=1\nsidebar_visible={}\npreview_visible={}\ntask_dock_visible={}\nsidebar_width={}\npreview_width={}\n",
+                "version=1\nsidebar_visible={}\npreview_visible={}\ntask_dock_visible={}\nparent_pane_visible={}\nsidebar_width={}\npreview_width={}\nparent_pane_width={}\n",
                 layout.sidebar_visible,
                 layout.preview_visible,
                 layout.task_dock_visible,
+                layout.parent_pane_visible,
                 layout.sidebar_width,
                 layout.preview_width,
+                layout.parent_pane_width,
             ),
         )
     }

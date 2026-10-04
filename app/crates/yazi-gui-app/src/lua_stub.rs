@@ -14,7 +14,10 @@ impl LuaHostStub {
             return Err("empty script".into());
         }
         // Placeholder: echo + log. Real mlua eval is frozen pending deps.
-        let msg = format!("lua-stub: accepted {} bytes (mlua not linked)", trimmed.len());
+        let msg = format!(
+            "lua-stub: accepted {} bytes (mlua not linked)",
+            trimmed.len()
+        );
         self.last_eval = Some(trimmed.to_string());
         self.log.push(msg.clone());
         Ok(msg)

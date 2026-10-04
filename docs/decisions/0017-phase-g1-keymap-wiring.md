@@ -1,30 +1,30 @@
-# 0017：阶段 G1 — 已接线单键 keymap 生效
+# 0017: Phase G1 — wired single-key keymap takes effect
 
-日期：2026-09-18
+Date: 2026-09-18
 
-## 状态
+## Status
 
-**G1 有条件通过（2026-09-18 Villa）**：单键接线可用；快捷键统一清单后置，不继续扩 keymap。续 [0018](0018-phase-g2-config-theme.md)。
+**G1 conditionally accepted (2026-09-18 Villa)**: single-key wiring works; the unified shortcut list is deferred — do not keep expanding the keymap. Continue in [0018](0018-phase-g2-config-theme.md).
 
-历史：**G1 进行中**。G0 见 [0016](0016-phase-g-extensions-kickoff.md)。
+History: **G1 in progress**. G0 in [0016](0016-phase-g-extensions-kickoff.md).
 
-## 本切片必须交付
+## This slice must deliver
 
-1. 从嵌入的默认 `keymap-default.toml`（及可选用户 `%APPDATA%\yazi\config\keymap.toml`）构建**单键**绑定表；用户条目优先。
-2. 仅在**桌面 shell 焦点**下生效（地址栏/筛选/搜索/重命名/命令面板输入聚焦时不抢键）。
-3. 覆盖已实现的 run：`leave`/`enter`/`open`/`yank`/`yank --cut`/`paste`/`remove`/`remove --permanently`/`rename`/`refresh`/`escape`/`back`/`forward`/`arrow prev|next|top|bot`/`tab_create`/`tab_close`/`quit`/`close`。
-4. keymap 浏览面板增加「重新加载」；状态栏提示当前生效单键数量。
-5. 多键序列（如 `g g`）、插件 run、带 Ctrl/Alt 的 Yazi 和弦：**本切片不做**。
+1. Build a **single-key** binding table from the embedded default `keymap-default.toml` (plus an optional user `%APPDATA%\yazi\config\keymap.toml`); user entries win.
+2. Only active while the **desktop shell has focus** (must not steal keys when the address bar/filter/search/rename/command-palette input is focused).
+3. Cover the implemented runs: `leave`/`enter`/`open`/`yank`/`yank --cut`/`paste`/`remove`/`remove --permanently`/`rename`/`refresh`/`escape`/`back`/`forward`/`arrow prev|next|top|bot`/`tab_create`/`tab_close`/`quit`/`close`.
+4. Keymap browse panel gains "reload"; the status bar reports the number of active single keys.
+5. Multi-key sequences (e.g. `g g`), plugin runs, Yazi chords with Ctrl/Alt: **not in this slice**.
 
-## 约束
+## Constraints
 
-* `--locked --offline`；不改 `vendor/`；不引入完整 `yazi-config`
-* clippy `-D warnings`；启动给 Villa
+* `--locked --offline`; do not touch `vendor/`; do not pull in the full `yazi-config`
+* clippy `-D warnings`; hand the build to Villa
 
-## 手测
+## Manual test
 
-1. 点击文件列表获得焦点（不要停在输入框）
-2. `j` / `k` 上下移动选中；`h` 上级；`l` 或 `Enter` 打开
-3. `y` 复制、`x` 剪切、`p` 粘贴（有选中时）
-4. 点到筛选框再按 `j`，应输入字母而非移动选中
-5. `Ctrl+Shift+M` → 重新加载
+1. Click the file list to take focus (do not leave it in an input)
+2. `j` / `k` move selection; `h` goes up; `l` or `Enter` opens
+3. `y` copy, `x` cut, `p` paste (with a selection)
+4. Click into the filter box and press `j` — it should type the letter, not move the selection
+5. `Ctrl+Shift+M` → reload

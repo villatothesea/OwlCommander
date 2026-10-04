@@ -56,8 +56,8 @@ pub fn classify_name(name: &str) -> PreviewClass {
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "avif" | "bmp" | "dds" | "exr" | "gif" | "hdr" | "ico" | "jpeg" | "jpg" | "png"
-        | "qoi" | "svg" | "tga" | "tif" | "tiff" | "webp" => PreviewClass::Image,
+        "avif" | "bmp" | "dds" | "exr" | "gif" | "hdr" | "ico" | "jpeg" | "jpg" | "png" | "qoi"
+        | "svg" | "tga" | "tif" | "tiff" | "webp" => PreviewClass::Image,
         "pdf" => PreviewClass::Pdf,
         "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "wmv" | "mp3" | "wav" | "flac" | "aac"
         | "ogg" | "m4a" => PreviewClass::Video,
@@ -75,7 +75,7 @@ pub fn classify_name(name: &str) -> PreviewClass {
 }
 
 pub fn read_text_preview(path: &Path, max_bytes: usize) -> Result<(String, bool), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("无法读取：{e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read: {e}"))?;
     let truncated = bytes.len() > max_bytes;
     let slice = if truncated {
         &bytes[..max_bytes]
@@ -88,7 +88,7 @@ pub fn read_text_preview(path: &Path, max_bytes: usize) -> Result<(String, bool)
 pub fn read_pdf_summary(path: &Path) -> Result<String, String> {
     let (buf, size, truncated) = read_prefix(path, MAX_SCAN_BYTES)?;
     if !buf.starts_with(b"%PDF-") {
-        return Err("不是有效的 PDF（缺少 %PDF- 头）".into());
+        return Err("Not a valid PDF (missing %PDF- header)".into());
     }
     let header = buf
         .get(5..8)
@@ -96,24 +96,29 @@ pub fn read_pdf_summary(path: &Path) -> Result<String, String> {
         .unwrap_or("?");
     let latin = String::from_utf8_lossy(&buf);
     let mut lines = vec![
-        format!("PDF · 版本约 {header}"),
-        format!("大小：{}", format_bytes(size)),
+        format!("PDF · approx. version {header}"),
+        format!("Size: {}", format_bytes(size)),
     ];
     match count_pdf_pages(&latin) {
-        Some(n) => lines.push(format!("页数（估算）：{n}")),
-        None => lines.push("页数（估算）：未能从目录对象可靠解析".into()),
+        Some(n) => lines.push(format!("Pages (est.): {n}")),
+        None => lines.push("Pages (est.): cannot be reliably parsed from catalog objects".into()),
     }
     if let Some(title) = find_pdf_info_string(&latin, "/Title") {
-        lines.push(format!("标题：{title}"));
+        lines.push(format!("Title: {title}"));
     }
     if let Some(author) = find_pdf_info_string(&latin, "/Author") {
-        lines.push(format!("作者：{author}"));
+        lines.push(format!("Author: {author}"));
     }
     if truncated {
-        lines.push(format!("（仅扫描前 {}）", format_bytes(MAX_SCAN_BYTES as u64)));
+        lines.push(format!(
+            "(only the first {} scanned)",
+            format_bytes(MAX_SCAN_BYTES as u64)
+        ));
     }
     lines.push(String::new());
-    lines.push("首版不渲染页面。Enter /「打开」可用系统阅读器查看。".into());
+    lines.push(
+        "This version does not rasterize pages. Enter / Open views it in the system reader.".into(),
+    );
     Ok(lines.join("\n"))
 }
 
@@ -124,13 +129,14 @@ pub fn read_video_summary(path: &Path) -> Result<String, String> {
         .and_then(|e| e.to_str())
         .unwrap_or("?")
         .to_ascii_lowercase();
-    let kind = detect_media_container(&buf).unwrap_or("未知/未识别容器");
+    let kind = detect_media_container(&buf).unwrap_or("unknown/unrecognized container");
     let mut lines = vec![
-        format!("媒体 · 扩展名 .{ext}"),
-        format!("容器探测：{kind}"),
-        format!("大小：{}", format_bytes(size)),
+        format!("Media · extension .{ext}"),
+        format!("Container probe: {kind}"),
+        format!("Size: {}", format_bytes(size)),
         String::new(),
-        "首版不解码画面/音轨。Enter /「打开」可用系统播放器查看。".into(),
+        "This version does not decode video/audio. Enter / Open plays it in the system player."
+            .into(),
     ];
     let _ = &mut lines;
     Ok(lines.join("\n"))
@@ -144,50 +150,57 @@ pub fn read_archive_summary(path: &Path) -> Result<String, String> {
         .unwrap_or("?")
         .to_ascii_lowercase();
     let mut lines = vec![
-        format!("归档 · .{ext}"),
-        format!("大小：{}", format_bytes(size)),
+        format!("Archive · .{ext}"),
+        format!("Size: {}", format_bytes(size)),
     ];
-    if buf.starts_with(b"PK\x03\x04") || buf.starts_with(b"PK\x05\x06") || buf.starts_with(b"PK\x07\x08")
+    if buf.starts_with(b"PK\x03\x04")
+        || buf.starts_with(b"PK\x05\x06")
+        || buf.starts_with(b"PK\x07\x08")
     {
         let (count, names) = scan_zip_central_directory(&buf);
-        lines.push("格式：ZIP 族（含 jar/docx 等）".to_string());
-        lines.push(format!("中央目录条目（扫描到）：{count}"));
+        lines.push("Format: ZIP family (incl. jar/docx etc.)".to_string());
+        lines.push(format!("Central-directory entries (scanned): {count}"));
         if !names.is_empty() {
-            lines.push("样例条目：".into());
+            lines.push("Sample entries:".into());
             for name in names {
                 lines.push(format!("  - {name}"));
             }
         }
     } else if buf.starts_with(b"7z\xBC\xAF\x27\x1C") {
-        lines.push("格式：7z".into());
+        lines.push("Format: 7z".into());
     } else if buf.starts_with(b"Rar!\x1A\x07") {
-        lines.push("格式：RAR".into());
+        lines.push("Format: RAR".into());
     } else if buf.len() >= 262 && &buf[257..262] == b"ustar" {
-        lines.push("格式：tar".into());
+        lines.push("Format: tar".into());
     } else if buf.starts_with(&[0x1f, 0x8b]) {
-        lines.push("格式：gzip".into());
+        lines.push("Format: gzip".into());
     } else {
-        lines.push("格式：未能从文件头识别（仍可系统打开）".into());
+        lines.push("Format: unrecognized from the header (system open still works)".into());
     }
     if truncated {
-        lines.push(format!("（仅扫描前 {}）", format_bytes(MAX_SCAN_BYTES as u64)));
+        lines.push(format!(
+            "(only the first {} scanned)",
+            format_bytes(MAX_SCAN_BYTES as u64)
+        ));
     }
     lines.push(String::new());
-    lines.push("首版不列出完整树或解压。Enter /「打开」交给系统关联程序。".into());
+    lines.push("This version neither lists the full tree nor extracts. Enter / Open hands it to the associated program.".into());
     Ok(lines.join("\n"))
 }
 
 fn read_prefix(path: &Path, max_bytes: usize) -> Result<(Vec<u8>, u64, bool), String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("无法读取：{e}"))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read: {e}"))?;
     let size = meta.len();
     if size == 0 {
-        return Err("空文件".into());
+        return Err("Empty file".into());
     }
     let to_read = (size as usize).min(max_bytes);
-    let mut file = std::fs::File::open(path).map_err(|e| format!("无法打开：{e}"))?;
+    let mut file = std::fs::File::open(path).map_err(|e| format!("cannot open: {e}"))?;
     use std::io::Read as _;
     let mut buf = vec![0u8; to_read];
-    let n = file.read(&mut buf).map_err(|e| format!("无法读取：{e}"))?;
+    let n = file
+        .read(&mut buf)
+        .map_err(|e| format!("cannot read: {e}"))?;
     buf.truncate(n);
     Ok((buf, size, size as usize > max_bytes))
 }
@@ -206,7 +219,7 @@ fn format_bytes(n: u64) -> String {
 
 fn detect_media_container(buf: &[u8]) -> Option<&'static str> {
     if buf.len() >= 12 && &buf[4..8] == b"ftyp" {
-        return Some("ISO BMFF (mp4/mov/m4a 等)");
+        return Some("ISO BMFF (mp4/mov/m4a etc.)");
     }
     if buf.starts_with(b"RIFF") && buf.len() >= 12 && &buf[8..12] == b"AVI " {
         return Some("AVI");
@@ -334,7 +347,6 @@ fn find_pdf_info_string(latin: &str, key: &str) -> Option<String> {
     }
 }
 
-
 pub fn read_font_summary(path: &Path) -> Result<String, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     let ext = path
@@ -343,7 +355,7 @@ pub fn read_font_summary(path: &Path) -> Result<String, String> {
         .unwrap_or("?")
         .to_ascii_lowercase();
     Ok(format!(
-        "字体 · .{ext} · {} bytes\n（字形光栅化后置；可用「打开」交给系统预览）",
+        "Font · .{ext} · {} bytes\n(glyph rasterization deferred; Open hands it to the system preview)",
         meta.len()
     ))
 }
@@ -407,7 +419,7 @@ mod tests {
         )
         .unwrap();
         let summary = read_pdf_summary(&path).unwrap();
-        assert!(summary.contains("页数（估算）：1"), "{summary}");
+        assert!(summary.contains("Pages (est.): 1"), "{summary}");
         assert!(summary.contains("YaziGPUI Sample"), "{summary}");
         let _ = fs::remove_dir_all(&dir);
     }

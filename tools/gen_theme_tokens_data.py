@@ -31,54 +31,54 @@ SCALES = {
 
 # place, state, token key, flash region
 ROWS: list[tuple[str, str, str, str]] = [
-    ("标题栏", "日常", "title_bar.background", "titlebar"),
-    ("标题栏", "边框", "title_bar.border", "titlebar"),
-    ("顶栏工作区页签", "轨道", "app.workspace_tab.track", "workspace-tab-bar"),
-    ("顶栏工作区页签", "未选中", "app.workspace_tab.idle", "workspace-tab-idle"),
-    ("顶栏工作区页签", "选中", "app.workspace_tab.active", "workspace-tab-active"),
-    ("工具栏", "日常", "secondary.background", "toolbar"),
-    ("工具栏", "悬停", "secondary.hover.background", "toolbar"),
-    ("工具栏", "图标悬停", "app.toolbar.icon_hover", "toolbar"),
-    ("左坞页签", "轨道", "app.side_tab.track", "side-tab-bar"),
-    ("左坞页签", "选中", "app.side_tab.active", "side-tab-active"),
-    ("左坞页签", "悬停", "app.side_tab.hover", "side-tab-hover"),
-    ("左坞页签", "下划线", "app.side_tab.underline", "side-tab-underline"),
-    ("右坞页签", "轨道", "app.right_tab.track", "right-tab-bar"),
-    ("右坞页签", "选中", "app.right_tab.active", "right-tab-active"),
-    ("右坞页签", "悬停", "app.right_tab.hover", "right-tab-hover"),
-    ("面包屑栏", "轨道", "app.breadcrumb.bar", "breadcrumb-bar"),
-    ("面包屑段", "日常", "app.breadcrumb.text", "breadcrumb"),
-    ("面包屑段", "悬停", "app.breadcrumb.hover", "breadcrumb-hover"),
-    ("列表表头", "背景", "app.list.header.bg", "list-header"),
-    ("列表表头", "文字", "app.list.header.fg", "list-header"),
-    ("列表行", "日常", "list.background", "list-row"),
-    ("列表行", "斑马纹", "list.even.background", "list-even"),
-    ("列表行", "悬停", "list.hover.background", "list-row"),
-    ("列表行", "选中", "list.active.background", "list-selected"),
-    ("列表行", "选中描边", "list.active.border", "list-selected"),
-    ("列分割", "日常", "app.splitter", "column-split"),
-    ("侧栏树项", "日常", "sidebar.foreground", "sidebar-item"),
-    ("侧栏树项", "选中", "sidebar.accent.background", "sidebar-selected"),
-    ("右键菜单", "面板", "app.context_menu.bg", "context-menu"),
-    ("右键菜单项", "日常", "app.context_menu.fg", "context-menu-item"),
-    ("右键菜单项", "悬停", "app.context_menu.hover", "context-menu-hover"),
-    ("预览窗格", "背景", "app.preview.pane", "preview-pane"),
-    ("搜索框", "边框", "app.search.border", "search"),
-    ("主内容区", "日常", "background", "content"),
-    ("主文字", "日常", "foreground", "content"),
-    ("主按钮", "日常", "primary.background", "btn-primary"),
-    ("主按钮", "悬停", "primary.hover.background", "btn-primary"),
-    ("主按钮", "文字", "primary.foreground", "btn-primary"),
-    ("次按钮", "日常", "secondary.background", "btn-secondary"),
-    ("链接", "日常", "link.foreground", "link"),
-    ("输入框", "边框", "input.border", "input"),
-    ("状态栏", "日常", "status_bar.background", "statusbar"),
-    ("状态栏", "弱化文字", "muted.foreground", "statusbar"),
-    ("全局边框", "日常", "border", "chrome"),
-    ("危险", "日常", "danger.background", "semantic-danger"),
-    ("成功", "日常", "success.background", "semantic-success"),
-    ("警告", "日常", "warning.background", "semantic-warning"),
-    ("滚动条", "滑块", "scrollbar.thumb.background", "scrollbar"),
+    ("Titlebar", "normal", "title_bar.background", "titlebar"),
+    ("Titlebar", "border", "title_bar.border", "titlebar"),
+    ("Workspace tab", "track", "app.workspace_tab.track", "workspace-tab-bar"),
+    ("Workspace tab", "idle", "app.workspace_tab.idle", "workspace-tab-idle"),
+    ("Workspace tab", "active", "app.workspace_tab.active", "workspace-tab-active"),
+    ("Toolbar", "normal", "secondary.background", "toolbar"),
+    ("Toolbar", "hover", "secondary.hover.background", "toolbar"),
+    ("Toolbar", "icon hover", "app.toolbar.icon_hover", "toolbar"),
+    ("Left dock tab", "track", "app.side_tab.track", "side-tab-bar"),
+    ("Left dock tab", "active", "app.side_tab.active", "side-tab-active"),
+    ("Left dock tab", "hover", "app.side_tab.hover", "side-tab-hover"),
+    ("Left dock tab", "underline", "app.side_tab.underline", "side-tab-underline"),
+    ("Right dock tab", "track", "app.right_tab.track", "right-tab-bar"),
+    ("Right dock tab", "active", "app.right_tab.active", "right-tab-active"),
+    ("Right dock tab", "hover", "app.right_tab.hover", "right-tab-hover"),
+    ("Breadcrumb bar", "track", "app.breadcrumb.bar", "breadcrumb-bar"),
+    ("Breadcrumb segment", "normal", "app.breadcrumb.text", "breadcrumb"),
+    ("Breadcrumb segment", "hover", "app.breadcrumb.hover", "breadcrumb-hover"),
+    ("List header", "background", "app.list.header.bg", "list-header"),
+    ("List header", "text", "app.list.header.fg", "list-header"),
+    ("List row", "normal", "list.background", "list-row"),
+    ("List row", "zebra", "list.even.background", "list-even"),
+    ("List row", "hover", "list.hover.background", "list-row"),
+    ("List row", "selected", "list.active.background", "list-selected"),
+    ("List row", "selected border", "list.active.border", "list-selected"),
+    ("Column splitter", "normal", "app.splitter", "column-split"),
+    ("Sidebar item", "normal", "sidebar.foreground", "sidebar-item"),
+    ("Sidebar item", "selected", "sidebar.accent.background", "sidebar-selected"),
+    ("Context menu", "panel", "app.context_menu.bg", "context-menu"),
+    ("Context menu item", "normal", "app.context_menu.fg", "context-menu-item"),
+    ("Context menu item", "hover", "app.context_menu.hover", "context-menu-hover"),
+    ("Preview pane", "background", "app.preview.pane", "preview-pane"),
+    ("Search box", "border", "app.search.border", "search"),
+    ("Content", "normal", "background", "content"),
+    ("Body text", "normal", "foreground", "content"),
+    ("Primary button", "normal", "primary.background", "btn-primary"),
+    ("Primary button", "hover", "primary.hover.background", "btn-primary"),
+    ("Primary button", "text", "primary.foreground", "btn-primary"),
+    ("Secondary button", "normal", "secondary.background", "btn-secondary"),
+    ("Link", "normal", "link.foreground", "link"),
+    ("Input", "border", "input.border", "input"),
+    ("Status bar", "normal", "status_bar.background", "statusbar"),
+    ("Status bar", "muted text", "muted.foreground", "statusbar"),
+    ("Global border", "normal", "border", "chrome"),
+    ("Danger", "normal", "danger.background", "semantic-danger"),
+    ("Success", "normal", "success.background", "semantic-success"),
+    ("Warning", "normal", "warning.background", "semantic-warning"),
+    ("Scrollbar", "thumb", "scrollbar.thumb.background", "scrollbar"),
 ]
 
 
@@ -415,7 +415,7 @@ def main() -> None:
     groups: list[dict[str, object]] = []
 
     gpui = load_gpui_defaults()
-    groups.append({"label": "GPUI 默认", "themes": list(gpui.keys())})
+    groups.append({"label": "GPUI default", "themes": list(gpui.keys())})
     for name, mock in gpui.items():
         themes[name] = pack_from_mock(name, "gpui default-theme.json", mock)
 
@@ -427,13 +427,13 @@ def main() -> None:
             themes[name] = pack_from_mock(
                 name, "zeron-latest builtins.rs", zeron_palette_from_seed(seed)
             )
-        groups.append({"label": "Zeron 内置", "themes": zeron_names})
+        groups.append({"label": "Zeron built-in", "themes": zeron_names})
 
     themes["Kami"] = pack_from_mock("Kami", "Kami-main / app_settings", kami_mock(True))
     themes["Kami Light"] = pack_from_mock(
         "Kami Light", "Kami-main ivory #FAF9F5", kami_mock(False)
     )
-    groups.append({"label": "Kami 紙", "themes": ["Kami", "Kami Light"]})
+    groups.append({"label": "Kami", "themes": ["Kami", "Kami Light"]})
 
     payload = {
         "defaultTheme": "Default Light",

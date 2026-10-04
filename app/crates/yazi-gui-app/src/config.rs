@@ -40,15 +40,12 @@ impl Default for YaziConfigSummary {
     }
 }
 
-const DEFAULT_YAZI: &str = include_str!(
-    "../../../../vendor/yazi/yazi-config/preset/yazi-default.toml"
-);
-const DEFAULT_THEME_DARK: &str = include_str!(
-    "../../../../vendor/yazi/yazi-config/preset/theme-dark.toml"
-);
-const DEFAULT_THEME_LIGHT: &str = include_str!(
-    "../../../../vendor/yazi/yazi-config/preset/theme-light.toml"
-);
+const DEFAULT_YAZI: &str =
+    include_str!("../../../../vendor/yazi/yazi-config/preset/yazi-default.toml");
+const DEFAULT_THEME_DARK: &str =
+    include_str!("../../../../vendor/yazi/yazi-config/preset/theme-dark.toml");
+const DEFAULT_THEME_LIGHT: &str =
+    include_str!("../../../../vendor/yazi/yazi-config/preset/theme-light.toml");
 
 pub fn user_yazi_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("yazi.toml"))
@@ -81,7 +78,7 @@ pub fn load_yazi_config() -> YaziConfigSummary {
             }
             Err(error) => summary
                 .warnings
-                .push(format!("无法读取 {}: {error}", path.display())),
+                .push(format!("cannot read {}: {error}", path.display())),
         }
     }
     if let Some(path) = user_theme_path()
@@ -97,7 +94,7 @@ pub fn load_yazi_config() -> YaziConfigSummary {
             }
             Err(error) => summary
                 .warnings
-                .push(format!("无法读取 {}: {error}", path.display())),
+                .push(format!("cannot read {}: {error}", path.display())),
         }
     }
     summary.source_label = sources.join(" + ");
@@ -231,7 +228,7 @@ fn parse_string(value: &str) -> Option<String> {
 
 pub fn format_summary(summary: &YaziConfigSummary) -> String {
     format!(
-        "来源：{}\n\
+        "Source: {}\n\
 show_hidden = {}\n\
 sort_by = {}  reverse = {}  dir_first = {}\n\
 linemode = {}\n\
@@ -264,7 +261,8 @@ mod tests {
 
     #[test]
     fn default_hides_hidden() {
-        let summary = load_yazi_config();
+        let mut summary = YaziConfigSummary::default();
+        apply_yazi_text(&mut summary, DEFAULT_YAZI, "default");
         assert!(!summary.show_hidden);
         assert_eq!(summary.sort_by, "alphabetical");
     }
@@ -292,8 +290,16 @@ pub fn write_user_mgr_overrides(summary: &YaziConfigSummary) -> Result<PathBuf, 
         "# Written by YaziGPUI (session overrides)\n[mgr]\nshow_hidden = {}\nsort_by = \"{}\"\nsort_reverse = {}\nsort_dir_first = {}\n",
         if summary.show_hidden { "true" } else { "false" },
         summary.sort_by,
-        if summary.sort_reverse { "true" } else { "false" },
-        if summary.sort_dir_first { "true" } else { "false" },
+        if summary.sort_reverse {
+            "true"
+        } else {
+            "false"
+        },
+        if summary.sort_dir_first {
+            "true"
+        } else {
+            "false"
+        },
     );
     std::fs::write(&path, body).map_err(|e| format!("write: {e}"))?;
     Ok(path)

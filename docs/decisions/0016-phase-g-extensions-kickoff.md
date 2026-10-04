@@ -1,44 +1,44 @@
-# 0016：阶段 G Yazi 扩展完整性 — 开干范围
+# 0016: Phase G — Yazi extension completeness, kickoff scope
 
-日期：2026-09-18
+Date: 2026-09-18
 
-## 状态
+## Status
 
-**G0 进行中**。阶段 F 见 [0015](0015-phase-f-preview-acceptance.md)。
+**G0 in progress**. Phase F in [0015](0015-phase-f-preview-acceptance.md).
 
-## 目标（整阶段）
+## Goal (whole phase)
 
-按 `delivery-plan` / `yazi-compatibility.md`：config/keymap/theme import、Lua host、GuiView IR、DDS/chooser、插件清单与 contract tests。
+Per `delivery-plan` / `yazi-compatibility.md`: config/keymap/theme import, Lua host, GuiView IR, DDS/chooser, plugin manifest and contract tests.
 
-## G0 必须交付（本切片）
+## G0 must deliver (this slice)
 
-不做完整 `yazi-config` / mlua 接入。本切片只交付：
+No full `yazi-config` / mlua integration. This slice only delivers:
 
-1. **命令面板**：`Ctrl+Shift+K` 打开；按标签过滤；Enter 执行已接线的 shell 命令（含现有 Command registry 与常用文件操作）。
-2. **keymap 只读浏览**：`Ctrl+Shift+M` 打开；嵌入上游默认 `keymap-default.toml` 的 `[mgr]` 条目；若存在用户 `%APPDATA%\yazi\config\keymap.toml` 则叠加显示来源；标注「已接线 / 未接线」。
-3. **文档**：本文件 + F 退出 [0015]；`delivery-plan` F/G 行更新。
+1. **Command palette**: opens on `Ctrl+Shift+K`; filters by label; Enter runs an already-wired shell command (covering the existing Command registry and common file operations).
+2. **Read-only keymap browser**: opens on `Ctrl+Shift+M`; shows `[mgr]` entries from the embedded upstream `keymap-default.toml`; overlays and marks source when a user `%APPDATA%\yazi\config\keymap.toml` exists; labels each entry "wired / unwired".
+3. **Docs**: this file + the F exit [0015]; `delivery-plan` F/G rows updated.
 
-## 后续切片（G1+，本提交可不做）
+## Later slices (G1+, not required in this commit)
 
-* 完整 `KeyboardProfile::Yazi` → GPUI Action 注册与用户 overlay 热加载
-* `yazi.toml` / theme import 与 settings UI
-* Lua host（mlua）+ 最小功能插件
-* GuiView IR、DDS、chooser、插件清单与 contract tests
+* Full `KeyboardProfile::Yazi` → GPUI Action registration and user overlay hot-reload
+* `yazi.toml` / theme import and settings UI
+* Lua host (mlua) + a minimal functional plugin
+* GuiView IR, DDS, chooser, plugin manifest and contract tests
 
-## 约束
+## Constraints
 
-* `--locked --offline`；不改 `vendor/`
-* 不引入完整 `yazi-config` / `yazi-plugin` workspace 成员（除非另开决策）
-* 未接线的 Yazi `run` 只展示，不假装已执行
-* clippy `-D warnings`；改完启动给 Villa 看
+* `--locked --offline`; do not touch `vendor/`
+* Do not pull in the full `yazi-config` / `yazi-plugin` workspace members (unless a separate decision opens that)
+* Unwired Yazi `run`s are displayed only — never pretend they executed
+* clippy `-D warnings`; hand the build to Villa when done
 
-## 验收手测
+## Acceptance manual test
 
-1. `Ctrl+Shift+K` → 输入 `preview` → Enter 切换预览面板
-2. `Ctrl+Shift+K` → `copy` / 复制 → 对选中项 yank
-3. Esc 关闭面板
-4. `Ctrl+Shift+M` → 能看到默认 keymap 列表与接线标记；有用户文件时标明 `user`
+1. `Ctrl+Shift+K` → type `preview` → Enter toggles the preview panel
+2. `Ctrl+Shift+K` → `copy` → yanks the selection
+3. Esc closes the palette
+4. `Ctrl+Shift+M` → default keymap list with wiring markers; marks `user` when a user file exists
 
-## G0 手测
+## G0 manual check
 
-Villa 确认（2026-09-18）：命令面板与 keymap 浏览均可打开。用途说明后议；续 [0017](0017-phase-g1-keymap-wiring.md)。
+Villa confirmed (2026-09-18): both the command palette and the keymap browser open. Purpose review deferred; continue in [0017](0017-phase-g1-keymap-wiring.md).

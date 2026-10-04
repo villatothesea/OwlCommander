@@ -1,537 +1,537 @@
-# Yazi 派生能力 vs GUI 缺口清单
+# Yazi-derived capabilities vs GUI gap list
 
-> 生成说明：基于 `examples/dock/src/yazi_*.rs` 与 `main.rs` / `left_dock.rs` / `app_settings.rs` / `settings_*` 对照。  
-> 未在 `VibeCoding` 下发现完整上游 yazi 源码树；本清单以 dock 内 yazi 派生模块 + 注释/keymap/ops 枚举为准。  
-> 「GUI 现状」口径：**无实现** = 模块缺失或仅 stub；**有代码无入口** = 逻辑已接线但工具栏/菜单/设置/状态栏无明显操作入口；**部分入口** = 仅快捷键/命令面板/隐蔽手势之一可达。
+> Generation notes: based on `examples/dock/src/yazi_*.rs` cross-checked against `main.rs` / `left_dock.rs` / `app_settings.rs` / `settings_*`.
+> No complete upstream yazi source tree was found under `VibeCoding`; this list is based on the yazi-derived modules inside dock plus their comment/keymap/ops enumerations.
+> "GUI status" scale: **not implemented** = module missing or stub-only; **code, no entry** = logic wired but no visible toolbar/menu/settings/status-bar entry; **partial entry** = reachable via only one of shortcut/command palette/hidden gesture.
 
-本文把每条能力拆成「作用 + 案例场景 + GUI 现状 + 建议操作入口」，方便产品补入口时按场景验收，而不是只对着模块名打勾。
-
----
-
-## 第二轮：完整上游源码对照（vendor/yazi 已就位后）
-
-> 完整上游（`vendor/yazi`，锁定 `a228e69…`，含全部 `yazi-*` crate）与 dock 的逐命令/子系统对照。
-> 决策依据：`docs/decisions/0026-plugin-runtime-and-argv-surface.md`。
-
-**本轮已落地**：
-
-- 选择与暂存：`unyank`（Y）、反选（I）、清除选择、粘贴冲突对话框（跳过/覆盖/重命名 = `paste --force` 等价）
-- 查找/过滤：`n`/`N` find 巡航、`escape --search` 等价取消、follow 符号链接（F）
-- 复制变体：`name_without_ext`、`dirurl`、复制父目录/文件名/file URL 下拉
-- 标签：重命名、左移/右移（`{`/`}`）、上/下页签（`[`/`]`）
-- 排序/linemode：`btime`/`natural`/`random`/`sensitive`/`translit`/`sort_fallback` 接入 `yazi_cfg`；linemode 增加 `btime`（创建时间）
-- `shell` 命令条：`;` 后台运行、`:`/`--block` 阻塞捕获输出；`$0..$9`/`$@` 占位符；命令历史（最近 5 条可点回填）
-- 任务面板：进程任务输出尾部展示（inspect）+ 取消（`w` / `tasks:inspect`）
-- DDS/argv：`OwlCommander.exe [path]`、`--reveal <file>`、`--emit <kind> [payload]`；单实例检测 + 转发；`reveal`/`cd` 事件入 `poll_dds`；周期轮询
-- Spot 详情：右栏「详情」页（名称/路径/类型/大小/时间/属性/链接目标）
-- 驱动器/位置：状态栏驱动器行（容量条 + 右键 shell 菜单）
-- 应用回收站浮层：枚举软删除槽位、逐项还原/彻底删除（带确认）、清空；系统回收站仍可跳转 Explorer（`trash:` 作为真正可浏览 VFS 域仍需 IShellFolder 枚举，见下）
-- 路径补全：地址栏编辑时按 `dir\prefix` 列目录候选（目录优先、封顶 12 条），点击直达
-- Opener 规则编辑：命令面板「Opener 规则」浮层 —— 列表查看、行级删除、`名称;扩展名;命令模板` 单行新增，回写 `yazi.toml` 的 `[[opener.*]]` 段
-
-**明确缓议（不进入兼容承诺，见 0026）**：
-
-- Lua/mlua 插件运行时与 `ya pkg`/`pub`/`sub`/`cache`；内部保留 provider seam，后续如需要走外部进程插件模型
-- 完整 `ya` CLI 套件
-
-**结构项（2026-09-27 已落地大部分）**：
-
-- ~~`trash:` 可浏览域~~ 已落地为两段式回收站浮层：应用软删除槽位 + 系统回收站（`win_recycle.rs` 经 Shell.Application COM 桥枚举/还原/彻底删除，列名按本机 locale 自适应）。`trash:` scheme 从地址栏路由到该浮层。
-- ~~shell 命令名补全~~ 已落地：`yazi_cli::command_candidates` 扫 `PATH`×`PATHEXT` 懒缓存，命令条弹候选列表。
-- ~~归档浏览 provider~~ 已落地（0029）：`PaneProvider` 枚举（Local/Remote/Archive）替换窗格裸存 `RemoteSession`；zip 双击即进入 `archive://<zip>!<inner>` 虚拟目录（`yazi_archive.rs` 真中央目录解析），面包屑/上级/历史可用，Ctrl+C 暂存归档项→本地窗格粘贴即解压；压缩包内改名/删除/新建/粘贴全部按只读拦截。
-- ~~scheduler 语义对齐~~ 已落地为 `yazi_ops` 派发队列（0027）：单 worker 串行 + `submit`/`drain_events` + 任务行取消；批量删除/彻底删除/回收站还原清空/批量改名走队列，微操作（单改名/mkdir/touch）走 `run_sync` 内联派发。
-- 已一并落地：opener 多规则匹配 + `O`/命令面板「打开方式」选择浮层；DDS `yank`/`trash`/`quit` 事件；`clippy -D warnings` 清零。
-
-**仍留待**：
-
-- ~~`sftp://` 远程列表进主窗格~~ 已落地（0028）：窗格级远程模式——地址栏 `sftp://` 直接把活动窗格切到远程，`MidColumnPanel.remote` 存会话（0029 起窗格改持 `PaneProvider` 枚举）、`self.path` 存 `sftp://…` URL；列举走后台线程异步回填；进入/上级/历史/面包屑均可用；mkdir/重命名/删除（永久，远程无回收站）走远程执行器；复制+粘贴实现下载（远程→本地）与上传（本地→远程）。
-- 调度器目前是单 worker 串行；同目的地锁/并发池属后续细化（0027 已注记）。
-- 远程窗格的边角缺口：远程文件预览（需拉取缓存）、远程→远程传输、远程拖拽投放。
-- ~~归档内文件预览落空~~ 已落地（0030）：预览面板经 `PreviewTarget` 分发，归档文件异步解压到 `%TEMP%/owl-archive-preview/<hash>`（key = zip 路径+len+mtime+inner path，256MB 上限）后按本地文件预览；归档内目录/远程项显示提示而非误报读取错误；详情 footer 与 spot 详情页改走 provider 元数据。
-
-**TUI 专属、不适用**：`yazi-term`/`tty`/`emulator`/`adapter`（图像协议）、`suspend`、`passthrough`、终端 mouse/dnd 事件、`quit --cwd-file` 的 shell wrapper。
+Each capability is broken down as "purpose + example scenario + GUI status + suggested entry" so product-side entry additions can be accepted per scenario instead of checking off module names.
 
 ---
 
-## 高优先级缺口（先补入口）
+## Round two: full upstream source comparison (after vendor/yazi landed)
 
-下列项已有较完整逻辑，但日常鼠标/工具栏路径仍绕或看不见，建议优先补显式入口：
+> Command/subsystem-level comparison between the full upstream (`vendor/yazi`, pinned `a228e69…`, all `yazi-*` crates) and dock.
+> Decision basis: `docs/decisions/0026-plugin-runtime-and-argv-surface.md`.
 
-1. ~~内容搜索 rg~~ 已落地：搜索框内新增「名/文」模式芯片，左键点击即切换（右键切换保留）。
-2. ~~批量重命名~~ 已落地：工具栏「批量重命名」按钮直接打开覆盖层。
-3. **路径变体复制**（父目录 / 文件名 / file URL）：经命令面板可达（工具栏已有命令面板入口）；右键菜单项枚举化留待后续。
-4. ~~SFTP `test_connect` / `sftp_batch` / `update_bookmark`~~ 已落地：远程浮层新增「测试连接」「窗格打开」按钮与 `;` 分隔批处理输入行；书签保存本为 upsert。
-5. ~~外部工具探测~~ 已落地：设置 · 操作 页底新增「依赖检测」卡片（fd/rg/poppler/ffmpeg/OpenSSH 实测可用性+安装提示）。`preview_*` toml 参数因预览渲染未消费而未暴露开关。
-6. ~~DDS `emit_dds_refresh`~~：命令面板「广播 DDS 刷新」已接线（先前批次）。
-7. ~~Spotter / zoxide / Which-key / 可视模式~~：命令面板项已全，工具栏新增「命令面板」按钮即鼠标发现路径。
-8. ~~命令面板与快捷键一览~~ 已落地：工具栏新增「命令面板」「快捷键一览」常驻按钮。
+**Landed this round**:
+
+- Selection & staging: `unyank` (Y), invert selection (I), clear selection, paste-conflict dialog (skip/overwrite/rename = `paste --force` equivalent)
+- Find/filter: `n`/`N` find cycling, `escape --search` equivalent cancel, follow symlink (F)
+- Copy variants: `name_without_ext`, `dirurl`, copy parent-dir/file-name/file-URL dropdown
+- Tabs: rename, move left/right (`{`/`}`), prev/next tab (`[`/`]`)
+- Sort/linemode: `btime`/`natural`/`random`/`sensitive`/`translit`/`sort_fallback` wired into `yazi_cfg`; linemode gains `btime` (creation time)
+- `shell` command line: `;` background run, `:`/`--block` blocking output capture; `$0..$9`/`$@` placeholders; command history (last 5 clickable to refill)
+- Task pane: process-task output tail display (inspect) + cancel (`w` / `tasks:inspect`)
+- DDS/argv: `OwlCommander.exe [path]`, `--reveal <file>`, `--emit <kind> [payload]`; single-instance detection + forwarding; `reveal`/`cd` events into `poll_dds`; periodic polling
+- Spot details: right-rail "Details" page (name/path/type/size/times/attributes/link target)
+- Drives/locations: status-bar drive row (capacity bar + right-click shell menu)
+- In-app Recycle Bin overlay: enumerates soft-deleted slots, per-item restore/permanent delete (with confirm), empty; system Recycle Bin can still jump to Explorer (`trash:` as a real browsable VFS domain still needs IShellFolder enumeration, see below)
+- Path completion: while editing the address bar, `dir\prefix` lists directory candidates (dirs first, capped at 12), click to navigate
+- Opener rule editing: command palette "Opener rules" overlay — list view, per-row delete, single-line add in `name;ext;command-template` form, writes back to `yazi.toml`'s `[[opener.*]]` sections
+
+**Explicitly deferred (not part of the compatibility promise, see 0026)**:
+
+- The Lua/mlua plugin runtime and `ya pkg`/`pub`/`sub`/`cache`; the provider seam is kept internally — if needed later, prefer an external-process plugin model
+- The full `ya` CLI suite
+
+**Structural items (mostly landed 2026-09-27)**:
+
+- ~~`trash:` browsable domain~~ landed as a two-part Recycle Bin overlay: app soft-delete slots + system Recycle Bin (`win_recycle.rs` enumerates/restores/permanently deletes through a Shell.Application COM bridge; column names adapt to the machine locale). The `trash:` scheme routes from the address bar to that overlay.
+- ~~shell command-name completion~~ landed: `yazi_cli::command_candidates` scans `PATH`×`PATHEXT` with a lazy cache; the command bar pops a candidate list.
+- ~~archive browsing provider~~ landed (0029): the `PaneProvider` enum (Local/Remote/Archive) replaced the pane's bare `RemoteSession` storage; double-clicking a zip enters an `archive://<zip>!<inner>` virtual directory (`yazi_archive.rs` real central-directory parsing); breadcrumb/up/history work; Ctrl+C stages an archive entry → pasting into a local pane extracts it; rename/delete/create/paste inside an archive are all blocked as read-only.
+- ~~scheduler semantic alignment~~ landed as the `yazi_ops` dispatch queue (0027): single-worker serial + `submit`/`drain_events` + task-row cancel; bulk delete/permanent delete/recycle restore+empty/bulk rename go through the queue, micro-ops (single rename/mkdir/touch) dispatch inline via `run_sync`.
+- Also landed: opener multi-rule matching + `O`/command-palette "Open with" chooser overlay; DDS `yank`/`trash`/`quit` events; `clippy -D warnings` clean.
+
+**Still outstanding**:
+
+- ~~`sftp://` remote listing into the main pane~~ landed (0028): pane-level remote mode — typing `sftp://` in the address bar switches the active pane to remote, `MidColumnPanel.remote` holds the session (from 0029 the pane holds a `PaneProvider` enum), `self.path` holds the `sftp://…` URL; listings fill in asynchronously on a background thread; enter/up/history/breadcrumb all work; mkdir/rename/delete (permanent — no remote recycle bin) go through the remote executor; copy+paste implements download (remote→local) and upload (local→remote).
+- The dispatcher is currently single-worker serial; same-destination locking/concurrency pools are future refinements (noted in 0027).
+- Remote-pane corner gaps: remote file preview (needs a fetch cache), remote→remote transfers, remote drop targets.
+- ~~previewing files inside archives falling through~~ landed (0030): the preview panel dispatches through `PreviewTarget`; archive files are extracted asynchronously into `%TEMP%/owl-archive-preview/<hash>` (key = zip path+len+mtime+inner path, 256 MB cap) and then previewed as local files; archive directories/remote entries show a notice instead of a false read error; the details footer and spot-details page now go through provider metadata.
+
+**TUI-only, not applicable**: `yazi-term`/`tty`/`emulator`/`adapter` (image protocols), `suspend`, `passthrough`, terminal mouse/dnd events, the `quit --cwd-file` shell wrapper.
 
 ---
 
-## 0. 模块一览
+## High-priority gaps (add entries first)
 
-| 模块 | 体量（约） | 角色 | 备注 |
+The items below have fairly complete logic but the everyday mouse/toolbar path is still indirect or invisible; add explicit entries first:
+
+1. ~~content search (rg)~~ landed: the search bar gained a "name/content" mode chip; left-click toggles (right-click kept).
+2. ~~bulk rename~~ landed: the toolbar "Bulk rename" button opens the overlay directly.
+3. **Path-variant copy** (parent dir / file name / file URL): reachable via the command palette (toolbar already has a palette entry); context-menu items left for later.
+4. ~~SFTP `test_connect` / `sftp_batch` / `update_bookmark`~~ landed: the remote overlay gained "Test connection" and "Open in pane" buttons plus a `;`-separated batch input; bookmark save was already upsert.
+5. ~~external-tool probing~~ landed: Settings · Operations gained a "Dependency check" card (fd/rg/poppler/ffmpeg/OpenSSH real availability + install hints). `preview_*` toml params are not exposed because the preview renderer doesn't consume them yet.
+6. ~~DDS `emit_dds_refresh`~~: the command palette "Broadcast DDS refresh" is wired (earlier batch).
+7. ~~Spotter / zoxide / Which-key / visual mode~~: command-palette items complete; the new toolbar "Command palette" button is the mouse discovery path.
+8. ~~command palette & shortcut reference~~ landed: the toolbar gained permanent "Command palette" and "Keyboard shortcuts" buttons.
+
+---
+
+## 0. Module overview
+
+| Module | Size (approx) | Role | Notes |
 |---|---|---|---|
-| `yazi_keymap.rs` | ~380 行 | `WiredCommand`、单键/动态绑定、which-key 文案 | 已接线到 GPUI KeyBinding |
-| `yazi_palette.rs` | ~80 行 | `PaletteAction` + 内置命令面板项 | `run_palette_action` 全覆盖 |
-| `yazi_cfg.rs` | ~770 行 | `yazi.toml`/`theme.toml` 读写、opener、sort/linemode 循环 | 设置页仅暴露子集 |
-| `yazi_ops.rs` | ~180 行 | 批量重命名、唯一子路径、回收站 stage/restore | 主程序另有本地 recycle 包装 |
-| `yazi_preview.rs` | ~1050 行 | 文本/PDF/视频/压缩包/Office/字体预览与翻页 | 预览翻页有 `[`/`]` 与预览内按钮 |
-| `yazi_search.rs` | ~430 行 | 名称搜索（fd/walker）与内容搜索（rg） | 内容搜索入口较隐蔽 |
-| `yazi_remote.rs` | ~700 行 | SFTP 会话、书签、上下传、mkdir/rm/rename、窗格 provider | 已挂 UI（含窗格模式） |
-| `yazi_frecency.rs` | ~135 行 | 访问频次记录与查询 | 供 Spotter 使用 |
-| `yazi_dds.rs` | ~145 行 | 本地 DDS/ya-emit UDP hub + drop 文件夹 | 轮询有；**主动广播无按钮** |
-| `yazi_chooser.rs` | ~93 行 | `--chooser-file` / `--chooser-cwd` | CLI 模式 + 横幅，非日常 GUI |
-| `yazi_vfs.rs` | ~74 行 | `Location`/`ListingError`/`probe_local` | **偏 stub**，未成统一导航模型 |
+| `yazi_keymap.rs` | ~380 lines | `WiredCommand`, single-key/dynamic bindings, which-key copy | wired to GPUI KeyBinding |
+| `yazi_palette.rs` | ~80 lines | `PaletteAction` + built-in palette items | `run_palette_action` covers all |
+| `yazi_cfg.rs` | ~770 lines | `yazi.toml`/`theme.toml` read/write, opener, sort/linemode cycling | settings page exposes a subset |
+| `yazi_ops.rs` | ~180 lines | bulk rename, unique sub-paths, recycle stage/restore | main also has a local recycle wrapper |
+| `yazi_preview.rs` | ~1050 lines | text/PDF/video/archive/Office/font preview and paging | preview paging via `[`/`]` and in-preview buttons |
+| `yazi_search.rs` | ~430 lines | name search (fd/walker) and content search (rg) | content-search entry is hidden |
+| `yazi_remote.rs` | ~700 lines | SFTP session, bookmarks, up/download, mkdir/rm/rename, pane provider | wired to UI (incl. pane mode) |
+| `yazi_frecency.rs` | ~135 lines | visit-frequency record and query | feeds the Spotter |
+| `yazi_dds.rs` | ~145 lines | local DDS/ya-emit UDP hub + drop folder | polling exists; **no broadcast button** |
+| `yazi_chooser.rs` | ~93 lines | `--chooser-file` / `--chooser-cwd` | CLI mode + banner, not everyday GUI |
+| `yazi_vfs.rs` | ~74 lines | `Location`/`ListingError`/`probe_local` | **mostly stub**, not the unified navigation model |
 
 ---
 
-## 1. 导航与浏览
+## 1. Navigation and browsing
 
-### Spotter 快速跳转（`OpenSpotter` / Ctrl+Shift+O）
-- **作用**：在大量项目目录之间用模糊匹配快速落到目标 cwd，不必一层层点树或背路径。结果会合并 frecency 命中，常用目录会排得更靠前，比资源管理器地址栏或单纯「最近使用」更适合多仓库并行。相对现有 GUI，它把「想起名字就能去」做成一次覆盖层完成的动作。
-- **案例场景**：例如你同时维护 `OwlCommander`、`gpui-component` 与若干客户交付目录，想立刻去 `...\Assets\gpui-component-061-run\examples\dock`。没有显式「跳转」按钮时，只能记 Ctrl+Shift+O 或从命令面板翻；新人鼠标党往往先去侧栏硬点。补上工具栏「跳转」后：点按钮 → 输入 `dock` → 回车进入，并可在设置页看到快捷键说明。
-- **GUI现状**：部分入口
-- **建议操作入口**：工具栏增加「跳转」按钮；设置页说明快捷键；命令面板保留同名项
+### Spotter quick jump (`OpenSpotter` / Ctrl+Shift+O)
+- **Purpose**: fuzzy-jump to a target cwd among many project directories without clicking through a tree or memorizing paths. Results merge frecency hits so frequently used directories rank higher — better for parallel multi-repo work than the Explorer address bar or a plain "recent" list. Compared with the current GUI, it turns "remember a name, go there" into a single overlay action.
+- **Scenario**: you maintain `OwlCommander`, `gpui-component` and several customer-delivery trees and want `...\Assets\gpui-component-061-run\examples\dock` right now. Without an explicit "jump" button you must remember Ctrl+Shift+O or dig through the command palette; mouse-first users end up clicking through the sidebar. After adding a toolbar "Jump": click → type `dock` → Enter, with the shortcut explained in settings.
+- **GUI status**: partial entry
+- **Suggested entry**: toolbar "Jump" button; shortcut documented in settings; keep the same-named palette item
 
-### Frecency 访问记录（`yazi_frecency::record_visit/query`）
-- **作用**：静默记录当前工作目录的访问频次与时间，供 Spotter 等跳转 UI 做排序加权。解决「上周常去的路径今天还要重新找」的问题，比纯书签更贴近真实使用热度，又不强迫用户手动收藏每一个临时目录。
-- **案例场景**：例如你连续三天都在 `D:\MyWords\VibeCoding\OwlCommander\docs` 改文档，第四天 Spotter 输入 `docs` 时该路径应靠前。没有侧栏「最近位置」时，用户感知不到 frecency 在工作，会以为只有自己记得路径。补入口后：打开 Spotter 即可受益；可选在侧栏增加「最近位置」段，一点即跳。
-- **GUI现状**：部分入口
-- **建议操作入口**：随 Spotter；可选「最近位置」侧栏段
+### Frecency visit log (`yazi_frecency::record_visit/query`)
+- **Purpose**: silently records visit frequency and recency of working directories to weight Spotter-style jump ranking. Solves "the path I visited all last week needs finding again" — closer to real heat than plain bookmarks without forcing users to favorite every temp dir.
+- **Scenario**: after three days editing docs in `D:\MyWords\VibeCoding\OwlCommander\docs`, typing `docs` in the Spotter on day four should rank it first. With no "recent locations" sidebar, users can't tell frecency is working and assume only they remember the path. After adding an entry: opening the Spotter benefits immediately; optionally add a "Recent locations" sidebar section for one-click jumps.
+- **GUI status**: partial entry
+- **Suggested entry**: rides with the Spotter; optional "Recent locations" sidebar section
 
-### zoxide 风格跳转（`ZoxideJump` / `z`）
-- **作用**：用更短的交互（类 zoxide）落到高频目录，覆盖层专注「常用目录跳转」而不是全量模糊搜一切。适合已经形成目录肌肉记忆的用户，与 Spotter 互补：一个偏「搜得到」，一个偏「跳得快」。
-- **案例场景**：例如你每天多次在 `Downloads`、项目 `target` 产物目录与源码根之间切换。只靠资源管理器收藏夹会膨胀；只靠 `z` 快捷键则鼠标用户永远发现不了。建议与 Spotter 合并入口，或工具栏「跳转」长按弹出 zoxide 模式，输入 `dc` 直达 OwlCommander 根。
-- **GUI现状**：部分入口
-- **建议操作入口**：与 Spotter 合并入口，或工具栏长按「跳转」
+### zoxide-style jump (`ZoxideJump` / `z`)
+- **Purpose**: an even shorter interaction (zoxide-like) for landing on hot directories — the overlay focuses on "jump to frequent dirs" rather than fuzzy-searching everything. Complements the Spotter: one is "findable", the other is "fast".
+- **Scenario**: you switch between `Downloads`, a project's `target` output and the source root many times a day. Explorer favorites would bloat; a bare `z` key is undiscoverable to mouse users. Merge it with the Spotter entry, or long-press the toolbar "Jump" for zoxide mode — type `dc` to reach the OwlCommander root.
+- **GUI status**: partial entry
+- **Suggested entry**: merged Spotter entry, or long-press toolbar "Jump"
 
-### 可视选择模式（`ToggleVisual` / `v`）
-- **作用**：用键盘在列表里拉出一段连续选区（类 vim visual），适合不碰鼠标的批量整理；状态栏显示「可视」避免用户不知道自己还在选区模式。比仅 Shift+点击更稳：焦点移动时选区跟着扩展，适合长文件名列表。
-- **案例场景**：例如要删掉某次构建产生的连续 30 个 `.log`，用鼠标拖选容易滑过头。没有工具栏切换钮时，只能靠 `v` 进入，状态栏「可视」也点不掉，误触后只能盲按退出。补入口后：工具栏点「可视」→ 方向键扩选 → 删/重命名；再点状态栏「可视」徽章退出。
-- **GUI现状**：部分入口
-- **建议操作入口**：工具栏切换钮 + 右键「进入可视模式」；状态栏可点击退出
+### Visual selection mode (`ToggleVisual` / `v`)
+- **Purpose**: keyboard-driven contiguous selection (vim-visual style) for mouse-free batch work; the status bar shows "visual" so users know they are in selection mode. More stable than Shift+click alone: the range extends as focus moves, good for long file-name lists.
+- **Scenario**: deleting 30 consecutive `.log` files from a build — mouse-dragging overshoots easily. Without a toolbar toggle, `v` is the only way in, the "visual" status badge can't be clicked off, and a stray press leaves users guessing. After adding: toolbar "Visual" → arrows extend the selection → delete/rename; click the status-bar badge to exit.
+- **GUI status**: partial entry
+- **Suggested entry**: toolbar toggle + context-menu "Enter visual mode"; clickable status-bar exit
 
-### Which-key（`;` / `LeaderWhichKey`）
-- **作用**：弹出当前可用的单键提示条，降低 yazi 风格前缀键的记忆成本。对从资源管理器转来的用户，这是「发现快捷键」的主通道，比翻长篇帮助更贴近操作当下。
-- **案例场景**：例如你记得有排序相关单键，但忘了是 `s` 还是别的。没有菜单项时只能试 `;` 或查外部文档。补入口后：帮助菜单点「显示按键提示」或设置打开开关，随时弹出 which-key 条，对照完成后再关。
-- **GUI现状**：部分入口
-- **建议操作入口**：帮助菜单项「显示按键提示」；设置开关
+### Which-key (`;` / `LeaderWhichKey`)
+- **Purpose**: pops a hint bar of currently available single keys, lowering the memory cost of yazi-style prefix keys. For users coming from Explorer this is the primary "discover shortcuts" channel — closer to the moment of action than a long help page.
+- **Scenario**: you remember a sort-related key but not whether it's `s`. With no menu item you can only try `;` or check external docs. After adding: a help-menu "Show key hints" or a settings switch pops the which-key bar any time.
+- **GUI status**: partial entry
+- **Suggested entry**: help-menu "Show key hints"; settings switch
 
-### 过滤框聚焦（`FocusFilter`）
-- **作用**：把焦点直接丢进当前窗格的过滤输入，只留下名称匹配的可见行，不改变真实文件系统。适合在超大目录里临时缩小视野，与「全局搜索」「列表内 find」分工不同：过滤是裁剪当前列表，不是跳转到别处。
-- **案例场景**：例如 `node_modules` 或构建输出目录里只想看 `.dll`。没有漏斗按钮时，只能靠快捷键聚焦过滤框，鼠标用户会去标题栏搜索，结果跳出当前夹范围。补入口后：点工具栏漏斗 → 输入 `.dll` → 列表只剩匹配项；状态栏「过滤」可一点清除。
-- **GUI现状**：部分入口
-- **建议操作入口**：工具栏漏斗图标；状态栏「过滤」
+### Filter-box focus (`FocusFilter`)
+- **Purpose**: drops focus straight into the current pane's filter input, leaving only name-matching rows visible without touching the filesystem. For temporarily narrowing huge directories — distinct from "global search" and in-list "find": filtering crops the current list, it doesn't navigate elsewhere.
+- **Scenario**: inside `node_modules` or a build output dir you only want `.dll` files. With no funnel button, only the shortcut focuses the filter; mouse users hit the title-bar search and leave the folder scope entirely. After adding: toolbar funnel → type `.dll` → list shows matches only; the status-bar "filter" indicator clears in one click.
+- **GUI status**: partial entry
+- **Suggested entry**: toolbar funnel icon; status-bar "filter"
 
-### Find 针（`WiredFind` / `/`、`?`）
-- **作用**：在当前列表内做查找并可用 n/N 跳到下一/上一匹配，列表本身不被裁掉。适合「文件还在，只是想快速定位某一行」，与过滤（隐藏非匹配）和标题栏搜索（可能换根/全盘）区分开。
-- **案例场景**：例如对比两个窗格里同名配置，想在右侧列表里反复跳到 `Cargo.toml` 而不隐藏其它文件。若入口与标题栏搜索混在一起，用户会误开全盘搜索。补入口后：菜单明确写「列表内查找」→ `/` 输入 → n/N 巡航。
-- **GUI现状**：部分入口
-- **建议操作入口**：与标题栏搜索区分的「列表内查找」菜单项
+### Find needle (`WiredFind` / `/`, `?`)
+- **Purpose**: in-list find with n/N to jump to next/previous match without cropping the list. For "the file is here, I just want to locate the row" — distinct from filter (hides non-matches) and the title-bar search (may re-root or scan the whole disk).
+- **Scenario**: comparing same-named configs in two panes and repeatedly jumping to `Cargo.toml` in the right list without hiding the rest. If the entry is mixed with the title-bar search, users trigger a whole-disk search by mistake. After adding: a menu item explicitly named "Find in list" → `/` input → n/N cycling.
+- **GUI status**: partial entry
+- **Suggested entry**: "Find in list" menu item distinct from title-bar search
 
-### Cd 跳转（`WiredCd` / `g`）
-- **作用**：弹出路径输入，直接 cd 到绝对/相对路径，适合粘贴从聊天、文档、报错栈里抄来的路径。比一层层展开树更快，也比仅依赖地址栏点击面包屑更适合「整段路径一次到位」。
-- **案例场景**：例如同事在 IM 里甩来 `D:\MyWords\VibeCoding\Assets\...\docs`，你想立刻过去核对 `YAZI_GUI_GAP.md`。没有「转到…」时只能记 `g` 或手工改地址栏。补入口后：地址栏旁点「转到…」→ 粘贴路径 → 回车。
-- **GUI现状**：部分入口
-- **建议操作入口**：地址栏旁「转到…」；命令面板已有语义可补显式项
+### Cd jump (`WiredCd` / `g`)
+- **Purpose**: pops a path input and cds straight to an absolute/relative path — perfect for paths pasted from chats, docs or stack traces. Faster than expanding a tree level by level, and better for "the whole path in one go" than clicking breadcrumb segments.
+- **Scenario**: a colleague drops `D:\MyWords\VibeCoding\Assets\...\docs` in IM and you need to check `YAZI_GUI_GAP.md` there now. Without "Go to…" you must remember `g` or hand-edit the address bar. After adding: "Go to…" next to the address bar → paste → Enter.
+- **GUI status**: partial entry
+- **Suggested entry**: "Go to…" beside the address bar; the command palette has the semantics for an explicit item
 
-### 面包屑 / 前进后退 / 上级
-- **作用**：提供与资源管理器同构的基础浏览：看清祖先路径、历史前进后退、一键上级。这是日常导航的底座，其它高级跳转都建立在它之上。
-- **案例场景**：例如从深层 `src\yazi_preview.rs` 所在目录回到仓库根再进 `docs`：连点面包屑或上级即可，无需 Spotter。此项已有完整工具栏入口，作为对照保留。
-- **GUI现状**：有完整入口
-- **建议操作入口**：（工具栏已有，非缺口）
+### Breadcrumb / back-forward / up
+- **Purpose**: the same basic browsing idioms as Explorer: see ancestors, navigate history back/forward, one-click parent. The foundation every advanced jump builds on.
+- **Scenario**: from deep `src\yazi_preview.rs` back to the repo root then into `docs`: click breadcrumb or up — no Spotter needed. Already has a full toolbar entry; kept as the reference case.
+- **GUI status**: full entry
+- **Suggested entry**: (already on the toolbar; not a gap)
 
-### VFS `Location::{Local,Remote}` 统一地址
-- **作用**：目标是让本地与 SFTP 远程共用同一套导航抽象（同一地址栏、同一历史、同一书签模型）。目前模块偏 stub，仅有 `probe_local` 与错误文案，远程仍走独立浮层，用户心智上是「两个产品」而不是「一种位置」。
-- **案例场景**：例如你想在左窗格看本地 `deploy/`，右窗格看 `sftp://prod/var/www`，并像双栏资源管理器一样拖拽同步。现状只能本地列表 + 另开远程浮层，路径不能写进统一地址栏。补齐后：地址栏支持 `sftp://`，侧栏「位置」树可钉住远程书签，历史前进后退跨本地/远程一致。
-- **GUI现状**：✅ 已落地（0028）。地址栏 `sftp://` 进入窗格远程模式：异步列举、面包屑/历史/前进后退跨本地远程一致、远程 mkdir/重命名/永久删除、复制+粘贴双向传文件。侧栏「位置」树钉远程书签仍无；`yazi_vfs.rs` trait 抽象仍偏 stub（窗格直接持有 `RemoteSession`，未走统一 provider 接口）。
-- **建议操作入口**：地址栏输入 `sftp://[user@]host[:port][/path]`
+### VFS `Location::{Local,Remote}` unified addressing
+- **Purpose**: the goal is one navigation abstraction for local and SFTP remotes — same address bar, same history, same bookmark model. The module is currently stub-ish (`probe_local` plus error strings only); remote still lives in a separate overlay, so mentally users see "two products" rather than "one kind of location".
+- **Scenario**: left pane on local `deploy/`, right pane on `sftp://prod/var/www`, drag-sync like a dual-pane manager. Today that's a local list plus a separate remote overlay; remote paths can't go into the unified address bar. Once complete: the address bar accepts `sftp://`, the sidebar "Locations" tree pins remote bookmarks, and history back/forward is consistent across local/remote.
+- **GUI status**: ✅ landed (0028). `sftp://` in the address bar enters pane remote mode: async listing, breadcrumb/history/back-forward consistent across local and remote, remote mkdir/rename/permanent-delete, copy+paste bidirectional transfer. Pinning remote bookmarks in the sidebar "Locations" tree is still missing; `yazi_vfs.rs` trait abstraction is still stub-ish (the pane holds `RemoteSession` directly, not through a unified provider interface).
+- **Suggested entry**: type `sftp://[user@]host[:port][/path]` in the address bar
 
 ---
 
-## 2. 选择与批量操作
+## 2. Selection and batch operations
 
-### 批量重命名（`BulkRename` / `yazi_ops` 预览）
-- **作用**：按模式串一次改多名，并可在覆盖层里预览结果，避免资源管理器里逐个 F2 或导出 Excel 再改。相对现有 GUI，它是整理下载区、相机卷、构建产物时最高频的缺口之一：逻辑在，按钮不在。
-- **案例场景**：例如相机导入 200 张 `IMG_xxxx.JPG`，要改成 `2026-09-23_旅拍_001.jpg` 这种序列。没有工具栏入口时，要记快捷键或进命令面板，失误成本高。补入口后：多选 → 工具栏「批量重命名」或右键同名项 → 预览映射表 → 确认应用。
-- **GUI现状**：部分入口
-- **建议操作入口**：工具栏「批量重命名」；右键多选菜单
+### Bulk rename (`BulkRename` / `yazi_ops` preview)
+- **Purpose**: rename many files by a pattern string with a result preview in an overlay — avoids per-file F2 or export-to-Excel workflows in Explorer. For download folders, camera rolls and build outputs this is one of the highest-frequency gaps: the logic exists, the button doesn't.
+- **Scenario**: 200 camera files `IMG_xxxx.JPG` → `2026-09-23_trip_001.jpg` sequence. Without a toolbar entry you must remember a shortcut or open the command palette — high cost of mistakes. After adding: multi-select → toolbar "Bulk rename" or same-named context item → preview the mapping table → confirm.
+- **GUI status**: partial entry
+- **Suggested entry**: toolbar "Bulk rename"; multi-select context menu
 
-### 批量新建（`BulkCreate` / Shift+A）
-- **作用**：一次创建多个文件/文件夹（如成套 `src/`、`tests/`、`docs/`），减少反复「新建文件夹」对话框。适合脚手架式整理。
-- **案例场景**：例如为新功能一次建 `feature_x/{README.md,notes.md,assets/}`。工具栏已有「批量新建」，按按钮填多行名称即可。
-- **GUI现状**：有完整入口
-- **建议操作入口**：工具栏已有「批量新建」
+### Bulk create (`BulkCreate` / Shift+A)
+- **Purpose**: create several files/folders at once (e.g. `src/`, `tests/`, `docs/` sets), avoiding repeated "new folder" dialogs. Good for scaffolding.
+- **Scenario**: create `feature_x/{README.md,notes.md,assets/}` for a new feature in one shot. The toolbar already has "Bulk create" — press it and fill multiple lines.
+- **GUI status**: full entry
+- **Suggested entry**: toolbar already has "Bulk create"
 
-### 硬链接 / 符号链接 / 相对符号链接
-- **作用**：在不复制大文件的前提下共享内容或挂接点，适合素材库、多版本共存、跨盘符引用。相对资源管理器「创建快捷方式」，硬链/符号链更贴近开发工作流。
-- **案例场景**：例如把公共 `assets/fonts` 用相对符号链接挂到多个示例工程，避免复制字体。工具栏已有对应按钮；右键再暴露可降低误点工具栏的成本。
-- **GUI现状**：有完整入口
-- **建议操作入口**：工具栏已有；右键可再暴露
+### Hardlink / symlink / relative symlink
+- **Purpose**: share content or mount points without copying big files — for asset libraries, multi-version coexistence, cross-drive references. Closer to dev workflows than Explorer's "create shortcut".
+- **Scenario**: mount a shared `assets/fonts` into several sample projects via relative symlink instead of copying fonts. Toolbar already has the buttons; exposing them in the context menu too reduces mistaps.
+- **GUI status**: full entry
+- **Suggested entry**: toolbar already; may also expose via context menu
 
-### 复制完整路径
-- **作用**：把选中项的绝对路径写入剪贴板，便于贴进终端、配置、工单。比手打路径或从属性页抄写可靠。
-- **案例场景**：例如向同事汇报某个 `yazi_search.rs` 的位置：选中 → 工具栏「复制完整路径」→ 粘贴到 IM。
-- **GUI现状**：有完整入口
-- **建议操作入口**：工具栏「复制完整路径」
+### Copy full path
+- **Purpose**: writes the selected item's absolute path to the clipboard for pasting into terminals, configs, tickets. More reliable than typing or copying from the properties page.
+- **Scenario**: tell a colleague where `yazi_search.rs` lives: select → toolbar "Copy full path" → paste into IM.
+- **GUI status**: full entry
+- **Suggested entry**: toolbar "Copy full path"
 
-### 复制父目录 / 文件名 / file URL
-- **作用**：按场景复制路径的不同切片：只要目录去 cd、只要文件名去改脚本、file URL 给支持 URI 的工具。现有完整路径按钮不够用时，这些变体能少一次手工裁剪。
-- **案例场景**：例如写自动化脚本只要文件名、终端 `cd` 只要父目录、或把 `file:///D:/...` 丢给预览器。没有下拉时只能快捷键/命令面板，团队里难教。补入口后：工具栏「复制路径」下拉或右键子菜单选「父目录 / 文件名 / file URL」。
-- **GUI现状**：部分入口
-- **建议操作入口**：工具栏「复制路径」下拉；右键子菜单（现仅快捷键/面板）
+### Copy parent dir / file name / file URL
+- **Purpose**: copies different slices of a path per scenario: the dir for `cd`, the bare file name for scripts, the file URL for URI-aware tools. Saves one manual trim when the full-path button isn't enough.
+- **Scenario**: a script needs just the file name, a terminal `cd` needs just the parent, or you hand `file:///D:/...` to a previewer. Without a dropdown it's shortcut/palette only — hard to teach a team. After adding: a "Copy path" toolbar dropdown or context submenu offers "parent dir / file name / file URL".
+- **GUI status**: partial entry
+- **Suggested entry**: toolbar "Copy path" dropdown; context submenu (currently shortcut/palette only)
 
-### 清空回收站 / 打开回收站
-- **作用**：在应用内管理回收站，不必切到系统资源管理器再找回收站图标。适合刚批量删除后立刻检查或清空。
-- **案例场景**：例如误删一批文档后点「打开回收站」核对，确认无用再「清空」。工具栏已有。
-- **GUI现状**：有完整入口
-- **建议操作入口**：工具栏已有
+### Empty / open Recycle Bin
+- **Purpose**: manage the Recycle Bin inside the app instead of switching to Explorer to find the bin icon. Useful right after a batch delete for checking or emptying.
+- **Scenario**: after mistakenly deleting a batch of documents, "Open Recycle Bin" to verify, then "Empty" when sure. Toolbar already has it.
+- **GUI status**: full entry
+- **Suggested entry**: toolbar already
 
 ### `yazi_ops::recycle_path` / `restore_from_trash`
-- **作用**：模块内提供回收站 stage/restore API，本可支撑「删除后从暂存一键恢复」的细粒度撤销。主程序另有本地 recycle 包装且未直接调用这两函数，导致产品层与模块 API 双轨，GUI 也没有「从暂存恢复」的独立入口。
-- **案例场景**：例如批量整理时把不该删的配置送进暂存，想只恢复其中两个而不动整个撤销栈。现状用户只能依赖主程序撤销/系统回收站，不知道还有 stage API。统一包装后：撤销栈 UI 暴露「从暂存恢复」，与删除流水线一致。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：与主程序本地包装统一；撤销栈 UI 暴露「从暂存恢复」
+- **Purpose**: the module provides stage/restore APIs that could power fine-grained "recover from staging" after deletes. Main uses its own local recycle wrapper and never calls these two functions, leaving product layer and module API on separate tracks; there's also no standalone "restore from staging" GUI entry.
+- **Scenario**: during a batch tidy you staged a config you shouldn't have and want to recover just two items without disturbing the whole undo stack. Today users can only rely on app undo or the system Recycle Bin, unaware a stage API exists. After unifying the wrapper: the undo-stack UI exposes "Restore from staging", consistent with the delete pipeline.
+- **GUI status**: code, no entry
+- **Suggested entry**: unify with the main local wrapper; undo-stack UI exposes "Restore from staging"
 
-### 解压 zip（`ExtractArchive`）
-- **作用**：对选中归档直接解压到当前上下文，少一次外部解压软件切换。适合收到构建产物 zip 后立刻进目录核对。
-- **案例场景**：例如下载 `gpui-component` 示例包，选中 zip → 工具栏解压 → 进入解压目录继续预览。
-- **GUI现状**：有完整入口
-- **建议操作入口**：工具栏已有
+### Extract zip (`ExtractArchive`)
+- **Purpose**: extracts a selected archive in place — one less round trip to external unzip software. Good for inspecting a build-artifact zip immediately.
+- **Scenario**: downloaded the `gpui-component` example bundle: select the zip → toolbar extract → enter the output dir and keep previewing.
+- **GUI status**: full entry
+- **Suggested entry**: toolbar already
 
-### Chooser 确认/取消（`ConfirmChooser`）
-- **作用**：在 `--chooser-file` / `--chooser-cwd` CLI 模式下，把用户选中的路径写回调用方后退出，充当外部程序的图形选路器。日常双击启动用不到，但对脚本/其它工具集成很关键。
-- **案例场景**：例如外部脚本调用 DuckCommander 选一个目录作为输出根：窗口顶上出现横幅「确认选路」→ 选中文件夹 → 点确认写出路径并退出。没有文档时用户会以为横幅是 bug。建议文档化，并在设置里可选「作为选路器启动」。
-- **GUI现状**：部分入口
-- **建议操作入口**：仅 CLI 横幅按钮；文档化；可选「作为选路器启动」设置
-
----
-
-## 3. 搜索与过滤
-
-### 标题栏名称搜索（fd/walker，`search_names_*`）
-- **作用**：按文件名在当前文件夹或全盘范围搜索，底层走 fd/walker，适合「记得大概叫什么」的定位。比资源管理器搜索通常更快、结果更适合再接打开/预览。
-- **案例场景**：例如要找所有 `YAZI_*.md`：点标题栏搜索框输入模式，必要时切到全盘，从结果跳进 docs。
-- **GUI现状**：有完整入口
-- **建议操作入口**：标题栏搜索框
-
-### 内容搜索 rg（`search_content` / `content_search`）
-- **作用**：用 ripgrep 按文件内容关键字检索，解决「记得文案不记得文件名」的问题。对文档库、代码树、配置审计价值高于纯名称搜索；当前切换手势隐蔽，导致能力等于半隐藏。
-- **案例场景**：例如要批量把文案里的「Yazi 缺口」改成统一标题，却忘了改过哪些 md。右键点放大镜才能切到内容模式，很多人会一直以为标题栏只能搜文件名，于是改去外部 rg/IDE。补入口后：工具栏模式切换或搜索框旁「名称|内容」分段控件 → 选「内容」→ 输入关键字 → 从命中打开并改名/编辑。
-- **GUI现状**：部分入口
-- **建议操作入口**：**右键放大镜**才切换；建议工具栏模式切换或搜索框旁「名称|内容」分段控件
-
-### 搜索范围切换（当前夹 / 全盘）
-- **作用**：在「只看当前树」与「全盘扫」之间切换搜索根，避免每次都全盘过慢或漏掉深层文件。
-- **案例场景**：例如先在项目内搜 `TODO`，不够再点搜索提示切到全盘。入口已完整。
-- **GUI现状**：有完整入口
-- **建议操作入口**：点击搜索提示即可切换
-
-### 列表过滤（filter） vs 查找（find）
-- **作用**：过滤裁剪可见行；查找保留全表并用针跳转。两者常被混称「搜索」，设置/帮助若不分清，用户会觉得「有时文件消失了有时又没有」。现过滤缺显式按钮，加剧混淆。
-- **案例场景**：例如在巨大日志目录：过滤 `.err` 做清理；另一次只想 n/N 跳到某个前缀而不隐藏其它日志。补入口后：帮助写清两种模式；工具栏漏斗走过滤，菜单「列表内查找」走 find。
-- **GUI现状**：部分入口
-- **建议操作入口**：设置或帮助中区分两种模式；过滤缺显式按钮
+### Chooser confirm/cancel (`ConfirmChooser`)
+- **Purpose**: in `--chooser-file` / `--chooser-cwd` CLI mode, writes the user's chosen path back to the caller and exits — a graphical path picker for external programs. Irrelevant to everyday double-click launching but critical for script/tool integration.
+- **Scenario**: an external script invokes DuckCommander to pick an output root: a banner "Confirm selection" appears at the top → pick a folder → confirm writes the path and exits. Without docs the banner looks like a bug. Document it, and optionally add a "Launch as picker" setting.
+- **GUI status**: partial entry
+- **Suggested entry**: CLI banner button only; document it; optional "launch as picker" setting
 
 ---
 
-## 4. 预览
+## 3. Search and filter
 
-### 多类型预览（`PreviewClass`：Image/Text/Pdf/Video/Archive/Office/Font…）
-- **作用**：在右侧或快速预览中按类型渲染，减少「先打开外部程序再关」的往返。覆盖图文、PDF、视频、压缩包列表、Office、字体等，是双栏文件管理相对资源管理器的核心体验差。
-- **案例场景**：例如审核素材包：选中图片看缩图、选中 PDF 看首页、选中 zip 看内含文件列表，无需离开 DuckCommander。
-- **GUI现状**：有完整入口
-- **建议操作入口**：右侧预览栏 + 快速预览
+### Title-bar name search (fd/walker, `search_names_*`)
+- **Purpose**: name-based search in the current folder or the whole disk via fd/walker — for "I roughly remember the name" lookups. Usually faster than Explorer search and the results are easier to open/preview.
+- **Scenario**: find every `YAZI_*.md`: type the pattern in the title-bar box, switch to whole-disk if needed, jump into docs from results.
+- **GUI status**: full entry
+- **Suggested entry**: title-bar search box
 
-### 预览翻页（`[`/`]`、`preview_page_step`、PDF/文本/视频）
-- **作用**：在预览内对多页 PDF、长文本、视频步进，而不打开完整外部阅读器。适合快速过目，不是精读。
-- **案例场景**：例如快速翻完一份 20 页规格 PDF 找架构图：预览内点下一页或按 `]`。主工具栏若再加「预览上一页/下一页」，笔记本触控板用户更稳。
-- **GUI现状**：部分入口
-- **建议操作入口**：预览内工具条已有；主工具栏可加「预览上一页/下一页」
+### Content search rg (`search_content` / `content_search`)
+- **Purpose**: ripgrep over file contents for "I remember the wording, not the file name" problems. More valuable than name search for doc libraries, code trees and config audits; the current toggle gesture is hidden, which effectively half-hides the capability.
+- **Scenario**: you want to rename every "Yazi gap" string across unknown md files. Only right-clicking the magnifier switches to content mode, so many users assume the title bar only searches names and reach for external rg/an IDE. After adding: a toolbar mode switch or a "Name|Content" segmented control next to the box → pick "Content" → type → open matches and rename/edit.
+- **GUI status**: partial entry
+- **Suggested entry**: currently **right-click the magnifier** to switch; suggest a toolbar mode switch or "Name|Content" segmented control
 
-### 快速预览 Quick Look（Ctrl+Shift+P）
-- **作用**：浮层放大预览当前项，不永久占用右侧栏布局，适合偶尔看一眼大图/文档。
-- **案例场景**：例如双栏正在对比目录，临时 Ctrl+Shift+P 或点工具栏「快速预览」看一张海报，关掉后布局不变。
-- **GUI现状**：有完整入口
-- **建议操作入口**：工具栏「快速预览」
+### Search scope switch (current folder / whole disk)
+- **Purpose**: switch the search root between "just this tree" and "whole disk" — avoids a slow full scan every time, or missing deep files.
+- **Scenario**: search `TODO` inside the project first, then click the scope hint for whole-disk if needed. Entry already complete.
+- **GUI status**: full entry
+- **Suggested entry**: click the search hint to switch
+
+### List filter vs find
+- **Purpose**: filter crops visible rows; find keeps the full list and jumps with a needle. Both get casually called "search"; if settings/help don't separate them, users feel "files sometimes vanish, sometimes don't". Filter currently lacks an explicit button, deepening the confusion.
+- **Scenario**: in a huge log directory, filter `.err` for cleanup; another time just n/N to a prefix without hiding other logs. After adding: help documents both modes; the toolbar funnel does filter, "Find in list" does find.
+- **GUI status**: partial entry
+- **Suggested entry**: distinguish both modes in settings/help; filter lacks an explicit button
+
+---
+
+## 4. Preview
+
+### Multi-type preview (`PreviewClass`: Image/Text/Pdf/Video/Archive/Office/Font…)
+- **Purpose**: type-appropriate rendering in the right rail or quick preview — no more "open external program, close it" round trips. Covers images/text, PDF, video, archive listings, Office, fonts — the core experiential edge of a dual-pane manager over Explorer.
+- **Scenario**: reviewing an asset bundle: select an image → thumbnail, a PDF → first page, a zip → its file list, all without leaving DuckCommander.
+- **GUI status**: full entry
+- **Suggested entry**: right preview rail + quick preview
+
+### Preview paging (`[`/`]`, `preview_page_step`, PDF/text/video)
+- **Purpose**: page through multi-page PDFs, long text and video within the preview without opening a full external reader. For skimming, not deep reading.
+- **Scenario**: flipping through a 20-page spec PDF for the architecture diagram: click next-page or press `]`. Adding "preview prev/next" to the main toolbar would help laptop-touchpad users too.
+- **GUI status**: partial entry
+- **Suggested entry**: in-preview toolbar exists; main toolbar could add "preview prev/next"
+
+### Quick Look (Ctrl+Shift+P)
+- **Purpose**: a floating enlarged preview of the current item that doesn't permanently consume the right rail — for occasionally checking a big image/doc.
+- **Scenario**: while comparing two directories, hit Ctrl+Shift+P or the toolbar "Quick Look" for a poster; closing it leaves the layout untouched.
+- **GUI status**: full entry
+- **Suggested entry**: toolbar "Quick Look"
 
 ### `preview.wrap` / `max_width` / `max_height` / `tab_size` / `image_filter`
-- **作用**：对应 `yazi.toml` 的预览参数：换行、最大宽高、制表符宽度、缩放过滤等。能改善长行文本可读性与大图性能，但设置高级区未暴露，等于要求用户手改 toml。
-- **案例场景**：例如预览超长日志行被截断、或大图卡顿：现在只能去改配置文件再 Ctrl+Shift+R。补入口后：设置页「预览」分组直接改 wrap/max_width 等并写回。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：设置页「预览」分组（现高级区未暴露）
+- **Purpose**: the `yazi.toml` preview parameters: wrapping, max dimensions, tab width, scaling filter, etc. Improves long-line readability and big-image performance, but the advanced settings area doesn't expose them — hand-editing toml is required.
+- **Scenario**: long log lines truncated in preview, or big images stuttering: today you edit the config then Ctrl+Shift+R. After adding: a "Preview" settings group edits wrap/max_width/etc. and writes back.
+- **GUI status**: code, no entry
+- **Suggested entry**: "Preview" settings group (currently not exposed in the advanced area)
 
-### 外部工具探测（pdftoppm/mutool/ffmpeg）
-- **作用**：探测本机是否具备 PDF/视频等预览依赖，决定能力开关。没有状态指示时，用户只看到空白预览，分不清是文件坏了还是缺工具。
-- **案例场景**：例如新电脑上 PDF 预览全白，折腾半天才发现没装 poppler。补入口后：设置页「预览依赖」显示 pdftoppm/mutool/ffmpeg 可用/缺失，并给安装提示。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：设置页「预览依赖」状态指示（可用/缺失）
-
----
-
-## 5. 标签 / 标签页 / 多窗格
-
-### 新建/关闭工作区标签（Ctrl+T / Ctrl+W）
-- **作用**：多标签并行保留多套浏览上下文（不同项目根、不同远程会话意图），比单窗反复 cd 少丢失现场。
-- **案例场景**：例如一标签盯 `docs`，另一标签盯 `examples/dock/src`，Ctrl+T 新建、Ctrl+W 关掉不用的。
-- **GUI现状**：有完整入口
-- **建议操作入口**：标签栏 + 面板
-
-### 标签交换（`{`/`}`、Ctrl+Shift+PgUp/Dn）
-- **作用**：调整标签顺序，让相关工作标签并排，减少来回找标签。仅快捷键可达时，鼠标用户只能忍受乱序。
-- **案例场景**：例如把「客户A交付」与「客户A备份」两个标签挨在一起：标签右键「左移/右移」一次完成，不必记 `{`/`}`。
-- **GUI现状**：部分入口
-- **建议操作入口**：标签右键「左移/右移」；现仅快捷键
-
-### 数字切换标签 1–9
-- **作用**：用数字键瞬间切到对应标签，适合固定工作区布局（1=源码，2=文档，3=远程等）。发现性差时等于无效能力。
-- **案例场景**：例如演示时要在代码与文档标签间快切：帮助/which-key 列出 1–9，或标签上显示序号角标，按 `2` 即到文档签。
-- **GUI现状**：部分入口
-- **建议操作入口**：帮助/which-key 列出；可选标签序号角标
-
-### 窗格关闭/均分/左右栏
-- **作用**：控制多窗格布局，支撑对比、复制源/目标并排等经典双栏管理器用法。
-- **案例场景**：例如左本地右本地对比两次导出：布局菜单均分左右栏后拖拽复制。
-- **GUI现状**：有完整入口
-- **建议操作入口**：布局菜单已有
-
-### `mgr.ratio`（parent/current/preview 比例）
-- **作用**：配置 yazi 三列（父/当前/预览）宽度比例，适配小屏或超宽屏。字段可读可配，但 GUI 只读、不能滑条改，用户只能改 toml。
-- **案例场景**：例如笔记本想加宽当前列表、缩窄预览：设置「布局比例」拖 parent/current/preview，写回 `mgr.ratio`，免手改配置。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：设置「布局比例」；现只读配置字段
+### External-tool probing (pdftoppm/mutool/ffmpeg)
+- **Purpose**: detect whether PDF/video preview dependencies exist on the machine and gate capabilities accordingly. Without a status indicator, users see a blank preview and can't tell a corrupt file from a missing tool.
+- **Scenario**: on a new PC every PDF preview is blank — half a day later you find poppler isn't installed. After adding: a "Preview dependencies" settings page shows pdftoppm/mutool/ffmpeg available/missing with install hints.
+- **GUI status**: code, no entry
+- **Suggested entry**: "Preview dependencies" status indicators (available/missing)
 
 ---
 
-## 6. 快捷键与命令面板
+## 5. Tabs / panes
 
-### 命令面板（Ctrl+P / `ToggleCommandPalette`）
-- **作用**：搜索并执行 `PaletteAction`，把长尾能力收成「输入即达」，降低工具栏拥挤。`run_palette_action` 已全覆盖，缺的是常驻可见入口。
-- **案例场景**：例如记不清批量重命名在哪：Ctrl+P 或点工具栏「命令面板」→ 输入「批量」→ 回车。菜单「工具」再挂一项，方便演示时讲解。
-- **GUI现状**：部分入口
-- **建议操作入口**：工具栏「命令面板」按钮；菜单「工具」
+### New/close workspace tab (Ctrl+T / Ctrl+W)
+- **Purpose**: parallel tabs keep multiple browsing contexts (different project roots, different remote-session intents) — less context loss than re-cd'ing a single window.
+- **Scenario**: one tab on `docs`, another on `examples/dock/src`; Ctrl+T opens, Ctrl+W closes.
+- **GUI status**: full entry
+- **Suggested entry**: tab bar + palette
 
-### 快捷键一览覆盖层（`OpenKeymap`）
-- **作用**：集中查看当前绑定，适合自学 yazi 风格键位与排查冲突。仅能从面板打开时，求助路径过长。
-- **案例场景**：例如新同事问「刷新配置是什么键」：帮助菜单或 F1 旁入口打开 keymap 覆盖层，直接看到 Ctrl+Shift+R。
-- **GUI现状**：部分入口
-- **建议操作入口**：仅面板；建议帮助菜单 + F1 旁入口
+### Tab swap (`{`/`}`, Ctrl+Shift+PgUp/Dn)
+- **Purpose**: reorder tabs so related work sits side by side. When it's shortcut-only, mouse users just live with disorder.
+- **Scenario**: put "customer-A delivery" and "customer-A backup" tabs adjacent: right-click the tab → "Move left/right" once — no `{`/`}` memorization.
+- **GUI status**: partial entry
+- **Suggested entry**: tab context "Move left/right"; currently shortcut only
 
-### 设置内快捷键只读列表
-- **作用**：在设置里展示 keymap，方便对照，但不能从 GUI 跳去编辑 `keymap.toml`，高级用户仍要自己找文件。
-- **案例场景**：例如想把某个单键改成习惯键：只读列表确认现绑定后，希望一点「编辑 keymap.toml」用外部编辑器打开。现缺该按钮。
-- **GUI现状**：部分入口
-- **建议操作入口**：已有只读页；缺「编辑 keymap.toml」按钮
+### Digit-switch tabs 1–9
+- **Purpose**: number keys jump straight to a tab — good for fixed layouts (1=source, 2=docs, 3=remote). Poor discoverability makes it dead capability.
+- **Scenario**: during a demo, quickly switch between code and docs tabs: help/which-key lists 1–9, or tabs show ordinal badges — press `2`, land on docs.
+- **GUI status**: partial entry
+- **Suggested entry**: list in help/which-key; optional tab ordinal badges
 
-### 用户 `keymap.toml` 动态加载
-- **作用**：运行时覆盖单键绑定，支持个性化而不改编译产物。有加载逻辑，无 GUI 编辑器，等于「能用但不能在应用内改」。
-- **案例场景**：例如把 Spotter 改到你习惯的键：现在只能手写 toml 再重载。远期可做简易编辑器；近期至少给打开文件 + 重载按钮。
-- **GUI现状**：部分入口
-- **建议操作入口**：有加载；无 GUI 编辑器
+### Pane close/equalize/left-right columns
+- **Purpose**: multi-pane layout control for compare and classic dual-pane source/target copying.
+- **Scenario**: local-vs-local compare of two exports: equalize left/right columns via the layout menu, then drag-copy.
+- **GUI status**: full entry
+- **Suggested entry**: layout menu already
 
-### `WiredCommand` 全套（yank/paste/hidden/sort…）
-- **作用**：提供 yazi 风格单键完成复制栈、显示隐藏、排序等。能力绑在 which-key/帮助上，隐藏项与排序若无工具栏钮，鼠标用户只能去设置页。
-- **案例场景**：例如临时显示隐藏的 `.env` 再排序按 mtime：which-key 可提示，但演示场合更希望工具栏「隐藏项」「排序」一键切换。
-- **GUI现状**：部分入口
-- **建议操作入口**：依赖 which-key/帮助；隐藏项/排序缺工具栏钮
-
-### 重新加载 yazi 配置（Ctrl+Shift+R）
-- **作用**：热加载 toml，改配置后不用重启应用。设置页已有「重新加载」，工具栏再挂可减少「改完不知道要重载」的失误。
-- **案例场景**：例如刚改完 opener 规则：设置页点「重新加载」，或工具栏同名按钮，立刻验证双击行为。
-- **GUI现状**：部分入口
-- **建议操作入口**：设置页已有「重新加载」；工具栏可加
+### `mgr.ratio` (parent/current/preview proportions)
+- **Purpose**: configures the widths of yazi's three columns (parent/current/preview) for small or ultrawide screens. The field reads and writes, but the GUI only reads — no slider, so users must edit toml.
+- **Scenario**: on a laptop, widen the current list and narrow the preview: drag parent/current/preview sliders under a "Layout proportions" setting, written back to `mgr.ratio`.
+- **GUI status**: code, no entry
+- **Suggested entry**: "Layout proportions" setting; currently read-only config field
 
 ---
 
-## 7. 远程 / VFS / DDS
+## 6. Shortcuts and command palette
 
-### 远程 / SFTP 浮层（`OpenRemote`）
-- **作用**：在应用内浏览远程目录、管理书签并上下传，避免另开 WinSCP/终端 scp。是双栏管理器面向部署场景的关键能力。
-- **案例场景**：例如把本地构建的 `dist/` 上传到测试机：工具栏「远程 / SFTP」→ 连上 → 上传。
-- **GUI现状**：有完整入口
-- **建议操作入口**：工具栏「远程 / SFTP」
+### Command palette (Ctrl+P / `ToggleCommandPalette`)
+- **Purpose**: search and run `PaletteAction`s — turns the long tail into "type to reach" and declutters the toolbar. `run_palette_action` is fully covered; what's missing is a permanent visible entry.
+- **Scenario**: can't remember where bulk rename lives: Ctrl+P or toolbar "Command palette" → type "bulk" → Enter. Hang another item under a "Tools" menu for walkthroughs.
+- **GUI status**: partial entry
+- **Suggested entry**: toolbar "Command palette" button; "Tools" menu
 
-### 书签增删应用（`load/save/delete_bookmark`）
-- **作用**：保存常用主机+路径，下次免填。远程浮层侧栏已具备增删应用闭环。
-- **案例场景**：例如每周要上 `prod:/var/www/app`：保存书签，下次侧栏一点即连。
-- **GUI现状**：有完整入口
-- **建议操作入口**：远程浮层侧栏
+### Shortcut reference overlay (`OpenKeymap`)
+- **Purpose**: a single view of current bindings — for learning yazi-style keys and debugging conflicts. When reachable only from the palette, the help path is too long.
+- **Scenario**: a new colleague asks "what key reloads config?": open the keymap overlay from the help menu or near F1 and see Ctrl+Shift+R.
+- **GUI status**: partial entry
+- **Suggested entry**: palette only; add help menu + an entry near F1
+
+### Read-only shortcut list in settings
+- **Purpose**: displays the keymap in settings for reference, but can't jump to editing `keymap.toml`; advanced users still hunt for the file.
+- **Scenario**: you want to rebind a key to your habit: after confirming the current binding in the read-only list, an "Edit keymap.toml" button should open it in an external editor. That button is missing.
+- **GUI status**: partial entry
+- **Suggested entry**: read-only page exists; missing "Edit keymap.toml" button
+
+### Runtime `keymap.toml` loading
+- **Purpose**: overlays single-key bindings at runtime for personalization without touching the binary. Loading exists but there's no GUI editor — "usable but not editable in-app".
+- **Scenario**: move the Spotter to your preferred key: today that's hand-written toml plus reload. Long-term a simple editor; short-term at least an open-file + reload button.
+- **GUI status**: partial entry
+- **Suggested entry**: loading exists; no GUI editor
+
+### The full `WiredCommand` set (yank/paste/hidden/sort…)
+- **Purpose**: yazi-style single keys for the copy stack, show-hidden, sorting and more. The capabilities hang on which-key/help; hidden-files and sort without toolbar buttons send mouse users to the settings page.
+- **Scenario**: briefly reveal hidden `.env` files then sort by mtime: which-key can hint, but in demos a one-click toolbar "Hidden items"/"Sort" is preferable.
+- **GUI status**: partial entry
+- **Suggested entry**: relies on which-key/help; hidden/sort lack toolbar buttons
+
+### Reload yazi config (Ctrl+Shift+R)
+- **Purpose**: hot-reload toml — no app restart after edits. Settings already has "Reload"; a toolbar twin prevents "edited but forgot to reload" mistakes.
+- **Scenario**: just edited opener rules: click "Reload" in settings or the same-named toolbar button and verify double-click behavior immediately.
+- **GUI status**: partial entry
+- **Suggested entry**: settings already has "Reload"; could add to the toolbar
+
+---
+
+## 7. Remote / VFS / DDS
+
+### Remote / SFTP overlay (`OpenRemote`)
+- **Purpose**: browse remote directories, manage bookmarks and upload/download inside the app — no WinSCP/terminal-scp detour. The key deployment capability of a dual-pane manager.
+- **Scenario**: upload a locally built `dist/` to a test box: toolbar "Remote / SFTP" → connect → upload.
+- **GUI status**: full entry
+- **Suggested entry**: toolbar "Remote / SFTP"
+
+### Bookmark add/remove/apply (`load/save/delete_bookmark`)
+- **Purpose**: save frequent host+path combos for one-click reuse. The remote overlay sidebar already has the full add/remove/apply loop.
+- **Scenario**: weekly pushes to `prod:/var/www/app`: save a bookmark, click it next time.
+- **GUI status**: full entry
+- **Suggested entry**: remote overlay sidebar
 
 ### `test_connect`
-- **作用**：在保存书签或开始浏览前探测连接是否可达，把「密码错/主机挂了」提前暴露，避免进入半开会话再失败。
-- **案例场景**：例如新书签填完主机端口：点「测试连接」秒知失败原因。API 已在 `yazi_remote`，表单无按钮，用户只能硬连。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：远程表单「测试连接」按钮
+- **Purpose**: probe connectivity before saving a bookmark or starting to browse — surfaces "wrong password / host down" early instead of failing mid-session.
+- **Scenario**: new bookmark with host+port filled: "Test connection" reports the failure reason instantly. The API exists in `yazi_remote`, but the form has no button — users can only try connecting blind.
+- **GUI status**: code, no entry
+- **Suggested entry**: "Test connection" button in the remote form
 
 ### `sftp_batch`
-- **作用**：批量下发 sftp 命令（多文件事务式操作），适合脚本化同步或多文件删除/改名，一次会话内完成。无 UI 时只能逐个点或外挂脚本。
-- **案例场景**：例如要在远程一次改名+删除临时目录：高级远程「批处理」或任务面板提交 `sftp_batch`，进度进任务列表。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：高级远程「批处理」或任务面板
+- **Purpose**: batch-issue sftp commands (transaction-style multi-file operations) for scripted sync or multi-file delete/rename in one session. Without a UI you click one by one or script outside.
+- **Scenario**: rename + delete a temp dir remotely in one shot: submit `sftp_batch` via an advanced-remote "Batch" entry or the task panel, progress into the task list.
+- **GUI status**: code, no entry
+- **Suggested entry**: advanced-remote "Batch" or task panel
 
 ### `update_bookmark` API
-- **作用**：就地更新书签字段（端口、路径、备注），不必删了重建、也不丢其它元数据。现流程是删+重建，易误删。
-- **案例场景**：例如服务器换了端口：书签右键「编辑」改端口保存，而不是删掉重填账号。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：书签右键「编辑」（现为删+重建）
+- **Purpose**: update bookmark fields in place (port, path, notes) — no delete-and-recreate, no metadata loss. The current flow is delete+recreate, which invites mistakes.
+- **Scenario**: the server changed ports: bookmark right-click "Edit" → change port → save, instead of retyping the account.
+- **GUI status**: code, no entry
+- **Suggested entry**: bookmark right-click "Edit" (currently delete+recreate)
 
-### DDS hub 轮询刷新（`DdsHub`/`poll_dds`）
-- **作用**：接收外部 refresh 消息（ya-emit/DDS），让外部工具改盘后本实例列表自动刷新。轮询已有，但状态栏无指示，用户不知道 DDS 是否在听。
-- **案例场景**：例如脚本写完文件后发 refresh：本窗口应自动刷新。补状态栏 DDS 指示灯（端口/最后消息），排障时一眼能看出是否收到。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：状态栏 DDS 指示灯（端口/最后消息）
+### DDS hub polling refresh (`DdsHub`/`poll_dds`)
+- **Purpose**: receives external refresh messages (ya-emit/DDS) so this instance's lists auto-refresh when external tools change the disk. Polling exists but there's no status-bar indicator — users can't tell whether DDS is listening.
+- **Scenario**: a script writes files then emits refresh: this window should refresh itself. Add a status-bar DDS indicator (port/last message) so troubleshooting is a glance.
+- **GUI status**: code, no entry
+- **Suggested entry**: status-bar DDS indicator (port/last message)
 
 ### `emit_dds_refresh`
-- **作用**：向局域网广播刷新，通知其它实例/工具「盘已变」。**当前无任何调用方**，能力等于死代码。
-- **案例场景**：例如本机开两个 DuckCommander，一侧批量改名后希望另一侧立刻刷新：工具栏或命令面板「广播 DDS 刷新」→ 对侧 poll 到后更新列表。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：工具栏/命令面板「广播 DDS 刷新」；**当前无任何调用方**
+- **Purpose**: broadcasts a refresh over LAN, telling other instances/tools "the disk changed". **Currently has no callers** — dead code.
+- **Scenario**: two DuckCommander windows on this machine; after a batch rename on one side you want the other to refresh immediately: a toolbar/palette "Broadcast DDS refresh" → the peer polls it and updates.
+- **GUI status**: code, no entry
+- **Suggested entry**: toolbar/palette "Broadcast DDS refresh"; **currently no callers**
 
-### DDS drop 文件夹回退
-- **作用**：UDP 失败时用 drop 目录写 stamp，保证刷新信号仍能送达。排障需要能打开该目录核对 stamp。
-- **案例场景**：例如公司网络禁 UDP：设置「打开 DDS drop 目录」看 stamp 是否写出，确认回退路径在工作。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：设置「打开 DDS drop 目录」
+### DDS drop-folder fallback
+- **Purpose**: when UDP fails, writes a stamp into a drop directory so the refresh signal still arrives. Troubleshooting needs a way to open that directory and check the stamp.
+- **Scenario**: corporate network blocks UDP: a settings "Open DDS drop folder" shows whether the stamp is being written, confirming the fallback path works.
+- **GUI status**: code, no entry
+- **Suggested entry**: settings "Open DDS drop folder"
 
-### Chooser CLI 模式
-- **作用**：作为外部选路器被调用，写出路径后退出；横幅提供确认/取消。非常驻功能，但集成场景必需。
-- **案例场景**：例如安装器调用选数据目录：横幅确认后路径写给调用方。需在启动参数文档中写清。
-- **GUI现状**：部分入口
-- **建议操作入口**：启动参数文档；横幅已有确认
+### Chooser CLI mode
+- **Purpose**: invoked as an external path picker, writes the path and exits; the banner provides confirm/cancel. Not a resident feature, but required for integration scenarios.
+- **Scenario**: an installer invokes it to pick a data directory: the banner confirms and the path goes back to the caller. Must be documented in launch-arg docs.
+- **GUI status**: partial entry
+- **Suggested entry**: launch-arg documentation; banner confirm already exists
 
-### VFS 统一 Location
-- **作用**：与导航节同一缺口：本地/远程未统一进 `Location` 状态机，远程仍独立浮层。
-- **案例场景**：例如想把远程路径钉进主侧栏「位置」并与本地历史互通：需先把 stub 做成主导航模型（见 §1）。
-- **GUI现状**：无实现
-- **建议操作入口**：见导航表；模块仍为 stub
+### VFS unified Location
+- **Purpose**: the same gap as in the navigation section: local/remote are not unified into the `Location` state machine — remote is still a separate overlay.
+- **Scenario**: pinning a remote path into the main sidebar "Locations" and sharing history with local: requires turning the stub into the primary navigation model first (see §1).
+- **GUI status**: not implemented
+- **Suggested entry**: see the navigation table; the module is still a stub
 
 ---
 
-## 8. 配置与主题
+## 8. Config and theme
 
-### 显示隐藏项 / 目录优先 / 排序字段 / 反序
-- **作用**：mgr 核心列表行为：是否显示点文件、目录是否置顶、按名/大小/时间等排序及反序。设置「高级 · yazi.toml」按钮组已覆盖，是日常整理的主开关。
-- **案例场景**：例如要处理 `.gitignore` 与目录结构：打开显示隐藏 + 目录优先 + 按 mtime，在设置高级区点对应按钮即可。
-- **GUI现状**：有完整入口
-- **建议操作入口**：设置「高级 · yazi.toml」按钮组
+### Show hidden / dirs-first / sort field / reverse
+- **Purpose**: core mgr list behavior: dot-file visibility, directories on top, sort by name/size/time and reversal. The settings "Advanced · yazi.toml" button group covers it — the everyday main switches.
+- **Scenario**: working with `.gitignore` and dir structure: enable show-hidden + dirs-first + sort-by-mtime via the buttons in the advanced settings area.
+- **GUI status**: full entry
+- **Suggested entry**: settings "Advanced · yazi.toml" button group
 
-### linemode 循环（none/size/mtime/permissions/owner/all）
-- **作用**：在列表行上附加 size/mtime/权限/所有者等列信息，相当于轻量详情列。设置里可循环，但缺工具栏与列头菜单，切换成本偏高。
-- **案例场景**：例如核对部署包是否最新：列头或工具栏切到 mtime/size，一眼看日期与体积，而不用每个文件开属性。
-- **GUI现状**：部分入口
-- **建议操作入口**：设置循环钮已有；缺工具栏与列头菜单
+### linemode cycle (none/size/mtime/permissions/owner/all)
+- **Purpose**: appends size/mtime/permissions/owner info to list rows — a lightweight details column. Settings can cycle it, but with no toolbar or column-header menu, switching is costly.
+- **Scenario**: checking whether a deployment package is current: switch to mtime/size via a column header or toolbar to see dates and sizes at a glance instead of opening each file's properties.
+- **GUI status**: partial entry
+- **Suggested entry**: settings cycle button exists; missing toolbar and column-header menu
 
 ### `sort_sensitive`
-- **作用**：控制排序是否大小写敏感，影响 `A`/`a` 混排目录的可读顺序。有配置字段，设置页无开关。
-- **案例场景**：例如 Windows 与 Linux 共享的目录里大小写文件混杂：设置打开/关闭 `sort_sensitive`，让顺序与团队约定一致。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：设置开关
+- **Purpose**: controls case-sensitive sorting — affects readable ordering in directories mixing `A`/`a`. Config field exists; no settings switch.
+- **Scenario**: a directory shared between Windows and Linux with mixed-case files: toggle `sort_sensitive` in settings so the order matches the team's convention.
+- **GUI status**: code, no entry
+- **Suggested entry**: settings switch
 
 ### `scrolloff`
-- **作用**：保持光标距列表边缘的边距行数，键盘移动时少出现「光标贴边看不清上下文」。
-- **案例场景**：例如用键盘快速过长列表：设置 `scrolloff` 为 3，光标上下总留三行上下文。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：设置数字框
+- **Purpose**: keeps margin lines between the cursor and list edges — fewer "cursor hugging the edge with no context" moments during keyboard navigation.
+- **Scenario**: quickly walking a long list by keyboard: set `scrolloff` to 3 so the cursor always keeps three lines of context.
+- **GUI status**: code, no entry
+- **Suggested entry**: settings number input
 
 ### `mouse_events`
-- **作用**：配置鼠标哪些行为生效（点击、滚轮等），减少与系统手势冲突或误触。
-- **案例场景**：例如触控板误触导致选区乱跳：设置里关掉部分 `mouse_events`。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：设置多选
+- **Purpose**: configures which mouse behaviors are active (click, wheel, etc.) — reduces conflicts with system gestures and mistaps.
+- **Scenario**: touchpad mistaps keep jumping the selection: disable part of `mouse_events` in settings.
+- **GUI status**: code, no entry
+- **Suggested entry**: settings multi-select
 
 ### `title_format`
-- **作用**：自定义窗口标题模板（可含 cwd 等），方便多窗口时在任务栏区分实例。
-- **案例场景**：例如并排两个窗口分别盯生产与本地：标题模板带上路径短名，任务栏不再都叫同一个应用名。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：设置文本框
+- **Purpose**: custom window-title template (may include cwd) — distinguishes instances in the taskbar with multiple windows.
+- **Scenario**: two side-by-side windows on production vs local: include a short path name in the title template so the taskbar stops showing the same app name twice.
+- **GUI status**: code, no entry
+- **Suggested entry**: settings text input
 
 ### `theme_flavor_dark` / `light`
-- **作用**：对接 `theme.toml` 的 dark/light flavor，与应用内主题切换不是同一层。现只能切应用主题，不能选 Yazi flavor。
-- **案例场景**：例如想用社区 flavor 配色看图标与列表：外观页「Yazi flavor」下拉选 dark/light 对应项并重载。
-- **GUI现状**：有代码无入口
-- **建议操作入口**：外观页「Yazi flavor」；现仅应用内主题切换
+- **Purpose**: hooks the `theme.toml` dark/light flavors — a different layer from the in-app theme switch. Today only the app theme is switchable; Yazi flavors can't be picked.
+- **Scenario**: you want a community flavor's icon/list colors: an appearance-page "Yazi flavor" dropdown picks the dark/light flavor and reloads.
+- **GUI status**: code, no entry
+- **Suggested entry**: appearance page "Yazi flavor"; currently only the in-app theme switch
 
-### Opener 规则（`OpenerRule` / `open_with_opener_or_system`）
-- **作用**：按扩展名决定用哪条外部命令打开，打开链路已接，但缺设置页规则编辑器，改规则仍靠手写 toml。
-- **案例场景**：例如 `.md` 要用指定编辑器、`.pdf` 用某阅读器：设置页规则表新增一行扩展名+命令，保存后双击即走 opener。
-- **GUI现状**：部分入口
-- **建议操作入口**：打开时已用；缺设置页规则编辑器
+### Opener rules (`OpenerRule` / `open_with_opener_or_system`)
+- **Purpose**: picks the external command per extension; the open path is wired, but there's no settings-page rule editor — editing rules still means hand-writing toml.
+- **Scenario**: `.md` should open in a specific editor, `.pdf` in a reader: add a row (extension + command) in a settings rule table; double-click then goes through the opener.
+- **GUI status**: partial entry
+- **Suggested entry**: used at open time; missing a settings rule editor
 
-### 写入用户 mgr 覆盖（`write_user_mgr_overrides`）
-- **作用**：把设置里改过的 mgr 选项持久化到 AppData yazi 覆盖，下次启动仍在。随设置按钮自动写，闭环完整。
-- **案例场景**：例如改完目录优先与排序：关闭应用再开，顺序保持，说明覆盖已写入。
-- **GUI现状**：有完整入口
-- **建议操作入口**：随设置按钮自动写
-
----
-
-## 9. 其他
-
-### 任务覆盖层（Ctrl+Shift+T）
-- **作用**：查看后台任务（复制、远程传输等）进度与状态，避免大操作时界面假死无反馈。状态栏秒表已可进，可进一步标明与 yazi tasks 对齐。
-- **案例场景**：例如上传大目录到 SFTP：点状态栏秒表或 Ctrl+Shift+T 看任务列表，确认完成后再关窗口。
-- **GUI现状**：部分入口
-- **建议操作入口**：状态栏秒表按钮已有；可标为 yazi tasks 对齐
-
-### 危险确认（`ConfirmDangerYes/No`）
-- **作用**：对高危删除/覆盖等弹出确认，防止误操作。对话框路径完整。
-- **案例场景**：例如清空回收站或批量删除：确认框选「是/否」再执行。
-- **GUI现状**：有完整入口
-- **建议操作入口**：对话框
-
-### 撤销/重做文件操作
-- **作用**：本地编辑栈上的撤销/重做，降低批量整理风险（非纯上游 yazi，但与 yank 流相关）。工具栏已有。
-- **案例场景**：例如刚粘贴错目录：工具栏撤销立刻收回。
-- **GUI现状**：有完整入口
-- **建议操作入口**：工具栏（非纯 yazi，但与 yank 流相关）
-
-### 上游完整 yazi（scheduler/Lua/插件）
-- **作用**：兼容矩阵中的远期项（调度器、Lua、插件生态）。本树无完整上游 clone，不能当已实现能力承诺。
-- **案例场景**：例如有人问「能否装 yazi 插件」：应指向 `OwlCommander/docs/yazi-compatibility.md`，说明当前是派生模块而非完整上游。
-- **GUI现状**：无实现
-- **建议操作入口**：见 `OwlCommander/docs/yazi-compatibility.md`；本树无完整 clone
+### Writing user mgr overrides (`write_user_mgr_overrides`)
+- **Purpose**: persists mgr options changed in settings into the AppData yazi overrides so they survive restarts. Written automatically alongside settings buttons — closed loop.
+- **Scenario**: after changing dirs-first and sorting: restart the app and the order holds — the override was written.
+- **GUI status**: full entry
+- **Suggested entry**: written automatically with settings buttons
 
 ---
 
-## 10. 已有较完整 GUI 入口（摘要，非缺口）
+## 9. Miscellaneous
 
-工具栏可见：后退/前进/上级/刷新/撤销重做/复制剪切粘贴/删除/重命名/打开/全选/新建文件与文件夹/符号与硬链接/回收站与清空/复制完整路径/相对符号链接/批量新建/解压/快速预览/帮助/远程。  
-设置页高级区：隐藏项、目录优先、排序、linemode、重载配置。  
-命令面板：`yazi_palette::builtin_palette_items` 所列动作均有 `run_palette_action` 分发。
+### Task overlay (Ctrl+Shift+T)
+- **Purpose**: watch background tasks (copy, remote transfer, etc.) progress and status — no dead-looking UI during big operations. The status-bar stopwatch already enters it; could further mark yazi-tasks alignment.
+- **Scenario**: uploading a big directory over SFTP: click the status-bar stopwatch or Ctrl+Shift+T for the task list, confirm completion before closing.
+- **GUI status**: partial entry
+- **Suggested entry**: status-bar stopwatch button exists; could mark yazi-tasks alignment
+
+### Dangerous confirmation (`ConfirmDangerYes/No`)
+- **Purpose**: confirmation popups for high-risk delete/overwrite actions — prevents accidents. The dialog path is complete.
+- **Scenario**: emptying the Recycle Bin or batch delete: confirm yes/no, then execute.
+- **GUI status**: full entry
+- **Suggested entry**: dialogs
+
+### Undo/redo file operations
+- **Purpose**: undo/redo on the local edit stack — lowers batch-tidying risk (not pure upstream yazi, but related to the yank flow). Toolbar already has it.
+- **Scenario**: pasted into the wrong directory: toolbar undo reverts it immediately.
+- **GUI status**: full entry
+- **Suggested entry**: toolbar (not pure yazi, but related to the yank flow)
+
+### Full upstream yazi (scheduler/Lua/plugins)
+- **Purpose**: long-term items in the compatibility matrix (scheduler, Lua, plugin ecosystem). This tree has no complete upstream clone — it cannot be promised as an implemented capability.
+- **Scenario**: someone asks "can I install yazi plugins?": point them at `OwlCommander/docs/yazi-compatibility.md`, explaining the current state is derived modules, not full upstream.
+- **GUI status**: not implemented
+- **Suggested entry**: see `OwlCommander/docs/yazi-compatibility.md`; no complete clone in this tree
 
 ---
 
-## 11. Stub / 空心模块
+## 10. Capabilities with fairly complete GUI entries (summary, not gaps)
 
-| 模块 | 判断 | 说明 |
+Visible on the toolbar: back/forward/up/refresh/undo-redo/copy-cut-paste/delete/rename/open/select-all/new-file-and-folder/symlink-and-hardlink/recycle-bin-and-empty/copy-full-path/relative-symlink/bulk-create/extract/quick-look/help/remote.
+Settings advanced area: hidden items, dirs-first, sort, linemode, reload config.
+Command palette: every action in `yazi_palette::builtin_palette_items` dispatches through `run_palette_action`.
+
+---
+
+## 11. Stub / hollow modules
+
+| Module | Verdict | Notes |
 |---|---|---|
-| `yazi_vfs.rs` | stub-only | 仅 `Location` 枚举 + `ListingError` + `probe_local`；`Location::Remote` 未成为主导航状态机 |
-| `yazi_dds.rs` | 功能有、产品入口空 | Hub 可 start/poll；`emit_dds_refresh` 无 UI/无其它调用 |
-| `yazi_chooser.rs` | CLI 专用 | 实现完整但非常驻 GUI 功能 |
-| `yazi_ops` 回收站两函数 | 旁路 | `recycle_path`/`restore_from_trash` 在 main 中未直接调用（使用本地包装） |
-| `yazi_remote::{test_connect,sftp_batch,update_bookmark}` | 未挂接 | API 存在，main 无引用或未暴露按钮 |
+| `yazi_vfs.rs` | stub-only | only `Location` enum + `ListingError` + `probe_local`; `Location::Remote` is not the primary navigation state machine |
+| `yazi_dds.rs` | functional, no product entry | Hub can start/poll; `emit_dds_refresh` has no UI and no other callers |
+| `yazi_chooser.rs` | CLI-only | complete implementation but not a resident GUI feature |
+| `yazi_ops` recycle pair | bypassed | `recycle_path`/`restore_from_trash` not called directly in main (a local wrapper is used) |
+| `yazi_remote::{test_connect,sftp_batch,update_bookmark}` | unwired | APIs exist; main has no references or exposed buttons |
 
 ---
 
-## 12. 统计
+## 12. Statistics
 
-| 分类 | 缺口行数（含部分入口） |
-|---|---|---|
-| 导航与浏览 | 10 |
-| 选择与批量操作 | 9 |
-| 搜索与过滤 | 4 |
-| 预览 | 5 |
-| 标签/多窗格 | 5 |
-| 快捷键与命令面板 | 6 |
-| 远程/VFS/DDS | 10 |
-| 配置与主题 | 9 |
-| 其他 | 4 |
-| **合计（表内功能行）** | **62** |
-| 其中偏「有代码无入口」 | ~22 |
-| 其中偏「部分入口」 | ~28 |
-| 其中偏「无实现/stub」 | ~4（VFS 统一、上游 Lua/scheduler 等） |
+| Category | Gap rows (incl. partial entries) |
+|---|---|
+| Navigation & browsing | 10 |
+| Selection & batch ops | 9 |
+| Search & filter | 4 |
+| Preview | 5 |
+| Tabs/multi-pane | 5 |
+| Shortcuts & palette | 6 |
+| Remote/VFS/DDS | 10 |
+| Config & theme | 9 |
+| Misc | 4 |
+| **Total (feature rows)** | **62** |
+| Of which "code, no entry" | ~22 |
+| Of which "partial entry" | ~28 |
+| Of which "not implemented/stub" | ~4 (VFS unification, upstream Lua/scheduler, etc.) |
 
-证据主文件：`src/yazi_*.rs`、`src/main.rs`（工具栏约 12433+、`run_palette_action`、DDS/Spotter/Chooser）、设置浮层「高级 · yazi.toml」段。
+Primary evidence files: `src/yazi_*.rs`, `src/main.rs` (toolbar ~12433+, `run_palette_action`, DDS/Spotter/Chooser), the settings overlay's "Advanced · yazi.toml" section.
 
-结构说明：§1–§9 每条能力改为「作用 / 案例场景 / GUI现状 / 建议操作入口」小节，条目数与原表一致（62），未删类、未收缩清单。
+Structure note: §1–§9 rewrote each capability as a "purpose / scenario / GUI status / suggested entry" section; the item count matches the original table (62) — no categories removed, no list shrinkage.

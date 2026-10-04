@@ -1,21 +1,21 @@
-# 0021：Tabs / Panes 与 Yazi 底层适配
+# 0021: Tabs / Panes and the Yazi foundation adaptation
 
-日期：2026-09-18  
-**状态：已被 [0023](0023-tab-pane-grid.md) 修订（2026-09-19）**
+Date: 2026-09-18
+**Status: superseded by [0023](0023-tab-pane-grid.md) (2026-09-19)**
 
-## 原结论（有疏漏，勿再当唯一真相）
+## Original conclusion (incomplete — no longer the single source of truth)
 
-1. Tab = Yazi tab  
-2. Pane ≠ IDE 分屏；仅 `mgr.ratio` = parent / current / preview  
-3. 多目录靠切 Tab + yank/paste  
+1. Tab = Yazi tab
+2. Pane ≠ IDE split; only `mgr.ratio` = parent / current / preview
+3. Multi-directory work relies on switching tabs + yank/paste
 
-## 疏漏说明（Villa 反馈）
+## Why it was incomplete (Villa feedback)
 
-GUI 文件管理器若不能在同一页签下并排多个可浏览目录（多 cwd），跨文件夹复制/对比会很难用。  
-把「Pane」等同于 Yazi 的 ratio 三列，低估了产品对 **多 pane 布局** 的需求。
+A GUI file manager that cannot show several browsable directories (multiple cwds) side by side in one tab makes cross-folder copy/compare painful.
+Equating "Pane" with Yazi's three-ratio columns underestimated the product's need for a **multi-pane layout**.
 
-## 迁移
+## Migration
 
-- 布局与 Tab/Pane 所有权 → 以 **0023** 为准。  
-- Yazi 对齐保留在「操作语义」层，不再要求窗口布局与终端一一对应。  
-- Parent / Preview 仍保留为 **可选列或侧栏模式**，不再是唯一布局。
+- Layout and Tab/Pane ownership → governed by **0023**.
+- Yazi alignment stays at the "operation semantics" layer; window layout no longer has to mirror the terminal one-to-one.
+- Parent / Preview remain **optional columns or a sidebar mode**, no longer the only layout.

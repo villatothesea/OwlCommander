@@ -18,7 +18,10 @@ impl InProcessBus {
     }
 
     pub fn subscribe(&mut self, topic: &str, name: impl Into<String>) {
-        self.subs.entry(topic.to_string()).or_default().push(name.into());
+        self.subs
+            .entry(topic.to_string())
+            .or_default()
+            .push(name.into());
     }
 
     #[allow(dead_code)]

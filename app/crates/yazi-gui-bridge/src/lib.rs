@@ -575,9 +575,7 @@ fn expected_watch_events(plan: &OperationPlan) -> BTreeSet<(Location, WatchKind)
                 events.insert((source.clone(), WatchKind::Removed));
             }
         }
-        OperationKind::Rename
-        | OperationKind::HardLink
-        | OperationKind::Symlink => {
+        OperationKind::Rename | OperationKind::HardLink | OperationKind::Symlink => {
             if matches!(plan.kind, OperationKind::Rename)
                 && let Some(source) = plan.sources.first()
             {
@@ -2524,6 +2522,7 @@ mod tests {
             location: Location::file(format!("C:/folder/{name}")).expect("entry location"),
             display_name: name.into(),
             is_directory,
+            size_bytes: None,
         }
     }
 
@@ -2957,10 +2956,8 @@ mod tests {
 
     #[test]
     fn folder_session_lists_all_four_local_fixture_entries() {
-        let fixture = std::env::temp_dir().join(format!(
-            "yazi-gui-bridge-four-{}",
-            std::process::id()
-        ));
+        let fixture =
+            std::env::temp_dir().join(format!("yazi-gui-bridge-four-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&fixture);
         std::fs::create_dir_all(&fixture).expect("fixture dir");
         for name in ["delta.txt", "alpha.txt", "charlie.txt", "bravo.txt"] {
@@ -2982,6 +2979,4 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&fixture);
     }
-
-
 }

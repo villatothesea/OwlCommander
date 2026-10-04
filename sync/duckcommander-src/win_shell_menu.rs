@@ -12,12 +12,12 @@ pub fn show_shell_context_menu(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
     #[cfg(not(windows))]
     {
         let _ = (paths, x, y);
-        Err("系统菜单仅在 Windows 可用".into())
+        Err("system menu is only available on Windows".into())
     }
     #[cfg(windows)]
     {
         if paths.is_empty() {
-            return Err("无路径".into());
+            return Err("no path".into());
         }
         let paths: Vec<PathBuf> = paths.to_vec();
         let (x, y) = if x == 0 && y == 0 {
@@ -28,6 +28,10 @@ pub fn show_shell_context_menu(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
         std::thread::Builder::new()
             .name("shell-ctx-menu".into())
             .spawn(move || {
+                // When invoked from a GPUI menu item the popup only dismisses on
+                // the next frame — give it a few frames or TrackPopupMenu opens
+                // underneath the still-painted custom menu.
+                std::thread::sleep(std::time::Duration::from_millis(90));
                 if let Err(e) = show_shell_context_menu_win(&paths, x, y) {
                     eprintln!("[win_shell_menu] {e}");
                 }
@@ -44,13 +48,13 @@ pub fn show_shell_background_menu(dir: &Path, x: i32, y: i32) -> Result<(), Stri
     #[cfg(not(windows))]
     {
         let _ = (dir, x, y);
-        Err("系统菜单仅在 Windows 可用".into())
+        Err("system menu is only available on Windows".into())
     }
     #[cfg(windows)]
     {
         let dir = dir.to_path_buf();
         if !dir.exists() {
-            return Err(format!("目录不存在: {}", dir.display()));
+            return Err(format!("directory does not exist: {}", dir.display()));
         }
         let (x, y) = if x == 0 && y == 0 {
             cursor_pos()
@@ -60,6 +64,8 @@ pub fn show_shell_background_menu(dir: &Path, x: i32, y: i32) -> Result<(), Stri
         std::thread::Builder::new()
             .name("shell-bg-menu".into())
             .spawn(move || {
+                // Same GPUI-popup dismiss race as show_shell_context_menu.
+                std::thread::sleep(std::time::Duration::from_millis(90));
                 if let Err(e) = show_shell_background_menu_win(&dir, x, y) {
                     eprintln!("[win_shell_menu] background CreateViewObject failed: {e}; fallback");
                     if let Err(e2) = show_shell_context_menu_win(&[dir], x, y) {
@@ -100,23 +106,22 @@ pub fn cursor_pos() -> (i32, i32) {
     }
 }
 
-
 /// Open the Windows Properties dialog for `path` (absolute preferred).
 ///
 /// Known-working pattern: `ShellExecuteExW` with `SEE_MASK_INVOKEIDLIST` +
 /// **path string in `lpFile`** (`lpIDList` left NULL). Manually creating a PIDL
-/// then freeing it under ASYNC commonly yields 「此项目的属性未知」.
+/// then freeing it under ASYNC commonly yields "properties unknown for this item".
 /// Always runs on an STA background thread so the GPUI UI thread never blocks.
 pub fn invoke_shell_properties(path: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = path;
-        Err("属性对话框仅在 Windows 可用".into())
+        Err("properties dialog is only available on Windows".into())
     }
     #[cfg(windows)]
     {
         if path.as_os_str().is_empty() {
-            return Err("空路径".into());
+            return Err("empty path".into());
         }
         let path = path.to_path_buf();
         std::thread::Builder::new()
@@ -129,6 +134,117 @@ pub fn invoke_shell_properties(path: &Path) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+/// Invoke a single Explorer verb (`runas`, `edit`, `print`, …) without opening
+/// the full system context menu.
+pub fn invoke_shell_verb(path: &Path, verb: &str) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (path, verb);
+        Err("system verbs are only supported on Windows".into())
+    }
+    #[cfg(windows)]
+    {
+        if path.as_os_str().is_empty() || verb.is_empty() {
+            return Err("empty path or verb".into());
+        }
+        let path = path.to_path_buf();
+        let verb = verb.to_string();
+        std::thread::Builder::new()
+            .name("shell-verb".into())
+            .spawn(move || {
+                if let Err(e) = invoke_shell_verb_win(&path, &verb) {
+                    eprintln!("[invoke_shell_verb] {verb} {}: {e}", path.display());
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn invoke_shell_verb_win(path: &Path, verb: &str) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    #[repr(C)]
+    struct SHELLEXECUTEINFOW {
+        cbSize: u32,
+        fMask: u32,
+        hwnd: isize,
+        lpVerb: *const u16,
+        lpFile: *const u16,
+        lpParameters: *const u16,
+        lpDirectory: *const u16,
+        nShow: i32,
+        hInstApp: isize,
+        lpIDList: *mut u8,
+        lpClass: *const u16,
+        hkeyClass: isize,
+        dwHotKey: u32,
+        hIconOrMonitor: isize,
+        hProcess: isize,
+    }
+
+    const SEE_MASK_INVOKEIDLIST: u32 = 0x0000_000C;
+    const SEE_MASK_NOASYNC: u32 = 0x0000_0100;
+    const SW_SHOW: i32 = 5;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteExW(pExecInfo: *mut SHELLEXECUTEINFOW) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLastError() -> u32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> isize;
+        fn GetDesktopWindow() -> isize;
+    }
+
+    let hwnd = {
+        let fg = unsafe { GetForegroundWindow() };
+        if fg != 0 {
+            fg
+        } else {
+            unsafe { GetDesktopWindow() }
+        }
+    };
+    let file_w: Vec<u16> = OsStr::new(path.as_os_str())
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let verb_w: Vec<u16> = OsStr::new(verb).encode_wide().chain(Some(0)).collect();
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_NOASYNC,
+        hwnd,
+        lpVerb: verb_w.as_ptr(),
+        lpFile: file_w.as_ptr(),
+        lpParameters: ptr::null(),
+        lpDirectory: ptr::null(),
+        nShow: SW_SHOW,
+        hInstApp: 0,
+        lpIDList: ptr::null_mut(),
+        lpClass: ptr::null(),
+        hkeyClass: 0,
+        dwHotKey: 0,
+        hIconOrMonitor: 0,
+        hProcess: 0,
+    };
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok == 0 {
+        let err = unsafe { GetLastError() };
+        return Err(format!(
+            "ShellExecuteExW({verb}) failed for {} GetLastError={err}",
+            path.display()
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -402,7 +518,7 @@ fn invoke_shell_properties_win(path: &Path) -> Result<(), String> {
 
     let variants = canonicalize_shell_path_variants(path);
     if variants.is_empty() {
-        return Err(format!("无法规范化路径: {}", path.display()));
+        return Err(format!("cannot canonicalize path: {}", path.display()));
     }
 
     unsafe {
@@ -534,27 +650,27 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
         hIconSm: isize,
     }
 
-    const IID_IShellFolder: GUID = GUID {
+    const IID_ISHELL_FOLDER: GUID = GUID {
         data1: 0x0002_14E6,
         data2: 0x0000,
         data3: 0x0000,
         data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
-    const IID_IContextMenu: GUID = GUID {
+    const IID_ICONTEXT_MENU: GUID = GUID {
         data1: 0x0002_14E4,
         data2: 0x0000,
         data3: 0x0000,
         data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
     // {000214F4-0000-0000-C000-000000000046}
-    const IID_IContextMenu2: GUID = GUID {
+    const IID_ICONTEXT_MENU2: GUID = GUID {
         data1: 0x0002_14F4,
         data2: 0x0000,
         data3: 0x0000,
         data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
     // {BCFCE0A0-EC17-11D0-8D10-00A0C90F2719}
-    const IID_IContextMenu3: GUID = GUID {
+    const IID_ICONTEXT_MENU3: GUID = GUID {
         data1: 0xBCFC_E0A0,
         data2: 0xEC17,
         data3: 0x11D0,
@@ -654,11 +770,9 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
         *mut u32,
         *mut *mut u8,
     ) -> i32;
-    type QueryContextMenuFn =
-        unsafe extern "system" fn(*mut u8, isize, u32, u32, u32, u32) -> i32;
+    type QueryContextMenuFn = unsafe extern "system" fn(*mut u8, isize, u32, u32, u32, u32) -> i32;
     type InvokeCommandFn = unsafe extern "system" fn(*mut u8, *const CMINVOKECOMMANDINFO) -> i32;
-    type QueryInterfaceFn =
-        unsafe extern "system" fn(*mut u8, *const GUID, *mut *mut u8) -> i32;
+    type QueryInterfaceFn = unsafe extern "system" fn(*mut u8, *const GUID, *mut *mut u8) -> i32;
     type HandleMenuMsgFn = unsafe extern "system" fn(*mut u8, u32, usize, isize) -> i32;
     type HandleMenuMsg2Fn =
         unsafe extern "system" fn(*mut u8, u32, usize, isize, *mut isize) -> i32;
@@ -670,49 +784,53 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
     }
 
     unsafe fn vtable(this: *mut u8) -> *const *const u8 {
-        *(this as *const *const *const u8)
+        unsafe { *(this as *const *const *const u8) }
     }
     unsafe fn release(this: *mut u8) {
-        if this.is_null() {
-            return;
+        unsafe {
+            if this.is_null() {
+                return;
+            }
+            let vt = vtable(this);
+            let f: ReleaseFn = std::mem::transmute(*vt.add(2));
+            f(this);
         }
-        let vt = vtable(this);
-        let f: ReleaseFn = std::mem::transmute(*vt.add(2));
-        f(this);
     }
 
     unsafe extern "system" fn wnd_proc(h: isize, m: u32, w: usize, l: isize) -> isize {
-        if m == WM_COMMAND {
-            SHELL_MENU_CHOSEN.store((w & 0xFFFF) as i32, AtomicOrdering::SeqCst);
-            return 0;
-        }
-        if matches!(
-            m,
-            WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR
-        ) {
-            let data = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut MenuHostData;
-            if !data.is_null() {
-                let host = &*data;
-                if !host.menu.is_null() {
-                    let vt = vtable(host.menu);
-                    if host.is_v3 {
-                        let mut result: isize = 0;
-                        let f: HandleMenuMsg2Fn = std::mem::transmute(*vt.add(7));
-                        let hr = f(host.menu, m, w, l, &mut result);
-                        if hr >= 0 {
-                            return result;
-                        }
-                    } else {
-                        let f: HandleMenuMsgFn = std::mem::transmute(*vt.add(6));
-                        let hr = f(host.menu, m, w, l);
-                        if hr >= 0 {
-                            return 0;
+        unsafe {
+            if m == WM_COMMAND {
+                SHELL_MENU_CHOSEN.store((w & 0xFFFF) as i32, AtomicOrdering::SeqCst);
+                return 0;
+            }
+            if matches!(
+                m,
+                WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR
+            ) {
+                let data = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut MenuHostData;
+                if !data.is_null() {
+                    let host = &*data;
+                    if !host.menu.is_null() {
+                        let vt = vtable(host.menu);
+                        if host.is_v3 {
+                            let mut result: isize = 0;
+                            let f: HandleMenuMsg2Fn = std::mem::transmute(*vt.add(7));
+                            let hr = f(host.menu, m, w, l, &mut result);
+                            if hr >= 0 {
+                                return result;
+                            }
+                        } else {
+                            let f: HandleMenuMsgFn = std::mem::transmute(*vt.add(6));
+                            let hr = f(host.menu, m, w, l);
+                            if hr >= 0 {
+                                return 0;
+                            }
                         }
                     }
                 }
             }
+            DefWindowProcW(h, m, w, l)
         }
-        DefWindowProcW(h, m, w, l)
     }
 
     fn to_wide(p: &Path) -> Vec<u16> {
@@ -732,7 +850,7 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
         let result = (|| -> Result<(), String> {
             // Message-only owner window so TrackPopupMenu has a valid hwnd
             // without touching the GPUI window / message loop.
-            let class_name: Vec<u16> = OsStr::new("YaziGpuiShellCtxMenuHostICM3")
+            let class_name: Vec<u16> = OsStr::new("OwlCommanderShellCtxMenuHostICM3")
                 .encode_wide()
                 .chain(Some(0))
                 .collect();
@@ -776,8 +894,13 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
             for p in paths {
                 let wide = to_wide(p);
                 let mut pidl: PIDLIST = ptr::null_mut();
-                let hr =
-                    SHParseDisplayName(wide.as_ptr(), ptr::null_mut(), &mut pidl, 0, ptr::null_mut());
+                let hr = SHParseDisplayName(
+                    wide.as_ptr(),
+                    ptr::null_mut(),
+                    &mut pidl,
+                    0,
+                    ptr::null_mut(),
+                );
                 if hr < 0 || pidl.is_null() {
                     for q in &abs_pidls {
                         CoTaskMemFree(*q);
@@ -793,7 +916,7 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
 
             let mut folder: *mut u8 = ptr::null_mut();
             let mut child0: PIDLIST = ptr::null_mut();
-            let hr = SHBindToParent(abs_pidls[0], &IID_IShellFolder, &mut folder, &mut child0);
+            let hr = SHBindToParent(abs_pidls[0], &IID_ISHELL_FOLDER, &mut folder, &mut child0);
             if hr < 0 || folder.is_null() || child0.is_null() {
                 for q in &abs_pidls {
                     CoTaskMemFree(*q);
@@ -807,7 +930,7 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
             for abs in abs_pidls.iter().skip(1) {
                 let mut f2: *mut u8 = ptr::null_mut();
                 let mut ch: PIDLIST = ptr::null_mut();
-                let hr2 = SHBindToParent(*abs, &IID_IShellFolder, &mut f2, &mut ch);
+                let hr2 = SHBindToParent(*abs, &IID_ISHELL_FOLDER, &mut f2, &mut ch);
                 if hr2 >= 0 && !ch.is_null() {
                     children.push(ch);
                 }
@@ -828,7 +951,7 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
                 0,
                 children.len() as u32,
                 children.as_ptr(),
-                &IID_IContextMenu,
+                &IID_ICONTEXT_MENU,
                 ptr::null_mut(),
                 &mut menu_obj,
             );
@@ -842,18 +965,18 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
             }
 
             // Prefer IContextMenu3, else IContextMenu2 — needed so owner-draw /
-            // shell extension submenus (e.g. 「授予访问权限」) initialize correctly.
+            // shell extension submenus (e.g. "Grant access") initialize correctly.
             let mut handler: *mut u8 = ptr::null_mut();
             let mut is_v3 = false;
             {
                 let qi: QueryInterfaceFn = std::mem::transmute(*vtable(menu_obj).add(0));
                 let mut menu3: *mut u8 = ptr::null_mut();
-                if qi(menu_obj, &IID_IContextMenu3, &mut menu3) >= 0 && !menu3.is_null() {
+                if qi(menu_obj, &IID_ICONTEXT_MENU3, &mut menu3) >= 0 && !menu3.is_null() {
                     handler = menu3;
                     is_v3 = true;
                 } else {
                     let mut menu2: *mut u8 = ptr::null_mut();
-                    if qi(menu_obj, &IID_IContextMenu2, &mut menu2) >= 0 && !menu2.is_null() {
+                    if qi(menu_obj, &IID_ICONTEXT_MENU2, &mut menu2) >= 0 && !menu2.is_null() {
                         handler = menu2;
                         is_v3 = false;
                     }
@@ -893,7 +1016,7 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
                 fn GetKeyState(vk: i32) -> i16;
             }
             const VK_SHIFT: i32 = 0x10;
-            if unsafe { GetKeyState(VK_SHIFT) } < 0 {
+            if GetKeyState(VK_SHIFT) < 0 {
                 cmf |= CMF_EXTENDEDVERBS;
             }
             let hr = qcm(menu_obj, hmenu, 0, 1, 0x7FFF, cmf);
@@ -933,7 +1056,7 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
             if chosen_cmd > 0 {
                 // idCmdFirst was 1 → MAKEINTRESOURCEA(chosen_cmd - 1).
                 // Plain CMINVOKECOMMANDINFO only — never CMIC_MASK_UNICODE with null lpVerbW.
-                // Prefer sync invoke (no ASYNCOK): ASYNC + early COM free → 「属性未知」.
+                // Prefer sync invoke (no ASYNCOK): ASYNC + early COM free -> "properties unknown".
                 // Invoke hwnd: GetForegroundWindow / GetDesktopWindow / 0 (never HWND_MESSAGE).
                 #[link(name = "user32")]
                 unsafe extern "system" {
@@ -941,8 +1064,8 @@ fn show_shell_context_menu_win(paths: &[PathBuf], x: i32, y: i32) -> Result<(), 
                     fn GetDesktopWindow() -> isize;
                 }
                 const CMIC_MASK_ASYNCOK: u32 = 0x0010_0000;
-                let fg = unsafe { GetForegroundWindow() };
-                let desk = unsafe { GetDesktopWindow() };
+                let fg = GetForegroundWindow();
+                let desk = GetDesktopWindow();
                 let invoke_hwnd = if fg != 0 && fg != hwnd {
                     fg
                 } else if desk != 0 {
@@ -1072,25 +1195,25 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
         hIconSm: isize,
     }
 
-    const IID_IShellFolder: GUID = GUID {
+    const IID_ISHELL_FOLDER: GUID = GUID {
         data1: 0x0002_14E6,
         data2: 0x0000,
         data3: 0x0000,
         data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
-    const IID_IContextMenu: GUID = GUID {
+    const IID_ICONTEXT_MENU: GUID = GUID {
         data1: 0x0002_14E4,
         data2: 0x0000,
         data3: 0x0000,
         data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
-    const IID_IContextMenu2: GUID = GUID {
+    const IID_ICONTEXT_MENU2: GUID = GUID {
         data1: 0x0002_14F4,
         data2: 0x0000,
         data3: 0x0000,
         data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
     };
-    const IID_IContextMenu3: GUID = GUID {
+    const IID_ICONTEXT_MENU3: GUID = GUID {
         data1: 0xBCFC_E0A0,
         data2: 0xEC17,
         data3: 0x11D0,
@@ -1181,20 +1304,13 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
     }
 
     type ReleaseFn = unsafe extern "system" fn(*mut u8) -> u32;
-    type BindToObjectFn = unsafe extern "system" fn(
-        *mut u8,
-        PIDLIST,
-        *mut u8,
-        *const GUID,
-        *mut *mut u8,
-    ) -> i32;
+    type BindToObjectFn =
+        unsafe extern "system" fn(*mut u8, PIDLIST, *mut u8, *const GUID, *mut *mut u8) -> i32;
     type CreateViewObjectFn =
         unsafe extern "system" fn(*mut u8, isize, *const GUID, *mut *mut u8) -> i32;
-    type QueryContextMenuFn =
-        unsafe extern "system" fn(*mut u8, isize, u32, u32, u32, u32) -> i32;
+    type QueryContextMenuFn = unsafe extern "system" fn(*mut u8, isize, u32, u32, u32, u32) -> i32;
     type InvokeCommandFn = unsafe extern "system" fn(*mut u8, *const CMINVOKECOMMANDINFO) -> i32;
-    type QueryInterfaceFn =
-        unsafe extern "system" fn(*mut u8, *const GUID, *mut *mut u8) -> i32;
+    type QueryInterfaceFn = unsafe extern "system" fn(*mut u8, *const GUID, *mut *mut u8) -> i32;
     type HandleMenuMsgFn = unsafe extern "system" fn(*mut u8, u32, usize, isize) -> i32;
     type HandleMenuMsg2Fn =
         unsafe extern "system" fn(*mut u8, u32, usize, isize, *mut isize) -> i32;
@@ -1205,49 +1321,53 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
     }
 
     unsafe fn vtable(this: *mut u8) -> *const *const u8 {
-        *(this as *const *const *const u8)
+        unsafe { *(this as *const *const *const u8) }
     }
     unsafe fn release(this: *mut u8) {
-        if this.is_null() {
-            return;
+        unsafe {
+            if this.is_null() {
+                return;
+            }
+            let vt = vtable(this);
+            let f: ReleaseFn = std::mem::transmute(*vt.add(2));
+            f(this);
         }
-        let vt = vtable(this);
-        let f: ReleaseFn = std::mem::transmute(*vt.add(2));
-        f(this);
     }
 
     unsafe extern "system" fn wnd_proc(h: isize, m: u32, w: usize, l: isize) -> isize {
-        if m == WM_COMMAND {
-            SHELL_MENU_CHOSEN.store((w & 0xFFFF) as i32, AtomicOrdering::SeqCst);
-            return 0;
-        }
-        if matches!(
-            m,
-            WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR
-        ) {
-            let data = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut MenuHostData;
-            if !data.is_null() {
-                let host = &*data;
-                if !host.menu.is_null() {
-                    let vt = vtable(host.menu);
-                    if host.is_v3 {
-                        let mut result: isize = 0;
-                        let f: HandleMenuMsg2Fn = std::mem::transmute(*vt.add(7));
-                        let hr = f(host.menu, m, w, l, &mut result);
-                        if hr >= 0 {
-                            return result;
-                        }
-                    } else {
-                        let f: HandleMenuMsgFn = std::mem::transmute(*vt.add(6));
-                        let hr = f(host.menu, m, w, l);
-                        if hr >= 0 {
-                            return 0;
+        unsafe {
+            if m == WM_COMMAND {
+                SHELL_MENU_CHOSEN.store((w & 0xFFFF) as i32, AtomicOrdering::SeqCst);
+                return 0;
+            }
+            if matches!(
+                m,
+                WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR
+            ) {
+                let data = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut MenuHostData;
+                if !data.is_null() {
+                    let host = &*data;
+                    if !host.menu.is_null() {
+                        let vt = vtable(host.menu);
+                        if host.is_v3 {
+                            let mut result: isize = 0;
+                            let f: HandleMenuMsg2Fn = std::mem::transmute(*vt.add(7));
+                            let hr = f(host.menu, m, w, l, &mut result);
+                            if hr >= 0 {
+                                return result;
+                            }
+                        } else {
+                            let f: HandleMenuMsgFn = std::mem::transmute(*vt.add(6));
+                            let hr = f(host.menu, m, w, l);
+                            if hr >= 0 {
+                                return 0;
+                            }
                         }
                     }
                 }
             }
+            DefWindowProcW(h, m, w, l)
         }
-        DefWindowProcW(h, m, w, l)
     }
 
     fn to_wide(p: &Path) -> Vec<u16> {
@@ -1265,7 +1385,7 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
         }
 
         let result = (|| -> Result<(), String> {
-            let class_name: Vec<u16> = OsStr::new("YaziGpuiShellBgMenuHostICM3")
+            let class_name: Vec<u16> = OsStr::new("OwlCommanderShellBgMenuHostICM3")
                 .encode_wide()
                 .chain(Some(0))
                 .collect();
@@ -1307,8 +1427,13 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
 
             let wide = to_wide(dir);
             let mut abs_pidl: PIDLIST = ptr::null_mut();
-            let hr =
-                SHParseDisplayName(wide.as_ptr(), ptr::null_mut(), &mut abs_pidl, 0, ptr::null_mut());
+            let hr = SHParseDisplayName(
+                wide.as_ptr(),
+                ptr::null_mut(),
+                &mut abs_pidl,
+                0,
+                ptr::null_mut(),
+            );
             if hr < 0 || abs_pidl.is_null() {
                 DestroyWindow(hwnd);
                 return Err(format!(
@@ -1320,7 +1445,7 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
             // Parent folder + relative child PIDL for `dir`.
             let mut parent_folder: *mut u8 = ptr::null_mut();
             let mut child: PIDLIST = ptr::null_mut();
-            let hr = SHBindToParent(abs_pidl, &IID_IShellFolder, &mut parent_folder, &mut child);
+            let hr = SHBindToParent(abs_pidl, &IID_ISHELL_FOLDER, &mut parent_folder, &mut child);
             if hr < 0 || parent_folder.is_null() || child.is_null() {
                 CoTaskMemFree(abs_pidl);
                 DestroyWindow(hwnd);
@@ -1336,7 +1461,7 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
                 parent_folder,
                 child,
                 ptr::null_mut(),
-                &IID_IShellFolder,
+                &IID_ISHELL_FOLDER,
                 &mut folder,
             );
             release(parent_folder);
@@ -1352,7 +1477,7 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
             // CreateViewObject = vtable index 8
             let create_view: CreateViewObjectFn = std::mem::transmute(*vt_folder.add(8));
             // Owner hwnd for CreateViewObject: NULL — not HWND_MESSAGE.
-            let hr = create_view(folder, 0, &IID_IContextMenu, &mut menu_obj);
+            let hr = create_view(folder, 0, &IID_ICONTEXT_MENU, &mut menu_obj);
             if hr < 0 || menu_obj.is_null() {
                 release(folder);
                 CoTaskMemFree(abs_pidl);
@@ -1365,12 +1490,12 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
             {
                 let qi: QueryInterfaceFn = std::mem::transmute(*vtable(menu_obj).add(0));
                 let mut menu3: *mut u8 = ptr::null_mut();
-                if qi(menu_obj, &IID_IContextMenu3, &mut menu3) >= 0 && !menu3.is_null() {
+                if qi(menu_obj, &IID_ICONTEXT_MENU3, &mut menu3) >= 0 && !menu3.is_null() {
                     handler = menu3;
                     is_v3 = true;
                 } else {
                     let mut menu2: *mut u8 = ptr::null_mut();
-                    if qi(menu_obj, &IID_IContextMenu2, &mut menu2) >= 0 && !menu2.is_null() {
+                    if qi(menu_obj, &IID_ICONTEXT_MENU2, &mut menu2) >= 0 && !menu2.is_null() {
                         handler = menu2;
                         is_v3 = false;
                     }
@@ -1408,7 +1533,7 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
                 fn GetKeyState(vk: i32) -> i16;
             }
             const VK_SHIFT: i32 = 0x10;
-            if unsafe { GetKeyState(VK_SHIFT) } < 0 {
+            if GetKeyState(VK_SHIFT) < 0 {
                 cmf |= CMF_EXTENDEDVERBS;
             }
             let hr = qcm(menu_obj, hmenu, 0, 1, 0x7FFF, cmf);
@@ -1447,8 +1572,8 @@ fn show_shell_background_menu_win(dir: &Path, x: i32, y: i32) -> Result<(), Stri
                     fn GetDesktopWindow() -> isize;
                 }
                 const CMIC_MASK_ASYNCOK: u32 = 0x0010_0000;
-                let fg = unsafe { GetForegroundWindow() };
-                let desk = unsafe { GetDesktopWindow() };
+                let fg = GetForegroundWindow();
+                let desk = GetDesktopWindow();
                 let invoke_hwnd = if fg != 0 && fg != hwnd {
                     fg
                 } else if desk != 0 {

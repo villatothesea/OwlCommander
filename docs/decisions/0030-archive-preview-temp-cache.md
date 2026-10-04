@@ -5,7 +5,7 @@
 Decision 0029 made `archive://<zip>!<inner>` a browsable pane location, but
 the preview panel treats `MidColumnPanel::selected` as a local `PathBuf` —
 for archive panes that string is the inner path, so every preview fell into
-the "无法读取" error branch. Remote rows have the same mismatch.
+the "unreadable" error branch. Remote rows have the same mismatch.
 
 ## Decision
 
@@ -55,11 +55,11 @@ labels and page-track identity.
 
 ## Non-goals / notes
 
-- Remote preview is still a `Note` hint ("远程位置暂不支持预览"); pulling a
+- Remote preview is still a `Note` hint ("remote locations cannot be previewed yet"); pulling a
   remote file into a cache is a separate item.
-- Details footer and the spot 详情 page use `DetailsOverride`
+- Details footer and the spot details page use `DetailsOverride`
   (type/size/location/URL from provider rows) instead of fs metadata; the
-  属性 shell button is hidden for non-local rows.
+  Properties shell button is hidden for non-local rows.
 - Quick-look is passive: it shows the cached extraction if present, a hint
   otherwise (it does not kick extractions itself).
 - `sync_track` now takes `(key, path)` — key = display URL for identity,

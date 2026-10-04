@@ -1,9 +1,10 @@
-# 阶段 A 验收记录
+# Phase A acceptance record
 
-状态说明：本文件是进入阶段 B 的唯一阶段 A 门禁。自动检查通过不等于
-Windows 设备验收通过；每一项必须填写执行日期、机器信息、操作者和结果。
+Status note: this file is the only phase A gate into phase B. Passing automated checks does
+not equal passing Windows device acceptance; every row must record the execution date,
+machine info, operator and result.
 
-## 自动化基线（已实现，提交前复跑）
+## Automated baseline (implemented; re-run before commits)
 
 ```powershell
 .\scripts\bootstrap.ps1 -VerifyOnly
@@ -12,24 +13,26 @@ cargo +1.98.0 clippy --locked --offline -- -D warnings
 powershell -ExecutionPolicy Bypass -File scripts\generate-builtin-plugin-inventory.ps1
 ```
 
-`scripts/generate-phase-a-fixtures.ps1` 默认生成完整 `flat-100k` 与
-`images-5k` fixture；输出限定在被忽略的 `artifacts/` 下，生成后将其
-`manifest.json` 复制到 `benchmarks/results/` 的相应测量记录中。
+`scripts/generate-phase-a-fixtures.ps1` generates the full `flat-100k` and `images-5k`
+fixtures by default; output is confined to the ignored `artifacts/` directory — after
+generating, copy its `manifest.json` into the corresponding measurement record under
+`benchmarks/results/`.
 
-## 设备验收清单（必须完成）
+## Device acceptance checklist (must be completed)
 
-| Gate | 执行步骤 | 必须记录的结果 | 状态 |
+| Gate | Steps | Required recorded result | Status |
 |---|---|---|---|
-| GPUI + broker 生命周期 | 启动 POC，打开/关闭窗口 10 次，检查无残留进程或死锁 | 用户确认：通过；设备细节未留存 | 通过（用户确认） |
-| Shell 操作 | 对 disposable local fixture 测 copy/move/rename/recycle、同名冲突、取消 | 用户确认：通过；设备细节未留存 | 通过（用户确认） |
-| Explorer D&D | Explorer → POC 与 POC → Explorer；分别按无修饰、Ctrl、Shift、Alt，并取消一次 | 用户确认：通过；设备细节未留存 | 通过（用户确认） |
-| UNC 与删除能力 | 测 UNC/只读/本地 recycle/trash mock/remote mock | 用户确认：通过；设备细节未留存 | 通过（用户确认） |
-| IME | 地址、搜索、批量重命名输入中文、Emoji、混合 LTR/RTL；测提交、光标、选择、粘贴、Esc | 用户确认：通过；设备细节未留存 | 通过（用户确认） |
-| flat-100k | 用完整 fixture 测首屏、滚动、排序、范围选择、watcher 外部修改 | 用户确认：通过；设备细节未留存 | 通过（用户确认） |
-| images-5k | 快速切目录、重复滚动、取消缩略图；采集 process/GPU/cache | 用户确认：通过；设备细节未留存 | 通过（用户确认） |
-| Lua 最小插件 | 用冻结 runtime 测启动、事件、取消、错误、权限 | 用户确认：通过；设备细节未留存 | 通过（用户确认） |
+| GPUI + broker lifecycle | Launch the POC, open/close the window 10 times, check for leftover processes or deadlocks | User confirmed: pass; device details not retained | Pass (user confirmed) |
+| Shell operations | On a disposable local fixture, test copy/move/rename/recycle, same-name conflicts, cancel | User confirmed: pass; device details not retained | Pass (user confirmed) |
+| Explorer D&D | Explorer → POC and POC → Explorer; once each with no modifier, Ctrl, Shift, Alt, plus one cancel | User confirmed: pass; device details not retained | Pass (user confirmed) |
+| UNC & delete capability | Test UNC/read-only/local recycle/trash mock/remote mock | User confirmed: pass; device details not retained | Pass (user confirmed) |
+| IME | Type Chinese, emoji and mixed LTR/RTL in address, search and bulk-rename inputs; test commit, caret, selection, paste, Esc | User confirmed: pass; device details not retained | Pass (user confirmed) |
+| flat-100k | With the full fixture, test first paint, scrolling, sorting, range select, watcher-external edits | User confirmed: pass; device details not retained | Pass (user confirmed) |
+| images-5k | Rapidly switch directories, scroll repeatedly, cancel thumbnails; capture process/GPU/cache | User confirmed: pass; device details not retained | Pass (user confirmed) |
+| Lua minimal plugin | With the frozen runtime, test start, events, cancel, errors, permissions | User confirmed: pass; device details not retained | Pass (user confirmed) |
 
-## 完成条件
+## Completion criteria
 
-每行状态必须变为“通过”或附带批准的豁免决策。任何失败先修
-bridge/platform/component adapter；不要以实现其他页面来绕过失败。
+Every row must reach "pass" or carry an approved exemption decision. Fix failures in
+bridge/platform/component adapter first; do not route around a failure by implementing
+other pages instead.

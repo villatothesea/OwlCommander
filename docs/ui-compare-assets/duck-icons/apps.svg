@@ -1,4 +1,4 @@
-<!--
+﻿<!--
 tags: [application, add-on, user, download, mobile, apps, programming, software, coding, technical]
 category: Development
 version: "1.5"
@@ -11,7 +11,7 @@ unicode: "ebb6"
   viewBox="0 0 24 24"
   fill="none"
   stroke="currentColor"
-  stroke-width="2"
+  stroke-width="1.5"
   stroke-linecap="round"
   stroke-linejoin="round"
 >

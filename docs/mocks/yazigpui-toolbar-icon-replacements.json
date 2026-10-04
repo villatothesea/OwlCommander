@@ -1,154 +1,154 @@
 [
   {
     "id": "back",
-    "name": "后退",
+    "name": "Back",
     "currentIcon": "ArrowLeft",
     "lucide": "arrow-left",
     "replacement": ""
   },
   {
     "id": "forward",
-    "name": "前进",
+    "name": "Forward",
     "currentIcon": "ArrowRight",
     "lucide": "arrow-right",
     "replacement": ""
   },
   {
     "id": "up",
-    "name": "上级",
+    "name": "Up",
     "currentIcon": "ArrowUp",
     "lucide": "arrow-up",
     "replacement": ""
   },
   {
     "id": "refresh",
-    "name": "刷新",
+    "name": "Refresh",
     "currentIcon": "RotateCw",
     "lucide": "rotate-cw",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\refresh.svg"
   },
   {
     "id": "copy",
-    "name": "复制",
+    "name": "Copy",
     "currentIcon": "Copy",
     "lucide": "copy",
     "replacement": ""
   },
   {
     "id": "cut",
-    "name": "剪切",
+    "name": "Cut",
     "currentIcon": "Replace",
     "lucide": "replace",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\cut.svg"
   },
   {
     "id": "paste",
-    "name": "粘贴",
+    "name": "Paste",
     "currentIcon": "Inbox",
     "lucide": "inbox",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\clipboard-copy.svg"
   },
   {
     "id": "delete",
-    "name": "删除",
+    "name": "Delete",
     "currentIcon": "Delete",
     "lucide": "delete",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\trash-x.svg"
   },
   {
     "id": "rename",
-    "name": "重命名",
+    "name": "Rename",
     "currentIcon": "FileText",
     "lucide": "file-text",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\cursor-text.svg"
   },
   {
     "id": "open",
-    "name": "打开",
+    "name": "Open",
     "currentIcon": "ExternalLink",
     "lucide": "external-link",
     "replacement": ""
   },
   {
     "id": "select-all",
-    "name": "全选",
+    "name": "Select all",
     "currentIcon": "Check",
     "lucide": "check",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\list-check.svg"
   },
   {
     "id": "link",
-    "name": "链接",
+    "name": "Link",
     "currentIcon": "Network",
     "lucide": "network",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\link.svg"
   },
   {
     "id": "recycle",
-    "name": "回收站",
+    "name": "Recycle Bin",
     "currentIcon": "Folder",
     "lucide": "folder",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\trash.svg"
   },
   {
     "id": "layout",
-    "name": "布局切换",
+    "name": "Layout switch",
     "currentIcon": "LayoutDashboard",
     "lucide": "layout-dashboard",
     "replacement": ""
   },
   {
     "id": "disk",
-    "name": "磁盘/设备",
+    "name": "Drives/Devices",
     "currentIcon": "HardDrive",
     "lucide": "hard-drive",
     "replacement": ""
   },
   {
     "id": "remote",
-    "name": "远程",
+    "name": "Remote",
     "currentIcon": "Globe",
     "lucide": "globe",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\remote-control.svg"
   },
   {
     "id": "scan",
-    "name": "扫描",
+    "name": "Scan",
     "currentIcon": "ChartPie",
     "lucide": "chart-pie",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\device-desktop-search.svg"
   },
   {
     "id": "theme",
-    "name": "主题",
+    "name": "Theme",
     "currentIcon": "Sun",
     "lucide": "sun",
     "replacement": ""
   },
   {
     "id": "recursive-search",
-    "name": "递归搜索",
+    "name": "Recursive search",
     "currentIcon": "FolderOpen",
     "lucide": "folder-open",
     "replacement": "D:\\MyWords\\VibeCoding\\Mimi\\docs\\icons\\tabler\\outline\\folder-search.svg"
   },
   {
     "id": "search",
-    "name": "搜索框",
+    "name": "Search box",
     "currentIcon": "Search",
     "lucide": "search",
     "replacement": ""
   },
   {
     "id": "tab-add",
-    "name": "添加页签",
+    "name": "New tab",
     "currentIcon": "Plus",
     "lucide": "plus",
     "replacement": ""
   },
   {
     "id": "tab-close",
-    "name": "关闭页签",
+    "name": "Close tab",
     "currentIcon": "Close",
     "lucide": "close",
     "replacement": ""
@@ -162,21 +162,21 @@
   },
   {
     "id": "settings",
-    "name": "设置",
+    "name": "Settings",
     "currentIcon": "Settings2",
     "lucide": "settings-2",
     "replacement": ""
   },
   {
     "id": "toggle-left",
-    "name": "切换左栏",
+    "name": "Toggle left rail",
     "currentIcon": "PanelLeft",
     "lucide": "panel-left",
     "replacement": ""
   },
   {
     "id": "toggle-right",
-    "name": "切换右栏",
+    "name": "Toggle right rail",
     "currentIcon": "PanelRight",
     "lucide": "panel-right",
     "replacement": ""

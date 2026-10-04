@@ -1,45 +1,45 @@
-# 0022：除 H 外一口气收口 — 执行账本
+# 0022: Close out everything except H — execution ledger
 
-日期：2026-09-18
+Date: 2026-09-18
 
-Villa 要求：除阶段 H 外其余做完；然后 gpui-component 美化；并想清楚 tabs/panes。
+Villa's request: finish everything except phase H; then polish gpui-component; and think tabs/panes through.
 
-## 已完成基线
+## Completed baseline
 
-A–D 完成；E/F 有条件退出；G0–G4 已交付（chooser 待最终手测确认）。
+A–D done; E/F conditional exits; G0–G4 delivered (chooser pending final manual confirmation).
 
-## 本 epic 必达（可演示）
+## This epic must reach (demonstrable)
 
-### E 后补
-- [x] 系统剪贴板互通（CF_HDROP）
-- [x] 批量重命名：多选 + `{stem}-{i}.{ext}` 模板（「批量名」按钮）
-- [x] 粘贴冲突：替换 / 保留两者 / 取消
-- [x] 回收站：打开系统回收站（应用内恢复列表仍后置）
-- [x] 执行中取消：清队列按钮 + STA 限制说明（无法中断正在执行的 Shell）
+### E follow-ups
+- [x] System clipboard interop (CF_HDROP)
+- [x] Bulk rename: multi-select + `{stem}-{i}.{ext}` template ("bulk name" button)
+- [x] Paste conflicts: replace / keep both / cancel
+- [x] Recycle bin: opens the system bin (in-app restore list still deferred)
+- [x] In-flight cancellation: queue-clear button + STA limitation note (cannot interrupt a running Shell op)
 
-### F 后补（离线约束内）
-- [x] PDF：元信息 + 系统打开（光栅化冻结）
-- [x] 视频：元信息（关键帧后置）
-- [x] 字体：扩展名+大小元信息（光栅化后置）
-- [x] preview adapter：docs/compatibility/preview-adapter-notes.md
+### F follow-ups (within offline constraints)
+- [x] PDF: metadata + system open (rasterization frozen)
+- [x] Video: metadata (keyframes deferred)
+- [x] Fonts: extension + size metadata (rasterization deferred)
+- [x] preview adapter: docs/compatibility/preview-adapter-notes.md
 
-### G 剩余
-- [x] 快捷键：产出**统一清单文档**供决策（不擅自改绑定） → docs/compatibility/keymap-checklist.md
-- [x] yazi.toml 写回 show_hidden/sort_*（配置面板「写回 yazi.toml」）
-- [x] opener：docs/compatibility/opener-windows.md
-- [x] theme：docs/compatibility/theme-thin-map.md
-- [x] 插件清单：docs/compatibility/plugin-inventory.md
-- [x] Lua：最小 host 骨架（lua_stub，无 mlua）
-- [x] DDS：进程内 pubsub 骨架（dds::InProcessBus）
-- [ ] chooser：G4 手测收口
+### G remainder
+- [x] Shortcuts: produce a **unified checklist document** for decision (no unilateral rebinding) → docs/compatibility/keymap-checklist.md
+- [x] yazi.toml write-back for show_hidden/sort_* (settings panel "write back to yazi.toml")
+- [x] opener: docs/compatibility/opener-windows.md
+- [x] theme: docs/compatibility/theme-thin-map.md
+- [x] plugin inventory: docs/compatibility/plugin-inventory.md
+- [x] Lua: minimal host skeleton (lua_stub, no mlua)
+- [x] DDS: in-process pubsub skeleton (dds::InProcessBus)
+- [ ] chooser: G4 manual wrap-up
 
 ### Tabs/Panes
-- [x] parent pane（见 0021；Parent / Ctrl+Shift+0）
-- [x] TabBar：沿用 Button 条 + 边框间距微调（完整 gpui TabBar 组件化仍可再挖）
+- [x] parent pane (see 0021; Parent / Ctrl+Shift+0)
+- [x] TabBar: keep the Button strip + border/spacing tuning (a full gpui TabBar component can still be mined later)
 
-### 美化
-- [x] 美化一轮：冲突遮罩 Dialog、Parent 边框、工具栏 Button；更深 Dialog/Tab/Sidebar 统一可续
+### Polish
+- [x] One polish pass: conflict overlay Dialog, Parent border, toolbar Buttons; deeper Dialog/Tab/Sidebar unification can continue
 
-## 诚实边界
+## Honest boundary
 
-完整 mlua + yazi-plugin + 全量 GuiView + 跨实例 DDS + PDF/视频真光栅，在「不改 vendor、offline、不引重型原生栈」下无法假装一次做完。本 epic 交付**可运行切片 + 清单/骨架**；重型项在文档标「冻结待依赖决策」。
+Full mlua + yazi-plugin + complete GuiView + cross-instance DDS + real PDF/video rasterization cannot be faked in one pass under "no vendor edits, offline, no heavy native stack". This epic delivers **runnable slices + inventories/skeletons**; the heavy items are marked "frozen pending dependency decision" in the docs.

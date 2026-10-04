@@ -322,16 +322,16 @@ impl DesktopShell {
         if layout_changed {
             if is_task_dock_toggle {
                 self.message = if self.state.layout.task_dock_visible {
-                    "任务 Dock 已显示".into()
+                    "Task Dock shown".into()
                 } else {
-                    "任务 Dock 已隐藏".into()
+                    "Task Dock hidden".into()
                 };
             }
             if self.state.layout.preview_visible {
                 self.refresh_preview(cx);
             }
             if let Err(error) = self.layout_store.save(&self.state.layout) {
-                self.message = format!("无法保存布局：{error}");
+                self.message = format!("Failed to save layout: {error}");
             }
         }
         cx.notify();
@@ -442,10 +442,12 @@ impl DesktopShell {
     fn select_all_visible(&mut self, visible_keys: &[String], cx: &mut Context<Self>) {
         self.active_selection().select_all_visible(visible_keys);
         let n = visible_keys.len();
-        self.message = format!("已选中 {n} 项");
+        self.message = format!("{n} items selected");
         if self.state.layout.preview_visible {
             self.preview_key = None;
-            self.preview = PreviewState::Hint(format!("已选中 {n} 项，请只选一个文件预览"));
+            self.preview = PreviewState::Hint(format!(
+                "{n} items selected; select a single file to preview"
+            ));
         }
         cx.notify();
     }
@@ -454,18 +456,18 @@ impl DesktopShell {
         let needle = self.search_input.read(cx).value().trim().to_string();
         if needle.is_empty() {
             self.search_hits.clear();
-            self.search_status = "搜索：请输入关键字".into();
+            self.search_status = "Search: enter a keyword".into();
             cx.notify();
             return;
         }
         let Ok(root) = self.state.active_tab().location.file_path() else {
-            self.search_status = "搜索：当前目录不是本地路径".into();
+            self.search_status = "Search: current directory is not a local path".into();
             cx.notify();
             return;
         };
         self.search_generation = self.search_generation.wrapping_add(1);
         let generation = self.search_generation;
-        self.search_status = format!("搜索中：{needle}…");
+        self.search_status = format!("Searching: {needle}…");
         self.search_hits.clear();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -479,9 +481,9 @@ impl DesktopShell {
                 }
                 let n = outcome.hits.len();
                 shell.search_status = if outcome.truncated {
-                    format!("找到 {n} 项（已达上限，结果可能不全）")
+                    format!("{n} hits (limit reached; results may be incomplete)")
                 } else {
-                    format!("找到 {n} 项")
+                    format!("{n} hits")
                 };
                 shell.search_hits = outcome.hits;
                 cx.notify();
@@ -491,9 +493,10 @@ impl DesktopShell {
         .detach();
     }
 
+    #[allow(dead_code)]
     fn open_search_hit(&mut self, hit: SearchHit, cx: &mut Context<Self>) {
         let Ok(location) = Location::file(hit.path.to_string_lossy()) else {
-            self.message = format!("无法打开搜索结果：{}", hit.path.display());
+            self.message = format!("Cannot open search result: {}", hit.path.display());
             cx.notify();
             return;
         };
@@ -502,12 +505,12 @@ impl DesktopShell {
             return;
         }
         let Some(parent) = hit.path.parent() else {
-            self.message = format!("无法定位：{}", hit.path.display());
+            self.message = format!("Cannot locate: {}", hit.path.display());
             cx.notify();
             return;
         };
         let Ok(parent_loc) = Location::file(parent.to_string_lossy()) else {
-            self.message = format!("无法打开父目录：{}", parent.display());
+            self.message = format!("Cannot open parent directory: {}", parent.display());
             cx.notify();
             return;
         };
@@ -517,7 +520,7 @@ impl DesktopShell {
             },
             cx,
         );
-        self.message = format!("已打开所在目录：{}", hit.display_name);
+        self.message = format!("Opened containing folder: {}", hit.display_name);
         cx.notify();
     }
 
@@ -589,24 +592,26 @@ impl DesktopShell {
         let count = self.selected_count();
         if count == 0 {
             self.preview_key = None;
-            self.preview = PreviewState::Hint("选择一个文件以预览".into());
+            self.preview = PreviewState::Hint("Select a file to preview".into());
             return;
         }
         if count > 1 {
             self.preview_key = None;
-            self.preview = PreviewState::Hint(format!("已选中 {count} 项，请只选一个文件预览"));
+            self.preview = PreviewState::Hint(format!(
+                "{count} items selected; select a single file to preview"
+            ));
             return;
         }
         let entries = self.selected_entries();
         match entries.as_slice() {
             [] => {
                 self.preview_key = None;
-                self.preview = PreviewState::Hint("选择一个文件以预览".into());
+                self.preview = PreviewState::Hint("Select a file to preview".into());
             }
             [entry] if entry.is_directory => {
                 self.preview_key = Some(entry.stable_key.clone());
                 self.preview = PreviewState::Hint(format!(
-                    "文件夹：{}\n（目录预览后续接入）",
+                    "Folder: {}\n(directory preview to be wired later)",
                     entry.display_name
                 ));
             }
@@ -615,7 +620,7 @@ impl DesktopShell {
                     self.preview_key = Some(entry.stable_key.clone());
                     self.preview = PreviewState::Error {
                         label: entry.display_name.clone(),
-                        message: "当前项不是本地文件路径".into(),
+                        message: "Current item is not a local file path".into(),
                     };
                     return;
                 };
@@ -668,18 +673,27 @@ impl DesktopShell {
                         self.spawn_summary_preview("PDF", label, path, read_pdf_summary, cx);
                     }
                     PreviewClass::Video => {
-                        self.spawn_summary_preview("媒体", label, path, read_video_summary, cx);
+                        self.spawn_summary_preview("Media", label, path, read_video_summary, cx);
                     }
                     PreviewClass::Archive => {
-                        self.spawn_summary_preview("归档", label, path, read_archive_summary, cx);
+                        self.spawn_summary_preview(
+                            "Archive",
+                            label,
+                            path,
+                            read_archive_summary,
+                            cx,
+                        );
                     }
                     PreviewClass::Font => {
-                        self.spawn_summary_preview("字体", label, path, read_font_summary, cx);
+                        self.spawn_summary_preview("Font", label, path, read_font_summary, cx);
                     }
                     PreviewClass::Other => {
                         self.preview = PreviewState::Unsupported {
                             label,
-                            detail: format!("路径：{}\n暂不支持该类型预览（F0）", path.display()),
+                            detail: format!(
+                                "Path: {}\nthis type cannot be previewed yet (F0)",
+                                path.display()
+                            ),
                         };
                     }
                 }
@@ -687,7 +701,7 @@ impl DesktopShell {
             _ => {
                 self.preview_key = None;
                 self.preview = PreviewState::Hint(format!(
-                    "已选中 {} 项，请只选一个文件预览",
+                    "{} items selected; select a single file to preview",
                     self.selected_count()
                 ));
             }
@@ -696,11 +710,12 @@ impl DesktopShell {
 
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.active_selection().clear();
-        self.message = "已清除选择".into();
+        self.message = "Selection cleared".into();
         self.refresh_preview(cx);
         cx.notify();
     }
 
+    #[allow(dead_code)]
     fn drag_selection_to_explorer(&mut self, cx: &mut Context<Self>) {
         let selected = self.active_selection().selected().clone();
         let Some(entry) = self.active_snapshot().and_then(|snapshot| {
@@ -709,13 +724,13 @@ impl DesktopShell {
                 .into_iter()
                 .find(|entry| selected.contains(&entry.stable_key))
         }) else {
-            self.message = "请先选择一个本地文件或文件夹".into();
+            self.message = "Select a local file or folder first".into();
             cx.notify();
             return;
         };
         self.message = match drag_location_to_explorer(&entry.location) {
-            Ok(()) => "Explorer 拖出已结束".into(),
-            Err(error) => format!("无法拖到 Explorer：{error:#}"),
+            Ok(()) => "Explorer drag-out finished".into(),
+            Err(error) => format!("Cannot drag to Explorer: {error:#}"),
         };
         cx.notify();
     }
@@ -768,26 +783,26 @@ impl DesktopShell {
         events
             .last()
             .map(|event| match event {
-                NormalizedTaskEvent::Queued { task } => format!("任务 #{} 已入队", task.0),
-                NormalizedTaskEvent::Running { task } => format!("任务 #{} 执行中", task.0),
+                NormalizedTaskEvent::Queued { task } => format!("Task #{} queued", task.0),
+                NormalizedTaskEvent::Running { task } => format!("Task #{} running", task.0),
                 NormalizedTaskEvent::Progress {
                     task,
                     completed,
                     total,
                 } => match total {
-                    Some(total) => format!("任务 #{} 进度 {completed}/{total}", task.0),
-                    None => format!("任务 #{} 进度 {completed}", task.0),
+                    Some(total) => format!("Task #{} progress {completed}/{total}", task.0),
+                    None => format!("Task #{} progress {completed}", task.0),
                 },
                 NormalizedTaskEvent::WaitingForConflict { task } => {
-                    format!("任务 #{} 等待冲突决议", task.0)
+                    format!("Task #{} awaiting conflict resolution", task.0)
                 }
-                NormalizedTaskEvent::Cancelled { task } => format!("任务 #{} 已取消", task.0),
-                NormalizedTaskEvent::Succeeded { task } => format!("任务 #{} 成功", task.0),
+                NormalizedTaskEvent::Cancelled { task } => format!("Task #{} cancelled", task.0),
+                NormalizedTaskEvent::Succeeded { task } => format!("Task #{} succeeded", task.0),
                 NormalizedTaskEvent::Failed { task, message } => {
-                    format!("任务 #{} 失败：{message}", task.0)
+                    format!("Task #{} failed: {message}", task.0)
                 }
             })
-            .unwrap_or_else(|| "无任务事件".into())
+            .unwrap_or_else(|| "No task events".into())
     }
 
     fn run_windows_plan(&mut self, plan: yazi_gui_bridge::OperationPlan, cx: &mut Context<Self>) {
@@ -813,8 +828,8 @@ impl DesktopShell {
                 }
             }
             Err(error) => {
-                self.push_task_line(format!("{kind} · 调度失败：{error:?}"));
-                self.message = format!("无法执行操作：{error:?}");
+                self.push_task_line(format!("{kind} · dispatch failed: {error:?}"));
+                self.message = format!("Cannot execute operation: {error:?}");
                 self.last_failed_plan = Some(plan);
             }
         }
@@ -831,7 +846,7 @@ impl DesktopShell {
         match self.dispatch_router.plan(kind, sources, destination) {
             Ok(plan) => self.run_windows_plan(plan, cx),
             Err(error) => {
-                self.message = format!("无法创建操作计划：{error:?}");
+                self.message = format!("Cannot build operation plan: {error:?}");
                 cx.notify();
             }
         }
@@ -844,7 +859,7 @@ impl DesktopShell {
             .map(|entry| entry.location)
             .collect();
         if locations.is_empty() {
-            self.message = "请先选择要复制的项目".into();
+            self.message = "Select items to copy first".into();
             cx.notify();
             return;
         }
@@ -852,12 +867,14 @@ impl DesktopShell {
         self.clipboard = Some(ClipboardPayload::Copy(locations));
         let paths = locations_to_paths(self.clipboard.as_ref().unwrap().locations());
         match clipboard_set_hdrop(&paths) {
-            Ok(()) => self.message = format!("已复制 {} 项（含系统剪贴板）", paths.len()),
-            Err(error) => self.message = format!("已复制到应用内；系统剪贴板失败：{error}"),
+            Ok(()) => {
+                self.message = format!("Copied {} items (incl. system clipboard)", paths.len())
+            }
+            Err(error) => self.message = format!("Copied in-app; system clipboard failed: {error}"),
         }
 
-        self.message = "已复制到剪贴板（应用内）".into();
-        self.push_task_line(format!("已复制 {n} 项"));
+        self.message = "Copied to clipboard (in-app)".into();
+        self.push_task_line(format!("Copied {n} items"));
         cx.notify();
     }
 
@@ -868,7 +885,7 @@ impl DesktopShell {
             .map(|entry| entry.location)
             .collect();
         if locations.is_empty() {
-            self.message = "请先选择要剪切的项目".into();
+            self.message = "Select items to cut first".into();
             cx.notify();
             return;
         }
@@ -876,12 +893,12 @@ impl DesktopShell {
         self.clipboard = Some(ClipboardPayload::Cut(locations));
         let paths = locations_to_paths(self.clipboard.as_ref().unwrap().locations());
         match clipboard_set_hdrop(&paths) {
-            Ok(()) => self.message = format!("已剪切 {} 项（含系统剪贴板）", paths.len()),
-            Err(error) => self.message = format!("已剪切到应用内；系统剪贴板失败：{error}"),
+            Ok(()) => self.message = format!("Cut {} items (incl. system clipboard)", paths.len()),
+            Err(error) => self.message = format!("Cut in-app; system clipboard failed: {error}"),
         }
 
-        self.message = "已剪切到剪贴板（应用内）".into();
-        self.push_task_line(format!("已剪切 {n} 项"));
+        self.message = "Cut to clipboard (in-app)".into();
+        self.push_task_line(format!("Cut {n} items"));
         cx.notify();
     }
 
@@ -893,27 +910,28 @@ impl DesktopShell {
                 Ok(paths) if !paths.is_empty() => {
                     let locs = paths_to_locations(&paths);
                     if locs.is_empty() {
-                        self.message = "系统剪贴板路径无法解析".into();
+                        self.message = "System clipboard path cannot be resolved".into();
                         cx.notify();
                         return;
                     }
-                    self.message = format!("从系统剪贴板粘贴 {} 项", locs.len());
+                    self.message =
+                        format!("Pasting {} items from the system clipboard", locs.len());
                     ClipboardPayload::Copy(locs)
                 }
                 _ => {
-                    self.message = "剪贴板为空".into();
+                    self.message = "Clipboard is empty".into();
                     cx.notify();
                     return;
                 }
             }
         };
         let Ok(dir) = self.state.active_tab().location.file_path() else {
-            self.message = "当前目录不是本地路径，无法粘贴".into();
+            self.message = "Current directory is not a local path; cannot paste".into();
             cx.notify();
             return;
         };
         let Ok(destination) = Location::file(dir.to_string_lossy()) else {
-            self.message = "无法解析目标目录".into();
+            self.message = "Cannot resolve destination directory".into();
             cx.notify();
             return;
         };
@@ -926,7 +944,7 @@ impl DesktopShell {
         let dest_dir = match destination.file_path() {
             Ok(p) => p,
             Err(_) => {
-                self.message = "无法解析粘贴目标".into();
+                self.message = "Cannot resolve paste target".into();
                 cx.notify();
                 return;
             }
@@ -947,7 +965,7 @@ impl DesktopShell {
                 destination,
                 colliding,
             });
-            self.message = "目标存在同名项：选择 替换 / 保留两者 / 取消".into();
+            self.message = "Same-named items exist: choose Replace / Keep both / Cancel".into();
             cx.notify();
             return;
         }
@@ -964,7 +982,7 @@ impl DesktopShell {
             .map(|entry| entry.location)
             .collect();
         if locations.is_empty() {
-            self.message = "请先选择要删除的项目".into();
+            self.message = "Select items to delete first".into();
             cx.notify();
             return;
         }
@@ -979,14 +997,14 @@ impl DesktopShell {
             .map(|entry| entry.location)
             .collect();
         if locations.is_empty() {
-            self.message = "请先选择要永久删除的项目".into();
+            self.message = "Select items to permanently delete first".into();
             cx.notify();
             return;
         }
         if !self.awaiting_permanent_delete {
             self.awaiting_permanent_delete = true;
             self.message =
-                "再次点击「永久删除」以确认（不可恢复）。Esc/其它操作可取消确认。".into();
+                "Click \"Permanently delete\" again to confirm (unrecoverable). Esc/other actions cancel.".into();
             cx.notify();
             return;
         }
@@ -998,12 +1016,12 @@ impl DesktopShell {
             Ok(plan) => match self.dispatch_router.confirm(plan) {
                 Ok(plan) => self.run_windows_plan(plan, cx),
                 Err(error) => {
-                    self.message = format!("无法确认永久删除：{error:?}");
+                    self.message = format!("Cannot confirm permanent delete: {error:?}");
                     cx.notify();
                 }
             },
             Err(error) => {
-                self.message = format!("无法创建永久删除计划：{error:?}");
+                self.message = format!("Cannot build permanent-delete plan: {error:?}");
                 cx.notify();
             }
         }
@@ -1013,7 +1031,7 @@ impl DesktopShell {
         let entries = self.selected_entries();
         let new_name = self.rename_input.read(cx).value().trim().to_string();
         if new_name.is_empty() {
-            self.message = "请输入新名称或批量模板".into();
+            self.message = "Enter a new name or a bulk template".into();
             cx.notify();
             return;
         }
@@ -1027,7 +1045,7 @@ impl DesktopShell {
             let parent = match self.state.active_tab().location.file_path() {
                 Ok(p) => p,
                 Err(_) => {
-                    self.message = "当前目录无效".into();
+                    self.message = "Current directory is invalid".into();
                     cx.notify();
                     return;
                 }
@@ -1038,7 +1056,7 @@ impl DesktopShell {
                 let old_name = entry.display_name.clone();
                 let renamed = apply_bulk_rename_pattern(&old_name, &new_name, i + 1);
                 if renamed.is_empty() || renamed.contains(['/', '\\']) {
-                    errors.push(format!("{old_name}: 非法名"));
+                    errors.push(format!("{old_name}: illegal name"));
                     continue;
                 }
                 if renamed == old_name {
@@ -1046,11 +1064,11 @@ impl DesktopShell {
                 }
                 let dest_path = parent.join(&renamed);
                 if dest_path.exists() {
-                    errors.push(format!("{old_name} -> {renamed} 已存在"));
+                    errors.push(format!("{old_name} -> {renamed} already exists"));
                     continue;
                 }
                 let Ok(destination) = Location::file(dest_path.to_string_lossy()) else {
-                    errors.push(format!("{old_name}: 目标无效"));
+                    errors.push(format!("{old_name}: invalid target"));
                     continue;
                 };
                 self.plan_and_run(
@@ -1063,21 +1081,21 @@ impl DesktopShell {
             }
             self.bulk_rename_active = false;
             if errors.is_empty() {
-                self.message = format!("批量重命名已提交 {ok} 项");
+                self.message = format!("Bulk rename submitted {ok} items");
             } else {
-                self.message = format!("批量重命名提交 {ok}；问题：{}", errors.join("；"));
+                self.message = format!("Bulk rename submitted {ok}; issues: {}", errors.join("; "));
             }
             cx.notify();
             return;
         }
         if entries.len() != 1 {
-            self.message = "请只选一项重命名，或选多项并用 {stem}-{i}.{ext} 模板".into();
+            self.message = "Select one item to rename, or select several and use the {stem}-{i}.{ext} template".into();
             cx.notify();
             return;
         }
         let entry = &entries[0];
         if new_name.contains(['/', '\\']) {
-            self.message = "新名称不能包含路径分隔符".into();
+            self.message = "New name must not contain path separators".into();
             cx.notify();
             return;
         }
@@ -1086,13 +1104,13 @@ impl DesktopShell {
                 .map(std::path::Path::to_path_buf)
                 .unwrap_or_else(|| path.clone())
         }) else {
-            self.message = "无法解析父路径".into();
+            self.message = "Cannot resolve parent path".into();
             cx.notify();
             return;
         };
         let dest_path = parent.join(&new_name);
         let Ok(destination) = Location::file(dest_path.to_string_lossy()) else {
-            self.message = "无法创建重命名目标".into();
+            self.message = "Cannot build rename target".into();
             cx.notify();
             return;
         };
@@ -1107,7 +1125,7 @@ impl DesktopShell {
     fn open_selection(&mut self, cx: &mut Context<Self>) {
         let entries = self.selected_entries();
         let Some(entry) = entries.first() else {
-            self.message = "请先选择要打开的项目".into();
+            self.message = "Select items to open first".into();
             cx.notify();
             return;
         };
@@ -1121,8 +1139,8 @@ impl DesktopShell {
             return;
         }
         self.message = match shell_open_location(&entry.location) {
-            Ok(()) => "已用系统默认方式打开".into(),
-            Err(error) => format!("打开失败：{error:#}"),
+            Ok(()) => "Opened with the system default".into(),
+            Err(error) => format!("Open failed: {error:#}"),
         };
         cx.notify();
     }
@@ -1130,29 +1148,25 @@ impl DesktopShell {
     fn link_selection(&mut self, hard: bool, cx: &mut Context<Self>) {
         let entries = self.selected_entries();
         if entries.len() != 1 {
-            self.message = "请只选择一个项目创建链接".into();
+            self.message = "Select exactly one item to link".into();
             cx.notify();
             return;
         }
         let entry = &entries[0];
         let Ok(dir) = self.state.active_tab().location.file_path() else {
-            self.message = "当前目录不是本地路径".into();
+            self.message = "Current directory is not a local path".into();
             cx.notify();
             return;
         };
         let Some(name) = location_file_name(&entry.location) else {
-            self.message = "无法读取文件名".into();
+            self.message = "Cannot read file name".into();
             cx.notify();
             return;
         };
-        let prefix = if hard {
-            "硬链接 - "
-        } else {
-            "符号链接 - "
-        };
+        let prefix = if hard { "Hardlink - " } else { "Symlink - " };
         let target = unique_child_path(&dir, &format!("{prefix}{name}"));
         let Ok(destination) = Location::file(target.to_string_lossy()) else {
-            self.message = "无法构建链接目标".into();
+            self.message = "Cannot build link target".into();
             cx.notify();
             return;
         };
@@ -1164,24 +1178,25 @@ impl DesktopShell {
         self.plan_and_run(kind, vec![entry.location.clone()], Some(destination), cx);
     }
 
+    #[allow(dead_code)]
     fn clear_queued_ops(&mut self, cx: &mut Context<Self>) {
         self.last_failed_plan = None;
         self.conflict_prompt = None;
-        self.message = "已清除重试计划/冲突提示（正在执行的 Shell 操作无法中途取消）".into();
+        self.message = "Cleared retry plan/conflict notice (a running Shell operation cannot be cancelled mid-flight)".into();
         cx.notify();
     }
 
     fn open_recycle_bin(&mut self, cx: &mut Context<Self>) {
         self.message = match shell_open_recycle_bin() {
-            Ok(()) => "已打开回收站（请在资源管理器中恢复）".into(),
-            Err(error) => format!("无法打开回收站：{error:#}"),
+            Ok(()) => "Opened the Recycle Bin (restore via Explorer)".into(),
+            Err(error) => format!("Cannot open the Recycle Bin: {error:#}"),
         };
         cx.notify();
     }
 
     fn retry_last_operation(&mut self, cx: &mut Context<Self>) {
         let Some(plan) = self.last_failed_plan.clone() else {
-            self.message = "没有可重试的失败任务".into();
+            self.message = "No failed tasks to retry".into();
             cx.notify();
             return;
         };
@@ -1190,7 +1205,7 @@ impl DesktopShell {
             match self.dispatch_router.confirm(retry) {
                 Ok(plan) => self.run_windows_plan(plan, cx),
                 Err(error) => {
-                    self.message = format!("重试确认失败：{error:?}");
+                    self.message = format!("Retry confirmation failed: {error:?}");
                     cx.notify();
                 }
             }
@@ -1201,17 +1216,18 @@ impl DesktopShell {
 
     fn ingest_external_drop(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
         if paths.is_empty() {
-            self.external_drop_summary = "收到空的 Explorer 拖入".into();
+            self.external_drop_summary = "Received an empty Explorer drop".into();
             cx.notify();
             return;
         }
         let Ok(dir) = self.state.active_tab().location.file_path() else {
-            self.external_drop_summary = "当前目录不是本地路径，无法接收拖入复制".into();
+            self.external_drop_summary =
+                "Current directory is not a local path; cannot accept drop-in copy".into();
             cx.notify();
             return;
         };
         let Ok(destination) = Location::file(dir.to_string_lossy()) else {
-            self.external_drop_summary = "无法解析当前目录".into();
+            self.external_drop_summary = "Cannot resolve current directory".into();
             cx.notify();
             return;
         };
@@ -1220,14 +1236,14 @@ impl DesktopShell {
             match Location::file(path.to_string_lossy()) {
                 Ok(location) => sources.push(location),
                 Err(error) => {
-                    self.external_drop_summary = format!("拖入路径无效：{error}");
+                    self.external_drop_summary = format!("Invalid dropped path: {error}");
                     cx.notify();
                     return;
                 }
             }
         }
         self.external_drop_summary = format!(
-            "已接收 Explorer 拖入 {} 项，正在创建复制计划",
+            "Received {} Explorer drop items; building copy plan",
             sources.len()
         );
         self.plan_and_run(OperationKind::Copy, sources, Some(destination), cx);
@@ -1273,11 +1289,7 @@ impl DesktopShell {
         } else {
             format!("📄 {}", entry.display_name)
         };
-        let metadata = if entry.is_directory {
-            "文件夹"
-        } else {
-            "文件"
-        };
+        let metadata = if entry.is_directory { "Folder" } else { "File" };
         let click_entry = entry.clone();
         let click_keys = visible_keys.to_vec();
         let thumbnail_path = entry.location.file_path().ok();
@@ -1316,14 +1328,14 @@ impl DesktopShell {
                             div()
                                 .w(px(72.))
                                 .h(px(72.))
-                                .child("加载…")
+                                .child("Loading…")
                                 .into_any_element()
                         })
                         .with_fallback(|| {
                             div()
                                 .w(px(72.))
                                 .h(px(72.))
-                                .child("图片不可用")
+                                .child("Image unavailable")
                                 .into_any_element()
                         }),
                 )
@@ -1362,7 +1374,7 @@ impl DesktopShell {
             start: event.position,
             additive: event.modifiers.control,
         });
-        self.message = "正在框选…".into();
+        self.message = "Band-selecting…".into();
         cx.notify();
     }
 
@@ -1386,13 +1398,13 @@ impl DesktopShell {
         );
         self.active_selection()
             .select_hit_keys(&hit_keys, band.additive);
-        self.message = format!("正在框选 {} 项", hit_keys.len());
+        self.message = format!("Band-selecting {} items", hit_keys.len());
         cx.notify();
     }
 
     fn end_rubber_band(&mut self, cx: &mut Context<Self>) {
         if self.rubber_band.take().is_some() {
-            self.message = "框选完成".into();
+            self.message = "Band selection finished".into();
             cx.notify();
         }
     }
@@ -1463,7 +1475,7 @@ impl DesktopShell {
             format!(" · {}", self.yazi_config.warnings.join("; "))
         };
         self.message = format!(
-            "配置：show_hidden={} · sort={}{}{}",
+            "Config: show_hidden={} · sort={}{}{}",
             self.yazi_config.show_hidden,
             self.yazi_config.sort_by,
             if self.yazi_config.sort_reverse {
@@ -1478,11 +1490,11 @@ impl DesktopShell {
     fn save_user_config(&mut self, cx: &mut Context<Self>) {
         match write_user_mgr_overrides(&self.yazi_config) {
             Ok(path) => {
-                self.message = format!("已写回 {}", path.display());
+                self.message = format!("Wrote back {}", path.display());
                 self.dds_bus
                     .publish("config/written", path.display().to_string());
             }
-            Err(error) => self.message = format!("写回失败：{error}"),
+            Err(error) => self.message = format!("Write-back failed: {error}"),
         }
         cx.notify();
     }
@@ -1497,7 +1509,7 @@ impl DesktopShell {
 
     fn resolve_conflict_cancel(&mut self, cx: &mut Context<Self>) {
         self.conflict_prompt = None;
-        self.message = "已取消粘贴（冲突）".into();
+        self.message = "Paste cancelled (conflict)".into();
         cx.notify();
     }
 
@@ -1508,7 +1520,7 @@ impl DesktopShell {
         let dest_path = match prompt.destination.file_path() {
             Ok(p) => p,
             Err(_) => {
-                self.message = "无法解析目标目录".into();
+                self.message = "Cannot resolve destination directory".into();
                 cx.notify();
                 return;
             }
@@ -1521,7 +1533,7 @@ impl DesktopShell {
                 std::fs::remove_file(&child)
             };
             if let Err(error) = result {
-                self.message = format!("替换前删除失败 {name}：{error}");
+                self.message = format!("Delete-before-replace failed {name}: {error}");
                 // put prompt back? continue best-effort
             }
         }
@@ -1548,7 +1560,7 @@ impl DesktopShell {
     fn toggle_show_hidden(&mut self, cx: &mut Context<Self>) {
         self.yazi_config.show_hidden = !self.yazi_config.show_hidden;
         self.message = format!(
-            "show_hidden = {}（仅本会话；写回 yazi.toml 后置）",
+            "show_hidden = {} (this session only; yazi.toml write-back deferred)",
             self.yazi_config.show_hidden
         );
         cx.notify();
@@ -1557,7 +1569,7 @@ impl DesktopShell {
     fn toggle_sort_reverse(&mut self, cx: &mut Context<Self>) {
         self.yazi_config.sort_reverse = !self.yazi_config.sort_reverse;
         self.message = format!(
-            "sort_reverse = {}（仅本会话）",
+            "sort_reverse = {} (this session only)",
             self.yazi_config.sort_reverse
         );
         cx.notify();
@@ -1566,7 +1578,7 @@ impl DesktopShell {
     fn toggle_sort_dir_first(&mut self, cx: &mut Context<Self>) {
         self.yazi_config.sort_dir_first = !self.yazi_config.sort_dir_first;
         self.message = format!(
-            "sort_dir_first = {}（仅本会话）",
+            "sort_dir_first = {} (this session only)",
             self.yazi_config.sort_dir_first
         );
         cx.notify();
@@ -1579,7 +1591,7 @@ impl DesktopShell {
             .map(|p| format!(" · user {}", p.display()))
             .unwrap_or_default();
         self.message = format!(
-            "Keymap：{} 条条目 · {} 个单键已接线{}",
+            "Keymap: {} entries · {} single keys wired{}",
             self.keymap_entries.len(),
             self.keymap_bindings.len(),
             user
@@ -1667,7 +1679,8 @@ impl DesktopShell {
                 }
             }
             WiredCommand::QuitHint => {
-                self.message = "GUI 请用窗口关闭退出（q 不强制杀进程）".into();
+                self.message =
+                    "In the GUI, close the window to quit (q does not force-kill)".into();
                 cx.notify();
             }
             WiredCommand::CloseTab => {
@@ -1716,7 +1729,7 @@ impl DesktopShell {
             input.set_value("", window, cx);
             input.focus(window, cx);
         });
-        self.message = "命令面板：输入过滤，Enter 执行，Esc 关闭".into();
+        self.message = "Command palette: type to filter, Enter runs, Esc closes".into();
         cx.notify();
     }
 
@@ -1850,7 +1863,7 @@ impl DesktopShell {
             .map(|item| item.action)
             .collect();
         if items.is_empty() {
-            self.message = "命令面板：无匹配项".into();
+            self.message = "Command palette: no matches".into();
             cx.notify();
             return;
         }
@@ -1867,7 +1880,7 @@ impl DesktopShell {
     /// The input component propagates its primary Enter action. Handle that
     /// action at the shell boundary (rather than relying on a cross-entity
     /// event subscription) so a focused address field always follows the
-    /// same path as the visible “转到” button.
+    /// same path as the visible "Go to" button.
     fn submit_focused_address(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self
             .address_input
@@ -1886,7 +1899,7 @@ impl DesktopShell {
     fn navigate_address(&mut self, value: String, cx: &mut Context<Self>) {
         let value = value.trim();
         if value.is_empty() {
-            self.message = "请输入地址".into();
+            self.message = "Enter an address".into();
             cx.notify();
             return;
         }
@@ -1898,7 +1911,7 @@ impl DesktopShell {
         };
         match location {
             Ok(location) => {
-                self.message = format!("正在导航至：{}", location.as_str());
+                self.message = format!("Navigating to: {}", location.as_str());
                 self.dispatch(AppAction::Navigate { location }, cx);
                 // Local listing is reduced synchronously by the bridge today.
                 // Do not leave a completed navigation looking like a stalled
@@ -1908,12 +1921,12 @@ impl DesktopShell {
                     .active_snapshot()
                     .is_some_and(|snapshot| !snapshot.loading() && snapshot.error().is_none())
                 {
-                    self.message = format!("已打开：{}", self.state.active_tab().location.as_str());
+                    self.message = format!("Opened: {}", self.state.active_tab().location.as_str());
                     cx.notify();
                 }
             }
             Err(error) => {
-                self.message = format!("地址无效：{error}");
+                self.message = format!("Invalid address: {error}");
                 cx.notify();
             }
         }
@@ -1955,7 +1968,7 @@ impl DesktopShell {
         }
         self.active_selection()
             .reconcile_directory_keys(&directory_keys);
-        let selected_keys = self.active_selection().selected().clone();
+        let _selected_keys = self.active_selection().selected().clone();
         let view_mode = self.state.active_tab().view_mode;
         let (virtual_item_count, virtual_item_height) =
             virtual_list_metrics(entries.len(), view_mode);
@@ -2033,10 +2046,10 @@ impl DesktopShell {
                     .child(
                         div()
                             .flex_1()
-                            .child(format!("名称（已接收 {directory_entry_count} 项）")),
+                            .child(format!("Name ({directory_entry_count} items received)")),
                     )
-                    .child(div().w(px(72.)).child("大小"))
-                    .child(div().w(px(64.)).child("类型"))
+                    .child(div().w(px(72.)).child("Size"))
+                    .child(div().w(px(64.)).child("Type"))
             });
         let up_row = Button::new("parent-up-row")
             .ghost()
@@ -2045,7 +2058,7 @@ impl DesktopShell {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.dispatch(AppAction::Up, cx);
             }));
-        let viewport = div()
+        div()
             .id("file-viewport")
             .flex_1()
             .min_h_0()
@@ -2095,14 +2108,14 @@ impl DesktopShell {
                             .scrollbar(&self.virtual_scroll, ScrollbarAxis::Vertical),
                     ),
             )
-            .into_any_element();
-        viewport
+            .into_any_element()
     }
 
-    fn render_sidebar_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(dead_code)]
+    fn render_sidebar_pane(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.sidebar_mode;
         let fav_btn = Button::new("side-fav")
-            .label("收藏")
+            .label("Favorites")
             .selected(matches!(mode, SidebarMode::Favorites))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.sidebar_mode = SidebarMode::Favorites;
@@ -2208,10 +2221,10 @@ impl DesktopShell {
             .child(div().flex().gap_1().child(fav_btn).child(parent_btn))
             .child(body)
             .when(!hits.is_empty(), |el| {
-                el.child(div().text_sm().child("搜索结果")).children(
+                el.child(div().text_sm().child("Search results")).children(
                     hits.into_iter().enumerate().take(30).map(|(index, hit)| {
                         let label = if hit.is_directory {
-                            format!("[目录] {}", hit.path.display())
+                            format!("[dir] {}", hit.path.display())
                         } else {
                             format!("{}", hit.path.display())
                         };
@@ -2226,20 +2239,20 @@ impl DesktopShell {
             .into_any_element()
     }
 
-    fn render_preview_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_preview_pane(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
         let thumbnail_cache = self.thumbnail_cache.clone();
         let preview_body = match &self.preview {
-            PreviewState::Idle => div().child("预览"),
+            PreviewState::Idle => div().child("Preview"),
             PreviewState::Hint(text) => div().text_sm().child(text.clone()),
-            PreviewState::Loading { label } => div().text_sm().child(format!("正在加载 {label}…")),
+            PreviewState::Loading { label } => div().text_sm().child(format!("Loading {label}…")),
             PreviewState::Text {
                 label,
                 body,
                 truncated,
             } => {
-                let mut text = format!("文本 · {label}\n\n{body}");
+                let mut text = format!("Text · {label}\n\n{body}");
                 if *truncated {
-                    text.push_str("\n\n……已截断到 64 KiB。");
+                    text.push_str("\n\n…truncated to 64 KiB.");
                 }
                 div().text_sm().child(text)
             }
@@ -2252,7 +2265,7 @@ impl DesktopShell {
                 .child(format!("{kind} · {label}\n\n{summary}")),
             PreviewState::Image { label, path } => div()
                 .gap_2()
-                .child(div().text_sm().child(format!("图片 · {label}")))
+                .child(div().text_sm().child(format!("Image · {label}")))
                 .child(
                     img(path.clone())
                         .image_cache(&thumbnail_cache)
@@ -2263,14 +2276,14 @@ impl DesktopShell {
                             div()
                                 .w(px(120.))
                                 .h(px(120.))
-                                .child("加载中…")
+                                .child("Loading…")
                                 .into_any_element()
                         })
                         .with_fallback(|| {
                             div()
                                 .w(px(120.))
                                 .h(px(120.))
-                                .child("图片不可用")
+                                .child("Image unavailable")
                                 .into_any_element()
                         }),
                 ),
@@ -2289,7 +2302,7 @@ impl DesktopShell {
             .flex_col()
             .p_2()
             .gap_1()
-            .child(div().child("预览"))
+            .child(div().child("Preview"))
             .child(
                 div()
                     .id("preview-scroll")
@@ -2353,8 +2366,8 @@ impl DesktopShell {
         }
         let title = parent_loc
             .as_ref()
-            .map(|l| format!("父级 · {}", l.as_str()))
-            .unwrap_or_else(|| "父级 · (none)".into());
+            .map(|l| format!("Parent · {}", l.as_str()))
+            .unwrap_or_else(|| "Parent · (none)".into());
         div()
             .id("side-parent-list")
             .size_full()
@@ -2439,7 +2452,7 @@ impl DesktopShell {
                                     } else {
                                         IconName::Star
                                     })
-                                    .tooltip(if pinned { "取消固定" } else { "固定" })
+                                    .tooltip(if pinned { "Unpin" } else { "Pin" })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if this.pinned_tabs.contains(&id) {
                                             this.pinned_tabs.remove(&id);
@@ -2454,10 +2467,11 @@ impl DesktopShell {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Close)
-                                    .tooltip("关闭")
+                                    .tooltip("Close")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if this.pinned_tabs.contains(&id) {
-                                            this.message = "已固定的页签需先取消固定".into();
+                                            this.message =
+                                                "Pinned tabs must be unpinned first".into();
                                             cx.notify();
                                             return;
                                         }
@@ -2479,7 +2493,7 @@ impl DesktopShell {
                 Button::new("tab-add")
                     .ghost()
                     .icon(IconName::Plus)
-                    .tooltip("新标签")
+                    .tooltip("New tab")
                     .on_click(cx.listener(|this, _, _, cx| {
                         let location = this.state.active_tab().location.clone();
                         this.dispatch(AppAction::NewTab { location }, cx);
@@ -2622,13 +2636,14 @@ impl DesktopShell {
         );
     }
 
+    #[allow(dead_code)]
     pub(crate) fn render_tasks_pane(
         &mut self,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> AnyElement {
         let lines = if self.task_log.is_empty() {
-            vec!["任务 Dock：暂无操作记录".to_owned()]
+            vec!["Task Dock: no operations yet".to_owned()]
         } else {
             self.task_log.iter().cloned().collect::<Vec<_>>()
         };
@@ -2640,7 +2655,7 @@ impl DesktopShell {
             .flex_col()
             .p_2()
             .gap_1()
-            .child(div().text_sm().child("任务"))
+            .child(div().text_sm().child("Tasks"))
             .child(
                 div()
                     .id("tasks-scroll")
@@ -2666,17 +2681,17 @@ impl Render for DesktopShell {
             .unwrap_or("")
             .to_owned();
         let status = if loading {
-            "正在加载…".to_owned()
+            "Loading…".to_owned()
         } else if !error.is_empty() {
             error
         } else {
             let selection_count = selected_keys.len();
             let selection = if selection_count > 0 {
-                format!("已选择 {selection_count} 项")
+                format!("{selection_count} items selected")
             } else {
                 String::new()
             };
-            if !self.message.is_empty() && self.message != "就绪" {
+            if !self.message.is_empty() && self.message != "Ready" {
                 if selection.is_empty() {
                     self.message.clone()
                 } else {
@@ -2957,7 +2972,7 @@ impl Render for DesktopShell {
                         .w_full()
                         .child(div().text_sm().child("YaziGPUI"))
                         .child(
-                            Self::icon_tool("open-settings-p1", IconName::Settings, "设置").on_click(
+                            Self::icon_tool("open-settings-p1", IconName::Settings, "Settings").on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.config_open = true;
                                     cx.notify();
@@ -2974,21 +2989,21 @@ impl Render for DesktopShell {
                     .px_1()
                     .flex_wrap()
                     .child(
-                        Self::icon_tool("back", IconName::ArrowLeft, "后退")
+                        Self::icon_tool("back", IconName::ArrowLeft, "Back")
                             .disabled(!self.state.active_tab().can_go_back())
                             .on_click(cx.listener(|this, _, _, cx| this.dispatch(AppAction::Back, cx))),
                     )
                     .child(
-                        Self::icon_tool("forward", IconName::ArrowRight, "前进")
+                        Self::icon_tool("forward", IconName::ArrowRight, "Forward")
                             .disabled(!self.state.active_tab().can_go_forward())
                             .on_click(cx.listener(|this, _, _, cx| this.dispatch(AppAction::Forward, cx))),
                     )
                     .child(
-                        Self::icon_tool("up", IconName::ArrowUp, "上级")
+                        Self::icon_tool("up", IconName::ArrowUp, "Up")
                             .on_click(cx.listener(|this, _, _, cx| this.dispatch(AppAction::Up, cx))),
                     )
                     .child(
-                        Self::icon_tool("refresh", IconName::RotateCw, "刷新").on_click(
+                        Self::icon_tool("refresh", IconName::RotateCw, "Refresh").on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.refresh_active();
                                 cx.notify();
@@ -2996,44 +3011,44 @@ impl Render for DesktopShell {
                         ),
                     )
                     .child(Separator::vertical())
-                    .child(Self::icon_tool("op-copy", IconName::Copy, "复制").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
-                    .child(Self::icon_tool("op-cut", IconName::Replace, "剪切").on_click(cx.listener(|this, _, _, cx| this.cut_selection(cx))))
-                    .child(Self::icon_tool("op-paste", IconName::Inbox, "粘贴").on_click(cx.listener(|this, _, _, cx| this.paste_clipboard(cx))))
-                    .child(Self::icon_tool("op-delete", IconName::Delete, "删除").on_click(cx.listener(|this, _, _, cx| this.delete_selection(cx))))
-                    .child(Self::icon_tool("op-open", IconName::ExternalLink, "打开").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))))
+                    .child(Self::icon_tool("op-copy", IconName::Copy, "Copy").on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))))
+                    .child(Self::icon_tool("op-cut", IconName::Replace, "Cut").on_click(cx.listener(|this, _, _, cx| this.cut_selection(cx))))
+                    .child(Self::icon_tool("op-paste", IconName::Inbox, "Paste").on_click(cx.listener(|this, _, _, cx| this.paste_clipboard(cx))))
+                    .child(Self::icon_tool("op-delete", IconName::Delete, "Delete").on_click(cx.listener(|this, _, _, cx| this.delete_selection(cx))))
+                    .child(Self::icon_tool("op-open", IconName::ExternalLink, "Open").on_click(cx.listener(|this, _, _, cx| this.open_selection(cx))))
                     .child(
-                        Self::icon_tool("op-rename", IconName::FileText, "重命名").on_click(cx.listener(|this, _, window, cx| {
+                        Self::icon_tool("op-rename", IconName::FileText, "Rename").on_click(cx.listener(|this, _, window, cx| {
                             let name = this.selected_entries().into_iter().next().map(|e| e.display_name).unwrap_or_default();
                             this.rename_input.update(cx, |input, cx| input.set_value(&name, window, cx));
-                            this.message = "已填入名称，改完后点勾应用".into();
+                            this.message = "Name filled in; click the check to apply".into();
                             cx.notify();
                         })),
                     )
-                    .child(Self::icon_tool("op-rename-apply", IconName::Check, "应用重命名").on_click(cx.listener(|this, _, _, cx| this.rename_selection(cx))))
+                    .child(Self::icon_tool("op-rename-apply", IconName::Check, "Apply rename").on_click(cx.listener(|this, _, _, cx| this.rename_selection(cx))))
                     .child(Separator::vertical())
                     .child(
-                        Self::icon_tool("details-view", IconName::Menu, "详情")
+                        Self::icon_tool("details-view", IconName::Menu, "Details")
                             .selected(matches!(view_mode, yazi_gui_application::ViewMode::Details))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::Details), cx)
                             })),
                     )
                     .child(
-                        Self::icon_tool("list-view", IconName::EllipsisVertical, "列表")
+                        Self::icon_tool("list-view", IconName::EllipsisVertical, "List")
                             .selected(matches!(view_mode, yazi_gui_application::ViewMode::List))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::List), cx)
                             })),
                     )
                     .child(
-                        Self::icon_tool("grid-view", IconName::GalleryVerticalEnd, "网格")
+                        Self::icon_tool("grid-view", IconName::GalleryVerticalEnd, "Grid")
                             .selected(matches!(view_mode, yazi_gui_application::ViewMode::Grid))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::SetViewMode(yazi_gui_application::ViewMode::Grid), cx)
                             })),
                     )
                     .child(
-                        Self::icon_tool("toggle-theme", IconName::Sun, "主题").on_click(cx.listener(|_, _, window, cx| {
+                        Self::icon_tool("toggle-theme", IconName::Sun, "Theme").on_click(cx.listener(|_, _, window, cx| {
                             let next = if cx.theme().mode.is_dark() { ThemeMode::Light } else { ThemeMode::Dark };
                             Theme::change(next, Some(window), cx);
                             cx.refresh_windows();
@@ -3047,9 +3062,9 @@ impl Render for DesktopShell {
                             .icon(IconName::FolderOpen)
                             .selected(self.search_recursive)
                             .tooltip(if self.search_recursive {
-                                "递归搜索：开"
+                                "Recursive search: on"
                             } else {
-                                "递归搜索：关"
+                                "Recursive search: off"
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.search_recursive = !this.search_recursive;
@@ -3070,7 +3085,7 @@ impl Render for DesktopShell {
                             ),
                     )
                     .child(
-                        Self::icon_tool("run-search", IconName::Search, "搜索").on_click(
+                        Self::icon_tool("run-search", IconName::Search, "Search").on_click(
                             cx.listener(|this, _, _, cx| {
                                 if this.search_recursive {
                                     this.run_recursive_search(cx);
@@ -3115,7 +3130,7 @@ impl Render for DesktopShell {
                         .bg(rgb(0x0f172a))
                         .p_2()
                         .gap_1()
-                        .child(div().child("命令面板（Ctrl+Shift+K）"))
+                        .child(div().child("Command palette (Ctrl+Shift+K)"))
                         .child(Input::new(&self.palette_input).id("command-palette-input"))
                         .child(
                             div()
@@ -3123,21 +3138,21 @@ impl Render for DesktopShell {
                                 .gap_1()
                                 .child(
                                     Button::new("palette-up")
-                                        .label("上一项")
+                                        .label("Previous")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.move_palette_selection(-1, cx)
                                         })),
                                 )
                                 .child(
                                     Button::new("palette-down")
-                                        .label("下一项")
+                                        .label("Next")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.move_palette_selection(1, cx)
                                         })),
                                 )
                                 .child(
                                     Button::new("palette-run")
-                                        .label("执行")
+                                        .label("Run")
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.confirm_palette(window, cx)
                                         })),
@@ -3146,7 +3161,7 @@ impl Render for DesktopShell {
                         .children(rows)
                         .child(
                             Button::new("palette-close")
-                                .label("关闭")
+                                .label("Close")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.close_overlays(window, cx)
                                 })),
@@ -3162,7 +3177,7 @@ impl Render for DesktopShell {
                     .take(40)
                     .enumerate()
                     .map(|(index, entry)| {
-                        let mark = if entry.wired { "已接线" } else { "未接线" };
+                        let mark = if entry.wired { "wired" } else { "unwired" };
                         div()
                             .id(("keymap-row", index as u64))
                             .text_sm()
@@ -3186,7 +3201,7 @@ impl Render for DesktopShell {
                         .p_2()
                         .gap_1()
                         .child(div().child(format!(
-                            "Yazi keymap（Ctrl+Shift+M）· 显示前 40 / 共 {total} · 已接线标记 {wired}"
+                            "Yazi keymap (Ctrl+Shift+M) · showing first 40 of {total} · wired marks {wired}"
                         )))
                         .child(
                             div()
@@ -3202,7 +3217,7 @@ impl Render for DesktopShell {
                                 .gap_1()
                                 .child(
                                     Button::new("keymap-reload")
-                                        .label("重新加载")
+                                        .label("Reload")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.reload_keymap_bindings();
                                             cx.notify();
@@ -3210,7 +3225,7 @@ impl Render for DesktopShell {
                                 )
                                 .child(
                                     Button::new("keymap-close")
-                                        .label("关闭")
+                                        .label("Close")
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.close_overlays(window, cx)
                                         })),
@@ -3241,28 +3256,28 @@ impl Render for DesktopShell {
                                         .border_1()
                                         .border_color(cx.theme().border)
                                         .bg(cx.theme().background)
-                                        .child(div().text_sm().child(format!("粘贴冲突：{names}")))
+                                        .child(div().text_sm().child(format!("Paste conflict: {names}")))
                                         .child(
                                             div()
                                                 .flex()
                                                 .gap_2()
                                                 .child(
                                                     Button::new("conflict-replace")
-                                                        .label("替换")
+                                                        .label("Replace")
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.resolve_conflict_replace(cx)
                                                         })),
                                                 )
                                                 .child(
                                                     Button::new("conflict-keep")
-                                                        .label("保留两者")
+                                                        .label("Keep both")
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.resolve_conflict_keep_both(cx)
                                                         })),
                                                 )
                                                 .child(
                                                     Button::new("conflict-cancel")
-                                                        .label("取消")
+                                                        .label("Cancel")
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.resolve_conflict_cancel(cx)
                                                         })),
@@ -3281,7 +3296,7 @@ impl Render for DesktopShell {
                         .bg(rgb(0x0f172a))
                         .p_2()
                         .gap_1()
-                        .child(div().child("Yazi 配置（Ctrl+Shift+,）"))
+                        .child(div().child("Yazi config (Ctrl+Shift+,)"))
                         .child(
                             div()
                                 .id("config-scroll")
@@ -3296,9 +3311,9 @@ impl Render for DesktopShell {
                                 .child(
                                     Button::new("config-toggle-hidden")
                                         .label(if self.yazi_config.show_hidden {
-                                            "隐藏 . 项"
+                                            "Hide . items"
                                         } else {
-                                            "显示 . 项"
+                                            "Show . items"
                                         })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_show_hidden(cx)
@@ -3307,9 +3322,9 @@ impl Render for DesktopShell {
                                 .child(
                                     Button::new("config-toggle-reverse")
                                         .label(if self.yazi_config.sort_reverse {
-                                            "正序"
+                                            "Ascending"
                                         } else {
-                                            "逆序"
+                                            "Descending"
                                         })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_sort_reverse(cx)
@@ -3318,9 +3333,9 @@ impl Render for DesktopShell {
                                 .child(
                                     Button::new("config-toggle-dir-first")
                                         .label(if self.yazi_config.sort_dir_first {
-                                            "目录不置顶"
+                                            "Dirs not first"
                                         } else {
-                                            "目录优先"
+                                            "Dirs first"
                                         })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_sort_dir_first(cx)
@@ -3328,7 +3343,7 @@ impl Render for DesktopShell {
                                 )
                                 .child(
                                     Button::new("config-reload")
-                                        .label("重新加载")
+                                        .label("Reload")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.reload_yazi_config();
                                             cx.notify();
@@ -3336,7 +3351,7 @@ impl Render for DesktopShell {
                                 )
                                 .child(
                                     Button::new("config-save")
-                                        .label("写回 yazi.toml")
+                                        .label("Write back yazi.toml")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.save_user_config(cx)
                                         })),
@@ -3344,23 +3359,23 @@ impl Render for DesktopShell {
                                 .child(
                                     Button::new("config-open-gesture")
                                         .label(if self.open_on_single_click {
-                                            "打开：单击打开"
+                                            "Open: single-click open"
                                         } else {
-                                            "打开：单击选中 / 双击打开"
+                                            "Open: single-click select / double-click open"
                                         })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.open_on_single_click = !this.open_on_single_click;
                                             this.message = if this.open_on_single_click {
-                                                "已切换：单击打开".into()
+                                                "Switched: single-click open".into()
                                             } else {
-                                                "已切换：单击选中 / 双击打开".into()
+                                                "Switched: single-click select / double-click open".into()
                                             };
                                             cx.notify();
                                         })),
                                 )
 .child(
                                     Button::new("config-theme")
-                                        .label("切换深浅色")
+                                        .label("Toggle dark/light")
                                         .on_click(cx.listener(|_, _, window, cx| {
                                             let next = if cx.theme().mode.is_dark() {
                                                 ThemeMode::Light
@@ -3373,7 +3388,7 @@ impl Render for DesktopShell {
                                 )
                                 .child(
                                     Button::new("config-close")
-                                        .label("关闭")
+                                        .label("Close")
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.close_overlays(window, cx)
                                         })),
@@ -3397,7 +3412,7 @@ impl Render for DesktopShell {
                         Button::new("toggle-left-dock")
                             .ghost()
                             .icon(IconName::PanelLeft)
-                            .tooltip("侧栏")
+                            .tooltip("Sidebar")
                             .selected(self.state.layout.sidebar_visible)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::ToggleSidebar, cx);
@@ -3407,7 +3422,7 @@ impl Render for DesktopShell {
                         Button::new("toggle-bottom-dock")
                             .ghost()
                             .icon(IconName::PanelBottom)
-                            .tooltip("任务")
+                            .tooltip("Tasks")
                             .selected(self.state.layout.task_dock_visible)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::ToggleTaskDock, cx);
@@ -3418,7 +3433,7 @@ impl Render for DesktopShell {
                         Button::new("toggle-right-dock")
                             .ghost()
                             .icon(IconName::PanelRight)
-                            .tooltip("预览")
+                            .tooltip("Preview")
                             .selected(self.state.layout.preview_visible)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dispatch(AppAction::TogglePreview, cx);
@@ -3451,16 +3466,19 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             .to_string_lossy(),
     )
     .expect("current directory location");
-    let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("筛选当前目录（实时）"));
+    let filter_input =
+        cx.new(|cx| InputState::new(window, cx).placeholder("Filter current folder (live)"));
     let address_input = cx.new(|cx| {
-        InputState::new(window, cx).placeholder("输入绝对路径或 provider URI，按 Enter 导航")
+        InputState::new(window, cx)
+            .placeholder("Enter an absolute path or provider URI, Enter to navigate")
     });
     let layout_store = LayoutStore::user_default();
     let layout = layout_store.load();
     let rename_input =
-        cx.new(|cx| InputState::new(window, cx).placeholder("输入新名称后点「重命名」"));
+        cx.new(|cx| InputState::new(window, cx).placeholder("Enter a new name, then click Rename"));
     let search_input = cx.new(|cx| {
-        InputState::new(window, cx).placeholder("搜索（默认过滤当前目录；开递归后搜子树）")
+        InputState::new(window, cx)
+            .placeholder("Search (filters current folder; recursive searches the subtree)")
     });
     let palette_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter commands..."));
     let shell_executor = Arc::new(WindowsShellExecutor::start().expect("Windows Shell executor"));
@@ -3508,8 +3526,8 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             selections: BTreeMap::new(),
             watcher_factory: WindowsDirectoryWatchFactory,
             reconciler: WatchReconciler::default(),
-            message: "就绪".into(),
-            external_drop_summary: "未收到外部拖入".into(),
+            message: "Ready".into(),
+            external_drop_summary: "No external drop received".into(),
             filter_input,
             address_input,
             rename_input,
@@ -3526,19 +3544,19 @@ fn build_desktop_shell(window: &mut Window, cx: &mut App) -> Entity<Root> {
             rubber_band: None,
             thumbnail_cache: cx.new(|cx| ThumbnailCache::new(THUMBNAIL_CACHE_CAPACITY, cx)),
             thumbnail_location: String::new(),
-            preview: PreviewState::Hint("选择一个文件以预览".into()),
+            preview: PreviewState::Hint("Select a file to preview".into()),
             preview_key: None,
             preview_debounce: 0,
             preview_generation: 0,
             search_input,
             search_generation: 0,
-            search_status: "搜索：输入关键字后回车".into(),
+            search_status: "Search: type a keyword and press Enter".into(),
             search_hits: Vec::new(),
             sidebar_mode: SidebarMode::Favorites,
             favorites: vec![
-                ("桌面".into(), dirs_desktop()),
-                ("文档".into(), dirs_documents()),
-                ("下载".into(), dirs_downloads()),
+                ("Desktop".into(), dirs_desktop()),
+                ("Documents".into(), dirs_documents()),
+                ("Downloads".into(), dirs_downloads()),
             ],
             search_recursive: false,
             open_on_single_click: false,
@@ -3715,7 +3733,7 @@ fn open_desktop_window(cx: &mut App) {
         ..TitleBar::window_options()
     };
     cx.spawn(async move |cx| {
-        cx.open_window(options, |window, cx| build_desktop_shell(window, cx))
+        cx.open_window(options, build_desktop_shell)
             .expect("open desktop shell window");
     })
     .detach();
@@ -3798,6 +3816,7 @@ mod viewport_render_path_tests {
             location: Location::file(format!("C:/fixture/{name}")).expect("entry location"),
             display_name: name.into(),
             is_directory: false,
+            size_bytes: None,
         }
     }
 

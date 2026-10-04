@@ -26,25 +26,25 @@ Copy-Item -LiteralPath $exeSrc -Destination (Join-Path $stage "OwlCommander.exe"
 New-Item -ItemType File -Path (Join-Path $stage "portable.flag") -Force | Out-Null
 
 $readme = @"
-OwlCommander $version — Windows x64 便携版
+OwlCommander $version - Windows x64 portable
 
-内容
-  OwlCommander.exe   主程序（Geist Mono 已内嵌）
+Contents
+  OwlCommander.exe   main program (Geist Mono embedded)
 
-搜索
-  fd / rg 已内嵌在 exe 中；首次搜索时会解压到
-  %APPDATA%\OwlCommander\runtime\search-tools\（无需手动放置 tools\）。
+Search
+  fd / rg are embedded in the exe; on first search they extract to
+  %APPDATA%\OwlCommander\runtime\search-tools\ (no manual tools\ needed).
 
-配置（portable.flag 已包含，数据在安装目录内）
-  Data\app-settings.json、Data\session.json 等
-  删除整个文件夹即可清除配置；勿只删 exe。
+Config (portable.flag included, data stays inside the install folder)
+  Data\app-settings.json, Data\session.json etc.
+  Delete the whole folder to wipe config; do not delete only the exe.
 
-若单独运行无 portable.flag 的 exe，仍使用
-  %APPDATA%\OwlCommander\（仅删 exe 不会自动清理，需手动删该文件夹）。
+Running an exe without portable.flag still uses
+  %APPDATA%\OwlCommander\ (deleting only the exe leaves that folder behind).
 
-更新检查
-  设置 → 关于 → 检查更新
-  测试本地 mock：先运行 scripts\serve-update-mock.ps1，再设置环境变量
+Update check
+  Settings -> About -> Check for updates
+  Local mock test: run scripts\serve-update-mock.ps1 first, then set env var
   OWL_UPDATE_API_URL=http://127.0.0.1:8765/repos/owl/OwlCommander/releases/latest
 "@
 Set-Content -LiteralPath (Join-Path $stage "README.txt") -Value $readme -Encoding UTF8

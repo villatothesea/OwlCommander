@@ -1,13 +1,13 @@
-//! Windows shell thumbnail via IShellItemImageFactory → PNG under %TEMP%/yazigpui-thumbs/.
+//! Windows shell thumbnail via IShellItemImageFactory → PNG under %TEMP%/duckcommander-thumbs/.
 //! No extra crates; HBITMAP → BGRA → RGBA → minimal PNG (stored zlib).
 #![allow(non_snake_case, dead_code, clippy::too_many_arguments)]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
 #[cfg(windows)]
 use std::time::Duration;
+use std::time::SystemTime;
 
 const THUMB_PX: i32 = 512;
 
@@ -31,22 +31,21 @@ pub fn shell_thumb_png(path: &Path) -> Result<PathBuf, String> {
     #[cfg(not(windows))]
     {
         let _ = path;
-        Err("缩略图仅在 Windows 可用".into())
+        Err("thumbnails are only available on Windows".into())
     }
     #[cfg(windows)]
     {
+        let loose = path.to_string_lossy().to_ascii_lowercase();
+        if let Ok(guard) = cache().lock() {
+            if let Some(p) = guard.get(&loose) {
+                return Ok(p.clone());
+            }
+        }
         if !path.is_file() {
-            return Err("不是文件".into());
+            return Err("not a file".into());
         }
         let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
         let key = cache_key(path, mtime);
-        if let Ok(guard) = cache().lock() {
-            if let Some(p) = guard.get(&key) {
-                if p.is_file() {
-                    return Ok(p.clone());
-                }
-            }
-        }
         let path_owned = path.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -55,10 +54,10 @@ pub fn shell_thumb_png(path: &Path) -> Result<PathBuf, String> {
         });
         let result = rx
             .recv_timeout(Duration::from_secs(3))
-            .map_err(|_| "缩略图超时".to_string())?
-            .map_err(|e| e)?;
+            .map_err(|_| "thumbnail timed out".to_string())??;
         if let Ok(mut guard) = cache().lock() {
             guard.insert(key, result.clone());
+            guard.insert(loose, result.clone());
         }
         Ok(result)
     }
@@ -115,7 +114,7 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
     }
 
     // IShellItemImageFactory
-    const IID_IShellItemImageFactory: GUID = GUID {
+    const IID_ISHELL_ITEM_IMAGE_FACTORY: GUID = GUID {
         Data1: 0xbcc18b79,
         Data2: 0xba16,
         Data3: 0x442f,
@@ -158,7 +157,7 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
     }
 
     unsafe fn vtable(this: *mut u8) -> *const *const u8 {
-        *(this as *const *const *const u8)
+        unsafe { *(this as *const *const *const u8) }
     }
 
     let wide: Vec<u16> = OsStr::new(path)
@@ -175,12 +174,12 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
         let hr = SHCreateItemFromParsingName(
             wide.as_ptr(),
             std::ptr::null_mut(),
-            &IID_IShellItemImageFactory,
+            &IID_ISHELL_ITEM_IMAGE_FACTORY,
             &mut item,
         );
         if hr < 0 || item.is_null() {
             CoUninitialize();
-            return Err(format!("SHCreateItemFromParsingName 失败 (0x{hr:08X})"));
+            return Err(format!("SHCreateItemFromParsingName failed (0x{hr:08X})"));
         }
 
         // IShellItemImageFactory::GetImage is vtable slot 3 (after QI/AddRef/Release)
@@ -206,7 +205,7 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
 
         if hr_img < 0 || hbm == 0 {
             CoUninitialize();
-            return Err(format!("GetImage 失败 (0x{hr_img:08X})"));
+            return Err(format!("GetImage failed (0x{hr_img:08X})"));
         }
 
         let mut bm: BITMAP = std::mem::zeroed();
@@ -218,7 +217,7 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
         {
             DeleteObject(hbm);
             CoUninitialize();
-            return Err("GetObjectW 失败".into());
+            return Err("GetObjectW failed".into());
         }
         let w = bm.bmWidth.max(1);
         let h = bm.bmHeight.max(1);
@@ -240,7 +239,7 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
         if hdc == 0 {
             DeleteObject(hbm);
             CoUninitialize();
-            return Err("CreateCompatibleDC 失败".into());
+            return Err("CreateCompatibleDC failed".into());
         }
         let got = GetDIBits(
             hdc,
@@ -255,14 +254,14 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
         DeleteObject(hbm);
         if got == 0 {
             CoUninitialize();
-            return Err("GetDIBits 失败".into());
+            return Err("GetDIBits failed".into());
         }
         // BGRA → RGBA
         for px in pixels.chunks_exact_mut(4) {
             px.swap(0, 2);
         }
 
-        let dir = std::env::temp_dir().join("yazigpui-thumbs");
+        let dir = std::env::temp_dir().join("duckcommander-thumbs");
         std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir thumbs: {e}"))?;
         let name = {
             use std::collections::hash_map::DefaultHasher;
@@ -279,7 +278,7 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
             format!("{:x}.png", hasher.finish())
         };
         let out = dir.join(name);
-        write_rgba_png(&out, w as u32, h as u32, &pixels).map_err(|e| format!("写 PNG: {e}"))?;
+        write_rgba_png(&out, w as u32, h as u32, &pixels).map_err(|e| format!("write PNG: {e}"))?;
         CoUninitialize();
         Ok(out)
     }

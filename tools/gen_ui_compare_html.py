@@ -162,7 +162,7 @@ def render_icon_rows(
         parts.append(
             f'<div class="icon-row"><div class="name">{esc(name)}</div>'
             f'{icon_cell(duck_base, duck_file, duck_label)}'
-            f'{icon_cell(zeron_base, zeron_file, zeron_file or "无对应")}'
+            f'{icon_cell(zeron_base, zeron_file, zeron_file or "no match")}'
             f"</div>"
         )
     parts.append("</div>")
@@ -223,7 +223,7 @@ def build_html() -> str:
     popup_html.append('<div class="menu-sep"></div>')
     popup_html.append(
         f'<div class="menu-item">{menu_icon_img(verbs, "properties", DUCK_ASSETS)}'
-        f"<span>属性</span></div>"
+        f"<span>attrs</span></div>"
     )
 
     zeron_menus = [
@@ -238,15 +238,15 @@ def build_html() -> str:
     )
 
     sample_code = "fn main() {\n    println!(\"duck vs zeron\");\n}"
-    sample_zh = "文件管理器 · 路径 D:/Users/项目/文档"
+    sample_zh = "&#25991;&#x4ef6;&#x7ba1;&#x7406;&#x5668; - D:/Users/project/docs"  # CJK as char refs
     sample_en = "The quick brown fox jumps over 13 lazy widgets."
 
     return f"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DuckCommander × Zeron · 图标 / 字体 / 菜单对照</title>
+<title>DuckCommander x Zeron - icon / font / menu compare</title>
 <style>
 @font-face {{
   font-family: "Geist";
@@ -440,42 +440,42 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
 <input type="radio" name="tab" id="tab-fonts" hidden>
 <input type="radio" name="tab" id="tab-menus" hidden>
 <header>
-  <h1>DuckCommander × Zeron 对照台</h1>
-  <p>资源在 <code>docs/ui-compare-assets/</code>，纯静态页面（无脚本依赖）。图标左 Duck / 右 Zeron。</p>
+  <h1>DuckCommander x Zeron compare bench</h1>
+  <p>Assets in <code>docs/ui-compare-assets/</code>, static page only (no script deps). Icons: left Duck / right Zeron.</p>
   <nav class="tabs">
-    <label class="tab-label lbl-icons" for="tab-icons">图标</label>
-    <label class="tab-label lbl-fonts" for="tab-fonts">字体</label>
-    <label class="tab-label lbl-menus" for="tab-menus">菜单</label>
+    <label class="tab-label lbl-icons" for="tab-icons">Icons</label>
+    <label class="tab-label lbl-fonts" for="tab-fonts">Fonts</label>
+    <label class="tab-label lbl-menus" for="tab-menus">Menus</label>
   </nav>
 </header>
 <main>
   <section id="panel-icons" class="tab-panel">
     <div class="cols"><div class="col-h">DuckCommander</div><div class="col-h">Zeron</div></div>
-    <h2 class="section-title">菜单动词映射</h2>
+    <h2 class="section-title">Menu verb mapping</h2>
     {verb_grid}
-    <h2 class="section-title">全部 SVG 文件名对照</h2>
+    <h2 class="section-title">All SVG file-name pairs</h2>
     {file_grid}
   </section>
 
   <section id="panel-fonts" class="tab-panel">
     <div class="mock-split">
       <div>
-        <div class="col-h">DuckCommander · 14px 全 UI 用 mono（Consolas）</div>
+        <div class="col-h">DuckCommander - 14px mono everywhere (Consolas)</div>
         <div class="mock-window">
-          <div class="mock-title">圆角 0 · dock/main.rs</div>
+          <div class="mock-title">radius 0 - dock/main.rs</div>
           <div class="mock-body sample-ui font-duck-ui">
-            <div class="sample-block"><h3>界面正文</h3><p>{esc(sample_zh)}</p><p>{esc(sample_en)}</p></div>
-            <div class="sample-block font-duck-mono"><h3>列表 / 预览</h3><pre style="margin:0">{esc(sample_code)}</pre></div>
+            <div class="sample-block"><h3>UI text</h3><p>{sample_zh}</p><p>{esc(sample_en)}</p></div>
+            <div class="sample-block font-duck-mono"><h3>List / preview</h3><pre style="margin:0">{esc(sample_code)}</pre></div>
           </div>
         </div>
       </div>
       <div>
-        <div class="col-h">Zeron · Geist 16px UI + Geist Mono 代码</div>
+        <div class="col-h">Zeron - Geist 16px UI + Geist Mono code</div>
         <div class="mock-window">
-          <div class="mock-title">终端 13px · 代码 12.5px</div>
+          <div class="mock-title">terminal 13px - code 12.5px</div>
           <div class="mock-body sample-ui dark font-zeron-ui">
-            <div class="sample-block"><h3>界面正文</h3><p>{esc(sample_zh)}</p><p>{esc(sample_en)}</p></div>
-            <div class="sample-block font-zeron-mono"><h3>Diff / 终端</h3><pre style="margin:0">{esc(sample_code)}</pre></div>
+            <div class="sample-block"><h3>UI text</h3><p>{sample_zh}</p><p>{esc(sample_en)}</p></div>
+            <div class="sample-block font-zeron-mono"><h3>Diff / terminal</h3><pre style="margin:0">{esc(sample_code)}</pre></div>
           </div>
         </div>
       </div>
@@ -487,20 +487,20 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
       <div>
         <div class="col-h">DuckCommander</div>
         <div class="mock-window">
-          <div class="menubar empty">无原生顶栏菜单（set_menus 为空）</div>
+          <div class="menubar empty">no native menubar (set_menus is empty)</div>
           <div class="mock-body" style="background:#2a2a32">
-            <p style="color:#aaa;font-size:12px;margin:0 0 10px">文件区右键 PopupMenu</p>
+            <p style="color:#aaa;font-size:12px;margin:0 0 10px">file-area PopupMenu</p>
             <div class="popup-menu duck">{"".join(popup_html)}</div>
           </div>
         </div>
-        <div class="card">Story 参考：Story · Edit · Go · Help（gpui-component 示例，未接入本应用）</div>
+        <div class="card">Story reference: Story - Edit - Go - Help (gpui-component example, not wired into this app)</div>
       </div>
       <div>
         <div class="col-h">Zeron</div>
         <div class="mock-window">
           {zeron_bar}
           <div class="mock-body" style="background:#1a1a1f">
-            <p style="color:#9a9aa8;font-size:12px;margin:0 0 10px">侧栏弹出（示意）</p>
+            <p style="color:#9a9aa8;font-size:12px;margin:0 0 10px">sidebar popup (mock)</p>
             <div class="popup-menu zeron">
               <div class="menu-item"><img class="mi" src="{ZERON_ASSETS}/pen.svg" alt=""><span>Rename</span></div>
               <div class="menu-item"><img class="mi" src="{ZERON_ASSETS}/copy.svg" alt=""><span>Duplicate</span></div>

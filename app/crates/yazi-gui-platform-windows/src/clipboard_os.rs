@@ -22,7 +22,6 @@ use windows::Win32::{
 };
 use yazi_gui_engine::Location;
 
-
 fn open_clipboard_brief() -> Result<()> {
     // Never block the UI thread waiting on another owner.
     for _ in 0..3 {
@@ -89,7 +88,8 @@ pub fn clipboard_get_hdrop() -> Result<Vec<PathBuf>> {
     unsafe {
         open_clipboard_brief()?;
         let result = (|| -> Result<Vec<PathBuf>> {
-            let handle = GetClipboardData(CF_HDROP.0 as u32).context("GetClipboardData CF_HDROP")?;
+            let handle =
+                GetClipboardData(CF_HDROP.0 as u32).context("GetClipboardData CF_HDROP")?;
             if handle.is_invalid() {
                 bail!("empty HDROP");
             }

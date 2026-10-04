@@ -45,7 +45,7 @@ impl Render for Poc {
                     .bg(rgb(0xdbeafe))
                     .text_color(rgb(0x1d4ed8))
                     .cursor_pointer()
-                    .child("外拖 drag-fixture.txt：按住此卡片，移到 Explorer 后松开。Esc 取消；Ctrl/Shift/Alt 分别请求复制/移动/链接。")
+                    .child("Drag out drag-fixture.txt: hold this card, drop it onto Explorer. Esc cancels; Ctrl/Shift/Alt request copy/move/link.")
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| {
                         if let Err(error) = shell_drag::drag_file(this.drag_fixture.as_path()) {
                             log::error!("outbound Explorer drag failed: {error:#}");
@@ -54,14 +54,14 @@ impl Render for Poc {
             )
             .child(
                 Button::new("jump-to-last-virtual-row")
-                    .label("跳到虚拟列表第 99999 行")
+                    .label("Jump to virtual-list row 99999")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.large_list_scroll
                             .scroll_to_item(99_999, ScrollStrategy::Top);
                         cx.notify();
                     })),
             )
-            .child("100,000 row virtualization probe（鼠标放在框内滚动）")
+            .child("100,000 row virtualization probe (hover the box and scroll)")
             .child(
                 div().w(px(640.)).h(px(220.)).relative().child(
                     v_flex()
@@ -122,8 +122,9 @@ fn main() {
                     drag_fixture,
                     drop_summary: "waiting for Explorer drop".into(),
                     address: cx.new(|cx| {
-                        InputState::new(window, cx)
-                            .placeholder("Paste or compose a path: 文件夹/Emoji/العربية")
+                        InputState::new(window, cx).placeholder(
+                            "Paste or compose a path: \u{6587}\u{4ef6}\u{5939}/Emoji/العربية",
+                        )
                     }),
                     search: cx.new(|cx| {
                         InputState::new(window, cx).placeholder("Compose a search query")

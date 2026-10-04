@@ -20,7 +20,7 @@ HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OwlCommander · 主题 Token 工作台</title>
+ <title>OwlCommander - Theme Token Workbench</title>
 <style>
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -455,90 +455,90 @@ tr.flash-hit > td {
 </head>
 <body>
 <div class="shell">
-  <section class="left" aria-label="模拟界面">
-    <h1>OwlCommander 外壳示意</h1>
-    <p class="hint">对照真实壳层：顶栏工作区页签、工具栏、左/右坞页签、面包屑、表头、右键菜单、预览与搜索。点示意或表格行，对面闪三次。</p>
+  <section class="left" aria-label="mock interface">
+    <h1>OwlCommander shell mock</h1>
+    <p class="hint">Mirrors the real shell: titlebar workspace tabs, toolbar, left/right dock tabs, breadcrumbs, list header, context menu, preview and search. Click the mock or a table row to flash the other side three times.</p>
     <div class="mock-wrap">
       <div class="chrome" id="mock" data-region="chrome">
         <div class="titlebar" data-region="titlebar">
           <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
           <div class="workspace-tabs" data-region="workspace-tab-bar">
-            <span class="ws-tab" data-region="workspace-tab-idle">工作区 A</span>
+            <span class="ws-tab" data-region="workspace-tab-idle">Workspace A</span>
             <span class="ws-tab on" data-region="workspace-tab-active">OwlCommander</span>
           </div>
         </div>
         <div class="toolbar" data-region="toolbar">
-          <span class="btn" data-region="btn-secondary">后退</span>
-          <span class="btn" data-region="btn-secondary">前进</span>
-          <span class="btn primary" data-region="btn-primary">新建</span>
-          <span class="btn" data-region="btn-secondary">布局</span>
-          <span class="search-demo" data-region="search">搜索所有磁盘</span>
+            <span class="btn" data-region="btn-secondary">Back</span>
+            <span class="btn" data-region="btn-secondary">Forward</span>
+            <span class="btn primary" data-region="btn-primary">New</span>
+            <span class="btn" data-region="btn-secondary">Layout</span>
+            <span class="search-demo" data-region="search">Search all drives</span>
         </div>
         <div class="main-grid">
           <div class="left-dock">
             <div class="dock-tabs" data-region="side-tab-bar">
-              <span class="dock-tab on" data-region="side-tab-active">位置</span>
-              <span class="dock-tab hover-demo" data-region="side-tab-hover">应用</span>
+              <span class="dock-tab on" data-region="side-tab-active">Places</span>
+              <span class="dock-tab hover-demo" data-region="side-tab-hover">Apps</span>
               <span class="dock-ul" data-region="side-tab-underline"></span>
             </div>
             <div class="tree sidebar" data-region="sidebar">
-              <div class="side-item" data-region="sidebar-item">此电脑</div>
-              <div class="side-item on" data-region="sidebar-selected">文档</div>
-              <div class="side-item" data-region="sidebar-item">下载</div>
+              <div class="side-item" data-region="sidebar-item">This PC</div>
+              <div class="side-item on" data-region="sidebar-selected">Documents</div>
+              <div class="side-item" data-region="sidebar-item">Downloads</div>
             </div>
           </div>
           <div class="center" data-region="content">
             <div class="breadcrumb" data-region="breadcrumb-bar">
               <span class="seg" data-region="breadcrumb">D:</span>
               <span class="sep">›</span>
-              <span class="seg hover-demo" data-region="breadcrumb-hover">文档</span>
+              <span class="seg hover-demo" data-region="breadcrumb-hover">Documents</span>
               <span class="sep">›</span>
               <span class="seg" data-region="breadcrumb">OwlCommander</span>
             </div>
             <div class="list-head" data-region="list-header">
-              <span>名称</span><span>大小</span><span>修改时间</span>
+              <span>Name</span><span>Size</span><span>Modified</span>
             </div>
             <div class="list-body">
-              <div class="row" data-region="list-row"><b>README.md</b><span>文件</span></div>
-              <div class="row even" data-region="list-even"><b>app</b><span>文件夹</span></div>
-              <div class="row on" data-region="list-selected"><b>docs</b><span>文件夹</span></div>
+              <div class="row" data-region="list-row"><b>README.md</b><span>file</span></div>
+              <div class="row even" data-region="list-even"><b>app</b><span>folder</span></div>
+              <div class="row on" data-region="list-selected"><b>docs</b><span>folder</span></div>
             </div>
             <span class="col-split" data-region="column-split"></span>
             <div class="scrollbar-demo" data-region="scrollbar"><i></i></div>
             <div class="context-menu" data-region="context-menu">
-              <div class="ctx-item" data-region="context-menu-item">打开</div>
-              <div class="ctx-item on" data-region="context-menu-hover">复制</div>
-              <div class="ctx-item" data-region="context-menu-item">删除</div>
+              <div class="ctx-item" data-region="context-menu-item">Open</div>
+              <div class="ctx-item on" data-region="context-menu-hover">Copy</div>
+              <div class="ctx-item" data-region="context-menu-item">Delete</div>
             </div>
           </div>
           <div class="right-dock">
             <div class="dock-tabs" data-region="right-tab-bar">
-              <span class="dock-tab on" data-region="right-tab-active">预览</span>
-              <span class="dock-tab hover-demo" data-region="right-tab-hover">父级</span>
-              <span class="dock-tab" data-region="right-tab-hover">磁盘</span>
+              <span class="dock-tab on" data-region="right-tab-active">Preview</span>
+              <span class="dock-tab hover-demo" data-region="right-tab-hover">Parent</span>
+              <span class="dock-tab" data-region="right-tab-hover">Disk</span>
             </div>
             <div class="preview-pane" data-region="preview-pane">
-              <p>预览 <a href="#" data-region="link">architecture.md</a></p>
+              <p>Preview <a href="#" data-region="link">architecture.md</a></p>
               <div class="pills">
                 <span class="pill ok" data-region="semantic-success">ok</span>
                 <span class="pill warn" data-region="semantic-warning">warn</span>
                 <span class="pill danger" data-region="semantic-danger">err</span>
               </div>
-              <div class="input-demo" data-region="input">路径编辑 / 输入框</div>
+              <div class="input-demo" data-region="input">path edit / input</div>
             </div>
           </div>
         </div>
         <div class="statusbar" data-region="statusbar">
-          <span>3 项 · UTF-8</span>
+          <span>3 items - UTF-8</span>
           <span id="themeLabel">Default Light</span>
         </div>
       </div>
     </div>
   </section>
-  <section class="right" aria-label="主题令牌">
+  <section class="right" aria-label="theme tokens">
     <div class="right-head">
-      <label for="themePick">主题</label>
-      <select id="themePick" aria-label="选择主题">
+      <label for="themePick">Theme</label>
+      <select id="themePick" aria-label="choose theme">
         __SELECT__
       </select>
     </div>
@@ -546,15 +546,15 @@ tr.flash-hit > td {
       <table>
         <thead>
           <tr>
-            <th>位置</th>
-            <th>形状</th>
-            <th>颜色</th>
+            <th>Region</th>
+            <th>Shape</th>
+            <th>Color</th>
           </tr>
         </thead>
         <tbody id="tokenBody"></tbody>
       </table>
     </div>
-    <p class="foot">GPUI：<code>default-theme.json</code> · Zeron：<code>Assets/zeron-latest/.../builtins.rs</code> · Kami：<code>Ivory #FAF9F5</code> + Ink Blue 强调。</p>
+    <p class="foot">GPUI: <code>default-theme.json</code> - Zeron: <code>Assets/zeron-latest/.../builtins.rs</code> - Kami: <code>Ivory #FAF9F5</code> + Ink Blue accent.</p>
   </section>
 </div>
 <script>

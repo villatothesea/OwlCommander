@@ -47,12 +47,14 @@ pub struct PaletteItem {
 }
 
 pub fn builtin_palette_items() -> Vec<PaletteItem> {
-    let mut items: Vec<PaletteItem> = command_registry()
-        .iter()
-        .filter_map(map_registry)
-        .collect();
+    let mut items: Vec<PaletteItem> = command_registry().iter().filter_map(map_registry).collect();
     items.extend([
-        item("Select all", "Ctrl+A", "select all", PaletteAction::SelectAll),
+        item(
+            "Select all",
+            "Ctrl+A",
+            "select all",
+            PaletteAction::SelectAll,
+        ),
         item(
             "Clear selection",
             "Esc",

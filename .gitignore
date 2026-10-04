@@ -14,3 +14,13 @@
 /docks-step1.json
 __pycache__/
 /tools/_chk.py
+
+# Local reference copies and scratch tooling
+Homepage/_reference/
+/tools/_*.py
+/tools/_*.ps1
+/tools/_*.txt
+/tools/_*.json
+/OwlCommander.exe
+/owl.map
+/tools/_*.png

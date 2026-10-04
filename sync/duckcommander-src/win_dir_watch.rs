@@ -7,8 +7,8 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Handle for a background watch; drop or `stop()` to end the thread.
 pub struct DirWatch {
@@ -48,8 +48,6 @@ pub fn start_watch(path: &Path) -> Option<DirWatch> {
 
 #[cfg(windows)]
 fn start_watch_win(path: &Path) -> Option<DirWatch> {
-    use std::os::windows::ffi::OsStrExt;
-
     let stop = Arc::new(AtomicBool::new(false));
     let generation = Arc::new(AtomicU64::new(0));
     let stop_t = stop.clone();
@@ -57,7 +55,7 @@ fn start_watch_win(path: &Path) -> Option<DirWatch> {
     let path_buf = path.to_path_buf();
 
     std::thread::Builder::new()
-        .name("yazigpui-dir-watch".into())
+        .name("duckcommander-dir-watch".into())
         .spawn(move || {
             watch_loop(path_buf, stop_t, gen_t);
         })

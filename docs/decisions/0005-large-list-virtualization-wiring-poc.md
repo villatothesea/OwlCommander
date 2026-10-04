@@ -12,7 +12,7 @@ The frozen component library's own headless interaction test verifies the
 underlying behavior used here: after a scroll, newly visible rows are
 registered and previously visible rows are released. This application POC
 proves our call shape compiles against that exact frozen API; it does not claim
-10万 real filesystem entries, metadata updates, selection, sorting, watcher
+100k real filesystem entries, metadata updates, selection, sorting, watcher
 changes, or frame-time budgets have passed.
 
 Before phase B, run the `flat-100k` dataset benchmark described in

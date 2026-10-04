@@ -56,9 +56,8 @@ pub enum WiredCommand {
     NewTab,
 }
 
-const DEFAULT_KEYMAP: &str = include_str!(
-    "../../../../vendor/yazi/yazi-config/preset/keymap-default.toml"
-);
+const DEFAULT_KEYMAP: &str =
+    include_str!("../../../../vendor/yazi/yazi-config/preset/keymap-default.toml");
 
 /// Commands the shell can already execute or meaningfully surface.
 pub fn is_wired_run(run: &str) -> bool {

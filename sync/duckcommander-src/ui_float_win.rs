@@ -1,6 +1,9 @@
 //! Floating in-app window chrome helpers (titlebar + close, 8-edge resize).
 //! Pure geometry/state — render chrome in the host with these helpers.
 
+// Floating-window scaffold used incrementally.
+#![allow(dead_code)]
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResizeEdge {
     N,

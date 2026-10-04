@@ -7,7 +7,7 @@ function syncModeButtons() {
   const dark = root.dataset.mode === 'dark';
   modeButtons.forEach((b) => {
     b.setAttribute('aria-pressed', String(dark));
-    b.setAttribute('title', dark ? '切换到浅色' : '切换到深色');
+    b.setAttribute('title', dark ? 'Switch to light' : 'Switch to dark');
     const sun = b.querySelector('[data-icon="sun"]');
     const moon = b.querySelector('[data-icon="moon"]');
     if (sun) sun.hidden = dark;
@@ -56,7 +56,7 @@ document.querySelectorAll('[data-copy]').forEach((btn) => {
     try {
       await navigator.clipboard.writeText(text);
       const old = btn.textContent;
-      btn.textContent = '已复制';
+      btn.textContent = 'Copied';
       setTimeout(() => { btn.textContent = old; }, 1400);
     } catch (e) {}
   });

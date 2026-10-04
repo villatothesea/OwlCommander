@@ -21,8 +21,8 @@ impl ClipboardPayload {
     }
 }
 
-/// Pick a free path under `directory` for `preferred_name`, appending " - 副本"
-/// / " - 副本 (n)" when the name already exists (conflict policy: RenameNew).
+/// Pick a free path under `directory` for `preferred_name`, appending " - copy"
+/// / " - copy (n)" when the name already exists (conflict policy: RenameNew).
 pub fn unique_child_path(directory: &Path, preferred_name: &str) -> PathBuf {
     let direct = directory.join(preferred_name);
     if !direct.exists() {
@@ -40,15 +40,20 @@ pub fn unique_child_path(directory: &Path, preferred_name: &str) -> PathBuf {
         .unwrap_or_default();
     for index in 1..10_000 {
         let candidate = if index == 1 {
-            directory.join(format!("{stem} - 副本{ext}"))
+            directory.join(format!("{stem} - copy{ext}"))
         } else {
-            directory.join(format!("{stem} - 副本 ({index}){ext}"))
+            directory.join(format!("{stem} - copy ({index}){ext}"))
         };
         if !candidate.exists() {
             return candidate;
         }
     }
-    directory.join(format!("{stem} - 副本-{}.{}{}", std::process::id(), "tmp", ext))
+    directory.join(format!(
+        "{stem} - copy-{}.{}{}",
+        std::process::id(),
+        "tmp",
+        ext
+    ))
 }
 
 pub fn location_file_name(location: &Location) -> Option<String> {
@@ -72,14 +77,13 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a.txt"), b"1").unwrap();
         let first = unique_child_path(&dir, "a.txt");
-        assert_eq!(first.file_name().unwrap(), "a - 副本.txt");
+        assert_eq!(first.file_name().unwrap(), "a - copy.txt");
         fs::write(&first, b"2").unwrap();
         let second = unique_child_path(&dir, "a.txt");
-        assert_eq!(second.file_name().unwrap(), "a - 副本 (2).txt");
+        assert_eq!(second.file_name().unwrap(), "a - copy (2).txt");
         let _ = fs::remove_dir_all(&dir);
     }
 }
-
 
 /// Pattern tokens: `{name}` full name, `{stem}` stem, `{ext}` extension (no dot), `{i}` 1-based index.
 pub fn apply_bulk_rename_pattern(original: &str, pattern: &str, index: usize) -> String {
@@ -88,10 +92,7 @@ pub fn apply_bulk_rename_pattern(original: &str, pattern: &str, index: usize) ->
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or(original);
-    let ext = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
     pattern
         .replace("{name}", original)
         .replace("{stem}", stem)

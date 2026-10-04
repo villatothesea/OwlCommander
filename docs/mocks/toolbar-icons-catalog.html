@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>DuckCommander 工具栏按钮 · 图标目录</title>
+<title>DuckCommander toolbar buttons · icon catalog</title>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --border:#e2e5ea; --text:#1a1d21; --muted:#6b7280; --accent:#2563eb; --preview-bg:#f0f2f5; }
   * { box-sizing: border-box; }
@@ -33,25 +33,25 @@
 </style>
 </head>
 <body>
-  <h1>DuckCommander 工具栏按钮 · 图标目录</h1>
-  <p class="sub">第二列「现用图标」来自 gpui-component 真实 Lucide 资源（与软件工具栏一致）。第三列粘贴 Tabler/自定义路径；第四列即时预览。填写保存在浏览器本地。</p>
+  <h1>DuckCommander toolbar buttons · icon catalog</h1>
+  <p class="sub">The "current icon" column uses real gpui-component Lucide assets (identical to the app toolbar). Paste a Tabler/custom path into the third column; the fourth previews instantly. Entries are saved in browser local storage.</p>
   <div class="toolbar">
-    <button type="button" class="action primary" id="btn-export">导出 JSON（含替换地址）</button>
-    <button type="button" class="action" id="btn-clear">清空所有替换地址</button>
-    <span class="id" id="save-status">未改动</span>
+    <button type="button" class="action primary" id="btn-export">Export JSON (with replacement paths)</button>
+    <button type="button" class="action" id="btn-clear">Clear all replacement paths</button>
+    <span class="id" id="save-status">Unchanged</span>
   </div>
   <div class="table-wrap">
     <table>
       <thead><tr>
-        <th style="width:24%">功能名称</th>
-        <th style="width:24%">现用图标（软件真实）</th>
-        <th>替换图标地址</th>
-        <th style="width:96px">预览</th>
+        <th style="width:24%">Feature</th>
+        <th style="width:24%">Current icon (from the app)</th>
+        <th>Replacement icon path</th>
+        <th style="width:96px">Preview</th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </div>
-  <p class="hint">粘贴 <code>D:\MyWords\VibeCoding\Mimi\docs\icons\...</code> 会走 <code>http://127.0.0.1:8765</code>。填完请「导出 JSON」给我改软件。</p>
+  <p class="hint">Pasting <code>D:\MyWords\VibeCoding\Mimi\docs\icons\...</code> is served through <code>http://127.0.0.1:8765</code>. When done, "Export JSON" for me to update the app.</p>
 <script>
 const ICONS = {
   "arrow-left": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <path d=\"m12 19-7-7 7-7\" />\n  <path d=\"M19 12H5\" />\n</svg>\n",
@@ -82,32 +82,32 @@ const ICONS = {
   "panel-right": "<svg\n  xmlns=\"http://www.w3.org/2000/svg\"\n  width=\"20\"\n  height=\"20\"\n  viewBox=\"0 0 24 24\"\n  fill=\"none\"\n  stroke=\"currentColor\"\n  stroke-width=\"2\"\n  stroke-linecap=\"round\"\n  stroke-linejoin=\"round\"\n>\n  <rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />\n  <path d=\"M15 3v18\" />\n</svg>\n"
 };
 const BUTTONS = [
-{"id": "back", "name": "后退", "tip": "后退", "icon": "ArrowLeft", "stem": "arrow-left", "group": "工具栏"},
-{"id": "forward", "name": "前进", "tip": "前进", "icon": "ArrowRight", "stem": "arrow-right", "group": "工具栏"},
-{"id": "up", "name": "上级", "tip": "上级目录", "icon": "ArrowUp", "stem": "arrow-up", "group": "工具栏"},
-{"id": "refresh", "name": "刷新", "tip": "刷新", "icon": "RotateCw", "stem": "rotate-cw", "group": "工具栏"},
-{"id": "copy", "name": "复制", "tip": "复制", "icon": "Copy", "stem": "copy", "group": "工具栏"},
-{"id": "cut", "name": "剪切", "tip": "剪切", "icon": "Replace", "stem": "replace", "group": "工具栏"},
-{"id": "paste", "name": "粘贴", "tip": "粘贴", "icon": "Inbox", "stem": "inbox", "group": "工具栏"},
-{"id": "delete", "name": "删除", "tip": "删除", "icon": "Delete", "stem": "delete", "group": "工具栏"},
-{"id": "rename", "name": "重命名", "tip": "重命名", "icon": "FileText", "stem": "file-text", "group": "工具栏"},
-{"id": "open", "name": "打开", "tip": "打开", "icon": "ExternalLink", "stem": "external-link", "group": "工具栏"},
-{"id": "select-all", "name": "全选", "tip": "全选", "icon": "Check", "stem": "check", "group": "工具栏"},
-{"id": "link", "name": "链接", "tip": "链接", "icon": "Network", "stem": "network", "group": "工具栏"},
-{"id": "recycle", "name": "回收站", "tip": "回收站", "icon": "Folder", "stem": "folder", "group": "工具栏"},
-{"id": "layout", "name": "布局切换", "tip": "布局切换", "icon": "LayoutDashboard", "stem": "layout-dashboard", "group": "工具栏"},
-{"id": "disk", "name": "磁盘/设备", "tip": "磁盘/设备", "icon": "HardDrive", "stem": "hard-drive", "group": "工具栏"},
-{"id": "remote", "name": "远程", "tip": "远程", "icon": "Globe", "stem": "globe", "group": "工具栏"},
-{"id": "scan", "name": "扫描", "tip": "扫描", "icon": "ChartPie", "stem": "chart-pie", "group": "工具栏"},
-{"id": "theme", "name": "主题", "tip": "主题", "icon": "Sun", "stem": "sun", "group": "工具栏"},
-{"id": "recursive-search", "name": "递归搜索", "tip": "递归搜索开关（默认关）", "icon": "FolderOpen", "stem": "folder-open", "group": "工具栏右侧"},
-{"id": "search", "name": "搜索框", "tip": "搜索（约 260px，前缀放大镜）", "icon": "Search", "stem": "search", "group": "工具栏右侧"},
-{"id": "tab-add", "name": "添加页签", "tip": "工作区页签 +", "icon": "Plus", "stem": "plus", "group": "页签"},
-{"id": "tab-close", "name": "关闭页签", "tip": "页签关闭", "icon": "Close", "stem": "close", "group": "页签"},
-{"id": "github", "name": "GitHub", "tip": "TitleBar GitHub", "icon": "Github", "stem": "github", "group": "标题栏"},
-{"id": "settings", "name": "设置", "tip": "TitleBar 设置", "icon": "Settings2", "stem": "settings-2", "group": "标题栏"},
-{"id": "toggle-left", "name": "切换左栏", "tip": "StatusBar 左 Dock", "icon": "PanelLeft", "stem": "panel-left", "group": "状态栏"},
-{"id": "toggle-right", "name": "切换右栏", "tip": "StatusBar 右 Dock", "icon": "PanelRight", "stem": "panel-right", "group": "状态栏"}
+{"id": "back", "name": "Back", "tip": "Back", "icon": "ArrowLeft", "stem": "arrow-left", "group": "Toolbar"},
+{"id": "forward", "name": "Forward", "tip": "Forward", "icon": "ArrowRight", "stem": "arrow-right", "group": "Toolbar"},
+{"id": "up", "name": "Up", "tip": "Parent directory", "icon": "ArrowUp", "stem": "arrow-up", "group": "Toolbar"},
+{"id": "refresh", "name": "Refresh", "tip": "Refresh", "icon": "RotateCw", "stem": "rotate-cw", "group": "Toolbar"},
+{"id": "copy", "name": "Copy", "tip": "Copy", "icon": "Copy", "stem": "copy", "group": "Toolbar"},
+{"id": "cut", "name": "Cut", "tip": "Cut", "icon": "Replace", "stem": "replace", "group": "Toolbar"},
+{"id": "paste", "name": "Paste", "tip": "Paste", "icon": "Inbox", "stem": "inbox", "group": "Toolbar"},
+{"id": "delete", "name": "Delete", "tip": "Delete", "icon": "Delete", "stem": "delete", "group": "Toolbar"},
+{"id": "rename", "name": "Rename", "tip": "Rename", "icon": "FileText", "stem": "file-text", "group": "Toolbar"},
+{"id": "open", "name": "Open", "tip": "Open", "icon": "ExternalLink", "stem": "external-link", "group": "Toolbar"},
+{"id": "select-all", "name": "Select all", "tip": "Select all", "icon": "Check", "stem": "check", "group": "Toolbar"},
+{"id": "link", "name": "Link", "tip": "Link", "icon": "Network", "stem": "network", "group": "Toolbar"},
+{"id": "recycle", "name": "Recycle Bin", "tip": "Recycle Bin", "icon": "Folder", "stem": "folder", "group": "Toolbar"},
+{"id": "layout", "name": "Layout switch", "tip": "Layout switch", "icon": "LayoutDashboard", "stem": "layout-dashboard", "group": "Toolbar"},
+{"id": "disk", "name": "Drives/Devices", "tip": "Drives/Devices", "icon": "HardDrive", "stem": "hard-drive", "group": "Toolbar"},
+{"id": "remote", "name": "Remote", "tip": "Remote", "icon": "Globe", "stem": "globe", "group": "Toolbar"},
+{"id": "scan", "name": "Scan", "tip": "Scan", "icon": "ChartPie", "stem": "chart-pie", "group": "Toolbar"},
+{"id": "theme", "name": "Theme", "tip": "Theme", "icon": "Sun", "stem": "sun", "group": "Toolbar"},
+{"id": "recursive-search", "name": "Recursive search", "tip": "Recursive-search toggle (off by default)", "icon": "FolderOpen", "stem": "folder-open", "group": "Toolbar right"},
+{"id": "search", "name": "Search box", "tip": "Search (~260px, leading magnifier)", "icon": "Search", "stem": "search", "group": "Toolbar right"},
+{"id": "tab-add", "name": "New tab", "tip": "Workspace tab +", "icon": "Plus", "stem": "plus", "group": "Tabs"},
+{"id": "tab-close", "name": "Close tab", "tip": "Close tab", "icon": "Close", "stem": "close", "group": "Tabs"},
+{"id": "github", "name": "GitHub", "tip": "TitleBar GitHub", "icon": "Github", "stem": "github", "group": "Title bar"},
+{"id": "settings", "name": "Settings", "tip": "TitleBar settings", "icon": "Settings2", "stem": "settings-2", "group": "Title bar"},
+{"id": "toggle-left", "name": "Toggle left rail", "tip": "StatusBar left Dock", "icon": "PanelLeft", "stem": "panel-left", "group": "Status bar"},
+{"id": "toggle-right", "name": "Toggle right rail", "tip": "StatusBar right Dock", "icon": "PanelRight", "stem": "panel-right", "group": "Status bar"}
 ];
 const STORAGE_KEY = "yazigpui-toolbar-icon-replacements-v1";
 const ICON_ROOTS = [
@@ -118,7 +118,7 @@ function loadMap() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)||
 function saveMap(map) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
   const n = Object.values(map).filter(Boolean).length;
-  document.getElementById("save-status").textContent = n ? `已保存 ${n} 条替换地址` : "已保存（无替换）";
+  document.getElementById("save-status").textContent = n ? `${n} replacement paths saved` : "Saved (no replacements)";
 }
 function toSrc(raw) {
   const s = (raw||"").trim().replace(/^["']|["']$/g,"");
@@ -146,7 +146,7 @@ function renderPreview(box, raw) {
   if (!src) { box.innerHTML = '<span class="empty">—</span>'; return; }
   const img = document.createElement("img");
   img.alt = "preview"; img.src = src;
-  img.onerror = () => { box.innerHTML = '<span class="err">加载失败</span>'; };
+  img.onerror = () => { box.innerHTML = '<span class="err">Failed to load</span>'; };
   box.appendChild(img);
 }
 function build() {
@@ -161,7 +161,7 @@ function build() {
     tdIcon.innerHTML = `<div class="icon-cell"><div class="icon-box">${ICONS[b.stem]||""}</div><div class="icon-meta">IconName::${b.icon}<br/>icons/${b.stem}.svg</div></div>`;
     const tdPath = document.createElement("td");
     const input = document.createElement("input");
-    input.type="text"; input.className="path"; input.placeholder="粘贴图标路径或 URL…";
+    input.type="text"; input.className="path"; input.placeholder="Paste icon path or URL…";
     input.value = map[b.id]||""; input.spellcheck=false;
     tdPath.appendChild(input);
     const tdPrev = document.createElement("td");
@@ -174,7 +174,7 @@ function build() {
   }
   saveMap(map);
 }
-document.getElementById("btn-clear").onclick = () => { if(confirm("清空所有已填的替换地址？")) { localStorage.removeItem(STORAGE_KEY); build(); } };
+document.getElementById("btn-clear").onclick = () => { if(confirm("Clear all entered replacement paths?")) { localStorage.removeItem(STORAGE_KEY); build(); } };
 document.getElementById("btn-export").onclick = () => {
   const map = loadMap();
   const rows = BUTTONS.map(b => ({ id:b.id, name:b.name, currentIcon:b.icon, lucide:b.stem, replacement: map[b.id]||"" }));
