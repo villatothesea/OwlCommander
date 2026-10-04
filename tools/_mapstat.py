@@ -2,7 +2,7 @@ import re, collections
 
 sym_re = re.compile(r'^\s+(\d{4}):([0-9a-fA-F]{8})\s+\S+\s+([0-9a-fA-F]{16})\s+(.+)$')
 entries = []
-with open(r'D:\MyWords\VibeCoding\DuckCommander\owl.map', encoding='ascii', errors='replace') as f:
+with open(r'D:\MyWords\VibeCoding\OwlCommander\owl.map', encoding='ascii', errors='replace') as f:
     for ln in f:
         m = sym_re.match(ln)
         if not m:

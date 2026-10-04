@@ -1,5 +1,5 @@
-$src = 'D:\MyWords\VibeCoding\DuckCommander\vendor\gpui-component\target\release\OwlCommander.exe'
-$dst = 'D:\MyWords\VibeCoding\DuckCommander\dist\search-index-preview\OwlCommander.exe'
+$src = 'D:\MyWords\VibeCoding\OwlCommander\vendor\gpui-component\target\release\OwlCommander.exe'
+$dst = 'D:\MyWords\VibeCoding\OwlCommander\dist\search-index-preview\OwlCommander.exe'
 Get-Process OwlCommander -ErrorAction SilentlyContinue | ForEach-Object {
     try { $_.Kill(); Write-Output "killed $($_.Id)" } catch { Write-Output "kill failed $($_.Id): $($_.Exception.Message)" }
 }

@@ -21,6 +21,6 @@ $dc = $g.GetHdc()
 # flag 2 = PW_RENDERFULLCONTENT (captures DWM-composited window incl. non-foreground)
 $ok = [PW]::PrintWindow($h, $dc, 2)
 $g.ReleaseHdc($dc)
-$b.Save("D:\MyWords\VibeCoding\DuckCommander\tools\_shot11.png")
+$b.Save("D:\MyWords\VibeCoding\OwlCommander\tools\_shot11.png")
 $g.Dispose(); $b.Dispose()
 Write-Output "printwindow=$ok"

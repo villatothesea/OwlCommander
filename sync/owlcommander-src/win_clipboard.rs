@@ -287,7 +287,7 @@ pub fn shell_move_async(
 
 /// True if the current user can create a file in `dest_dir` without elevation.
 fn dest_dir_writable(dest_dir: &Path) -> bool {
-    let probe = dest_dir.join(".duckcommander-write-probe");
+    let probe = dest_dir.join(".owlcommander-write-probe");
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

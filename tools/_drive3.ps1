@@ -1,5 +1,5 @@
 param(
-    [string]$Out = "D:\MyWords\VibeCoding\DuckCommander\tools\_shot3.png"
+    [string]$Out = "D:\MyWords\VibeCoding\OwlCommander\tools\_shot3.png"
 )
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing

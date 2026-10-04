@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- DuckCommander official owl logo. fill=currentColor → light theme dark mark / dark theme light mark -->
+  <!-- OwlCommander official owl logo. fill=currentColor → light theme dark mark / dark theme light mark -->
   <g transform="translate(0,512) scale(0.1,-0.1)" fill="currentColor" stroke="none">
     <path d="M894 4775 c-52 -36 -58 -219 -11 -353 l25 -72 -41 2 c-42 3 -42 3
 -45 -35 -6 -72 47 -185 126 -269 l35 -37 -29 -38 c-15 -21 -32 -39 -36 -41 -4

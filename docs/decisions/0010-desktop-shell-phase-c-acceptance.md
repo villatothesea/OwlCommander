@@ -22,7 +22,7 @@ cross-restart persistence is future work for the storage crate and is not claime
   all go through the application reducer.
 * Current-directory filter and the nav/preview/task-Dock visibility toggles are wired to the state
   machine, and layout persists under `%APPDATA%\OwlCommander\` (reads the legacy
-  `%APPDATA%\DuckCommander\` too); corrupt config safely falls back to defaults.
+  `%APPDATA%\OwlCommander\` too); corrupt config safely falls back to defaults.
 * Windows directory watcher changes re-enumerate the current tab through the bridge.
 * `Ctrl+N` new window, `Ctrl+T/W` tabs, `Alt+←/→/↑` navigation, `F5` refresh, `Ctrl+L`
   focuses the address bar, `Ctrl+Shift+S/P` and `Ctrl+J` control regions, `Ctrl+1/2/3` switches

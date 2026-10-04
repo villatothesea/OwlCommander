@@ -55,7 +55,7 @@ fn start_watch_win(path: &Path) -> Option<DirWatch> {
     let path_buf = path.to_path_buf();
 
     std::thread::Builder::new()
-        .name("duckcommander-dir-watch".into())
+        .name("owlcommander-dir-watch".into())
         .spawn(move || {
             watch_loop(path_buf, stop_t, gen_t);
         })

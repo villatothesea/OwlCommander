@@ -58,6 +58,7 @@ Last updated: after the sidebar-grouping / list-virtualization / v0.1.0 commits 
    cd D:\MyWords\VibeCoding
    rmdir OwlCommander          # remove the junction
    ren DuckCommander OwlCommander
+   New-Item -ItemType Junction DuckCommander -Target OwlCommander  # keep old paths working
    ```
    Then reopen the workspace at `OwlCommander`.
 

@@ -865,7 +865,7 @@ mod tests {
 
     #[test]
     fn zip_summary_lists_local_names() {
-        let dir = std::env::temp_dir().join(format!("duckcommander-zip-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("owlcommander-zip-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("demo.zip");
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn pdf_summary_reads_count_and_title() {
-        let dir = std::env::temp_dir().join(format!("duckcommander-pdf2-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("owlcommander-pdf2-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sample.pdf");
@@ -902,14 +902,14 @@ mod tests {
              1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n\
              2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n\
              3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] >>endobj\n\
-             4 0 obj<< /Title (DuckCommander Sample) /Author (Villa) >>endobj\n\
+             4 0 obj<< /Title (OwlCommander Sample) /Author (Villa) >>endobj\n\
              trailer<< /Root 1 0 R /Info 4 0 R >>\n\
              %%EOF\n"
         )
         .unwrap();
         let summary = read_pdf_summary(&path).unwrap();
         assert!(summary.contains("pages (est.): 1"), "{summary}");
-        assert!(summary.contains("DuckCommander Sample"), "{summary}");
+        assert!(summary.contains("OwlCommander Sample"), "{summary}");
         let _ = fs::remove_dir_all(&dir);
     }
 }
@@ -946,7 +946,7 @@ pub fn ffmpeg_available() -> bool {
 }
 
 fn media_cache_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("duckcommander-media-preview");
+    let dir = std::env::temp_dir().join("owlcommander-media-preview");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }

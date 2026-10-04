@@ -1,6 +1,6 @@
 $mock = "$env:TEMP\owl-update-mock"
 New-Item -ItemType Directory -Force -Path $mock | Out-Null
-$exe = 'D:\MyWords\VibeCoding\DuckCommander\vendor\gpui-component\target\debug\OwlCommander.exe'
+$exe = 'D:\MyWords\VibeCoding\OwlCommander\vendor\gpui-component\target\debug\OwlCommander.exe'
 $asset = "$mock\OwlCommander-v9.9.9.exe"
 Copy-Item $exe $asset -Force
 $size = (Get-Item $asset).Length

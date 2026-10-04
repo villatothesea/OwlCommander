@@ -1,7 +1,7 @@
 param(
     [string]$Keys = "^p",
     [int]$Wait = 1000,
-    [string]$Out = "D:\MyWords\VibeCoding\DuckCommander\tools\_shot6.png"
+    [string]$Out = "D:\MyWords\VibeCoding\OwlCommander\tools\_shot6.png"
 )
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing

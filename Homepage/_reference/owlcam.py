@@ -70,7 +70,7 @@ def _win():
             if user32.IsWindowVisible(h) and user32.GetWindowTextLengthW(h) > 0:
                 buf = ctypes.create_unicode_buffer(256)
                 user32.GetWindowTextW(h, buf, 256)
-                if 'OwlCommander' in buf.value or 'DuckCommander' in buf.value:
+                if 'OwlCommander' in buf.value or 'OwlCommander' in buf.value:
                     found.append((h, buf.value))
             return True
         user32.EnumWindows(cb, 0)

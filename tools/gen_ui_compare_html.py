@@ -1,4 +1,4 @@
-"""Generate docs/ui-compare.html — static DuckCommander vs Zeron comparison."""
+"""Generate docs/ui-compare.html — static OwlCommander vs Zeron comparison."""
 from __future__ import annotations
 
 import html
@@ -9,14 +9,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 ASSETS = DOCS / "ui-compare-assets"
-DUCK_ICONS_SRC = ROOT / "vendor/gpui-component/examples/dock/src/icons"
+OWL_ICONS_SRC = ROOT / "vendor/gpui-component/examples/dock/src/icons"
 MENU_ICONS_RS = ROOT / "vendor/gpui-component/examples/dock/src/menu_icons.rs"
 APP_SETTINGS = ROOT / "vendor/gpui-component/examples/dock/src/app_settings.rs"
 ZERON_ROOT = ROOT.parent / "Assets" / "zeron-latest"
 ZERON_ICONS_SRC = ZERON_ROOT / "crates/ui/assets/icons"
 ZERON_FONTS_SRC = ZERON_ROOT / "crates/ui/assets/fonts"
 
-DUCK_ASSETS = "ui-compare-assets/duck-icons"
+OWL_ASSETS = "ui-compare-assets/owl-icons"
 ZERON_ASSETS = "ui-compare-assets/zeron-icons"
 FONT_ASSETS = "ui-compare-assets/fonts"
 
@@ -58,7 +58,7 @@ def esc(s: object) -> str:
 
 def sync_assets() -> None:
     for sub, src in (
-        ("duck-icons", DUCK_ICONS_SRC),
+        ("owl-icons", OWL_ICONS_SRC),
         ("zeron-icons", ZERON_ICONS_SRC),
     ):
         dst = ASSETS / sub
@@ -81,7 +81,7 @@ def parse_menu_icons() -> list[dict]:
         r'"([^"]+)"\s*=>\s*svg_icon\(include_bytes!\("icons/([^"]+)"\)\)',
         text,
     ):
-        verbs.append({"id": m.group(1), "duck_file": m.group(2), "duck_kind": "svg"})
+        verbs.append({"id": m.group(1), "owl_file": m.group(2), "owl_kind": "svg"})
     for m in re.finditer(
         r'"([^"]+)"\s*=>\s*Icon::new\(IconName::(\w+)\)',
         text,
@@ -89,8 +89,8 @@ def parse_menu_icons() -> list[dict]:
         verbs.append(
             {
                 "id": m.group(1),
-                "duck_file": None,
-                "duck_kind": f"IconName::{m.group(2)}",
+                "owl_file": None,
+                "owl_kind": f"IconName::{m.group(2)}",
             }
         )
     seen: set[str] = set()
@@ -103,8 +103,8 @@ def parse_menu_icons() -> list[dict]:
         out.append(
             {
                 "id": v["id"],
-                "duck": v["duck_file"],
-                "duck_kind": v["duck_kind"],
+                "owl": v["owl_file"],
+                "owl_kind": v["owl_kind"],
                 "zeron": z,
             }
         )
@@ -150,18 +150,18 @@ def icon_cell(base: str, file: str | None, label: str) -> str:
 
 
 def render_icon_rows(
-    rows: list[dict], duck_base: str, zeron_base: str, name_key: str = "id"
+    rows: list[dict], owl_base: str, zeron_base: str, name_key: str = "id"
 ) -> str:
     parts = ['<div class="icon-grid">']
     for row in rows:
         name = row[name_key]
-        duck_file = row.get("duck")
-        duck_kind = row.get("duck_kind", "")
+        owl_file = row.get("owl")
+        owl_kind = row.get("owl_kind", "")
         zeron_file = row.get("zeron")
-        duck_label = duck_file or duck_kind
+        owl_label = owl_file or owl_kind
         parts.append(
             f'<div class="icon-row"><div class="name">{esc(name)}</div>'
-            f'{icon_cell(duck_base, duck_file, duck_label)}'
+            f'{icon_cell(owl_base, owl_file, owl_label)}'
             f'{icon_cell(zeron_base, zeron_file, zeron_file or "no match")}'
             f"</div>"
         )
@@ -184,45 +184,45 @@ def verb_for_item(it: dict) -> str:
     return mapping.get(kind, it["id"])
 
 
-def menu_icon_img(verbs: list[dict], verb: str, duck_base: str) -> str:
+def menu_icon_img(verbs: list[dict], verb: str, owl_base: str) -> str:
     row = next((v for v in verbs if v["id"] == verb), None)
     if not row:
         return '<span class="mi-ph">·</span>'
-    if row["duck"]:
-        return f'<img class="mi" src="{esc(duck_base + "/" + row["duck"])}" alt="">'
-    return f'<span class="mi-ph">{esc(row["duck_kind"].replace("IconName::", ""))}</span>'
+    if row["owl"]:
+        return f'<img class="mi" src="{esc(owl_base + "/" + row["owl"])}" alt="">'
+    return f'<span class="mi-ph">{esc(row["owl_kind"].replace("IconName::", ""))}</span>'
 
 
 def build_html() -> str:
     sync_assets()
     verbs = parse_menu_icons()
     context = parse_context_menu_items()
-    duck_files = sorted(p.name for p in (ASSETS / "duck-icons").glob("*.svg"))
+    owl_files = sorted(p.name for p in (ASSETS / "owl-icons").glob("*.svg"))
     zeron_files = sorted(p.name for p in (ASSETS / "zeron-icons").glob("*.svg"))
-    duck_set, zeron_set = set(duck_files), set(zeron_files)
+    owl_set, zeron_set = set(owl_files), set(zeron_files)
     file_rows = [
         {
             "name": n,
-            "duck": n if n in duck_set else None,
+            "owl": n if n in owl_set else None,
             "zeron": n if n in zeron_set else None,
         }
-        for n in sorted(duck_set | zeron_set)
+        for n in sorted(owl_set | zeron_set)
     ]
 
-    verb_grid = render_icon_rows(verbs, DUCK_ASSETS, ZERON_ASSETS, "id")
-    file_grid = render_icon_rows(file_rows, DUCK_ASSETS, ZERON_ASSETS, "name")
+    verb_grid = render_icon_rows(verbs, OWL_ASSETS, ZERON_ASSETS, "id")
+    file_grid = render_icon_rows(file_rows, OWL_ASSETS, ZERON_ASSETS, "name")
 
     popup_items = [i for i in context if i.get("wired", True) and i["kind"] != "Separator"][:14]
     popup_html = []
     for it in popup_items:
         v = verb_for_item(it)
         popup_html.append(
-            f'<div class="menu-item">{menu_icon_img(verbs, v, DUCK_ASSETS)}'
+            f'<div class="menu-item">{menu_icon_img(verbs, v, OWL_ASSETS)}'
             f"<span>{esc(it['label'])}</span></div>"
         )
     popup_html.append('<div class="menu-sep"></div>')
     popup_html.append(
-        f'<div class="menu-item">{menu_icon_img(verbs, "properties", DUCK_ASSETS)}'
+        f'<div class="menu-item">{menu_icon_img(verbs, "properties", OWL_ASSETS)}'
         f"<span>attrs</span></div>"
     )
 
@@ -237,7 +237,7 @@ def build_html() -> str:
         for _title, labels in zeron_menus
     )
 
-    sample_code = "fn main() {\n    println!(\"duck vs zeron\");\n}"
+    sample_code = "fn main() {\n    println!(\"owl vs zeron\");\n}"
     sample_zh = "&#25991;&#x4ef6;&#x7ba1;&#x7406;&#x5668; - D:/Users/project/docs"  # CJK as char refs
     sample_en = "The quick brown fox jumps over 13 lazy widgets."
 
@@ -246,7 +246,7 @@ def build_html() -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DuckCommander x Zeron - icon / font / menu compare</title>
+<title>OwlCommander x Zeron - icon / font / menu compare</title>
 <style>
 @font-face {{
   font-family: "Geist";
@@ -374,8 +374,8 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
   border-bottom: 1px solid #ffffff10;
 }}
 .mock-body {{ padding: 14px; min-height: 260px; }}
-.font-duck-ui {{ font-family: Consolas, "Courier New", monospace; font-size: 14px; }}
-.font-duck-mono {{ font-family: Consolas, monospace; font-size: 14px; }}
+.font-owl-ui {{ font-family: Consolas, "Courier New", monospace; font-size: 14px; }}
+.font-owl-mono {{ font-family: Consolas, monospace; font-size: 14px; }}
 .font-zeron-ui {{ font-family: Geist, "Segoe UI", system-ui, sans-serif; font-size: 16px; }}
 .font-zeron-mono {{ font-family: "Geist Mono", Consolas, monospace; font-size: 12.5px; }}
 .sample-ui {{
@@ -414,7 +414,7 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
   padding: 4px 0;
 }}
 .popup-menu.zeron {{ border-radius: 8px; font-family: Geist, "Segoe UI", sans-serif; font-size: 16px; }}
-.popup-menu.duck {{ font-family: Consolas, monospace; font-size: 14px; border-radius: 0; }}
+.popup-menu.owl {{ font-family: Consolas, monospace; font-size: 14px; border-radius: 0; }}
 .menu-item {{
   display: flex;
   align-items: center;
@@ -440,8 +440,8 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
 <input type="radio" name="tab" id="tab-fonts" hidden>
 <input type="radio" name="tab" id="tab-menus" hidden>
 <header>
-  <h1>DuckCommander x Zeron compare bench</h1>
-  <p>Assets in <code>docs/ui-compare-assets/</code>, static page only (no script deps). Icons: left Duck / right Zeron.</p>
+  <h1>OwlCommander x Zeron compare bench</h1>
+  <p>Assets in <code>docs/ui-compare-assets/</code>, static page only (no script deps). Icons: left Owl / right Zeron.</p>
   <nav class="tabs">
     <label class="tab-label lbl-icons" for="tab-icons">Icons</label>
     <label class="tab-label lbl-fonts" for="tab-fonts">Fonts</label>
@@ -450,7 +450,7 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
 </header>
 <main>
   <section id="panel-icons" class="tab-panel">
-    <div class="cols"><div class="col-h">DuckCommander</div><div class="col-h">Zeron</div></div>
+    <div class="cols"><div class="col-h">OwlCommander</div><div class="col-h">Zeron</div></div>
     <h2 class="section-title">Menu verb mapping</h2>
     {verb_grid}
     <h2 class="section-title">All SVG file-name pairs</h2>
@@ -460,12 +460,12 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
   <section id="panel-fonts" class="tab-panel">
     <div class="mock-split">
       <div>
-        <div class="col-h">DuckCommander - 14px mono everywhere (Consolas)</div>
+        <div class="col-h">OwlCommander - 14px mono everywhere (Consolas)</div>
         <div class="mock-window">
           <div class="mock-title">radius 0 - dock/main.rs</div>
-          <div class="mock-body sample-ui font-duck-ui">
+          <div class="mock-body sample-ui font-owl-ui">
             <div class="sample-block"><h3>UI text</h3><p>{sample_zh}</p><p>{esc(sample_en)}</p></div>
-            <div class="sample-block font-duck-mono"><h3>List / preview</h3><pre style="margin:0">{esc(sample_code)}</pre></div>
+            <div class="sample-block font-owl-mono"><h3>List / preview</h3><pre style="margin:0">{esc(sample_code)}</pre></div>
           </div>
         </div>
       </div>
@@ -485,12 +485,12 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
   <section id="panel-menus" class="tab-panel">
     <div class="mock-split">
       <div>
-        <div class="col-h">DuckCommander</div>
+        <div class="col-h">OwlCommander</div>
         <div class="mock-window">
           <div class="menubar empty">no native menubar (set_menus is empty)</div>
           <div class="mock-body" style="background:#2a2a32">
             <p style="color:#aaa;font-size:12px;margin:0 0 10px">file-area PopupMenu</p>
-            <div class="popup-menu duck">{"".join(popup_html)}</div>
+            <div class="popup-menu owl">{"".join(popup_html)}</div>
           </div>
         </div>
         <div class="card">Story reference: Story - Edit - Go - Help (gpui-component example, not wired into this app)</div>
@@ -520,9 +520,9 @@ main {{ padding: 16px 20px 32px; max-width: 1400px; margin: 0 auto; }}
 def main() -> None:
     out = DOCS / "ui-compare.html"
     out.write_text(build_html(), encoding="utf-8")
-    n_duck = len(list((ASSETS / "duck-icons").glob("*.svg")))
+    n_owl = len(list((ASSETS / "owl-icons").glob("*.svg")))
     n_zeron = len(list((ASSETS / "zeron-icons").glob("*.svg")))
-    print(f"Wrote {out} (assets: {n_duck} duck + {n_zeron} zeron icons)")
+    print(f"Wrote {out} (assets: {n_owl} owl + {n_zeron} zeron icons)")
 
 
 if __name__ == "__main__":

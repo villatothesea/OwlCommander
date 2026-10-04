@@ -98,7 +98,7 @@ fn enqueue_extraction(path: &str, is_dir: bool, key: &str) {
 /// Deterministic on-disk BMP slot for a cache key — reused across sessions,
 /// so an icon extracted once never has to be extracted again.
 fn bmp_path_for(key: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("duckcommander-shell-icons");
+    let dir = std::env::temp_dir().join("owlcommander-shell-icons");
     let name = format!("{:x}.bmp", {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
@@ -416,7 +416,7 @@ fn extract_to_image(path: &str, is_dir: bool) -> Option<Arc<Image>> {
         let bmp = bmp_bytes(w as u32, h as u32, &pixels);
         let image = image_from_bmp(bmp.clone());
         // Persist to the disk slot so later sessions skip extraction.
-        let dir = std::env::temp_dir().join("duckcommander-shell-icons");
+        let dir = std::env::temp_dir().join("owlcommander-shell-icons");
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(bmp_path_for(&cache_key(path, is_dir)), bmp);
         Some(image)

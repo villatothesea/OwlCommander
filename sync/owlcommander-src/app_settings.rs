@@ -328,7 +328,7 @@ pub const BUNDLED_MONO_FAMILY: &str = "Geist Mono";
 
 /// Roaming config folder name under `%APPDATA%` (per-user install).
 pub const APP_CONFIG_DIR: &str = "OwlCommander";
-const LEGACY_CONFIG_DIR: &str = "DuckCommander";
+const LEGACY_CONFIG_DIR: &str = "OwlCommander";
 const PORTABLE_FLAG_FILE: &str = "portable.flag";
 const PORTABLE_DATA_DIR: &str = "Data";
 
@@ -373,7 +373,7 @@ pub fn config_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(APP_CONFIG_DIR))
 }
 
-/// Resolve a config file for reading (prefer OwlCommander, fall back to legacy DuckCommander).
+/// Resolve a config file for reading (prefer OwlCommander, fall back to legacy OwlCommander).
 pub fn config_file_for_read(name: &str) -> PathBuf {
     if is_portable_data_layout() {
         return config_dir().join(name);
@@ -758,7 +758,7 @@ pub fn default_menu_schemes() -> Vec<MenuScheme> {
 }
 
 pub fn common_menu_verbs() -> Vec<MenuItem> {
-    // Catalog for the settings Menu tab + GPUI native menu (see duckcommander-context-menus.html §2.1–2.6 + §3).
+    // Catalog for the settings Menu tab + GPUI native menu (see owlcommander-context-menus.html §2.1–2.6 + §3).
     // Catalog verbs only; explicit Separator rows live in scheme.items (settings UI).
     vec![
         // —— Default ON (wired) ——

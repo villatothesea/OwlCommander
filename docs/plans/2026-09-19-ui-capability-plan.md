@@ -1,4 +1,4 @@
-# DuckCommander UI/capability plan (Villa HTML feedback · incl. 0023)
+# OwlCommander UI/capability plan (Villa HTML feedback · incl. 0023)
 
 Date: 2026-09-19
 

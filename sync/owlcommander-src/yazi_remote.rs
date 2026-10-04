@@ -167,7 +167,7 @@ fn which(cmd: &str) -> Option<PathBuf> {
 }
 
 fn askpass_script(password: &str) -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join("duckcommander-remote");
+    let dir = std::env::temp_dir().join("owlcommander-remote");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // Escape for cmd echo: no & | < > etc ideally — still write raw; user responsibility.
     let safe = password.replace(['\r', '\n'], "");
@@ -581,7 +581,7 @@ pub fn sftp_batch(session: &RemoteSession, commands: &[String]) -> Result<String
     if which("sftp").is_none() && !ssh_available() {
         return Err(openssh_install_hint().into());
     }
-    let dir = std::env::temp_dir().join("duckcommander-remote");
+    let dir = std::env::temp_dir().join("owlcommander-remote");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let batch = dir.join(format!("batch-{}.txt", std::process::id()));
     let body = commands.join("\n") + "\n";

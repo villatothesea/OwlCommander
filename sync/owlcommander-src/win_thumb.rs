@@ -1,4 +1,4 @@
-//! Windows shell thumbnail via IShellItemImageFactory → PNG under %TEMP%/duckcommander-thumbs/.
+//! Windows shell thumbnail via IShellItemImageFactory → PNG under %TEMP%/owlcommander-thumbs/.
 //! No extra crates; HBITMAP → BGRA → RGBA → minimal PNG (stored zlib).
 #![allow(non_snake_case, dead_code, clippy::too_many_arguments)]
 
@@ -261,7 +261,7 @@ fn extract_thumb_sta(path: &Path) -> Result<PathBuf, String> {
             px.swap(0, 2);
         }
 
-        let dir = std::env::temp_dir().join("duckcommander-thumbs");
+        let dir = std::env::temp_dir().join("owlcommander-thumbs");
         std::fs::create_dir_all(&dir).map_err(|e| format!("mkdir thumbs: {e}"))?;
         let name = {
             use std::collections::hash_map::DefaultHasher;

@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn finds_nested_names() {
         let root =
-            std::env::temp_dir().join(format!("duckcommander-search-{}", std::process::id()));
+            std::env::temp_dir().join(format!("owlcommander-search-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("a/b")).unwrap();
         fs::write(root.join("a/b/hello-target.txt"), b"x").unwrap();

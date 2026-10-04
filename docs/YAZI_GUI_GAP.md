@@ -202,7 +202,7 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 
 ### Chooser confirm/cancel (`ConfirmChooser`)
 - **Purpose**: in `--chooser-file` / `--chooser-cwd` CLI mode, writes the user's chosen path back to the caller and exits — a graphical path picker for external programs. Irrelevant to everyday double-click launching but critical for script/tool integration.
-- **Scenario**: an external script invokes DuckCommander to pick an output root: a banner "Confirm selection" appears at the top → pick a folder → confirm writes the path and exits. Without docs the banner looks like a bug. Document it, and optionally add a "Launch as picker" setting.
+- **Scenario**: an external script invokes OwlCommander to pick an output root: a banner "Confirm selection" appears at the top → pick a folder → confirm writes the path and exits. Without docs the banner looks like a bug. Document it, and optionally add a "Launch as picker" setting.
 - **GUI status**: partial entry
 - **Suggested entry**: CLI banner button only; document it; optional "launch as picker" setting
 
@@ -240,7 +240,7 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 
 ### Multi-type preview (`PreviewClass`: Image/Text/Pdf/Video/Archive/Office/Font…)
 - **Purpose**: type-appropriate rendering in the right rail or quick preview — no more "open external program, close it" round trips. Covers images/text, PDF, video, archive listings, Office, fonts — the core experiential edge of a dual-pane manager over Explorer.
-- **Scenario**: reviewing an asset bundle: select an image → thumbnail, a PDF → first page, a zip → its file list, all without leaving DuckCommander.
+- **Scenario**: reviewing an asset bundle: select an image → thumbnail, a PDF → first page, a zip → its file list, all without leaving OwlCommander.
 - **GUI status**: full entry
 - **Suggested entry**: right preview rail + quick preview
 
@@ -384,7 +384,7 @@ The items below have fairly complete logic but the everyday mouse/toolbar path i
 
 ### `emit_dds_refresh`
 - **Purpose**: broadcasts a refresh over LAN, telling other instances/tools "the disk changed". **Currently has no callers** — dead code.
-- **Scenario**: two DuckCommander windows on this machine; after a batch rename on one side you want the other to refresh immediately: a toolbar/palette "Broadcast DDS refresh" → the peer polls it and updates.
+- **Scenario**: two OwlCommander windows on this machine; after a batch rename on one side you want the other to refresh immediately: a toolbar/palette "Broadcast DDS refresh" → the peer polls it and updates.
 - **GUI status**: code, no entry
 - **Suggested entry**: toolbar/palette "Broadcast DDS refresh"; **currently no callers**
 

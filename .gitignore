@@ -4,7 +4,7 @@
 *.user
 *.suo
 
-# DuckCommander / local cargo builds
+# local cargo builds
 /build-target/
 /build-t*.log
 

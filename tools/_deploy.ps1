@@ -1,5 +1,5 @@
-$src = 'D:\MyWords\VibeCoding\DuckCommander\vendor\gpui-component\target\release\OwlCommander.exe'
-$dst = 'D:\MyWords\VibeCoding\DuckCommander\dist\search-index-preview\OwlCommander.exe'
+$src = 'D:\MyWords\VibeCoding\OwlCommander\vendor\gpui-component\target\release\OwlCommander.exe'
+$dst = 'D:\MyWords\VibeCoding\OwlCommander\dist\search-index-preview\OwlCommander.exe'
 Copy-Item $src $dst -Force -ErrorAction Stop
 $h1 = (Get-FileHash $src).Hash
 $h2 = (Get-FileHash $dst).Hash

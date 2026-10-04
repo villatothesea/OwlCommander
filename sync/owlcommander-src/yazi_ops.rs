@@ -144,7 +144,7 @@ pub fn restore_from_trash(staged: &Path, original: &Path) -> Result<(), String> 
 }
 
 fn app_trash_root() -> Result<PathBuf, String> {
-    let base = std::env::temp_dir().join("duckcommander-app-trash");
+    let base = std::env::temp_dir().join("owlcommander-app-trash");
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
     Ok(base)
 }

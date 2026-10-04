@@ -3,7 +3,7 @@ param(
     [string]$Type = "",
     [int]$Wait1 = 1500,
     [int]$Wait2 = 2000,
-    [string]$Out = "D:\MyWords\VibeCoding\DuckCommander\tools\_shot5.png"
+    [string]$Out = "D:\MyWords\VibeCoding\OwlCommander\tools\_shot5.png"
 )
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing

@@ -1,5 +1,5 @@
-$src = 'D:\MyWords\VibeCoding\DuckCommander\vendor\gpui-component\target\release\OwlCommander.exe'
-$dstDir = 'D:\MyWords\VibeCoding\DuckCommander\dist\search-index-preview'
+$src = 'D:\MyWords\VibeCoding\OwlCommander\vendor\gpui-component\target\release\OwlCommander.exe'
+$dstDir = 'D:\MyWords\VibeCoding\OwlCommander\dist\search-index-preview'
 $dst = Join-Path $dstDir 'OwlCommander-v6.exe'
 Get-Process OwlCommander -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object {
     try { $_.Kill(); Write-Output "killed gui $($_.Id)" } catch { Write-Output "kill failed $($_.Id)" }
