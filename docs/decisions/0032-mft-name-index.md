@@ -75,3 +75,11 @@ volumes, live USN create/rename/delete tracking, unit tests for path
 resolution/scope/orphans/USN apply, dev build launches.
 Also fixed in passing: user keymap's `i` → forward binding dropped the
 `!Input` context and swallowed the letter while renaming.
+
+Follow-up (Ctrl+F popup, this machine, Win11 x64): the popup replaced the
+search-pane entry point. Results previously returned to
+`search_pop_hits` but rendered nothing — the list used `flex_1` inside a
+content-sized popup and collapsed to zero height. Fixed with a
+content-based height capped at 320 px, fixed 26 px non-wrapping rows, and
+square corners. Manually verified: `tokens` → 1909 hits in 107 ms over
+the index backend, rendered with match highlighting.

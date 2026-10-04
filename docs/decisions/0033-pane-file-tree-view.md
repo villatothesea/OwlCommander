@@ -70,7 +70,12 @@ pipeline instead of importing its engine.
 - `cargo +1.98.0 test --offline --locked` (example-dock): 50 passed, 0 failed.
 - `cargo +1.98.0 clippy --locked --offline -- -D warnings`: clean.
 - `cargo +1.98.0 fmt`: applied.
-- Manual Windows validation: pending — must cover expand/collapse via
-  disclosure + `h`/`l`, navigation into/out of dirs, find jump, refresh
-  propagation, toggle on remote/archive/search panes (disabled), and
-  `scrolloff`/`mouse_events` interaction in tree mode.
+- Manual Windows validation (this machine, Win11 x64, release build):
+  list-mode column headers and data rows re-aligned after restoring the
+  left-anchored column geometry (fixed name width, `min_w` 48,
+  `flex_shrink_0`, trailing slack before the view toggle). Verified via
+  screenshots.
+- Still pending manual checks: expand/collapse via disclosure + `h`/`l`,
+  navigation into/out of dirs, find jump, refresh propagation, toggle on
+  remote/archive/search panes (disabled), and `scrolloff`/`mouse_events`
+  interaction in tree mode.
