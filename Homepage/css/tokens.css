@@ -22,9 +22,9 @@
   --night-ink:    #e9edf1;
   --night-muted:  #93a0ac;
 
-  --accent:       #0b6bcb;   /* signal azure — links, live states */
+  --accent:       #1a7fd4;   /* signal azure — links, live states */
   --accent-ink:   #ffffff;
-  --accent-soft:  #e2eefb;
+  --accent-soft:  #e0eefa;
   --brand:        #e4a11b;   /* owl amber — signature */
   --brand-soft:   #fbf1dc;
 
@@ -86,7 +86,7 @@
   --app-danger:        #ef4444;
   --app-success:       #22c55e;
   --app-warning:       #eab308;
-  --app-selected:      #0284c7;
+  --app-selected:      #1a7fd4;
 
   --app-font: var(--sans);
   --app-mono: var(--mono);
@@ -133,7 +133,7 @@
   --app-danger:        #f87171;
   --app-success:       #4ade80;
   --app-warning:       #facc15;
-  --app-selected:      #1d4ed8;
+  --app-selected:      #5fb3f5;
 }
 
 /* Site dark mode (editorial pages) */

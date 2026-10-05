@@ -8,10 +8,6 @@ function syncModeButtons() {
   modeButtons.forEach((b) => {
     b.setAttribute('aria-pressed', String(dark));
     b.setAttribute('title', dark ? 'Switch to light' : 'Switch to dark');
-    const sun = b.querySelector('[data-icon="sun"]');
-    const moon = b.querySelector('[data-icon="moon"]');
-    if (sun) sun.hidden = dark;
-    if (moon) moon.hidden = !dark;
   });
 }
 
