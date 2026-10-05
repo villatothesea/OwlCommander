@@ -79,6 +79,9 @@
 .dock-item.is-tinted.is-active { background: color-mix(in srgb, var(--c) 24%, transparent); }
 .dock-add { width: 100%; height: 27px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 4px; font-size: 12px; color: var(--app-muted); }
 .dock-add:hover { background: var(--app-side-active); }
+.dock-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 0; font-size: 12px; font-weight: 600; color: var(--app-content-fg); }
+.dock-head-add { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 4px; color: var(--app-muted); }
+.dock-head-add:hover { background: var(--app-side-active); color: var(--app-content-fg); }
 .dock-note { flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--app-border); font-size: 10.5px; line-height: 1.4; color: var(--app-muted); }
 .dock-note svg { color: var(--app-muted); }
 
@@ -149,6 +152,11 @@
 .pdf-page b { font-size: 20px; letter-spacing: .04em; }
 .pdf-page span { font-size: 12px; color: #555; }
 .pdf-page em { font-style: normal; font-size: 10.5px; color: #888; }
+.prev-disk { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.prev-disk .scan-donut { width: 120px; height: 120px; }
+.prev-disk .scan-donut::before { inset: 15px; }
+.prev-disk .scan-donut b { font-size: 15px; }
+.prev-disk .scan-tree { width: 100%; }
 
 /* ---------- status bar ---------- */
 .app-status { height: 30px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 10px; background: var(--app-statusbar); border-top: 1px solid var(--app-border); color: var(--app-muted); font-size: 11.5px; overflow: hidden; }

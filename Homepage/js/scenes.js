@@ -143,15 +143,17 @@ function paneMarkup(pane, { active = false, search = false, rows = null, sel = [
 }
 
 function dockMarkup() {
-  const apps = `
-    <div class="dock-group-label">Apps</div>
-    <button class="dock-item is-tinted" style="--c:#3f7fbf">${icon('square-terminal', 13)} Windows Terminal</button>
-    <button class="dock-item is-tinted" style="--c:#8f6fc4">${icon('file-text', 13)} VS Code</button>
-    <button class="dock-item is-tinted" style="--c:#3f8f6b">${icon('square-terminal', 13)} Yazi (terminal fallback)</button>
-    <div class="dock-add">${icon('plus', 13)} Add app</div>`;
+  const ql = `
+    <div class="dock-head"><span>Quick Launch</span><button class="dock-head-add" title="New group">${icon('plus', 13)}</button></div>
+    <div class="dock-group-label">Work</div>
+    <button class="dock-item is-tinted" style="--c:#3f7fbf">${icon('folder', 13)} OwlCommander</button>
+    <button class="dock-item is-tinted" style="--c:#3f8f6b">${icon('file-text', 13)} delivery-plan.md</button>
+    <div class="dock-group-label">Programs</div>
+    <button class="dock-item is-tinted" style="--c:#8f6fc4">${icon('square-terminal', 13)} Windows Terminal</button>
+    <button class="dock-item is-tinted" style="--c:#e08a4a">${icon('file-text', 13)} VS Code</button>`;
   return `<aside class="app-dock">
-    <div class="app-dock-body">${apps}</div>
-    <div class="dock-note">${icon('pin', 11)} Folders live in tabs · Alt+1-9 to switch</div>
+    <div class="app-dock-body">${ql}</div>
+    <div class="dock-note">${icon('pin', 11)} Any file or folder → Send to Quick Launch</div>
   </aside>`;
 }
 
@@ -468,8 +470,8 @@ function tasksPopover() {
 
 function layoutMenu() {
   return `<div class="menu layout-menu">
-    <div class="menu-item">${icon('panel-left', 15)}Add pane left</div>
-    <div class="menu-item">${icon('panel-right', 15)}Add pane right</div>
+    <div class="menu-item">${icon('arrow-left', 15)}Add pane left</div>
+    <div class="menu-item">${icon('arrow-right', 15)}Add pane right</div>
     <div class="menu-item">${icon('arrow-up', 15)}Add pane above</div>
     <div class="menu-item">${icon('arrow-down', 15)}Add pane below</div>
     <div class="menu-sep"></div>
@@ -489,17 +491,21 @@ function contextMenu({ hl = '', style = '' } = {}) {
     ${item('copy', 'Copy', 'y')}
     ${item('replace', 'Cut', 'x')}
     ${item('inbox', 'Paste', 'p')}
-    ${item('delete', 'Delete to recycle bin', 'd')}
+    ${item('delete', 'Delete', 'd')}
     ${item('external-link', 'Open with')}
     <div class="menu-sep"></div>
-    ${item('panel-left', 'Add pane to the left')}
-    ${item('panel-right', 'Add pane to the right', '', hl === 'right')}
+    ${item('pin', 'Send to Quick Launch', '', hl === 'quicklaunch')}
+    ${item('square-terminal', 'Open in Terminal')}
+    ${item('shield', 'Run as administrator')}
+    <div class="menu-sep"></div>
+    ${item('arrow-left', 'Add pane to the left')}
+    ${item('arrow-right', 'Add pane to the right', '', hl === 'right')}
     ${item('arrow-up', 'Add pane above')}
     ${item('arrow-down', 'Add pane below')}
     ${item('columns-3', 'Close pane')}
     ${item('layout-dashboard', 'Equalize panes')}
     <div class="menu-sep"></div>
-    ${item('square-terminal', 'Open system menu…')}
+    ${item('terminal', 'Open system menu…')}
     ${item('folder-plus', 'New folder')}
     ${item('rotate-cw', 'Refresh')}
     ${item('circle-alert', 'Properties')}
@@ -584,32 +590,6 @@ mockup-03<span class="caret"></span></div>
   </div>`;
 }
 
-function scanWindow() {
-  return `<div class="float-win scan-win" role="dialog" aria-label="Disk scan">
-    <div class="float-title"><span>Disk scan · D:\\Projects</span><button class="float-close">${icon('x', 15)}</button></div>
-    <div class="scan-body">
-      <div class="scan-tree">
-        <div class="scan-row is-l1"><span class="scan-bar" style="--w:100%"></span><b>D:\\Projects</b><em>501.6 GB</em></div>
-        <div class="scan-row is-l2"><span class="scan-bar" style="--w:62%"></span>owl-design<em>310.2 GB</em></div>
-        <div class="scan-row is-l3"><span class="scan-bar" style="--w:44%"></span>export<em>136.7 GB</em></div>
-        <div class="scan-row is-l3"><span class="scan-bar" style="--w:18%"></span>screenshots<em>55.4 GB</em></div>
-        <div class="scan-row is-l2"><span class="scan-bar" style="--w:34%"></span>OwlCommander<em>171.4 GB</em></div>
-        <div class="scan-row is-l3"><span class="scan-bar" style="--w:22%"></span>vendor<em>64.9 GB</em></div>
-        <div class="scan-row is-l3"><span class="scan-bar" style="--w:9%"></span>target<em>28.1 GB</em></div>
-        <div class="scan-row is-l2"><span class="scan-bar" style="--w:4%"></span>Archive<em>20.0 GB</em></div>
-      </div>
-      <div class="scan-side">
-        <div class="scan-donut"><i style="--p:68%"></i><b>68%</b><em>used</em></div>
-        <div class="scan-legend">
-          <span><i style="background:#3f7fbf"></i>owl-design 310.2 GB</span>
-          <span><i style="background:#3f8f6b"></i>OwlCommander 171.4 GB</span>
-          <span><i style="background:#e08a4a"></i>Archive 20.0 GB</span>
-        </div>
-      </div>
-    </div>
-  </div>`;
-}
-
 function chooserBanner() {
   return `<div class="chooser-banner"><span>Chooser mode — pick a file, Enter confirms and writes, Esc cancels</span><button class="app-btn is-primary">Confirm selection</button></div>`;
 }
@@ -618,7 +598,17 @@ function chooserBanner() {
 
 function previewRail(kind = 'text') {
   let body;
-  if (kind === 'image') {
+  if (kind === 'disk') {
+    body = `<div class="prev-disk">
+      <div class="scan-donut"><i style="--p:68%"></i><b>68%</b><em>D:\\ used</em></div>
+      <div class="scan-tree">
+        <div class="scan-row is-l1"><span class="scan-bar" style="--w:100%"></span><b>D:\\Projects</b><em>501.6 GB</em></div>
+        <div class="scan-row is-l2"><span class="scan-bar" style="--w:62%"></span>owl-design<em>310.2 GB</em></div>
+        <div class="scan-row is-l2"><span class="scan-bar" style="--w:34%"></span>OwlCommander<em>171.4 GB</em></div>
+        <div class="scan-row is-l2"><span class="scan-bar" style="--w:4%"></span>Archive<em>20.0 GB</em></div>
+      </div>
+    </div>`;
+  } else if (kind === 'image') {
     body = `<div class="prev-image"><div class="prev-img-frame">${icon('file-text', 40)}<span>app-ui-light.png</span></div><dl class="prev-meta"><div><dt>Dimensions</dt><dd>2560 × 1600</dd></div><div><dt>Size</dt><dd>1.6 MB</dd></div><div><dt>Type</dt><dd>PNG image</dd></div></dl></div>`;
   } else if (kind === 'pdf') {
     body = `<div class="prev-pdf"><div class="pdf-page"><b>ZEBRA LEGACY</b><span>About The Soundsets</span><em>Page 1 / 24</em></div><dl class="prev-meta"><div><dt>Pages</dt><dd>24</dd></div><div><dt>Size</dt><dd>1.6 MB</dd></div><div><dt>Source</dt><dd>pdftoppm first-frame summary</dd></div></dl></div>`;
@@ -632,7 +622,8 @@ function previewRail(kind = 'text') {
 - SFTP · ZIP archives · search pane
 - Deletes go through the recycle bin</pre>`;
   }
-  return `<aside class="app-preview"><div class="preview-head">Preview</div><div class="preview-body">${body}</div></aside>`;
+  const tabs = ['Preview', 'Parent', 'Disk'].map((l, i) => `<button${(kind === 'disk' ? i === 2 : i === 0) ? ' class="is-on"' : ''}>${l}</button>`).join('');
+  return `<aside class="app-preview"><div class="app-dock-tabs">${tabs}</div><div class="preview-body">${body}</div></aside>`;
 }
 
 /* ------------------------------------------------------------------ scene registry */
@@ -644,6 +635,7 @@ const SCENES = [
   { id: 'preview', cat: 'Browse', title: 'Preview rail', sub: 'Right dock', source: 'Right-dock PreviewPanel · text/image/PDF', note: 'Preview lives only in the right dock; archive entries extract to a temp cache first, remote locations never pretend to be local files.' },
   { id: 'archive', cat: 'Browse', title: 'Archive provider', sub: 'ZIP browsing', source: 'Archive provider · read-only virtual dir', note: 'A zip is a read-only virtual directory; the breadcrumb prefix keeps the archive path so you can jump back to its location.' },
   { id: 'search', cat: 'Browse', title: 'Search pane', sub: 'search://', source: 'search:// provider · decision 0032', note: 'Ctrl+F opens a rightmost search pane; the breadcrumb slot is a live query input and results stream in.' },
+  { id: 'quicklaunch', cat: 'Browse', title: 'Quick Launch', sub: 'Pin anything', source: 'Left dock · groups · Send to Quick Launch', note: 'Any file or folder can be pinned into Quick Launch groups via right-click → Send to Quick Launch; folders navigate the active pane, files launch. The + in the dock header adds a group.' },
 
   { id: 'context', cat: 'Operate', title: 'Context menu', sub: 'File menu', source: 'Custom menu · app-settings menu scheme', note: 'Items, order and toggles are driven by the Settings · Menu scheme; Escape hatch pops the full Windows menu.' },
   { id: 'layout', cat: 'Operate', title: 'Layout menu', sub: 'Pane grid', source: 'LayoutDashboard dropdown · PaneGrid', note: 'Add panes in four directions, close/equalize, plus left/right dock toggles.' },
@@ -660,7 +652,7 @@ const SCENES = [
   { id: 'whichkey', cat: 'Tools', title: 'which-key', sub: '; prefix', source: '; prefix key · 1.5s timeout', note: 'Press ; to float executable single keys, press one to run it, Esc/; cancels.' },
   { id: 'spotter', cat: 'Tools', title: 'Spotter', sub: 'Ctrl+Shift+O', source: 'Ctrl+Shift+O fuzzy jump', note: 'Type a fragment to fuzzy-match directories and files; Enter jumps straight there.' },
   { id: 'remote', cat: 'Tools', title: 'Remote / SFTP', sub: 'remote_float', source: 'remote_float · ssh/sftp', note: 'Remote panes are handled by the VFS executor, never IFileOperation; disconnects, transfers and batch ops all live here.' },
-  { id: 'scan', cat: 'Tools', title: 'Disk scan', sub: 'Space usage', source: 'win_disk_scan standalone window', note: 'Aggregates size by directory — tree bars plus a share donut for finding what eats space.' },
+  { id: 'scan', cat: 'Tools', title: 'Disk usage', sub: 'Right-dock Disk tab', source: 'Preview dock · Disk tab · toolbar Scan button', note: 'The Disk tab aggregates size by directory inside the right dock — tree bars plus a share donut for finding what eats space.' },
   { id: 'chooser', cat: 'Tools', title: 'Chooser mode', sub: 'External pick', source: 'chooser.enabled banner', note: 'When an external program invokes the picker, a chooser banner appears; Enter confirms the write, Esc cancels.' },
 
   { id: 'settings-appearance', cat: 'Settings', title: 'Settings · Appearance', sub: 'Fonts & themes', source: 'settings_float · fonts & themes', note: 'Fonts, UI font size and the theme list; Restore default fonts returns to the initial typography.' },
@@ -782,8 +774,10 @@ function renderScene(id, mode = 'light') {
       return baseWorkspace({ mode, panes: twoPanes({ active: 'right' }), overlay: spotterOverlay() });
     case 'remote':
       return baseWorkspace({ mode, panes: twoPanes({ active: 'right' }), overlay: remoteWin() });
+    case 'quicklaunch':
+      return baseWorkspace({ mode, panes: twoPanes({ active: 'right', selRight: ['figma'] }), overlay: contextMenu({ hl: 'quicklaunch', style: 'left:auto;right:18px;top:160px' }) });
     case 'scan':
-      return baseWorkspace({ mode, panes: twoPanes({ active: 'right' }), overlay: scanWindow() });
+      return baseWorkspace({ mode, panes: twoPanes({ active: 'right' }), preview: previewRail('disk') });
     case 'chooser':
       return baseWorkspace({ mode, panes: twoPanes({ active: 'right' }), overlay: chooserBanner() });
     case 'settings-appearance':
