@@ -132,23 +132,23 @@ function paneMarkup(pane, { active = false, search = false, rows = null, sel = [
 function dockMarkup(tab = 'places') {
   const places = `
     <div class="dock-group-label">Places</div>
-    <button class="dock-item">${'<span class="dock-dot" style="--c:#3f7fbf"></span>'}Desktop</button>
-    <button class="dock-item">${'<span class="dock-dot" style="--c:#3f8f6b"></span>'}Downloads</button>
-    <button class="dock-item">${'<span class="dock-dot" style="--c:#e08a4a"></span>'}Documents</button>
-    <button class="dock-item is-active">${'<span class="dock-dot" style="--c:#8f6fc4"></span>'}Projects</button>
-    <button class="dock-item">${'<span class="dock-dot" style="--c:#c9a227"></span>'}Pictures</button>
+    <button class="dock-item is-tinted" style="--c:#3f7fbf">Desktop</button>
+    <button class="dock-item is-tinted" style="--c:#3f8f6b">Downloads</button>
+    <button class="dock-item is-tinted" style="--c:#e08a4a">Documents</button>
+    <button class="dock-item is-tinted is-active" style="--c:#8f6fc4">Projects</button>
+    <button class="dock-item is-tinted" style="--c:#c9a227">Pictures</button>
     <div class="dock-group-label">Groups</div>
-    <button class="dock-item">${'<span class="dock-dot" style="--c:#e0576f"></span>'}Design</button>
+    <button class="dock-item is-tinted" style="--c:#e0576f">Design</button>
     <button class="dock-item is-child">${icon('folder-open', 13)} brand</button>
     <button class="dock-item is-child">${icon('folder-open', 13)} export</button>
-    <button class="dock-item">${'<span class="dock-dot" style="--c:#3f7fbf"></span>'}Archives</button>
+    <button class="dock-item is-tinted" style="--c:#3f7fbf">Archives</button>
     <button class="dock-item is-child">${icon('hard-drive', 13)} E:\ Archive</button>
     <button class="dock-add">${icon('folder-plus', 13)} New group</button>`;
   const apps = `
     <div class="dock-group-label">Apps</div>
-    <button class="dock-item">${icon('terminal', 13)} Windows Terminal</button>
-    <button class="dock-item">${icon('pencil', 13)} VS Code</button>
-    <button class="dock-item">${icon('square-terminal', 13)} Yazi (terminal fallback)</button>
+    <button class="dock-item is-tinted" style="--c:#3f7fbf">Windows Terminal</button>
+    <button class="dock-item is-tinted" style="--c:#8f6fc4">VS Code</button>
+    <button class="dock-item is-tinted" style="--c:#3f8f6b">Yazi (terminal fallback)</button>
     <div class="dock-add">${icon('plus', 13)} Add app</div>`;
   return `<aside class="app-dock">
     <div class="app-dock-tabs">

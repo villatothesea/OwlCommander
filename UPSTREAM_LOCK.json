@@ -17,7 +17,7 @@
     {
       "name": "gpui-component",
       "repository": "https://github.com/longbridge/gpui-component.git",
-      "commit": "fa032ec1f85a16cd464b44f828a2bb628f75d799",
+      "commit": "2458f7384d9bb8544ed755eccfaccee45499e02c",
       "path": "vendor/gpui-component",
       "role": "frozen UI component source and GPUI dependency graph",
       "license": "Apache-2.0"
