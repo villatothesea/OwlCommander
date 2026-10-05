@@ -6,6 +6,7 @@
   "description": "OwlCommander product homepage with browser-rendered interface simulations.",
   "scripts": {
     "dev": "node scripts/serve.mjs",
-    "build": "node scripts/publish.mjs"
+    "build": "node scripts/publish.mjs",
+    "build:static": "node scripts/static.mjs"
   }
 }

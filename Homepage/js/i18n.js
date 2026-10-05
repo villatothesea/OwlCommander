@@ -101,11 +101,16 @@
       return;
     }
     if (!dicts[lang]) {
-      try {
-        const res = await fetch('i18n/' + lang + '.json');
-        dicts[lang] = res.ok ? await res.json() : {};
-      } catch (e) {
-        dicts[lang] = {};
+      const embedded = (window.OWL_I18N && window.OWL_I18N[lang]) || null;
+      if (embedded) {
+        dicts[lang] = embedded;
+      } else {
+        try {
+          const res = await fetch('i18n/' + lang + '.json');
+          dicts[lang] = res.ok ? await res.json() : {};
+        } catch (e) {
+          dicts[lang] = {};
+        }
       }
     }
     restoreOriginals();

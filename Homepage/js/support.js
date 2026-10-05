@@ -67,30 +67,22 @@
     return window.owlI18n ? window.owlI18n.t(s) : s;
   }
 
-  function reapplyI18n() {
-    if (window.owlI18n) {
-      const l = window.owlI18n.savedLang();
-      if (l !== 'en') window.owlI18n.apply(l);
-    }
-  }
-
   function buildToc(active) {
     tocEl.innerHTML = '';
     for (const g of TOC) {
       const h = document.createElement('div');
       h.className = 'toc-group';
-      h.textContent = g.group;
+      h.textContent = tr(g.group);
       tocEl.appendChild(h);
       for (const p of g.pages) {
         const a = document.createElement('a');
         a.href = 'support.html?page=' + p.id;
-        a.textContent = p.title;
+        a.textContent = tr(p.title);
         a.dataset.page = p.id;
         if (p.id === active) a.classList.add('is-on');
         tocEl.appendChild(a);
       }
     }
-    reapplyI18n();
   }
 
   function rewriteLinks(root) {
@@ -124,9 +116,15 @@
     }
     contentEl.innerHTML = '<p class="doc-loading">' + tr('Loading…') + '</p>';
     try {
-      const res = await fetch(GUIDE_BASE + lang + '/' + page + '.md');
-      if (!res.ok) throw new Error(String(res.status));
-      const md = await res.text();
+      let md = null;
+      const embedded = window.OWL_GUIDE && window.OWL_GUIDE[lang] && window.OWL_GUIDE[lang][page];
+      if (embedded) {
+        md = embedded;
+      } else {
+        const res = await fetch(GUIDE_BASE + lang + '/' + page + '.md');
+        if (!res.ok) throw new Error(String(res.status));
+        md = await res.text();
+      }
       contentEl.innerHTML = window.renderMarkdown(md);
       rewriteLinks(contentEl);
       contentEl.querySelectorAll('a[href^="support.html"]').forEach((a) => {
