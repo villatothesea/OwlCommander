@@ -220,7 +220,7 @@ function titleMarkup(tabs, active) {
     ${tabsMarkup(tabs, active)}
     <span class="app-title-drag"></span>
     <div class="app-title-actions">
-      <button class="title-btn" title="OwlCommander">${icon('settings-2', 17)}</button>
+      <button class="title-btn" title="OwlCommander">${owlMark(16)}</button>
       <button class="title-btn" title="Theme">${icon('sun', 17)}</button>
       <button class="title-btn" title="Settings">${icon('settings-2', 17)}</button>
     </div>

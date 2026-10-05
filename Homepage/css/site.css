@@ -34,11 +34,9 @@ code, kbd, pre { font-family: var(--mono); }
 }
 .brand { display: flex; align-items: center; gap: 11px; flex-shrink: 0; }
 .brand-mark {
-  width: 30px; height: 30px; flex-shrink: 0;
-  background: currentColor;
-  -webkit-mask: url(../assets/images/owlcommander-mark.svg) center / contain no-repeat;
-  mask: url(../assets/images/owlcommander-mark.svg) center / contain no-repeat;
+  width: 30px; height: 30px; flex-shrink: 0; color: inherit;
 }
+.brand-mark svg { display: block; width: 100%; height: 100%; }
 .brand-name { font: 600 16px/1 var(--display); letter-spacing: -0.02em; }
 .brand-name small { display: block; font: 9px/1.6 var(--mono); letter-spacing: 0.14em; color: var(--muted); text-transform: uppercase; }
 .nav { display: flex; align-items: center; gap: 4px; margin-left: 12px; }

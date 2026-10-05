@@ -1,5 +1,12 @@
 // Site chrome: colour mode, mobile nav, reveal-on-scroll, copy buttons.
 
+// Inline owl mark — robust on file:// where external SVG masks may not paint.
+if (typeof owlMark === 'function') {
+  document.querySelectorAll('.brand-mark').forEach((el) => {
+    el.innerHTML = owlMark(30);
+  });
+}
+
 const root = document.documentElement;
 const modeButtons = [...document.querySelectorAll('[data-mode-toggle]')];
 
