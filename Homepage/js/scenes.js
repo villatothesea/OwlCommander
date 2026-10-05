@@ -52,6 +52,20 @@ const RIGHT_PANE = {
   ],
 };
 
+const LOWER_PANE = {
+  label: 'C: › Users › owl › Downloads',
+  crumbs: ['C:', 'Users', 'owl', 'Downloads'],
+  rows: [
+    { up: true },
+    { n: 'theme-assets.zip', s: '12.4 MB', time: '2026-09-30 18:41', k: 'zip' },
+    { n: 'OwlCommander-0.6.5-portable.zip', s: '8.2 MB', time: '2026-09-30 16:05', k: 'zip' },
+    { n: 'invoice-2026-09.pdf', s: '312 KB', time: '2026-09-29 11:22', k: 'pdf' },
+    { n: 'screenshot-0930.png', s: '1.1 MB', time: '2026-09-30 09:14', k: 'png', img: 1 },
+    { n: 'notes.md', s: '2 KB', time: '2026-09-29 22:18', k: 'md' },
+    { n: 'keymap.toml', s: '1 KB', time: '2026-09-28 20:44', k: 'toml' },
+  ],
+};
+
 const SEARCH_ROWS = [
   { up: true },
   { n: 'D:\\Projects\\OwlCommander\\docs\\architecture.md', s: '18 KB', time: '2026-09-23 20:54', k: 'md', gh: 1 },
@@ -128,33 +142,16 @@ function paneMarkup(pane, { active = false, search = false, rows = null, sel = [
   </section>`;
 }
 
-function dockMarkup(tab = 'places') {
-  const places = `
-    <div class="dock-group-label">Places</div>
-    <button class="dock-item is-tinted" style="--c:#3f7fbf">Desktop</button>
-    <button class="dock-item is-tinted" style="--c:#3f8f6b">Downloads</button>
-    <button class="dock-item is-tinted" style="--c:#e08a4a">Documents</button>
-    <button class="dock-item is-tinted is-active" style="--c:#8f6fc4">Projects</button>
-    <button class="dock-item is-tinted" style="--c:#c9a227">Pictures</button>
-    <div class="dock-group-label">Groups</div>
-    <button class="dock-item is-tinted" style="--c:#e0576f">Design</button>
-    <button class="dock-item is-child">${icon('folder-open', 13)} brand</button>
-    <button class="dock-item is-child">${icon('folder-open', 13)} export</button>
-    <button class="dock-item is-tinted" style="--c:#3f7fbf">Archives</button>
-    <button class="dock-item is-child">${icon('hard-drive', 13)} E:\ Archive</button>
-    <button class="dock-add">${icon('folder-plus', 13)} New group</button>`;
+function dockMarkup() {
   const apps = `
     <div class="dock-group-label">Apps</div>
-    <button class="dock-item is-tinted" style="--c:#3f7fbf">Windows Terminal</button>
-    <button class="dock-item is-tinted" style="--c:#8f6fc4">VS Code</button>
-    <button class="dock-item is-tinted" style="--c:#3f8f6b">Yazi (terminal fallback)</button>
+    <button class="dock-item is-tinted" style="--c:#3f7fbf">${icon('square-terminal', 13)} Windows Terminal</button>
+    <button class="dock-item is-tinted" style="--c:#8f6fc4">${icon('file-text', 13)} VS Code</button>
+    <button class="dock-item is-tinted" style="--c:#3f8f6b">${icon('square-terminal', 13)} Yazi (terminal fallback)</button>
     <div class="dock-add">${icon('plus', 13)} Add app</div>`;
   return `<aside class="app-dock">
-    <div class="app-dock-tabs">
-      <button class="${tab === 'places' ? 'is-on' : ''}">Places</button>
-      <button class="${tab === 'apps' ? 'is-on' : ''}">Apps</button>
-    </div>
-    <div class="app-dock-body">${tab === 'places' ? places : apps}</div>
+    <div class="app-dock-body">${apps}</div>
+    <div class="dock-note">${icon('pin', 11)} Folders live in tabs · Alt+1-9 to switch</div>
   </aside>`;
 }
 
@@ -163,7 +160,7 @@ function tabsMarkup(tabs, active = 0, renameIndex = -1) {
     const on = i === active;
     const ren = i === renameIndex;
     return `<div class="app-tab${on ? ' is-active' : ''}${t.pin ? ' is-pinned' : ''}" style="--tint:${t.tint || 'transparent'}">
-      ${t.tint ? '<i class="tab-tint"></i>' : ''}
+      <i class="tab-num" style="--tint:${t.tint || 'var(--app-muted)'}" title="Alt+${i + 1}">${i + 1}</i>
       ${t.pin ? icon('pin', 13) : ''}
       ${ren ? '<span class="tab-rename">Tab<span class="caret"></span></span>' : `<span class="tab-label">${esc(t.title)}</span>`}
       ${on && !t.pin ? `<button class="tab-close" aria-label="Close tab">${icon('x', 13)}</button>` : ''}
@@ -379,7 +376,7 @@ function helpOverlay() {
     ['j / k · ↑/↓', 'Move up/down'], ['Shift+↑/↓', 'Extend visual range'], ['h / l', 'Up / enter'],
     ['Space', 'Toggle select'], ['v', 'Visual mode'], ['y / x / p', 'Copy / cut / paste'],
     ['d / Delete', 'Delete to app recycle bin'], ['Shift+Delete', 'Delete permanently'], ['/ · Ctrl+G', 'Filter'],
-    ['? · n/N · F3', 'Find / next / previous'], ['1-9', 'Switch tab'], ['{ } · Ctrl+Shift+PgUp/Dn', 'Swap tabs'],
+    ['? · n/N · F3', 'Find / next / previous'], ['Alt+1-9', 'Switch tab'], ['{ } · Ctrl+Shift+PgUp/Dn', 'Swap tabs'],
     ['Ctrl+Shift+C', 'Copy full path'], ['_', 'Relative symlink'], ['Shift+A', 'Bulk create'],
     ['Ctrl+Shift+E', 'Extract zip'], ['Ctrl+Shift+B', 'Empty recycle bin'], ['F1 · Ctrl+/', 'This help'],
     ['Ctrl+Shift+P', 'Quick Look'], ['z', 'zoxide frecent dirs'], [';', 'which-key'],
@@ -484,9 +481,9 @@ function layoutMenu() {
   </div>`;
 }
 
-function contextMenu() {
-  const item = (ic, label, hint = '') => `<div class="menu-item">${icon(ic, 15)}<span>${label}</span>${hint ? `<em>${hint}</em>` : ''}</div>`;
-  return `<div class="menu ctx-menu">
+function contextMenu({ hl = '', style = '' } = {}) {
+  const item = (ic, label, hint = '', on = false) => `<div class="menu-item${on ? ' is-hl' : ''}">${icon(ic, 15)}<span>${label}</span>${hint ? `<em>${hint}</em>` : ''}</div>`;
+  return `<div class="menu ctx-menu"${style ? ` style="${style}"` : ''}>
     ${item('external-link', 'Open')}
     ${item('pencil', 'Rename', 'F2')}
     ${item('copy', 'Copy', 'y')}
@@ -494,6 +491,13 @@ function contextMenu() {
     ${item('inbox', 'Paste', 'p')}
     ${item('delete', 'Delete to recycle bin', 'd')}
     ${item('external-link', 'Open with')}
+    <div class="menu-sep"></div>
+    ${item('panel-left', 'Add pane to the left')}
+    ${item('panel-right', 'Add pane to the right', '', hl === 'right')}
+    ${item('arrow-up', 'Add pane above')}
+    ${item('arrow-down', 'Add pane below')}
+    ${item('columns-3', 'Close pane')}
+    ${item('layout-dashboard', 'Equalize panes')}
     <div class="menu-sep"></div>
     ${item('square-terminal', 'Open system menu…')}
     ${item('folder-plus', 'New folder')}
@@ -624,7 +628,7 @@ function previewRail(kind = 'text') {
 > A GPUI-native Windows file manager,
 > inspired by yazi.
 
-- Dual panes · Places/Apps sidebar
+- Multi-pane workspaces · Alt+1-9 tabs
 - SFTP · ZIP archives · search pane
 - Deletes go through the recycle bin</pre>`;
   }
@@ -634,7 +638,7 @@ function previewRail(kind = 'text') {
 /* ------------------------------------------------------------------ scene registry */
 
 const SCENES = [
-  { id: 'browse', cat: 'Browse', title: 'Dual-pane browsing', sub: 'Main window', source: 'Main window · titlebar/toolbar/Places sidebar/dual panes/status bar', note: 'Default workspace: 40px title tab track, 38px single-row toolbar, 30px breadcrumbs, 24px file rows.' },
+  { id: 'browse', cat: 'Browse', title: 'Multi-pane browsing', sub: 'Main window', source: 'Main window · titlebar/toolbar/app dock/3-pane grid/status bar', note: 'Default workspace: numbered tabs (Alt+1-9), single-row toolbar, 30px breadcrumbs, 24px file rows. Blank-area right-click offers Add pane in four directions.' },
   { id: 'dark', cat: 'Browse', title: 'Default Dark', sub: 'Dark theme', source: 'Main window · Default Dark tokens', note: 'The same layout switched to Default Dark: tracks, list and status bar all re-tint.' },
   { id: 'select', cat: 'Browse', title: 'Selection & totals', sub: 'Multi-select', source: 'Status bar · selected/total/folder size', note: 'Space toggles, Shift ranges, v visual mode; the status bar totals selected and directory sizes live.' },
   { id: 'preview', cat: 'Browse', title: 'Preview rail', sub: 'Right dock', source: 'Right-dock PreviewPanel · text/image/PDF', note: 'Preview lives only in the right dock; archive entries extract to a temp cache first, remote locations never pretend to be local files.' },
@@ -643,7 +647,7 @@ const SCENES = [
 
   { id: 'context', cat: 'Operate', title: 'Context menu', sub: 'File menu', source: 'Custom menu · app-settings menu scheme', note: 'Items, order and toggles are driven by the Settings · Menu scheme; Escape hatch pops the full Windows menu.' },
   { id: 'layout', cat: 'Operate', title: 'Layout menu', sub: 'Pane grid', source: 'LayoutDashboard dropdown · PaneGrid', note: 'Add panes in four directions, close/equalize, plus left/right dock toggles.' },
-  { id: 'tabs', cat: 'Operate', title: 'Tabs & tint', sub: 'Workspace tabs', source: 'Segmented tabs · pin/rename/tint', note: 'Tabs drag to reorder, pin, double-click to rename; right-click Tint opens the palette and shows a 3px color bar.' },
+  { id: 'tabs', cat: 'Operate', title: 'Tabs & tint', sub: 'Workspace tabs', source: 'Segmented tabs · pin/rename/tint', note: 'Tabs drag to reorder, pin, double-click to rename; right-click Tint recolors the square number badge. Alt+1-9 jumps to a tab directly.' },
   { id: 'bulkrename', cat: 'Operate', title: 'Bulk rename', sub: 'Pattern preview', source: 'bulk_rename_open · pattern preview', note: '{name} {stem} {ext} {index}/{i} {index:03} templates with per-row old/new previews before applying.' },
   { id: 'bulkcreate', cat: 'Operate', title: 'Bulk create', sub: 'Files & folders', source: 'bulk_create_open', note: 'Enter a count or one name per line; switch between file and folder modes.' },
   { id: 'conflict', cat: 'Operate', title: 'Paste conflict', sub: 'Rename default', source: 'conflict_prompt · rename default', note: 'Conflicting files are listed one by one with skip / overwrite / rename — rename is the safest default.' },
@@ -674,13 +678,13 @@ const TABS_LIGHT = [
   { title: 'OwlCommander', tint: '#e0576f' },
 ];
 
-function baseWorkspace({ mode = 'light', tabs = TABS_LIGHT, active = 2, dock = 'places', panes, status, preview = null, overlay = '', frameCls = '', dockHidden = false } = {}) {
+function baseWorkspace({ mode = 'light', tabs = TABS_LIGHT, active = 2, panes, status, preview = null, overlay = '', frameCls = '', dockHidden = false } = {}) {
   return `<div class="app" data-app-mode="${mode}">
   <div class="app-frame ${frameCls}">
     ${titleMarkup(tabs, active)}
     ${toolbarMarkup()}
     <div class="app-body">
-      ${dockHidden ? '' : dockMarkup(dock)}
+      ${dockHidden ? '' : dockMarkup()}
       <main class="app-panes${preview ? ' has-preview' : ''}">
         <div class="app-pane-grid">${panes}</div>
         ${preview || ''}
@@ -697,12 +701,25 @@ function twoPanes(opts = {}) {
     ${paneMarkup(RIGHT_PANE, { active: opts.active !== 'left', sel: opts.selRight || [], rows: opts.rowsRight })}`;
 }
 
+// Left 1 + right stacked 2 — the grid CSS spans the first pane across rows.
+function triPanes(opts = {}) {
+  return `${paneMarkup(LEFT_PANE, { active: opts.active === 'left', sel: opts.selLeft || [], rows: opts.rowsLeft })}
+    ${paneMarkup(RIGHT_PANE, { active: opts.active === 'right', sel: opts.selRight || [], rows: opts.rowsRight })}
+    ${paneMarkup(LOWER_PANE, { active: opts.active === 'lower', sel: opts.selLower || [] })}`;
+}
+
 /* ------------------------------------------------------------------ render */
 
 function renderScene(id, mode = 'light') {
   switch (id) {
     case 'browse':
-      return baseWorkspace({ mode, panes: twoPanes({ active: 'right', selRight: ['figma'] }), status: statusMarkup({ selected: 1, selSize: '4 KB' }) });
+      return baseWorkspace({
+        mode,
+        panes: triPanes({ active: 'right', selRight: ['figma'] }),
+        frameCls: 'has-tri',
+        overlay: contextMenu({ hl: 'right', style: 'left:auto;right:18px;top:200px' }),
+        status: statusMarkup({ selected: 1, selSize: '4 KB' }),
+      });
     case 'dark':
       return baseWorkspace({ mode: 'dark', panes: twoPanes({ active: 'right', selRight: ['figma'] }), status: statusMarkup({ selected: 1, selSize: '4 KB' }) });
     case 'select':

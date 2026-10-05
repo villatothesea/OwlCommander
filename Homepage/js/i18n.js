@@ -24,6 +24,23 @@
     return s.replace(/\s+/g, ' ').trim();
   }
 
+  // textContent joins around <br> without a space ("do,implemented");
+  // dictionary keys assume a space at the line break.
+  function keyText(el) {
+    let out = '';
+    const walk = (n) => {
+      for (const c of n.childNodes) {
+        if (c.nodeType === Node.TEXT_NODE) out += c.nodeValue;
+        else if (c.nodeType === Node.ELEMENT_NODE) {
+          if (c.tagName === 'BR' || c.tagName === 'WBR') out += ' ';
+          else walk(c);
+        }
+      }
+    };
+    walk(el);
+    return norm(out);
+  }
+
   function savedLang() {
     try {
       const l = localStorage.getItem('owl-lang');
@@ -64,7 +81,7 @@
     const walk = (el) => {
       // Whole-phrase element: only inline descendants.
       if (isInlineOnly(el)) {
-        const key = norm(el.textContent);
+        const key = keyText(el);
         if (key && dict[key] !== undefined) {
           if (!el.hasAttribute(ORIG_ATTR)) el.setAttribute(ORIG_ATTR, el.innerHTML);
           el.innerHTML = dict[key];

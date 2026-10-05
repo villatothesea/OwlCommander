@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>OwlCommander - dual-pane file commander for Windows</title>
-<meta name="description" content="OwlCommander is a GPUI-native Windows file manager: it keeps yazi's keys, VFS, async tasks and plugin semantics while offering a full mouse-first GUI. Dual panes, SFTP, ZIP, a search pane, and Recycle-Bin-safe operations." />
+<title>OwlCommander - multi-pane file commander for Windows</title>
+<meta name="description" content="OwlCommander is a GPUI-native Windows file manager: it keeps yazi's keys, VFS, async tasks and plugin semantics while offering a full mouse-first GUI. Multi-pane workspaces, numbered tabs, SFTP, ZIP, a search pane, and Recycle-Bin-safe operations." />
 <link rel="icon" href="assets/images/owlcommander-mark.svg" />
 <link rel="stylesheet" href="css/tokens.css" />
 <link rel="stylesheet" href="css/site.css" />
@@ -42,21 +42,42 @@
   <div class="container">
     <div class="hero-copy">
       <span class="hero-kicker"><i></i>GPUI native - not a TUI wrapper</span>
-      <h1>Put file management back<br /> into <em>dual panes</em> and the <em>keyboard</em>.</h1>
-      <p class="hero-lede">OwlCommander keeps yazi's keys, VFS, async scheduling and plugin semantics while giving you a complete mouse-first Windows GUI. Locate on the left, act on the right — every write travels the same audited operation pipeline.</p>
+      <h1>Put file management back<br /> into <em>multi-pane</em> workspaces and the <em>keyboard</em>.</h1>
+      <p class="hero-lede">OwlCommander keeps yazi's keys, VFS, async scheduling and plugin semantics while giving you a complete mouse-first Windows GUI. Split panes in any direction, park folders in numbered tabs, keep your tools in the left dock — every write travels the same audited operation pipeline.</p>
       <div class="hero-cta">
         <a class="btn btn-primary" href="interface.html">See the 27 interface scenes</a>
         <a class="btn btn-ghost" href="features.html">Feature overview</a>
       </div>
       <div class="hero-facts">
-        <div><b>2</b><span>side-by-side panes · scales to 3+</span></div>
-        <div><b>24px</b><span>file row height · virtualized list</span></div>
+        <div><b>N</b><span>panes per workspace · split left, right, above or below</span></div>
+        <div><b>Alt+1-9</b><span>jump straight to a numbered workspace tab</span></div>
+        <div><b>Apps</b><span>left-dock program shortcuts · folders live in tabs</span></div>
         <div><b>0</b><span>writes bypassing the dispatcher</span></div>
-        <div><b>100%</b><span>local deletes go via Recycle Bin</span></div>
       </div>
+      <p class="hero-credit">Standing on <a href="https://github.com/sxyazi/yazi" target="_blank" rel="noopener">sxyazi/yazi</a> — keys, VFS, task engine and plugin semantics, MIT licensed. Thank you, sxyazi and the yazi community.</p>
     </div>
     <div class="hero-visual">
       <div data-scene="browse" data-app-mode="light" aria-label="OwlCommander main window mock"></div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="container">
+    <div class="credit-card" data-reveal>
+      <div class="credit-head">
+        <h3>Standing on <a href="https://github.com/sxyazi/yazi" target="_blank" rel="noopener">yazi</a>'s shoulders.</h3>
+        <p>OwlCommander's engine, key semantics and plugin model come from <a href="https://github.com/sxyazi/yazi" target="_blank" rel="noopener">sxyazi/yazi</a> (MIT). Most of what makes it fast is invisible until the day it saves you — these are the parts yazi already got right:</p>
+      </div>
+      <ul class="credit-list">
+        <li><b>Async task engine</b><span>copies, deletes and folder-size scans run in the background; every job is cancellable by RequestId.</span></li>
+        <li><b>VFS providers</b><span><code>sftp://</code>, <code>zip://</code> and <code>trash://</code> are real locations, not bolt-on dialogs.</span></li>
+        <li><b>which-key discovery</b><span>press <kbd>;</kbd> and the bindings you half-remember announce themselves.</span></li>
+        <li><b>Visual mode &amp; bulk ops</b><span><kbd>v</kbd> selects ranges, pattern rename previews before it writes.</span></li>
+        <li><b>Opener semantics</b><span>file types resolve to the right tool — no hardcoded table.</span></li>
+        <li><b>zoxide frecency</b><span><kbd>z</kbd> jumps to the directory you actually meant.</span></li>
+      </ul>
+      <p class="credit-thanks">Thank you, sxyazi and the yazi community.</p>
     </div>
   </div>
 </section>
@@ -73,9 +94,9 @@
     <div class="features-grid" data-reveal>
       <article class="feature">
         <span class="fnum">01</span>
-        <h3>Dual panes and prefix-key workflow</h3>
-        <p>Lists, visual multi-select, cross-pane drag, tabbed workspaces. Every yazi single key works here, and the mouse can do the same things.</p>
-        <ul><li>h / l / j / k navigation</li><li>Space multi-select · v visual mode</li><li>drop on the other pane defaults to copy</li></ul>
+        <h3>Multi-pane workspaces and prefix-key workflow</h3>
+        <p>Split panes left, right, above or below from the context menu; park each project in a numbered tab and jump with Alt+1-9. Programs live as shortcuts in the left dock. Every yazi single key works here, and the mouse can do the same things.</p>
+        <ul><li>right-click → Add pane, four directions</li><li>Alt+1-9 tabs · Space multi-select · v visual mode</li><li>cross-pane drag defaults to copy</li></ul>
       </article>
       <article class="feature">
         <span class="fnum">02</span>

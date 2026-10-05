@@ -23,7 +23,7 @@
 .app-frame { position: relative; display: flex; flex-direction: column; height: var(--app-h, 740px); background: var(--app-content-bg); }
 
 /* ---------- title bar + workspace tabs ---------- */
-.app-title { height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding-left: 6px; background: var(--app-titlebar); border-bottom: 1px solid var(--app-border); }
+.app-title { height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding-left: 6px; background: var(--app-toolbar); border-bottom: 1px solid var(--app-border); }
 .app-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
 .app-tab {
   position: relative; height: 32px; display: inline-flex; align-items: center; gap: 7px;
@@ -32,7 +32,7 @@
 }
 .app-tab .tab-label { overflow: hidden; text-overflow: ellipsis; }
 .app-tab.is-active { background: var(--app-tab-active); color: var(--app-content-fg); box-shadow: 0 1px 2px rgba(0,0,0,.07); }
-.app-tab .tab-tint { position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--tint); }
+.app-tab .tab-num { width: 15px; height: 15px; flex-shrink: 0; display: grid; place-items: center; background: var(--tint); color: #fff; font: 500 9.5px/1 var(--app-mono); font-style: normal; border-radius: 0; }
 .app-tab.is-pinned { color: var(--app-content-fg); }
 .app-tab.is-pinned svg { opacity: .85; }
 .tab-close { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 3px; color: var(--app-muted); }
@@ -79,10 +79,14 @@
 .dock-item.is-tinted.is-active { background: color-mix(in srgb, var(--c) 24%, transparent); }
 .dock-add { width: 100%; height: 27px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 4px; font-size: 12px; color: var(--app-muted); }
 .dock-add:hover { background: var(--app-side-active); }
+.dock-note { flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-top: 1px solid var(--app-border); font-size: 10.5px; line-height: 1.4; color: var(--app-muted); }
+.dock-note svg { color: var(--app-muted); }
 
 .app-panes { flex: 1; min-width: 0; display: flex; }
 .app-pane-grid { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 1px; background: var(--app-split); }
 .has-3panes .app-pane-grid { grid-template-columns: 0.9fr 0.9fr 1.15fr; }
+.has-tri .app-pane-grid { grid-template-columns: 1.05fr 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+.has-tri .app-pane-grid > .app-pane:first-child { grid-row: 1 / -1; }
 .app-pane { min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template-rows: 30px 26px minmax(0, 1fr); background: var(--app-list-bg); position: relative; }
 
 /* path bar */
@@ -153,7 +157,7 @@
 .status-btn .task-count { position: absolute; top: -1px; right: -2px; font: 9px/1 var(--app-mono); color: var(--app-selected); }
 .status-drives { display: flex; align-items: center; gap: 16px; min-width: 0; overflow: hidden; }
 .status-drive { display: flex; align-items: center; gap: 6px; position: relative; padding-bottom: 4px; white-space: nowrap; }
-.drive-text { display: flex; flex-direction: column; line-height: 1.15; }
+.drive-text { display: flex; align-items: baseline; gap: 6px; line-height: 1.15; }
 .drive-text b { font: 10.5px/1.2 var(--app-mono); color: var(--app-content-fg); font-weight: 500; }
 .drive-text em { font: 9.5px/1.2 var(--app-mono); font-style: normal; color: var(--app-muted); }
 .drive-bar { position: absolute; left: 20px; right: 0; bottom: 0; height: 2px; background: color-mix(in srgb, var(--app-muted) 35%, transparent); border-radius: 1px; overflow: hidden; }
@@ -220,7 +224,8 @@
 /* menus */
 .menu { position: absolute; min-width: 208px; padding: 4px; background: var(--app-menu-bg); border: 1px solid var(--app-border); border-radius: 6px; box-shadow: var(--app-shadow); color: var(--app-menu-fg); font-size: 12.5px; z-index: 30; }
 .menu-item { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 4px; }
-.menu-item:hover { background: var(--app-menu-hover); }
+.menu-item:hover, .menu-item.is-hl { background: var(--app-menu-hover); }
+.menu-item.is-hl { outline: 1px solid var(--app-selected); }
 .menu-item svg { color: var(--app-muted); }
 .menu-item em { margin-left: auto; font-style: normal; font-size: 10.5px; color: var(--app-muted); }
 .menu-item.is-sub em { font-size: 15px; }
