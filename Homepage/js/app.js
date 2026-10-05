@@ -1,6 +1,4 @@
 // Interface gallery: renders the OwlCommander simulation and wires the stage.
-import { SCENES, renderScene, sceneMeta } from './scenes.js';
-
 const MODE_KEY = 'owl-app-mode';
 
 /* --- static mounts (homepage hero etc.) --------------------------------- */

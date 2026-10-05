@@ -2,7 +2,6 @@
 // Every surface is rebuilt from the native render tree (gpui-component/examples/dock):
 // chrome heights 40 / 38, path bar 30, file rows 24, Default Light/Dark tokens.
 
-import { icon } from './icons.js';
 
 /* ------------------------------------------------------------------ fixtures */
 
@@ -634,7 +633,7 @@ function previewRail(kind = 'text') {
 
 /* ------------------------------------------------------------------ scene registry */
 
-export const SCENES = [
+const SCENES = [
   { id: 'browse', cat: 'Browse', title: 'Dual-pane browsing', sub: 'Main window', source: 'Main window · titlebar/toolbar/Places sidebar/dual panes/status bar', note: 'Default workspace: 40px title tab track, 38px single-row toolbar, 30px breadcrumbs, 24px file rows.' },
   { id: 'dark', cat: 'Browse', title: 'Default Dark', sub: 'Dark theme', source: 'Main window · Default Dark tokens', note: 'The same layout switched to Default Dark: tracks, list and status bar all re-tint.' },
   { id: 'select', cat: 'Browse', title: 'Selection & totals', sub: 'Multi-select', source: 'Status bar · selected/total/folder size', note: 'Space toggles, Shift ranges, v visual mode; the status bar totals selected and directory sizes live.' },
@@ -700,7 +699,7 @@ function twoPanes(opts = {}) {
 
 /* ------------------------------------------------------------------ render */
 
-export function renderScene(id, mode = 'light') {
+function renderScene(id, mode = 'light') {
   switch (id) {
     case 'browse':
       return baseWorkspace({ mode, panes: twoPanes({ active: 'right', selRight: ['figma'] }), status: statusMarkup({ selected: 1, selSize: '4 KB' }) });
@@ -781,6 +780,6 @@ export function renderScene(id, mode = 'light') {
   }
 }
 
-export function sceneMeta(id) {
+function sceneMeta(id) {
   return SCENES.find((s) => s.id === id) || SCENES[0];
 }

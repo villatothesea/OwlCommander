@@ -1,6 +1,6 @@
 // Lucide icon glyphs (MIT) extracted from the vendored gpui-component asset set.
 // The simulated application uses the exact same glyphs as the native toolbar.
-export const ICON_GLYPHS = {
+const ICON_GLYPHS = {
   "arrow-left": `<path d="m12 19-7-7 7-7" /> <path d="M19 12H5" />`,
   "arrow-right": `<path d="M5 12h14" /> <path d="m12 5 7 7-7 7" />`,
   "arrow-up": `<path d="m5 12 7-7 7 7" /> <path d="M12 19V5" />`,
@@ -46,7 +46,7 @@ export const ICON_GLYPHS = {
   "x": `<path d="M18 6 6 18" /> <path d="m6 6 12 12" />`,
 };
 
-export function icon(name, size = 16) {
+function icon(name, size = 16) {
   const g = ICON_GLYPHS[name] || ICON_GLYPHS['square-terminal'];
   return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${g}</svg>`;
 }
