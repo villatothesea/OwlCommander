@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "node scripts/serve.mjs",
     "build": "node scripts/publish.mjs",
-    "build:static": "node scripts/static.mjs"
+    "build:static": "node scripts/static.mjs",
+    "build:help": "node scripts/help.mjs"
   }
 }
