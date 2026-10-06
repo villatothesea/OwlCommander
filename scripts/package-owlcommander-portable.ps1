@@ -50,7 +50,9 @@ Update check
 Set-Content -LiteralPath (Join-Path $stage "README.txt") -Value $readme -Encoding UTF8
 
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
-Compress-Archive -LiteralPath (Join-Path $stage "*") -DestinationPath $zip -Force
+# -Path (not -LiteralPath): the trailing * must expand to the stage contents.
+Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Force
+if (!(Test-Path -LiteralPath $zip)) { throw "zip not produced: $zip" }
 
 Write-Host "Portable folder: $stage"
 Write-Host "Zip: $zip"
