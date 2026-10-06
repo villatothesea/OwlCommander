@@ -24,6 +24,12 @@ if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -F
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 Copy-Item -LiteralPath $exeSrc -Destination (Join-Path $stage "OwlCommander.exe")
 New-Item -ItemType File -Path (Join-Path $stage "portable.flag") -Force | Out-Null
+# Ship the single-file user guide so F1 works offline; regenerate with
+# `node Homepage/scripts/help.mjs` when docs/guide changes.
+$helpSrc = Join-Path $root "Homepage\help.html"
+if (Test-Path -LiteralPath $helpSrc) {
+	Copy-Item -LiteralPath $helpSrc -Destination (Join-Path $stage "help.html")
+}
 
 $readme = @"
 OwlCommander $version - Windows x64 portable
