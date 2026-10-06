@@ -1,7 +1,9 @@
 # Keyboard shortcuts
 
-F1 (or `Ctrl+/`) opens an in-app keymap overlay — this page is the same
-list in text form. Keys marked `!Input` work when no text box has focus.
+F1 (or `Ctrl+/`) opens the bundled user guide — this page is the
+shortcuts chapter of it. The toolbar Keymap button (or the palette's
+"Open keymap") shows the same list as an in-app overlay. Keys marked
+`!Input` work when no text box has focus.
 
 ## Files & selection
 
@@ -69,7 +71,8 @@ list in text form. Keys marked `!Input` work when no text box has focus.
 
 | Keys | Action |
 |---|---|
-| `;` | Shell command (which-key) |
+| `;` | Shell command prompt |
+| `:` | Shell command (blocking, captures output) |
 | `.` | Toggle hidden files |
 | `s` | Sort menu |
 | `_` | Relative symlink |
