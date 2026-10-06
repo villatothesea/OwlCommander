@@ -1,9 +1,9 @@
 # Keyboard shortcuts
 
-F1 (or `Ctrl+/`) opens the bundled user guide — this page is the
-shortcuts chapter of it. The toolbar Keymap button (or the palette's
-"Open keymap") shows the same list as an in-app overlay. Keys marked
-`!Input` work when no text box has focus.
+`F1` opens this guide in your browser — from `help.html` next to
+`OwlCommander.exe` when present, otherwise the online copy. The toolbar
+Keymap button (or the palette's "Open keymap") shows the same list as an
+in-app overlay. Keys marked `!Input` work when no text box has focus.
 
 ## Files & selection
 
