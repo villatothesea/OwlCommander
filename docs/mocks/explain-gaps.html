@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>OwlCommander — 三个待做项演示</title>
+<style>
+:root{
+  --bg:#1b1d21;--surface:#22242a;--raised:#26282f;--border:#33363e;--border-strong:#3d4049;
+  --text:#d8dae0;--muted:#8b8f99;--faint:#5f636d;--accent:#5b9dff;--accent-fg:#fff;
+  --ok:#4cc38a;--warn:#e5a84b;--danger:#e5534b;--hover:#2d3038;
+  --mono:'Cascadia Mono',Consolas,monospace;--font:'Segoe UI',system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:13px/1.5 var(--font);padding:24px;max-width:1180px;margin:0 auto}
+h1{font-size:18px;margin-bottom:4px}
+.sub{color:var(--muted);margin-bottom:28px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:20px;margin-bottom:24px}
+.card h2{font-size:14px;margin-bottom:6px;color:var(--accent)}
+.card p{color:var(--muted);margin-bottom:14px;font-size:12.5px}
+.card .why{background:var(--bg);border-left:3px solid var(--warn);padding:10px 14px;border-radius:0 6px 6px 0;font-size:12px;color:var(--text);margin:14px 0 0}
+.card .why b{color:var(--warn)}
+/* ---- 模拟窗口 ---- */
+.stage{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
+.win{background:var(--bg);border:1px solid var(--border-strong);border-radius:8px;overflow:hidden;flex-shrink:0;transition:width .15s ease-out;box-shadow:0 12px 32px rgba(0,0,0,.4)}
+.win .tb{height:36px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;padding:0 8px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden}
+.win .tb .g{display:flex;gap:2px}
+.win .tb .b{height:24px;padding:0 6px;border-radius:4px;background:var(--raised);border:1px solid var(--border);display:flex;align-items:center}
+.win .tb .sep{width:1px;height:18px;background:var(--border);margin:0 4px}
+.win .tb .more{background:var(--accent);color:#fff;border:none;font-weight:600}
+.win .tb .search{margin-left:auto;background:var(--raised);border:1px solid var(--border);border-radius:5px;height:24px;padding:0 8px;display:flex;align-items:center;color:var(--faint)}
+.win .body{display:flex;height:230px;position:relative}
+.win .side{width:200px;flex:0 0 auto;background:var(--surface);border-right:1px solid var(--border);padding:8px;font-size:11px;color:var(--muted);transition:width .15s}
+.win .side.rail{width:48px;padding:8px 0;display:flex;flex-direction:column;align-items:center;gap:6px}
+.win .side .it{height:26px;border-radius:5px;background:var(--raised);margin-bottom:4px;display:flex;align-items:center;padding:0 8px}
+.win .side.rail .it{width:36px;height:36px;padding:0;justify-content:center;margin:0}
+.win .panes{flex:1;display:flex;min-width:0;position:relative}
+.win .pane{flex:1;min-width:0;border-right:1px solid var(--border);display:flex;flex-direction:column;transition:flex .15s,opacity .15s}
+.win .pane:last-child{border-right:none}
+.win .pane .ph{height:30px;border-bottom:1px solid var(--border);background:var(--surface);display:flex;align-items:center;padding:0 8px;font-size:11px;color:var(--muted);gap:4px;position:relative}
+.win .pane .ph .ptab{padding:2px 8px;border-radius:4px 4px 0 0;background:var(--raised);border:1px solid var(--border);border-bottom:none;font-size:10px;margin-right:2px}
+.win .pane .ph .ptab.off{opacity:.55;background:var(--surface)}
+.win .pane .ph::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:transparent}
+.win .pane.act .ph::before{background:var(--accent)}
+.win .pane .rows{flex:1;padding:6px}
+.win .pane .row{height:24px;border-radius:4px;display:flex;align-items:center;padding:0 6px;font-size:11px;color:var(--text)}
+.win .pane .row:nth-child(2){background:var(--hover)}
+.win .squish{overflow:hidden}
+.win .sheet{position:absolute;top:0;right:0;bottom:0;width:220px;background:var(--raised);border-left:1px solid var(--border-strong);box-shadow:-8px 0 24px rgba(0,0,0,.35);padding:10px;font-size:11px;color:var(--muted);transform:translateX(100%);transition:transform .2s}
+.win .sheet.on{transform:none}
+.ctrl{margin:12px 0;display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+input[type=range]{width:340px;accent-color:var(--accent)}
+.badge{font:11px var(--mono);padding:2px 8px;border-radius:4px;background:var(--raised);border:1px solid var(--border)}
+.badge.b0{color:var(--ok)}.badge.b1{color:var(--accent)}.badge.b2{color:var(--warn)}.badge.b3{color:var(--danger)}
+.tag{display:inline-block;font:10px var(--mono);padding:1px 6px;border-radius:3px;background:var(--danger);color:#fff;margin-left:6px;vertical-align:1px}
+.tag.ok{background:var(--ok)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+/* tooltip demo */
+.tipzone{display:flex;gap:40px;padding:26px 10px;align-items:flex-start}
+.hoverme{padding:10px 18px;background:var(--raised);border:1px solid var(--border);border-radius:6px;position:relative;cursor:default}
+.tooltip{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);height:24px;padding:0 8px;border-radius:5px;font-size:12px;display:flex;align-items:center;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,.3)}
+.tip-popover{background:var(--raised);border:1px solid var(--border);color:var(--text)}
+.tip-invert{background:#e8eaee;color:#1b1d21}
+.tip-wrong{background:#e8eaee;color:#1b1d21}
+.popcard{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);background:#e8eaee;color:#1b1d21;border-radius:8px;padding:10px;width:180px;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.popcard .r{height:20px;display:flex;align-items:center;padding:0 6px;border-radius:4px}
+.legend{font-size:11.5px;color:var(--muted);margin-top:8px}
+.legend b{color:var(--text)}
+code{font-family:var(--mono);background:var(--bg);padding:1px 5px;border-radius:3px;font-size:11px}
+</style>
+</head>
+<body>
+<h1>OwlCommander — 三个还没做的规范项</h1>
+<div class="sub">拖动滑块 / 点按钮看动画对比。<b style="color:var(--danger)">红标 = 现状</b>，<b style="color:var(--ok)">绿标 = 规范要求</b>。</div>
+
+<!-- ============ 1. 单 pane + path bar 页签 ============ -->
+<div class="card">
+<h2>① &lt;900px：多 pane 收成一个 pane，其余变 path bar 里的页签</h2>
+<p>左边是现在（窗越窄 pane 越挤，挤到变形）；右边是规范（只显示当前 pane，其他 pane 变成路径栏上的小页签，点击切换）。</p>
+<div class="ctrl">
+  窗口宽度 <input type="range" id="w1" min="560" max="1280" value="1280" step="20">
+  <span class="badge" id="bp1">≥1440</span>
+  <button onclick="w1.value=860;upd1()" class="badge">跳到 860px</button>
+</div>
+<div class="stage">
+  <div>
+    <div class="legend"><b>现状</b>：pane 硬挤 <span class="tag">现状</span></div>
+    <div class="win" id="winA" style="width:520px">
+      <div class="tb"><div class="g"><span class="b">‹ › ↑</span></div><div class="sep"></div><div class="g"><span class="b">✂ ⧉</span></div><div class="search">🔍</div></div>
+      <div class="body">
+        <div class="side" id="sideA"></div>
+        <div class="panes" id="panesA"></div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="legend"><b>规范</b>：单 pane + 页签 <span class="tag ok">规范</span></div>
+    <div class="win" id="winB" style="width:520px">
+      <div class="tb"><div class="g"><span class="b">‹ › ↑</span></div><div class="sep"></div><div class="g"><span class="b">✂ ⧉</span></div><div class="search">🔍</div></div>
+      <div class="body">
+        <div class="side" id="sideB"></div>
+        <div class="panes" id="panesB"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="why"><b>难在哪：</b>pane 不是简单列表，是一棵可任意嵌套的分栏树（<code>CenterShell.panes + PaneLayout</code>）。规范要求的是<b>第二种布局模式</b>：分割树整体隐藏、path bar 长出一组 pane 页签。而且窗口再拉宽时要<b>恢复原分栏</b>——得存布局快照。这是新引擎行为，不是改样式。</div>
+</div>
+
+<!-- ============ 2. 预览坞 overlay ============ -->
+<div class="card">
+<h2>② 1100–1439px：预览坞变成「浮层」，不挤压 pane</h2>
+<p>点「打开预览」看两种行为：左边 dock 把 pane 挤窄（现状）；右边 sheet 浮在 pane 上面，pane 宽度不动（规范）。</p>
+<div class="ctrl"><button onclick="toggleSheet()" class="badge" style="cursor:pointer">▶ 打开/关闭预览坞</button></div>
+<div class="stage">
+  <div>
+    <div class="legend"><b>现状</b>：dock 挤占 pane 宽度 <span class="tag">现状</span></div>
+    <div class="win" style="width:560px">
+      <div class="tb"><div class="g"><span class="b">‹ › ↑</span></div><div class="search" style="width:220px">🔍 Search or run…</div></div>
+      <div class="body"><div class="panes" id="panesC"></div><div class="side" id="pushdock" style="width:0;border:none;padding:0;overflow:hidden;transition:width .2s"></div></div>
+    </div>
+  </div>
+  <div>
+    <div class="legend"><b>规范</b>：sheet 浮在上面 <span class="tag ok">规范</span></div>
+    <div class="win" style="width:560px">
+      <div class="tb"><div class="g"><span class="b">‹ › ↑</span></div><div class="search" style="width:220px">🔍 Search or run…</div></div>
+      <div class="body"><div class="panes" id="panesD"></div><div class="sheet" id="sheet"><b>Preview</b><br><br>IMG_4012.JPG<br>3.4 MB · 4096×2731</div></div>
+    </div>
+  </div>
+</div>
+<div class="why"><b>难在哪：</b>vendored 的 <code>DockArea</code> 只有「推挤停靠」一种模式——dock 从布局里真占宽度，没有 overlay 定位。要么给上游 dock 打补丁（要记决策、升级会冲突），要么预览坞脱离 dock 系统自己画浮层——但那样 dock 的拖拽调宽/折叠/Tab 分组都要重写一遍。</div>
+</div>
+
+<!-- ============ 3. tooltip 颜色（已解决） ============ -->
+<div class="card">
+<h2>③ Tooltip 深色主题配色 <span class="tag ok">已修复</span></h2>
+<p>之前的真正问题：自绘 tooltip（拖拽幽灵等）在深色主题下是<b>浅色卡片深字</b>——暗界面里突然跳出一张白卡，就是「两色 tooltip 很奇怪」的来源。修复后对齐 Zeron：深色主题 tooltip 是<b>微抬升的深灰面 + 浅字</b>（规范 <code>tooltip-bg #202027</code> 一族）。</p>
+<div class="tipzone">
+  <div class="hoverme">修复前<br><span class="legend">深色主题里的浅卡</span><div class="tooltip tip-invert">Move to Recycle Bin&nbsp; <b>Del</b></div></div>
+  <div class="hoverme">修复后<br><span class="legend">深色面 + 浅字（Zeron 式）</span><div class="tooltip" style="background:#25272d;border:1px solid var(--border);color:var(--text)">Move to Recycle Bin&nbsp; <b>Del</b></div></div>
+  <div class="hoverme">浅色主题<br><span class="legend">自绘=深 chip；组件=浅纸面</span><div class="tooltip tip-invert">Rename…&nbsp; <b>F2</b></div></div>
+</div>
+<div class="why"><b>连带影响的真相：</b>gpui-component 的 Tooltip 写死读 <code>tokens.popover</code>——这一个字段同时喂 <b>tooltip、输入框搜索下拉、通知卡</b>三处。所以不能无脑给它塞反转色（浅色主题下搜索下拉会跟着变深）。
+解法是不动 vendored 源码、按模式接线：<b>深色模式</b> <code>tokens.popover = tooltip_bg</code>（≈#25272d，与 raised #26282f 同族——三个消费者本来就是深色面，连带为零）；<b>浅色模式</b>保持 <code>raised</code> 浅纸面（Windows 原生 tooltip 观感）。同时 <code>owl_theme</code> 的 <code>tooltip_bg/fg</code> 推导改对了：深色=微抬升深面+浅字，浅色=深 chip+浅字（规范值）。自绘 tooltip 与组件 tooltip 现在走同一条 token 链，观感一致。</div>
+</div>
+
+<script>
+const rows=`<div class="row">📁 mimi-arena</div><div class="row">📁 DuckCommander</div><div class="row">📄 README.md</div><div class="row">📄 notes.txt</div>`;
+const sideFull=`<div class="it">📌 Pinned</div><div class="it">🖥 Desktop</div><div class="it">🏠 Home</div><div class="it">💽 Drives</div><div class="it">🌐 Remote</div><div class="it">🗑 Recycle Bin</div>`;
+const sideRail=`<div class="it">🖥</div><div class="it">🏠</div><div class="it">⬇</div><div class="it">💽</div><div class="it">🌐</div><div class="it">🗑</div>`;
+function pane(act,tabbar){return `<div class="pane ${act?'act':''}"><div class="ph">${tabbar||''}D:\\MyWords\\VibeCoding</div><div class="rows">${rows}</div></div>`}
+function upd1(){
+  const w=+w1.value;
+  const bp=w>=1440?['≥1440','b0']:w>=1100?['1100–1439','b1']:w>=900?['900–1099','b2']:['720–899','b3'];
+  bp1.textContent=bp[0];bp1.className='badge '+bp[1];
+  const rail=w<900;
+  // 左图：现状——pane 硬挤
+  winA.style.width=Math.min(w,560)+'px';
+  sideA.className='side'+(rail?' rail':'');sideA.innerHTML=rail?sideRail:sideFull;
+  panesA.innerHTML=pane(true)+pane(false);
+  panesA.querySelectorAll('.pane')[1].style.opacity=w<900?.5:1;
+  // 右图：规范——<900 单 pane + 页签
+  winB.style.width=Math.min(w,560)+'px';
+  sideB.className='side'+(rail?' rail':'');sideB.innerHTML=rail?sideRail:sideFull;
+  if(w<900){
+    panesB.innerHTML=`<div class="pane act"><div class="ph"><span class="ptab">VibeCoding</span><span class="ptab off">Temp</span><span class="ptab off">E:\\</span></div><div class="rows">${rows}</div></div>`;
+  }else{
+    panesB.innerHTML=pane(true)+pane(false);
+  }
+}
+let sheetOn=false;
+function toggleSheet(){
+  sheetOn=!sheetOn;
+  pushdock.style.width=sheetOn?'220px':'0';
+  pushdock.innerHTML=sheetOn?'<div style="padding:10px"><b>Preview</b><br><br>IMG_4012.JPG<br>3.4 MB</div>':'';
+  pushdock.style.borderLeft=sheetOn?'1px solid var(--border-strong)':'none';
+  sheet.classList.toggle('on',sheetOn);
+}
+panesC.innerHTML=pane(true)+pane(false);
+panesD.innerHTML=pane(true)+pane(false);
+upd1();
+w1.addEventListener('input',upd1);
+</script>
+</body>
+</html>
