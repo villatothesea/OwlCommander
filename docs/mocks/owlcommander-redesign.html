@@ -1,0 +1,2098 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>OwlCommander · GUI redesign spec (every surface, with sizes)</title>
+<style>
+/* ============================================================
+   DESIGN TOKENS
+   4-px grid. All sizes in CSS px == GPUI px at 100% scale.
+   Colors below are only the no-JS fallback (Pure Original Light).
+   At runtime every color token is written onto <html> by the theme
+   engine (see THEME ENGINE in the script) from THEME_SCHEMA.
+   ============================================================ */
+:root{
+  --font: "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  --mono: "Cascadia Mono","Cascadia Code",Consolas,"Microsoft YaHei UI",monospace;
+  --icon-stroke:1.75; --icon-cap:round; --icon-join:round;
+  --tooltip-bg:#202027; --tooltip-fg:#f4f4f7; --close-hover:#c42b1c;
+  --ext-doc:#4b7bec; --ext-data:#e0a100; --ext-code:#3178c6; --ext-pdf:#d93025;
+  --ext-image:#16a085; --ext-archive:#8e6e53; --ext-audio:#8e44ad; --ext-other:#a0a0a8;
+
+  /* light */
+  --bg:#ffffff;            /* file list, dialogs body            */
+  --surface:#f7f7f9;       /* docks, side panels                 */
+  --chrome:#ececf0;        /* titlebar / tab track               */
+  --toolbar:#f7f7f9;       /* toolbar == active tab (merged)     */
+  --raised:#ffffff;        /* popovers, menus, dialogs           */
+  --hover:rgba(20,20,40,.055);
+  --press:rgba(20,20,40,.10);
+  --border:#e2e2e8;
+  --border-strong:#cfcfd8;
+  --text:#1c1c22;
+  --muted:#6a6a77;
+  --faint:#9a9aa6;
+  --accent:#2f6bff;
+  --accent-fg:#ffffff;
+  --accent-soft:rgba(47,107,255,.12);
+  --sel:#dce7ff;
+  --sel-inactive:#ebebf0;
+  --danger:#d63a3a; --danger-soft:rgba(214,58,58,.10);
+  --ok:#1f9d55;     --ok-soft:rgba(31,157,85,.12);
+  --warn:#c98a04;   --warn-soft:rgba(201,138,4,.12);
+  --folder:#f2b84b; --folder-dk:#d99a24;
+  --file-bg:#ffffff; --file-bd:#a9a9b4;
+  --scrim:rgba(18,18,26,.28);
+  --shadow-1:0 1px 2px rgba(0,0,0,.06),0 2px 6px rgba(0,0,0,.06);
+  --shadow-2:0 4px 12px rgba(0,0,0,.10),0 1px 3px rgba(0,0,0,.08);
+  --shadow-3:0 16px 48px rgba(0,0,0,.18),0 4px 12px rgba(0,0,0,.10);
+
+  /* doc page */
+  --page:#f2f2f5; --page-card:#ffffff; --m:#e8590c;
+}
+
+/* ============================================================
+   DOC PAGE
+   ============================================================ */
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--text);font:13px/1.45 var(--font);-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+.topbar{position:sticky;top:0;z-index:50;background:var(--page-card);border-bottom:1px solid var(--border)}
+.doc-head{display:flex;align-items:center;gap:16px;height:52px;padding:0 20px}
+/* theme bar: every theme family, one click per variant */
+.themebar{min-height:48px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 20px;border-top:1px solid var(--border)}
+.themebar .lbl{font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.05em;margin-right:4px;flex:0 0 auto}
+.tchip{flex:0 0 auto;height:32px;display:flex;align-items:center;gap:5px;padding:0 3px 0 10px;border:1px solid var(--border);border-radius:16px;background:var(--raised);cursor:pointer;font-size:12px;color:var(--text);white-space:nowrap}
+.tchip[data-act]{padding:0 12px}
+.tchip:hover{border-color:var(--border-strong)}
+.tchip.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.tchip .tn{font-weight:500}
+.tchip .tn i{font-style:normal;color:var(--faint);font-size:10.5px;margin-left:4px}
+.vpill{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;border:1px solid rgba(127,127,127,.35);position:relative;overflow:hidden;padding:0;cursor:pointer}
+.vpill::before{content:"";position:absolute;left:0;top:0;bottom:0;width:50%}
+.vpill b{width:10px;height:10px;border-radius:50%;position:relative}
+.vpill.on{box-shadow:0 0 0 2px var(--page-card),0 0 0 4px var(--accent)}
+.vpill svg{position:absolute;right:2px;bottom:1px;width:9px;height:9px;stroke-width:2.5;fill:none;stroke-linecap:round}
+/* theme editor drawer */
+.drawer .set-row{flex-wrap:wrap;gap:6px 12px}
+.drawer .set-row .lab{flex:1 1 100%}
+.drawer{position:fixed;right:0;top:var(--head-h,101px);bottom:0;width:420px;z-index:60;background:var(--page-card);border-left:1px solid var(--border);box-shadow:var(--shadow-3);display:flex;flex-direction:column;transform:translateX(105%);transition:transform .18s ease}
+.drawer.open{transform:none}
+.dr-h{height:52px;flex:0 0 52px;display:flex;align-items:center;gap:8px;padding:0 10px 0 16px;border-bottom:1px solid var(--border)}
+.dr-h b{flex:1;font-size:14px}
+.dr-tabs{display:flex;gap:4px;padding:8px 16px;border-bottom:1px solid var(--border);align-items:center;flex-wrap:wrap}
+.dr-body{flex:1;overflow:auto;padding:4px 16px 24px}
+.dr-foot{flex:0 0 auto;display:flex;gap:6px;padding:10px 16px;border-top:1px solid var(--border);flex-wrap:wrap}
+.dbtn{height:28px;padding:0 10px;border:1px solid var(--border);background:var(--raised);color:var(--text);border-radius:6px;font:12px var(--font);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.dbtn:hover{border-color:var(--accent)}
+.dbtn.on,.dbtn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.dbtn.danger{color:var(--danger)}
+.tokgrp{font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.05em;margin:16px 0 4px;display:flex;justify-content:space-between}
+.tokrow{display:grid;grid-template-columns:30px 1fr 92px;gap:8px;align-items:center;min-height:38px;padding:3px 0;border-bottom:1px solid var(--border)}
+.tokrow .sw{width:30px;height:30px;border-radius:6px;border:1px solid var(--border-strong);position:relative;overflow:hidden;background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/8px 8px}
+.tokrow .sw i{position:absolute;inset:0}
+.tokrow .sw input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.tokrow .nm{min-width:0}
+.tokrow .nm b{display:block;font-weight:500;font-size:12.5px}
+.tokrow .nm span{display:block;font:10.5px var(--mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tokrow .nm em{font-style:normal;color:var(--accent)}
+.tokrow input.hex{width:92px;height:26px;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:var(--text);font:11.5px var(--mono);padding:0 6px}
+.tokrow input.hex.text{width:100%}
+.tokrow.wide{grid-template-columns:1fr}
+.tokrow .al{grid-column:2/4;display:flex;align-items:center;gap:8px;font:10.5px var(--mono);color:var(--faint)}
+.tokrow .al input{flex:1;accent-color:var(--accent)}
+.tokrow.over .nm b::after{content:" •";color:var(--accent)}
+.icgrid{display:grid;grid-template-columns:repeat(auto-fill,48px);gap:6px;margin-top:8px}
+.icgrid button{width:48px;height:48px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);display:grid;place-items:center;cursor:pointer;position:relative;padding:0}
+.icgrid button:hover,.icgrid button.on{border-color:var(--accent);color:var(--accent)}
+.icgrid button.over::after{content:"";position:absolute;right:4px;top:4px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.icgrid svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:var(--icon-stroke);stroke-linecap:var(--icon-cap);stroke-linejoin:var(--icon-join)}
+.icedit textarea{width:100%;height:84px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font:11px/1.4 var(--mono);padding:6px 8px;resize:vertical}
+.icprev{display:flex;gap:10px;align-items:center;margin:8px 0}
+.icprev span{width:48px;height:48px;border-radius:8px;border:1px solid var(--border);display:grid;place-items:center;background:var(--bg);color:var(--text)}
+.icprev span svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:var(--icon-stroke);stroke-linecap:var(--icon-cap);stroke-linejoin:var(--icon-join)}
+.icprev span:nth-child(2) svg{width:16px;height:16px}
+.icprev span:nth-child(3){background:var(--accent);color:var(--accent-fg)}
+.schema-sw{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid var(--border-strong);vertical-align:-2px;margin-right:6px}
+.doc-head h1{font-size:15px;margin:0;font-weight:600;white-space:nowrap}
+.doc-head .sub{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.doc-head .sp{flex:1}
+.doc-ctl{display:flex;gap:6px;align-items:center}
+.doc-ctl button{height:28px;padding:0 10px;border:1px solid var(--border);background:var(--raised);color:var(--text);border-radius:6px;font:12px var(--font);cursor:pointer}
+.doc-ctl button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.layout{display:grid;grid-template-columns:220px 1fr;align-items:start}
+.toc{position:sticky;top:var(--head-h,101px);height:calc(100vh - var(--head-h,101px));overflow:auto;padding:16px 12px;border-right:1px solid var(--border)}
+.toc a{display:block;padding:5px 10px;border-radius:6px;color:var(--muted);font-size:12.5px}
+.toc a:hover{background:var(--hover);color:var(--text)}
+.toc .g{font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.06em;margin:14px 10px 4px}
+main{padding:24px 32px 120px;min-width:0}
+section.sec{margin:0 auto 56px;max-width:1500px;scroll-margin-top:calc(var(--head-h,101px) + 16px)}
+section.sec>h2{font-size:20px;margin:0 0 4px;font-weight:600}
+section.sec>p.lead{color:var(--muted);margin:0 0 16px;max-width:110ch}
+h3{font-size:14px;margin:24px 0 8px;font-weight:600}
+.card{background:var(--page-card);border:1px solid var(--border);border-radius:12px;padding:20px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}
+.flow{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.flow>*{max-width:100%}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.note{font-size:12px;color:var(--muted)}
+.note b{color:var(--text)}
+.pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent)}
+table.spec{width:100%;border-collapse:collapse;font-size:12px;margin-top:12px}
+table.spec th{text-align:left;font-weight:600;color:var(--muted);padding:6px 10px;border-bottom:1px solid var(--border-strong);white-space:nowrap}
+table.spec td{padding:6px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+table.spec td.sz{font-family:var(--mono);white-space:nowrap;color:var(--text)}
+table.spec td.cur{font-family:var(--mono);white-space:nowrap;color:var(--faint)}
+table.spec tr:hover td{background:var(--hover)}
+.principles{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.principles .card{padding:16px}
+.principles h4{margin:0 0 6px;font-size:13px}
+.principles p{margin:0;color:var(--muted);font-size:12.5px}
+
+/* tokens display */
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.swatch{display:flex;gap:8px;align-items:center;font-size:11.5px}
+.swatch i{width:32px;height:32px;border-radius:6px;border:1px solid var(--border-strong);flex:0 0 32px}
+.swatch code{font-family:var(--mono);color:var(--muted);font-size:11px}
+.scale-row{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.scale-row div{display:flex;flex-direction:column;align-items:center;gap:4px;font:11px var(--mono);color:var(--muted)}
+.scale-row span{display:block;background:var(--accent);border-radius:2px}
+.type-row{display:flex;align-items:baseline;gap:16px;padding:6px 0;border-bottom:1px solid var(--border)}
+.type-row code{width:220px;flex:0 0 220px;font:11px var(--mono);color:var(--muted)}
+
+/* stage that hosts specimens */
+.stage{position:relative;overflow:hidden;border-radius:10px;border:1px solid var(--border);background:
+  linear-gradient(135deg,color-mix(in srgb,var(--chrome) 70%,transparent),color-mix(in srgb,var(--surface) 70%,transparent));}
+.stage.pad{padding:24px}
+.stage .fakeapp{position:absolute;inset:0;background:repeating-linear-gradient(0deg,var(--bg) 0 26px,var(--surface) 26px 52px);opacity:.9}
+.stage-label{position:absolute;left:10px;top:8px;font:11px var(--mono);color:var(--muted);z-index:5}
+
+/* measurement tags */
+.measure [data-m]{outline:1px dashed color-mix(in srgb,var(--m) 70%,transparent);outline-offset:-1px}
+.mtag{position:absolute;left:0;top:0;z-index:999;pointer-events:none;font:600 10px/14px var(--mono);padding:0 4px;background:var(--m);color:#fff;border-radius:0 0 4px 0;white-space:nowrap;letter-spacing:0}
+
+/* window scaling wrapper */
+.winwrap{position:relative;transform-origin:0 0}
+.winhost{position:relative;overflow:hidden}
+.demo-bar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.demo-bar button{height:26px;padding:0 10px;border:1px solid var(--border);background:var(--raised);color:var(--text);border-radius:6px;font:12px var(--font);cursor:pointer}
+.demo-bar button:hover{border-color:var(--accent)}
+.demo-bar .lbl{font-size:11px;color:var(--faint);align-self:center;margin:0 4px 0 8px;text-transform:uppercase;letter-spacing:.05em}
+
+/* ============================================================
+   APP COMPONENTS
+   ============================================================ */
+.app{font:13px/1.35 var(--font);color:var(--text)}
+.app svg.i{width:16px;height:16px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:var(--icon-stroke);stroke-linecap:var(--icon-cap);stroke-linejoin:var(--icon-join)}
+.app svg.i.s14{width:14px;height:14px}
+.app svg.i.s12{width:12px;height:12px}
+.app svg.i.s20{width:20px;height:20px}
+.app svg.fic{width:16px;height:16px;flex:0 0 16px}
+.app button{font:inherit;color:inherit}
+.muted{color:var(--muted)} .faint{color:var(--faint)} .mono{font-family:var(--mono)}
+
+/* --- window --- */
+.win{position:relative;width:1440px;height:900px;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border-strong);border-radius:8px;overflow:hidden;box-shadow:var(--shadow-3)}
+
+/* --- titlebar 40 --- */
+.titlebar{height:40px;flex:0 0 40px;display:flex;align-items:stretch;background:var(--chrome);user-select:none}
+.tb-brand{width:44px;display:grid;place-items:center;color:var(--text)}
+.wtabs{display:flex;align-items:flex-end;gap:2px;min-width:0;padding-top:8px}
+.wtab{position:relative;height:32px;min-width:112px;max-width:220px;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-radius:8px 8px 0 0;color:var(--muted);font-size:12.5px;cursor:default}
+.wtab:hover{background:var(--hover);color:var(--text)}
+.wtab.active{background:var(--toolbar);color:var(--text);box-shadow:0 0 0 1px var(--border) inset;clip-path:inset(-1px -1px 0 -1px)}
+.wtab .tint{width:3px;height:14px;border-radius:2px;flex:0 0 3px;margin-left:-4px}
+.wtab .lbl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wtab .x{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;opacity:0;color:var(--muted)}
+.wtab:hover .x,.wtab.active .x{opacity:1}
+.wtab .x:hover{background:var(--press);color:var(--text)}
+.wtab.pinned{min-width:40px;padding:0 10px}
+.wtab.renaming .lbl{outline:2px solid var(--accent);outline-offset:1px;border-radius:3px;background:var(--bg);padding:0 4px;color:var(--text)}
+.wtab.drag{opacity:.55;box-shadow:var(--shadow-2)}
+.tab-add{width:28px;height:28px;margin:6px 0 0 4px;border-radius:6px;display:grid;place-items:center;color:var(--muted)}
+.tab-add:hover{background:var(--hover);color:var(--text)}
+.tb-drag{flex:1}
+.tb-act{display:flex;align-items:center;gap:2px;padding:0 4px}
+.tb-act .ib{width:32px;height:32px;border-radius:6px;display:grid;place-items:center;color:var(--muted);position:relative}
+.tb-act .ib:hover{background:var(--hover);color:var(--text)}
+.upd{display:flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:12px;background:var(--ok-soft);color:var(--ok);font-size:11.5px;font-weight:600}
+.upd .bar{width:72px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--ok) 25%,transparent);overflow:hidden}
+.upd .bar i{display:block;height:100%;width:62%;background:var(--ok)}
+.caps{display:flex}
+.caps div{width:46px;height:40px;display:grid;place-items:center;color:var(--text)}
+.caps div:hover{background:var(--hover)}
+.caps div.close:hover{background:var(--close-hover);color:#fff}
+
+/* --- toolbar 40 --- */
+.toolbar{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:4px;padding:0 8px;background:var(--toolbar);border-bottom:1px solid var(--border)}
+.tgroup{display:flex;align-items:center;gap:2px}
+.tbtn{width:32px;height:32px;border-radius:6px;display:grid;place-items:center;color:var(--text);position:relative;cursor:default}
+.tbtn:hover{background:var(--hover)} .tbtn:active{background:var(--press)}
+.tbtn.dis{color:var(--faint)}
+.tbtn.on{background:var(--accent-soft);color:var(--accent)}
+.tsplit{height:32px;display:flex;align-items:center;border-radius:6px;cursor:default}
+.tsplit:hover{background:var(--hover)}
+.tsplit .m{width:32px;height:32px;display:grid;place-items:center}
+.tsplit .c{width:14px;height:32px;display:grid;place-items:center;color:var(--muted);border-left:1px solid transparent}
+.tsplit:hover .c{border-left-color:var(--border)}
+.tlabel{height:32px;display:flex;align-items:center;gap:6px;padding:0 10px;border-radius:6px;cursor:default;font-size:12.5px}
+.tlabel:hover{background:var(--hover)}
+.tdiv{width:1px;height:20px;background:var(--border);margin:0 6px}
+.tsearch{width:280px;height:28px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--faint);font-size:12.5px}
+.tsearch .k{margin-left:auto}
+.kbd{display:inline-flex;align-items:center;justify-content:center;height:20px;min-width:20px;padding:0 5px;border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;font:11px var(--mono);color:var(--muted);background:var(--bg);white-space:nowrap}
+
+/* --- body --- */
+.wbody{flex:1;display:flex;min-height:0}
+.vsplit{width:1px;flex:0 0 1px;background:var(--border);position:relative;cursor:col-resize}
+.vsplit::after{content:"";position:absolute;inset:0 -4px}
+.vsplit:hover{background:var(--accent)}
+.hsplit{height:1px;flex:0 0 1px;background:var(--border);position:relative;cursor:row-resize}
+.hsplit::after{content:"";position:absolute;inset:-4px 0}
+
+/* --- side dock 232 --- */
+.sidedock{width:232px;flex:0 0 232px;background:var(--surface);display:flex;flex-direction:column;min-height:0}
+.dock-tabs{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--border)}
+.dtab{height:26px;padding:0 10px;border-radius:6px;display:flex;align-items:center;font-size:12px;color:var(--muted);cursor:default}
+.dtab:hover{background:var(--hover);color:var(--text)}
+.dtab.on{background:var(--bg);color:var(--text);box-shadow:var(--shadow-1)}
+.dock-tabs .sp{flex:1}
+.ibs{width:24px;height:24px;border-radius:5px;display:grid;place-items:center;color:var(--muted);cursor:default}
+.ibs:hover{background:var(--hover);color:var(--text)}
+.dock-scroll{flex:1;overflow:auto;padding:4px 0 8px}
+.sec-h{height:28px;display:flex;align-items:center;gap:4px;padding:0 8px 0 10px;font-size:11px;font-weight:600;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
+.sec-h .sp{flex:1}
+.sec-h .ibs{opacity:0}
+.sec-h:hover .ibs{opacity:1}
+.nav-item{height:28px;display:flex;align-items:center;gap:8px;margin:0 6px;padding:0 8px;border-radius:6px;cursor:default;font-size:12.5px;white-space:nowrap}
+.nav-item:hover{background:var(--hover)}
+.nav-item.on{background:var(--sel);}
+.nav-item .cnt{margin-left:auto;font-size:11px;color:var(--faint)}
+.nav-item.add{color:var(--faint)}
+.drive{height:40px;display:flex;align-items:center;gap:8px;margin:0 6px;padding:0 8px;border-radius:6px;cursor:default}
+.drive:hover{background:var(--hover)}
+.drive .t{flex:1;min-width:0}
+.drive .n{font-size:12.5px;display:flex;justify-content:space-between;gap:8px}
+.drive .n small{font:11px var(--mono);color:var(--muted)}
+.meter{height:4px;border-radius:2px;background:var(--border);overflow:hidden;margin-top:4px}
+.meter i{display:block;height:100%;background:var(--text);opacity:.7;border-radius:2px}
+.meter.hot i{background:var(--danger);opacity:1}
+.rail{width:48px;flex:0 0 48px;background:var(--surface);display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0}
+.rail .tbtn{width:36px;height:36px}
+
+/* --- center / panes --- */
+.center{flex:1;min-width:0;display:flex;flex-direction:column}
+.panes{flex:1;display:flex;min-height:0}
+.pane{flex:1;min-width:280px;display:flex;flex-direction:column;background:var(--bg);position:relative;container-type:inline-size}
+/* columns drop by priority as a pane narrows: Type < 520, Modified < 380 */
+@container (max-width:520px){
+  .colhead,.row{grid-template-columns:minmax(120px,1fr) 76px 128px}
+  .colhead>div:nth-child(4),.row>.c-type{display:none}
+}
+@container (max-width:380px){
+  .colhead,.row{grid-template-columns:minmax(120px,1fr) 76px}
+  .colhead>div:nth-child(3),.row>.c-date{display:none}
+}
+.pathbar{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:2px;padding:0 6px;border-bottom:1px solid var(--border);position:relative}
+.pane.active .pathbar::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--accent)}
+.crumb{height:24px;padding:0 6px;border-radius:4px;display:flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap;cursor:default}
+.crumb:hover{background:var(--hover)}
+.crumb.last{font-weight:600}
+.csep{width:16px;height:24px;display:grid;place-items:center;color:var(--faint);border-radius:4px}
+.csep:hover{background:var(--hover);color:var(--text)}
+.pathbar .sp{flex:1;align-self:stretch}
+.pathbar.edit .pinput{flex:1;height:26px;border:1px solid var(--accent);border-radius:5px;box-shadow:0 0 0 3px var(--accent-soft);display:flex;align-items:center;padding:0 8px;font:12.5px var(--mono);background:var(--bg)}
+.pacts{display:flex;gap:2px}
+.filterbar{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid var(--border);background:var(--surface);font-size:12px}
+.filterbar .fin{flex:1;height:24px;border:1px solid var(--border);border-radius:5px;background:var(--bg);display:flex;align-items:center;padding:0 8px;gap:6px}
+.chip{height:22px;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:11px;border:1px solid var(--border);font-size:11.5px;color:var(--muted);background:var(--bg);white-space:nowrap}
+.chip.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.colhead{height:28px;flex:0 0 28px;display:grid;grid-template-columns:minmax(160px,1fr) 84px 136px 72px;align-items:center;padding:0 8px;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--muted);user-select:none}
+.colhead>div{display:flex;align-items:center;gap:4px;height:100%;padding:0 6px;position:relative}
+.colhead>div:hover{background:var(--hover);color:var(--text)}
+.colhead>div+div::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:1px;background:var(--border)}
+.colhead .r{justify-content:flex-end}
+.list{flex:1;overflow:auto;padding:2px 0}
+.row{height:26px;display:grid;grid-template-columns:minmax(160px,1fr) 84px 136px 72px;align-items:center;padding:0 8px;margin:0 4px;border-radius:5px;cursor:default;position:relative}
+.row>span{padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .c-name{display:flex;align-items:center;gap:8px}
+.row .c-name .nm{overflow:hidden;text-overflow:ellipsis}
+.row .c-size,.row .c-date{text-align:right;font:12px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.row .c-type{text-align:right;font-size:11.5px;color:var(--faint)}
+.row:hover{background:var(--hover)}
+.row.sel{background:var(--sel)}
+.pane:not(.active) .row.sel{background:var(--sel-inactive)}
+.row.focus{box-shadow:inset 0 0 0 1px var(--accent)}
+.row.hid .nm,.row.hid svg{opacity:.55}
+.row.cut .nm{opacity:.5;font-style:italic}
+.row.drop{background:var(--accent-soft);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.row.up .nm{color:var(--muted)}
+.row .mark{position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--accent)}
+.row .fm{color:var(--accent);font-weight:600}
+.dens-compact .row{height:22px}
+.dens-comfy .row{height:32px}
+.pane-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--muted);font-size:12.5px}
+.pane-empty .ico{width:48px;height:48px;border-radius:12px;background:var(--surface);display:grid;place-items:center;color:var(--faint)}
+.skel{height:10px;border-radius:5px;background:linear-gradient(90deg,var(--hover),var(--press),var(--hover));background-size:200% 100%;animation:sk 1.4s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.gridview{display:grid;grid-template-columns:repeat(auto-fill,112px);gap:8px;padding:12px}
+.tile{width:112px;height:128px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 6px;cursor:default}
+.tile:hover{background:var(--hover)} .tile.sel{background:var(--sel)}
+.tile .th{width:96px;height:80px;border-radius:6px;display:grid;place-items:center;background:var(--surface);overflow:hidden}
+.tile .th svg.fic{width:48px;height:48px}
+.tile .tn{font-size:12px;text-align:center;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.band{position:absolute;border:1px solid var(--accent);background:var(--accent-soft);border-radius:2px;pointer-events:none}
+.dragghost{position:absolute;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;background:var(--raised);box-shadow:var(--shadow-2);font-size:12px;border:1px solid var(--border)}
+.dragghost .b{background:var(--accent);color:var(--accent-fg);border-radius:9px;height:18px;min-width:18px;padding:0 5px;font-size:11px;font-weight:700;display:grid;place-items:center}
+
+/* --- preview dock 320 --- */
+.preview{width:320px;flex:0 0 320px;background:var(--surface);display:flex;flex-direction:column;min-height:0}
+.pv-h{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:6px;padding:0 6px 0 12px;border-bottom:1px solid var(--border);font-size:12.5px}
+.pv-h .t{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-body{flex:1;overflow:auto;padding:12px}
+.pv-frame{border:1px solid var(--border);border-radius:8px;background:var(--bg);overflow:hidden}
+.pv-code{font:11.5px/18px var(--mono);padding:8px 0;white-space:pre;color:var(--text);overflow:hidden}
+.pv-code .ln{display:inline-block;width:32px;text-align:right;padding-right:10px;color:var(--faint)}
+.pv-code .h{color:var(--accent);font-weight:600}
+.pv-meta{display:grid;grid-template-columns:96px 1fr;gap:0 8px;font-size:12px;padding:12px 2px 0}
+.pv-meta div{height:22px;display:flex;align-items:center;overflow:hidden;white-space:nowrap}
+.pv-meta .k{color:var(--muted)}
+.pv-meta .v{font-family:var(--mono);font-size:11.5px}
+.pv-actions{display:flex;gap:6px;padding:12px 0 0}
+
+/* --- bottom dock 220 --- */
+.bottomdock{height:220px;flex:0 0 220px;background:var(--surface);display:flex;flex-direction:column;min-height:0}
+.bd-tabs{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--border)}
+.bd-tabs .sp{flex:1}
+.bd-tab{height:24px;padding:0 10px;border-radius:5px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;cursor:default}
+.bd-tab.on{background:var(--bg);color:var(--text);box-shadow:var(--shadow-1)}
+.bd-tab .b{font-size:10.5px;background:var(--accent);color:var(--accent-fg);border-radius:8px;padding:0 5px;line-height:16px}
+.bd-body{flex:1;overflow:auto}
+.taskrow{height:52px;display:grid;grid-template-columns:28px 1fr 160px 80px 64px;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);font-size:12px}
+.taskrow .p{height:4px;border-radius:2px;background:var(--border);overflow:hidden}
+.taskrow .p i{display:block;height:100%;background:var(--accent)}
+.taskrow .ttl{font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.taskrow .sub{color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* --- status bar 28 --- */
+.statusbar{height:28px;flex:0 0 28px;display:flex;align-items:center;gap:4px;padding:0 4px;white-space:nowrap;overflow:hidden;background:var(--chrome);border-top:1px solid var(--border);font-size:11.5px;color:var(--muted)}
+.sb-btn{height:22px;min-width:22px;padding:0 6px;border-radius:4px;display:flex;align-items:center;gap:6px;cursor:default;color:var(--muted);white-space:nowrap}
+.sb-btn:hover{background:var(--hover);color:var(--text)}
+.sb-btn.on{color:var(--accent)}
+.sb-sep{width:1px;height:14px;background:var(--border);margin:0 4px}
+.sb-sp{flex:1}
+.sb-msg{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sb-num{font-family:var(--mono);color:var(--text)}
+.badge{min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:var(--accent-fg);font:700 10px/16px var(--font);text-align:center}
+.spin{width:12px;height:12px;border:2px solid color-mix(in srgb,var(--accent) 30%,transparent);border-top-color:var(--accent);border-radius:50%;animation:rot 1s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* chooser banner */
+.chooser{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px;background:var(--warn-soft);border-bottom:1px solid color-mix(in srgb,var(--warn) 40%,transparent);font-size:12.5px}
+.chooser .sp{flex:1}
+
+/* ============================================================
+   OVERLAYS
+   ============================================================ */
+.layer{position:absolute;inset:0;z-index:100;pointer-events:none}
+.layer>*{pointer-events:auto}
+.scrim{position:absolute;inset:0;background:var(--scrim)}
+.surface{background:var(--raised);border:1px solid var(--border);box-shadow:var(--shadow-3);color:var(--text)}
+.dialog{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;border-radius:10px;overflow:hidden;max-height:calc(100% - 48px)}
+.dlg-h{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 10px 0 20px;font-size:14px;font-weight:600}
+.dlg-h .sp{flex:1}
+.dlg-h .sub{font-weight:400;font-size:12px;color:var(--muted)}
+.dlg-b{flex:1;min-height:0;overflow:auto;padding:0 20px 16px}
+.dlg-f{height:56px;flex:0 0 56px;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 16px;border-top:1px solid var(--border);background:color-mix(in srgb,var(--surface) 60%,var(--raised))}
+.dlg-f .sp{flex:1}
+.dlg-f .note{font-size:11.5px}
+.xbtn{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--muted);cursor:default}
+.xbtn:hover{background:var(--hover);color:var(--text)}
+.btn{height:32px;min-width:88px;padding:0 14px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg);display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;cursor:default;white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600}
+.btn.danger{background:var(--danger);border-color:var(--danger);color:#fff;font-weight:600}
+.btn.ghost{border-color:transparent;background:transparent;min-width:0}
+.btn.sm{height:26px;min-width:0;padding:0 10px;font-size:12px}
+.input{height:32px;border:1px solid var(--border-strong);border-radius:6px;background:var(--bg);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:13px;color:var(--text);min-width:0}
+.input.focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.input .ph{color:var(--faint)}
+.input.sm{height:28px;font-size:12.5px}
+.textarea{border:1px solid var(--border-strong);border-radius:6px;background:var(--bg);padding:8px 10px;font:12.5px/20px var(--mono);white-space:pre;overflow:auto}
+.switch{display:inline-block;vertical-align:middle;width:32px;height:18px;border-radius:9px;background:var(--border-strong);position:relative;flex:0 0 32px}
+.switch::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .12s}
+.switch.on{background:var(--accent)} .switch.on::after{left:16px}
+.seg{display:inline-flex;height:28px;padding:2px;border-radius:7px;background:var(--chrome);gap:2px}
+.seg span{height:24px;padding:0 12px;border-radius:5px;display:flex;align-items:center;font-size:12px;color:var(--muted);cursor:default;white-space:nowrap}
+.seg span.on{background:var(--bg);color:var(--text);box-shadow:var(--shadow-1);font-weight:600}
+.check{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--border-strong);display:inline-grid;place-items:center;flex:0 0 16px;vertical-align:middle}
+.check.on{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.radio{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--border-strong);flex:0 0 16px;display:inline-block;position:relative;vertical-align:middle}
+.radio.on{border-color:var(--accent)} .radio.on::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent)}
+.select{height:28px;border:1px solid var(--border-strong);border-radius:6px;background:var(--bg);display:flex;align-items:center;gap:6px;padding:0 6px 0 10px;font-size:12.5px;width:220px}
+.select .sp{flex:1}
+.alert{display:flex;gap:10px;padding:10px 12px;border-radius:8px;font-size:12.5px;align-items:flex-start}
+.alert.warn{background:var(--warn-soft);color:var(--text)} .alert.warn svg{color:var(--warn)}
+.alert.danger{background:var(--danger-soft)} .alert.danger svg{color:var(--danger)}
+.alert.info{background:var(--accent-soft)} .alert.info svg{color:var(--accent)}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{height:28px;text-align:left;font-weight:500;font-size:11.5px;color:var(--muted);padding:0 8px;border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--raised)}
+.tbl td{height:32px;padding:0 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl tr:hover td{background:var(--hover)}
+.tbl .mono{font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:0 0 8px}
+.dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.err{background:var(--danger)}
+
+/* floating window (settings / remote) */
+.fwin{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;border-radius:10px;overflow:hidden}
+.fw-title{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-bottom:1px solid var(--border);background:var(--surface);font-size:13px;font-weight:600;cursor:move}
+.fw-title .sp{flex:1}
+.fw-body{flex:1;display:flex;min-height:0}
+.fw-foot{height:52px;flex:0 0 52px;display:flex;align-items:center;gap:8px;padding:0 16px;border-top:1px solid var(--border);background:var(--surface)}
+.fw-foot .sp{flex:1}
+.set-nav{width:200px;flex:0 0 200px;border-right:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:2px;background:var(--surface)}
+.set-nav .ni{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:6px;font-size:13px;cursor:pointer;color:var(--text)}
+.set-nav .ni:hover{background:var(--hover)}
+.set-nav .ni.on{background:var(--sel);font-weight:600}
+.set-nav .ni svg{color:var(--muted)}
+.set-nav .g{font-size:11px;color:var(--faint);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.05em}
+.set-content{flex:1;overflow:auto;padding:20px 24px 24px;min-width:0}
+.set-page-h{margin:0 0 4px;font-size:16px;font-weight:600}
+.set-page-d{margin:0 0 16px;color:var(--muted);font-size:12.5px}
+.set-group{border:1px solid var(--border);border-radius:8px;margin:0 0 16px;background:var(--bg)}
+.set-group>.gh{height:36px;display:flex;align-items:center;padding:0 14px;font-size:12px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--border)}
+.set-row{min-height:48px;display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--border)}
+.set-row:last-child{border-bottom:0}
+.set-row .lab{flex:1;min-width:0}
+.set-row .lab b{display:block;font-weight:500;font-size:13px}
+.set-row .lab span{display:block;color:var(--muted);font-size:11.5px}
+.stepper{display:flex;align-items:center;height:28px;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden}
+.stepper span{width:28px;height:100%;display:grid;place-items:center;color:var(--muted)}
+.stepper b{min-width:48px;text-align:center;font:500 12.5px var(--mono);border-left:1px solid var(--border);border-right:1px solid var(--border);line-height:26px}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,148px);gap:12px;padding:14px}
+.theme-card{width:148px;cursor:pointer}
+.theme-card .tp{height:92px;border-radius:8px;border:1px solid var(--border-strong);overflow:hidden;display:flex;flex-direction:column}
+.theme-card.on .tp{outline:2px solid var(--accent);outline-offset:2px}
+.theme-card .tn{display:flex;justify-content:space-between;font-size:12px;padding:6px 2px 0}
+.theme-card .tn a{font-size:11.5px}
+.tp .a{height:14px} .tp .b{flex:1;display:flex} .tp .s{width:30%} .tp .m{flex:1;padding:6px;display:flex;flex-direction:column;gap:5px}
+.tp .m i{height:5px;border-radius:3px;display:block}
+.accents{display:flex;gap:8px}
+.accents i{width:20px;height:20px;border-radius:50%;display:block;cursor:pointer}
+.accents i.on{box-shadow:0 0 0 2px var(--raised),0 0 0 4px var(--text)}
+
+/* popover / menus */
+.menu{position:absolute;min-width:220px;max-width:320px;padding:4px;border-radius:8px;font-size:12.5px;z-index:5}
+.mi{height:28px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:5px;cursor:default;white-space:nowrap}
+.mi:hover,.mi.hl{background:var(--accent);color:var(--accent-fg)}
+.mi:hover .sc,.mi.hl .sc,.mi:hover svg,.mi.hl svg{color:var(--accent-fg)}
+.mi svg{color:var(--muted)}
+.mi .l{flex:1}
+.mi .sc{font:11px var(--mono);color:var(--faint)}
+.mi.def .l{font-weight:700}
+.mi.dis{color:var(--faint)} .mi.dis:hover{background:transparent;color:var(--faint)}
+.mi.dis:hover svg{color:var(--faint)}
+.mi.danger{color:var(--danger)} .mi.danger svg{color:var(--danger)}
+.mi.danger:hover{background:var(--danger);color:#fff}
+.msep{height:1px;background:var(--border);margin:4px 6px}
+.mhead{height:24px;display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--faint);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.tint-grid{display:grid;grid-template-columns:repeat(8,16px);gap:4px;padding:6px 10px 8px}
+.tint-grid i{width:16px;height:16px;border-radius:4px;display:block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15);cursor:pointer}
+.tint-grid i.on{box-shadow:0 0 0 2px var(--raised),0 0 0 3.5px var(--text)}
+.tooltip{position:absolute;height:24px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:5px;background:var(--tooltip-bg);color:var(--tooltip-fg);font-size:12px;white-space:nowrap;box-shadow:var(--shadow-2);z-index:6}
+.tooltip .kbd{background:transparent;color:color-mix(in srgb,var(--tooltip-fg) 70%,var(--tooltip-bg));border-color:color-mix(in srgb,var(--tooltip-fg) 30%,var(--tooltip-bg))}
+
+/* activity center + toasts */
+.activity{position:absolute;right:8px;bottom:36px;width:380px;max-height:480px;border-radius:10px;display:flex;flex-direction:column;overflow:hidden}
+.ac-h{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:6px;padding:0 8px 0 14px;border-bottom:1px solid var(--border)}
+.ac-h .t{font-weight:600;font-size:13px}
+.ac-h .sp{flex:1}
+.ac-tabs{height:36px;flex:0 0 36px;display:flex;gap:4px;align-items:center;padding:0 10px;border-bottom:1px solid var(--border)}
+.ac-body{flex:1;overflow:auto;padding:8px}
+.tcard{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--bg);display:flex;flex-direction:column;gap:6px}
+.tcard .r1{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.tcard .r1 .t{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tcard .p{height:4px;border-radius:2px;background:var(--border);overflow:hidden}
+.tcard .p i{display:block;height:100%;background:var(--accent)}
+.tcard.err .p i{background:var(--danger)}
+.tcard .r3{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)}
+.tcard pre{margin:0;padding:6px 8px;border-radius:5px;background:var(--surface);font:11px/16px var(--mono);color:var(--muted);max-height:64px;overflow:hidden}
+.evt{height:44px;display:flex;align-items:center;gap:10px;padding:0 6px;border-radius:6px;font-size:12.5px}
+.evt:hover{background:var(--hover)}
+.evt .tx{flex:1;min-width:0}
+.evt .tx b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.evt .tx span{display:block;font-size:11px;color:var(--muted)}
+.evt .tm{font:11px var(--mono);color:var(--faint)}
+.evt-day{font-size:11px;color:var(--faint);padding:8px 6px 4px;text-transform:uppercase;letter-spacing:.05em}
+.toasts{position:absolute;right:16px;bottom:44px;display:flex;flex-direction:column;gap:8px;width:360px;align-items:stretch}
+.toast{min-height:56px;display:flex;gap:10px;padding:12px 8px 12px 14px;border-radius:10px;font-size:12.5px;position:relative;overflow:hidden}
+.toast .tx{flex:1;min-width:0}
+.toast .tx b{display:block;font-weight:600;font-size:13px}
+.toast .tx span{color:var(--muted)}
+.toast .acts{display:flex;gap:6px;margin-top:8px}
+.toast .life{position:absolute;left:0;bottom:0;height:2px;background:var(--accent);width:60%}
+.toast.ok>svg{color:var(--ok)} .toast.err>svg{color:var(--danger)} .toast.info>svg{color:var(--accent)} .toast.warn>svg{color:var(--warn)}
+
+/* command palette family */
+.cmd{position:absolute;left:50%;top:72px;transform:translateX(-50%);width:640px;border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
+.cmd-in{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--border);font-size:14px}
+.cmd-in .q{flex:1}
+.cmd-in .caret{display:inline-block;width:1px;height:16px;background:var(--accent);vertical-align:middle;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.scope{height:24px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:5px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap}
+.cmd-list{max-height:360px;overflow:auto;padding:4px}
+.cmd-g{height:24px;display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--faint);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.ci{height:36px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:6px;font-size:13px;cursor:default}
+.ci.two{height:44px}
+.ci .tx{flex:1;min-width:0;display:flex;flex-direction:column}
+.ci .tx b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ci .tx span{font-size:11.5px;color:var(--muted);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ci .tx b em{font-style:normal;color:var(--accent);font-weight:700}
+.ci.hl{background:var(--sel)}
+.ci .ico{width:28px;height:28px;border-radius:6px;background:var(--surface);display:grid;place-items:center;color:var(--muted);flex:0 0 28px}
+.cmd-foot{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:14px;white-space:nowrap;overflow:hidden;padding:0 12px;border-top:1px solid var(--border);font-size:11.5px;color:var(--muted);background:var(--surface)}
+.cmd-foot .sp{flex:1}
+.cmd-foot span{display:flex;align-items:center;gap:4px}
+.cmd-foot .kbd{height:18px;min-width:18px;font-size:10.5px}
+.wk{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);width:720px;border-radius:12px;overflow:hidden}
+.wk-h{height:36px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--border);font-size:12.5px}
+.wk-h .sp{flex:1}
+.wk-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 16px;padding:10px 14px 12px}
+.wk-grid div{height:28px;display:flex;align-items:center;gap:10px;font-size:12.5px}
+.wk-grid .kbd{min-width:24px;height:22px;color:var(--accent);font-weight:700}
+
+/* quick look */
+.ql-img{flex:1;display:grid;place-items:center;background:
+  repeating-conic-gradient(var(--surface) 0 25%,var(--bg) 0 50%) 0 0/16px 16px;min-height:0}
+.fake-img{width:420px;height:280px;border-radius:6px;background:linear-gradient(160deg,#ffcf8a 0%,#ff8d6b 35%,#6c5ce7 70%,#2d3436 100%);box-shadow:var(--shadow-2);position:relative;overflow:hidden}
+.fake-img::after{content:"";position:absolute;left:-10%;right:-10%;bottom:-30%;height:60%;background:#1e272e;border-radius:50% 50% 0 0}
+.diffnew{color:var(--ok);font-weight:600}
+.diffold{color:var(--danger);text-decoration:line-through;opacity:.7}
+
+/* responsive specimens */
+.mini{border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;background:var(--bg);font-size:10px;color:var(--muted)}
+.mini .t{height:12px;background:var(--chrome)} .mini .tb{height:10px;background:var(--toolbar);border-bottom:1px solid var(--border)}
+.mini .b{flex:1;display:flex} .mini .sd{background:var(--surface);border-right:1px solid var(--border)} .mini .p{flex:1;border-right:1px solid var(--border)}
+.mini .pv{background:var(--surface)} .mini .s{height:8px;background:var(--chrome)}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+<header class="doc-head">
+  <h1>🦉 OwlCommander — GUI redesign</h1>
+  <div class="sub">Every surface, at 1:1 in CSS px (= GPUI px at 100% scale). Orange tags are measured live from the DOM.</div>
+  <div class="sp"></div>
+  <div class="doc-ctl">
+    <button id="bTheme">☾ Dark</button>
+    <button id="bCustom">🎨 Customize</button>
+    <button id="bMeasure" class="on">⇔ Size tags</button>
+    <button id="bScale">Fit window</button>
+  </div>
+</header>
+<div class="themebar" id="themebar"></div>
+</div>
+<aside class="drawer" id="drawer"></aside>
+<input type="file" id="importFile" accept=".json,application/json" hidden/>
+
+<div class="layout">
+<nav class="toc" id="toc">
+  <div class="g">Foundations</div>
+  <a href="#principles">Principles &amp; changes</a>
+  <a href="#tokens">Tokens</a>
+  <a href="#themes">Themes &amp; schema</a>
+  <div class="g">Window</div>
+  <a href="#window">Full window (interactive)</a>
+  <a href="#chrome">Titlebar &amp; tabs</a>
+  <a href="#toolbar">Toolbar</a>
+  <a href="#side">Side dock</a>
+  <a href="#pane">File pane</a>
+  <a href="#preview">Preview dock</a>
+  <a href="#bottom">Bottom dock</a>
+  <a href="#status">Status bar</a>
+  <div class="g">Popups</div>
+  <a href="#activity">Activity center &amp; toasts</a>
+  <a href="#menus">Menus &amp; tooltips</a>
+  <a href="#settings">Settings window</a>
+  <a href="#remote">Remote / SFTP window</a>
+  <a href="#command">Palette · Jump · Search · Which-key</a>
+  <a href="#dialogs">Dialogs</a>
+  <div class="g">Reference</div>
+  <a href="#responsive">Responsive rules</a>
+  <a href="#sizes">Size table (all)</a>
+</nav>
+
+<main id="main">
+
+<!-- ======================================================= -->
+<section class="sec" id="principles">
+  <h2>Principles &amp; what changes</h2>
+  <p class="lead">This is a redesign of the shipped GPUI shell (<code>sync/owlcommander-src/main.rs</code>). It keeps the
+  architecture — DockArea with left/center/right/bottom, multi-pane grid, workspace tabs in the titlebar — and keeps every
+  feature, but reorganizes chrome, unifies popup chrome, and puts every size on a 4&nbsp;px grid.</p>
+  <div class="principles">
+    <div class="card"><h4>1 · One popup system</h4><p>The 14 overlays use 9 different widths and 0&nbsp;px radius today. They become 4 dialog sizes (S 400 / M 480 / L 640 / XL 800), one floating-window chrome (settings, remote) and one command shell (palette, jump, search).</p></div>
+    <div class="card"><h4>2 · Toolbar by intent</h4><p>30 flat icons (with 4 duplicate glyphs) become 6 groups: Navigate · Clipboard · Create (split) · Organize (menu) · View · Tools, plus an inline search field. Rare actions move to menus and the palette.</p></div>
+    <div class="card"><h4>3 · Drives move to the side dock</h4><p>The status bar drive strip wraps and crowds selection info. Drives get a dedicated section with usage meters; the status bar is left for selection, messages and activity.</p></div>
+    <div class="card"><h4>4 · Clock → Activity center</h4><p>The bottom-right stopwatch becomes an Activity button: a live spinner and badge, a 380&nbsp;px popover with Running/History tabs, and toasts stacked above it.</p></div>
+    <div class="card"><h4>5 · Clear active pane</h4><p>2&nbsp;px accent line on the active pane's path bar, and a dimmed selection in inactive panes. Rows go from 24 to 26&nbsp;px, with three densities (22/26/32).</p></div>
+    <div class="card"><h4>6 · Keyboard-first stays first</h4><p>Every popup shows its shortcut, footers show key hints, and every surface closes with Esc. Yazi and Windows keymaps sit side by side in Help and Keys.</p></div>
+    <div class="card"><h4>7 · Themeable everything</h4><p>10 theme families (Pure Original, Forest Green, Ocean Blue, Lovely Pink, Fresh Orange…), each in light and dark. Every color token and every icon can be overridden by the user, and themes export and import as JSON.</p></div>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section class="sec" id="tokens">
+  <h2>Tokens</h2>
+  <p class="lead">Spacing, type, radius, elevation and color. Names map onto the existing <code>app_settings</code> theme keys (titlebar, background, border, divider…) plus a few new <code>app.*</code> tokens.</p>
+  <div class="grid2">
+    <div class="card">
+      <h3 style="margin-top:0">Spacing (4-pt grid)</h3>
+      <div class="scale-row" id="spaceRow"></div>
+      <h3>Control heights</h3>
+      <table class="spec"><tr><th>Token</th><th>Height</th><th>Used by</th></tr>
+        <tr><td>control.xs</td><td class="sz">20</td><td>kbd caps, status-bar buttons (22 hit), tab close</td></tr>
+        <tr><td>control.sm</td><td class="sz">24</td><td>breadcrumb segments, pane actions, dock tabs</td></tr>
+        <tr><td>control.md</td><td class="sz">28</td><td>inputs in toolbars, selects, segmented, menu items</td></tr>
+        <tr><td>control.lg</td><td class="sz">32</td><td>toolbar buttons, dialog buttons and inputs, workspace tabs</td></tr>
+        <tr><td>control.xl</td><td class="sz">48</td><td>palette input, dialog header</td></tr>
+      </table>
+      <h3>Radius</h3>
+      <table class="spec"><tr><th>Token</th><th>px</th><th>Used by</th></tr>
+        <tr><td>radius.xs</td><td class="sz">4</td><td>crumbs, kbd, tooltips (5)</td></tr>
+        <tr><td>radius.sm</td><td class="sz">6</td><td>buttons, inputs, rows, nav items</td></tr>
+        <tr><td>radius.md</td><td class="sz">8</td><td>menus, cards, tab top corners</td></tr>
+        <tr><td>radius.lg</td><td class="sz">10</td><td>dialogs, floating windows, popovers, toasts</td></tr>
+        <tr><td>radius.xl</td><td class="sz">12</td><td>command palette family</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Type scale</h3>
+      <div id="typeRows"></div>
+      <h3>Elevation &amp; z-layers</h3>
+      <table class="spec"><tr><th>Layer</th><th>z</th><th>Shadow</th><th>Members</th></tr>
+        <tr><td>Base</td><td class="sz">0</td><td>—</td><td>chrome, docks, panes</td></tr>
+        <tr><td>Floating</td><td class="sz">10</td><td>shadow-2</td><td>drag ghost, band select, dock resizing</td></tr>
+        <tr><td>Popover</td><td class="sz">20</td><td>shadow-3</td><td>menus, activity center, dropdowns</td></tr>
+        <tr><td>Modal</td><td class="sz">30</td><td>scrim + shadow-3</td><td>dialogs, settings, remote, palette</td></tr>
+        <tr><td>Toast</td><td class="sz">40</td><td>shadow-3</td><td>toasts (above modals so errors stay visible)</td></tr>
+        <tr><td>Tooltip</td><td class="sz">50</td><td>shadow-2</td><td>tooltips</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h3 style="margin-top:0">Color — live values of the active theme</h3>
+    <div class="swatches" id="swatches"></div>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section class="sec" id="themes">
+  <h2>Themes &amp; token schema</h2>
+  <p class="lead">Every color, the file-type palette, the shadows and the icon set are driven by one schema. A theme is a
+  <b>family</b> with a <b>light</b> and a <b>dark</b> variant. Each variant stores a few <b>seed</b> colors (the 7 fields
+  <code>app_settings::ThemeColors</code> already has, plus a folder color). Every other token is <b>derived</b> by a
+  documented rule, and users can override any token individually. Pick a theme from the bar at the top in one click, or use
+  <b>🎨 Customize</b> to edit colors and icons live. Changes persist (localStorage here, <code>app-settings.json</code> in the app).</p>
+  <div class="flow" id="familyCards"></div>
+  <h3>Schema — <span id="schemaCount"></span></h3>
+  <p class="note">“Seed” tokens are set by the theme author. “Derived” tokens are computed from seeds by the rule shown and can be overridden.
+  The “App field” column maps each token to the existing <code>ThemeColors</code> struct. Fields marked <span class="pill">new</span> would be added as
+  <code>Option&lt;String&gt;</code>, falling back to the derivation rule so existing <code>app-settings.json</code> files stay valid.</p>
+  <table class="spec" id="schemaTable"></table>
+  <h3>Theme file format (export / import)</h3>
+  <pre class="card" id="themeJson" style="font:11.5px/1.5 var(--mono);white-space:pre;overflow:auto;max-height:360px;margin:0"></pre>
+</section>
+
+<!-- ======================================================= -->
+<section class="sec" id="window">
+  <h2>Full window — interactive</h2>
+  <p class="lead">Default 1440×900 (today: 1600×1200 clamped to 85 % of the display). Minimum 720×480. Right-click a row for the context menu,
+  click the toolbar search or <span class="kbd">Ctrl P</span> for the palette, and click the Activity button (bottom-right) for the tasks popover. <span class="kbd">Esc</span> closes any popup.</p>
+  <div class="demo-bar" id="demoBar">
+    <span class="lbl">Docks</span>
+    <button data-tog="side">Side dock</button><button data-tog="rail">Rail mode</button><button data-tog="preview">Preview</button><button data-tog="bottom">Bottom dock</button><button data-tog="chooser">Chooser banner</button><button data-tog="dens">Density</button>
+    <span class="lbl">Open</span>
+    <button data-open="settings">Settings</button><button data-open="remote">Remote</button><button data-open="palette">Palette</button><button data-open="jump">Quick jump</button><button data-open="search">Search</button><button data-open="whichkey">Which-key</button><button data-open="activity">Activity</button><button data-open="toasts">Toasts</button><button data-open="ctx">Context menu</button><button data-open="confirm">Recycle</button><button data-open="danger">Delete permanently</button><button data-open="conflict">Conflict</button><button data-open="openwith">Open with</button><button data-open="bulkrename">Bulk rename</button><button data-open="bulkcreate">Bulk create</button><button data-open="shell">Shell</button><button data-open="openers">Opener rules</button><button data-open="help">Help</button><button data-open="quicklook">Quick look</button><button data-open="recycle">Recycle bin</button>
+  </div>
+  <div class="winhost" id="winhost"><div class="winwrap" id="winwrap"></div></div>
+  <table class="spec" data-spec="window"></table>
+</section>
+
+<!-- ======================================================= -->
+<section class="sec" id="chrome">
+  <h2>Titlebar &amp; workspace tabs</h2>
+  <p class="lead">Tabs sit on the titlebar like a browser; the active tab merges into the toolbar beneath it. The owl turns green with an inline progress chip when an update is available or downloading. Window caption buttons follow Windows 11 metrics (46×40).</p>
+  <div class="stage" id="stChrome" style="height:96px"></div>
+  <h3>Tab states</h3>
+  <div class="stage pad app" id="stTabs"></div>
+  <table class="spec" data-spec="chrome"></table>
+</section>
+
+<section class="sec" id="toolbar">
+  <h2>Toolbar</h2>
+  <p class="lead">Grouped by intent. Groups collapse right-to-left into a <b>More</b> overflow below 1100&nbsp;px window width; search collapses to an icon below 900&nbsp;px.</p>
+  <div class="stage" id="stToolbar" style="height:56px"></div>
+  <div class="grid3" style="margin-top:12px">
+    <div class="card note"><b>Navigate</b> — Back · Forward · Up · Refresh. Back and Forward also have long-press history menus.</div>
+    <div class="card note"><b>Clipboard</b> — Cut · Copy · Paste · Rename · Recycle. Undo and Redo sit at the left of the Create group.</div>
+    <div class="card note"><b>Create ▾</b> (split) — main click is New folder; the menu has New file, Bulk create… and New from clipboard path.</div>
+    <div class="card note"><b>Organize ▾</b> — Symlink, Relative symlink, Hard link, Extract, Bulk rename, Copy path ▸, Recycle Bin, Empty Recycle Bin.</div>
+    <div class="card note"><b>View</b> — Hidden toggle · View mode (Details / List / Grid) · Sort ▾ · Layout ▾ (add pane ←→↑↓, close, equalize, toggle docks).</div>
+    <div class="card note"><b>Tools</b> — Remote/SFTP · Disk scan · Quick look · Shell. The palette and help are in the search field (Ctrl P, F1).</div>
+  </div>
+  <table class="spec" data-spec="toolbar"></table>
+</section>
+
+<section class="sec" id="side">
+  <h2>Side dock (left)</h2>
+  <p class="lead">Three tabs: <b>Places</b> (Pinned, Locations, Drives, Remote, Trash), <b>Tree</b> (lazy tree for decision 0033) and <b>Apps</b> (the existing 应用 tab). The dock collapses to a 48&nbsp;px icon rail instead of disappearing.</p>
+  <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
+    <div class="stage" id="stSide" style="width:280px;height:640px"></div>
+    <div class="stage" id="stTree" style="width:280px;height:640px"></div>
+    <div class="stage" id="stRail" style="width:96px;height:640px"></div>
+  </div>
+  <table class="spec" data-spec="side"></table>
+</section>
+
+<section class="sec" id="pane">
+  <h2>File pane</h2>
+  <p class="lead">Path bar → optional filter/find bar → column header → virtualized rows. Up to 6 panes are tiled by the PaneLayout grid; splitters are 1&nbsp;px lines with 8&nbsp;px hit areas.</p>
+  <h3>Path bar: browse · hover menus · edit (Ctrl L)</h3>
+  <div class="stage app" id="stPath" style="height:150px"></div>
+  <h3>Row states &amp; filter bar</h3>
+  <div class="stage app" id="stRows" style="height:420px"></div>
+  <h3>Densities (22 · 26 · 32)</h3>
+  <div class="grid3" id="stDens"></div>
+  <h3>Grid view · empty · loading · error</h3>
+  <div class="grid2" id="stPaneStates"></div>
+  <table class="spec" data-spec="pane"></table>
+</section>
+
+<section class="sec" id="preview">
+  <h2>Preview dock (right)</h2>
+  <p class="lead">Hidden by default (as today) and toggled from the status bar or Layout. 320&nbsp;px default, 240–560 range. The preview frame sits above a fixed metadata grid (the current "Details" footer) and an actions row.</p>
+  <div style="display:flex;gap:16px;flex-wrap:wrap">
+    <div class="stage" id="stPreview" style="width:360px;height:640px"></div>
+    <div class="stage" id="stPreviewImg" style="width:360px;height:640px"></div>
+    <div class="stage" id="stPreviewDir" style="width:360px;height:640px"></div>
+  </div>
+  <table class="spec" data-spec="preview"></table>
+</section>
+
+<section class="sec" id="bottom">
+  <h2>Bottom dock</h2>
+  <p class="lead">Brings back the bottom dock from the interaction spec (it is removed in code today) for long-running output: <b>Tasks</b> (full queue), <b>Search results</b> (when not opened as a pane) and <b>Log</b>. Closed by default; opened from Activity → "Open in dock".</p>
+  <div class="stage" id="stBottom" style="height:260px"></div>
+  <table class="spec" data-spec="bottom"></table>
+</section>
+
+<section class="sec" id="status">
+  <h2>Status bar</h2>
+  <p class="lead">28&nbsp;px. Left: side-dock toggle, item count and selection summary. Middle: transient status message (fades after 6&nbsp;s and goes into Activity history). Right: mode flags (visual · chooser · elevated), Activity button, bottom- and preview-dock toggles.</p>
+  <div class="stage" id="stStatus" style="height:140px"></div>
+  <table class="spec" data-spec="status"></table>
+</section>
+
+<section class="sec" id="activity">
+  <h2>Activity center (bottom-right clock) &amp; toasts</h2>
+  <p class="lead">Replaces the 400×320 square "tasks" popover and the 480×360 app-recycle popover. It's anchored 8&nbsp;px above the status bar at the right edge. <b>Running</b> shows live task cards (progress, speed, ETA, cancel, captured shell output). <b>History</b> lists every finished op, status message and error by time, with undo where possible. Toasts announce events when the popover is closed.</p>
+  <div style="display:flex;gap:16px;flex-wrap:wrap">
+    <div class="stage" id="stActivity" style="width:420px;height:560px"></div>
+    <div class="stage" id="stActivityH" style="width:420px;height:560px"></div>
+    <div class="stage" id="stToasts" style="width:420px;height:560px"></div>
+  </div>
+  <table class="spec" data-spec="activity"></table>
+</section>
+
+<section class="sec" id="menus">
+  <h2>Menus &amp; tooltips</h2>
+  <p class="lead">One menu component for file, blank-area, tab, layout, sort and breadcrumb menus. The item order follows the interaction spec, §4.1. The menu row editor in Settings → Menus configures which items appear.</p>
+  <div class="stage" id="stMenus" style="height:600px"></div>
+  <table class="spec" data-spec="menus"></table>
+</section>
+
+<section class="sec" id="settings">
+  <h2>Settings window</h2>
+  <p class="lead">A floating in-app window (move and 8-edge resize, as in <code>ui_float_win</code>). It opens at 880×600, minimum 640×440. The nav gets icons, a search field and a sixth page, <b>Advanced</b>, which takes the yazi.toml and dependency rows out of Behavior. Changes apply instantly. The footer shows where they're saved and has a per-page reset.</p>
+  <div class="demo-bar" id="setTabs"></div>
+  <div class="stage" id="stSettings" style="height:680px"></div>
+  <table class="spec" data-spec="settings"></table>
+</section>
+
+<section class="sec" id="remote">
+  <h2>Remote / SFTP window</h2>
+  <p class="lead">Same floating chrome as Settings. Bookmarks on the left; connection form and remote listing on the right; batch command line at the bottom. Opens at 820×600 (today: 780×640).</p>
+  <div class="stage" id="stRemote" style="height:680px"></div>
+  <table class="spec" data-spec="remote"></table>
+</section>
+
+<section class="sec" id="command">
+  <h2>Command palette · Quick jump · Search · Which-key</h2>
+  <p class="lead">One top-anchored shell (640 wide, 72&nbsp;px from the window top) with a scope chip. Backspace on an empty query cycles scope: Commands (Ctrl P) ↔ Jump (Ctrl Shift O) ↔ Files (Ctrl F, 680 wide). Which-key is a bottom sheet that appears 400&nbsp;ms after a leader key.</p>
+  <div class="flow">
+    <div class="stage" id="stPalette" style="width:720px;height:520px"></div>
+    <div class="stage" id="stJump" style="width:720px;height:520px"></div>
+    <div class="stage" id="stSearch" style="width:760px;height:560px"></div>
+    <div class="stage" id="stWhich" style="width:800px;height:300px"></div>
+  </div>
+  <table class="spec" data-spec="command"></table>
+</section>
+
+<section class="sec" id="dialogs">
+  <h2>Dialogs</h2>
+  <p class="lead">Four widths: <b>S 400</b>, <b>M 480</b>, <b>L 640</b>, <b>XL 800</b>. Header 48, body padding 20, footer 56. The primary action is on the right, Cancel to its left, and destructive actions use the danger button. Permanent delete needs an explicit checkbox (AGENTS.md: a non-recoverable delete never looks like recycling).</p>
+  <div class="flow" id="dlgGrid"></div>
+  <table class="spec" data-spec="dialogs"></table>
+</section>
+
+<section class="sec" id="responsive">
+  <h2>Responsive rules</h2>
+  <p class="lead">What collapses first as the window shrinks. Dock widths are user-resizable and persisted per window; these rules apply when there's no room for them.</p>
+  <div class="grid3" id="respGrid"></div>
+</section>
+
+<section class="sec" id="sizes">
+  <h2>Size table — every element, current vs proposed</h2>
+  <p class="lead">"Current" comes from the shipped source (<code>main.rs</code> constants and <code>.w(px(..))</code> calls, <code>ui_float_win.rs</code>). Rows marked "new" have no current equivalent.</p>
+  <table class="spec" id="allSizes"></table>
+</section>
+
+</main>
+</div>
+
+<script>
+/* ============================================================
+   ICONS (lucide-style 24×24 strokes)
+   ============================================================ */
+const P={
+ left:"M19 12H5M12 19l-7-7 7-7", right:"M5 12h14M12 5l7 7-7 7", up:"M12 19V5M5 12l7-7 7 7",
+ refresh:"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
+ eye:"M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+ eyeoff:"M9.88 9.88a3 3 0 1 0 4.24 4.24M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61M2 2l20 20",
+ undo:"M3 7v6h6M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13", redo:"M21 7v6h-6M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7",
+ copy:"M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2",
+ cut:"M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12",
+ paste:"M9 2h6v4H9zM9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3",
+ trash:"M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6",
+ pencil:"M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z",
+ ext:"M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+ checksq:"M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11",
+ file:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6",
+ fileplus:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M12 12v6M9 15h6",
+ folder:"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z",
+ folderplus:"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2ZM12 10v6M9 13h6",
+ link:"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+ archive:"M3 3h18v5H3zM5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4",
+ search:"M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3",
+ term:"M4 17l6-6-6-6M12 19h8",
+ layout:"M3 3h18v18H3zM3 9h18M9 21V9",
+ globe:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
+ pie:"M21.21 15.89A10 10 0 1 1 8 2.83M22 12A10 10 0 0 0 12 2v10z",
+ sliders:"M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
+ sun:"M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
+ moon:"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z",
+ x:"M18 6 6 18M6 6l12 12", plus:"M12 5v14M5 12h14", minus:"M5 12h14",
+ max:"M6 6h12v12H6z", restore:"M8 8h11v11H8zM5 16V5h11",
+ pin:"M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v7",
+ chr:"M9 18l6-6-6-6", chd:"M6 9l6 6 6-6", chu:"M18 15l-6-6-6 6",
+ panelL:"M3 3h18v18H3zM9 3v18", panelR:"M3 3h18v18H3zM15 3v18", panelB:"M3 3h18v18H3zM3 15h18",
+ watch:"M10 2h4M12 14l3-3M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16z",
+ more:"M5 12h.01M12 12h.01M19 12h.01",
+ filter:"M22 3H2l8 9.46V19l4 2v-8.54z",
+ home:"M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+ desk:"M2 4h20v13H2zM8 21h8M12 17v4",
+ down:"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
+ image:"M3 3h18v18H3zM9 10a1 1 0 1 0 0-2 1 1 0 0 0 0 2M21 15l-5-5L5 21",
+ music:"M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+ doc:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8",
+ hdd:"M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01",
+ server:"M2 2h20v8H2zM2 14h20v8H2zM6 6h.01M6 18h.01",
+ star:"M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z",
+ kbd:"M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10",
+ info:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01",
+ alert:"M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01",
+ okc:"M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-3-3",
+ errc:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM15 9l-6 6M9 9l6 6",
+ list:"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+ grid:"M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z",
+ sort:"M7 15l5 5 5-5M7 9l5-5 5 5",
+ book:"M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z",
+ cmd:"M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z",
+ upload:"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12",
+ tree:"M3 3h6v6H3zM15 15h6v6h-6zM6 9v6a2 2 0 0 0 2 2h7",
+ type:"M4 7V4h16v3M9 20h6M12 4v16",
+ palette:"M12 22a10 10 0 1 1 10-10c0 2.5-2 3-3.5 3H16a2 2 0 0 0-1.5 3.3A2 2 0 0 1 12 22zM7.5 10.5h.01M10.5 7h.01M15 7.5h.01",
+ menu:"M3 6h18M3 12h18M3 18h18",
+ grip:"M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01",
+ rot:"M1 4v6h6M23 20v-6h-6M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4-4.64 4.36A9 9 0 0 1 3.51 15",
+ shield:"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+ bell:"M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0",
+ split:"M12 3v18M3 3h18v18H3z",
+ apps:"M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+ recycle:"M7 19H4.8a1.8 1.8 0 0 1-1.6-2.7L7 9.5M11 19h8.2a1.8 1.8 0 0 0 1.6-2.7l-1.2-2.1M14 16l-3 3 3 3M8.3 13.6 7 9.5l-4.2 1M9.3 5.6l1.2-2.1a1.8 1.8 0 0 1 3.1 0l4 6.6M17 6l1.6 3.7-4.3 1",
+};
+const ic=(n,c="")=>`<svg class="i ${c}" viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+/* icon pack config (user-editable; see Customize → Icons) */
+const P_DEF={...P};
+let ICONCFG={stroke:1.75,cap:"round",folder:"filled",file:"band",paths:{}};
+const OWL=`<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 4.5 7.5 7h9L20 4.5V14a8 8 0 0 1-8 8 8 8 0 0 1-8-8z"/><circle cx="8.8" cy="12" r="2.4"/><circle cx="15.2" cy="12" r="2.4"/><path d="M11 16.5h2l-1 1.4z" fill="currentColor"/></svg>`;
+/* file-type → token category (colors come from --ext-* tokens) */
+const EXT={md:"doc",txt:"doc",log:"doc",json:"data",toml:"data",lock:"data",html:"code",ts:"code",rs:"code",pdf:"pdf",png:"image",jpg:"image",JPG:"image",zip:"archive",mp3:"audio",wav:"audio",flac:"audio"};
+const FOLDER_D="M1.5 4a1 1 0 0 1 1-1h3.4l1.5 1.5h6.1a1 1 0 0 1 1 1V12.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z";
+function fic(f){
+  if(f.dir){
+    const st=ICONCFG.folder;
+    if(st==="outline") return `<svg class="fic" viewBox="0 0 16 16"><path d="${FOLDER_D}" fill="none" stroke="var(--folder-dk)" stroke-width="1.2"/></svg>`;
+    if(st==="duotone") return `<svg class="fic" viewBox="0 0 16 16"><path d="${FOLDER_D}" fill="color-mix(in srgb,var(--folder) 40%,transparent)" stroke="var(--folder-dk)" stroke-width="1"/><path d="M1.5 6.2h13" stroke="var(--folder-dk)" stroke-width="1"/></svg>`;
+    return `<svg class="fic" viewBox="0 0 16 16"><path d="${FOLDER_D}" fill="var(--folder)"/><path d="M1.5 6.2h13" stroke="var(--folder-dk)" stroke-width="1"/></svg>`;
+  }
+  const c=`var(--ext-${EXT[f.ext]||"other"})`;
+  if(ICONCFG.file==="dot") return `<svg class="fic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="var(--file-bg)" stroke="var(--file-bd)"/><path d="M9.5 1.5v3h3" fill="none" stroke="var(--file-bd)"/><circle cx="8" cy="10.5" r="2.4" fill="${c}"/></svg>`;
+  return `<svg class="fic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="var(--file-bg)" stroke="var(--file-bd)"/><path d="M9.5 1.5v3h3" fill="none" stroke="var(--file-bd)"/><rect x="2" y="9.5" width="8" height="4" rx="1" fill="${c}"/></svg>`;
+}
+const kbd=k=>k.split(" ").map(x=>`<span class="kbd">${x}</span>`).join(" ");
+const sw=on=>`<span class="switch ${on?"on":""}"></span>`;
+const seg=(opts,a)=>`<span class="seg">${opts.map((o,i)=>`<span class="${i===a?"on":""}">${o}</span>`).join("")}</span>`;
+const chk=on=>`<span class="check ${on?"on":""}">${on?ic("checksq","s12").replace(P.checksq,"M5 12l5 5 9-10"):""}</span>`;
+
+/* ============================================================
+   DATA
+   ============================================================ */
+const F=(n,dir,d,s,ext,extra={})=>({n,dir,d,s,ext:ext||(dir?"":(n.includes(".")?n.split(".").pop():"")),t:dir?"Folder":(ext||n.split(".").pop()||"File"),...extra});
+const LEFT=[
+ F(".git",1,"2026-09-20 21:40","",null,{hid:1}),F(".github",1,"2026-09-18 17:39","",null,{hid:1}),F("crates",1,"2026-09-06 20:09"),
+ F("dist",1,"2026-09-19 13:32"),F("docs",1,"2026-09-19 00:10"),F("node_modules",1,"2026-09-18 18:45"),F("public",1,"2026-09-18 17:39"),
+ F("vendor",1,"2026-09-30 17:14"),F(".gitignore",0,"2026-09-18 17:39","554 B","txt",{hid:1}),F("AGENTS.md",0,"2026-09-18 18:58","4 KB"),
+ F("Cargo.lock",0,"2026-09-18 18:37","147 KB"),F("Cargo.toml",0,"2026-09-18 18:31","289 B"),F("CHANGELOG.md",0,"2026-09-18 17:39","76 KB",null,{sel:1,focus:1}),
+ F("CODE_OF_CONDUCT.md",0,"2026-09-18 17:39","381 B",null,{sel:1}),F("CONTRIBUTING.md",0,"2026-09-18 17:39","4 KB"),F("debug-pty.log",0,"2026-09-13 17:14","145 B"),
+ F("docks-step1.json",0,"2026-09-20 21:46","1 KB"),F("index.html",0,"2026-09-18 19:16","3 KB"),F("LICENSE",0,"2026-09-18 17:39","1 KB","txt"),
+ F("package-lock.json",0,"2026-09-18 18:37","239 KB"),F("package.json",0,"2026-09-18 18:34","2 KB"),F("README.md",0,"2026-09-18 17:39","4 KB"),
+ F("SECURITY.md",0,"2026-09-18 17:39","423 B"),F("tsconfig.json",0,"2026-09-18 17:39","640 B"),F("vite.config.ts",0,"2026-09-19 00:00","1 KB"),
+ F("vitest.config.ts",0,"2026-09-18 17:39","156 B"),
+];
+const RIGHT=[
+ F("01 Zebra2",1,"2026-09-25 18:47"),F("02 The Dark Zebra",1,"2026-09-25 18:47"),F("03 Zebra Legacy Soundsets",1,"2026-09-25 18:47"),
+ F("Guitar Thing",1,"2026-09-30 17:38"),F("ProQ4",1,"2026-09-28 17:36"),F("Rewinder Keys",1,"2026-09-28 20:10"),
+ F("ZEBRA LEGACY - About The Soundsets.pdf",0,"2026-09-25 18:47","1.6 MB",null,{sel:1}),F("ZEBRA LEGACY - How To Install.pdf",0,"2026-09-25 18:47","38 KB"),
+];
+function row(f,extra=""){
+  const cls=[f.sel?"sel":"",f.focus?"focus":"",f.hid?"hid":"",f.cut?"cut":"",f.drop?"drop":"",f.up?"up":""].join(" ");
+  return `<div class="row ${cls}" data-ctx="file" ${extra}><span class="c-name">${f.up?ic("up","s14"):fic(f)}<span class="nm">${f.hl?f.n.replace(f.hl,`<span class="fm">${f.hl}</span>`):f.n}</span></span><span class="c-size">${f.s||""}</span><span class="c-date">${f.d||""}</span><span class="c-type">${f.dir?"Folder":(f.up?"":f.t)}</span></div>`;
+}
+const colhead=(m=true)=>`<div class="colhead" ${m?'data-m="Column header"':""}><div>Name ${ic("chu","s12")}</div><div class="r">Size</div><div class="r">Modified</div><div class="r">Type</div></div>`;
+function pathbar(segs,{active=false,drive="D:",m=true}={}){
+  return `<div class="pathbar" ${m?'data-m="Path bar"':""}>
+    <div class="crumb" title="Pick a drive">${ic("hdd","s14")}${drive}</div>
+    ${segs.map((s,i)=>`<div class="csep">${ic("chr","s12")}</div><div class="crumb ${i===segs.length-1?"last":""}">${s}</div>`).join("")}
+    <div class="csep">${ic("chr","s12")}</div>
+    <div class="sp"></div>
+    <div class="pacts"><div class="ibs" title="Filter (Ctrl Shift F)">${ic("filter","s14")}</div><div class="ibs" title="View mode">${ic("list","s14")}</div><div class="ibs" title="Sort">${ic("sort","s14")}</div><div class="ibs">${ic("more","s14")}</div></div>
+  </div>`;
+}
+function pane(files,segs,{active=false,drive="D:",m=true,id=""}={}){
+  return `<div class="pane ${active?"active":""}" ${id?`id="${id}"`:""} ${m?`data-m="${active?"Pane (active)":"Pane"}"`:""}>
+    ${pathbar(segs,{active,drive,m})}
+    ${colhead(m)}
+    <div class="list">${row({n:"..",up:1})}${files.map((f,i)=>row(f,m&&i===2?'data-m="Row"':"")).join("")}</div>
+  </div>`;
+}
+
+/* ============================================================
+   CHROME PIECES
+   ============================================================ */
+const TABS=[{n:"Home",pin:1},{n:"mimi-arena",tint:"#e5484d"},{n:"Music · Installer",tint:"#3e9b4f",active:1},{n:"owl-docs",tint:"#8e4ec6"}];
+function wtab(t,mark){
+  return `<div class="wtab ${t.active?"active":""} ${t.pin?"pinned":""} ${t.cls||""}" ${mark?`data-m="${mark}"`:""}>${t.pin?ic("pin","s14"):`${t.tint?`<span class="tint" style="background:${t.tint}"></span>`:""}<span class="lbl">${t.n}</span><span class="x">${ic("x","s12")}</span>`}</div>`;
+}
+function titlebar(o={}){
+  const upd=o.upd??true;
+  return `<div class="titlebar" data-m="Titlebar">
+    <div class="tb-brand" data-m="Brand">${OWL}</div>
+    <div class="wtabs">${TABS.map((t,i)=>wtab(t,i===2?"Tab":(i===0?"Pinned tab":""))).join("")}</div>
+    <div class="tab-add" data-m="Add">${ic("plus","s14")}</div>
+    <div class="tb-drag"></div>
+    <div class="tb-act">
+      ${upd?`<div class="upd" data-m="Update chip">${ic("down","s12")} v0.9.4 <span class="bar"><i></i></span></div>`:""}
+      <div class="ib" title="Toggle light / dark" data-act="mode">${ic(ACTIVE.mode==="light"?"moon":"sun")}</div>
+      <div class="ib" data-open="settings" title="Settings" data-m="Title action">${ic("sliders")}</div>
+    </div>
+    <div class="caps" data-m="Caption buttons"><div>${ic("minus","s14")}</div><div>${ic("max","s12")}</div><div class="close">${ic("x","s14")}</div></div>
+  </div>`;
+}
+function toolbar(){
+  const b=(n,t,m="",cls="")=>`<div class="tbtn ${cls}" title="${t}" ${m?`data-m="${m}"`:""}>${ic(n)}</div>`;
+  return `<div class="toolbar" data-m="Toolbar">
+    <div class="tgroup">${b("left","Back  Alt ←","Button")}${b("right","Forward  Alt →","","dis")}${b("up","Up  Alt ↑")}${b("refresh","Refresh  F5")}</div>
+    <div class="tdiv"></div>
+    <div class="tgroup">${b("cut","Cut  Ctrl X")}${b("copy","Copy  Ctrl C")}${b("paste","Paste  Ctrl V")}${b("pencil","Rename  F2")}${b("trash","Move to Recycle Bin  Del")}</div>
+    <div class="tdiv"></div>
+    <div class="tgroup">${b("undo","Undo  Ctrl Z")}${b("redo","Redo  Ctrl Y","","dis")}
+      <div class="tsplit" data-m="Split button" title="New folder  Ctrl Shift N"><div class="m">${ic("folderplus")}</div><div class="c">${ic("chd","s12")}</div></div>
+      <div class="tlabel" data-m="Menu button">${ic("link")} Organize ${ic("chd","s12")}</div></div>
+    <div class="tdiv"></div>
+    <div class="tgroup">${b("eyeoff","Show hidden items  .")}${b("list","Details view","","on")}${b("grid","Grid view")}${b("sort","Sort")}${b("layout","Layout")}</div>
+    <div class="tdiv"></div>
+    <div class="tgroup">${b("globe","Remote / SFTP")}${b("pie","Disk scan")}${b("eye","Quick look  Space")}${b("term","Shell  :")}</div>
+    <div style="flex:1"></div>
+    <div class="tsearch" data-open="palette" data-m="Search field">${ic("search","s14")} Search or run a command <span class="k">${kbd("Ctrl P")}</span></div>
+  </div>`;
+}
+function sidedock(o={}){
+  return `<div class="sidedock" data-m="Side dock">
+    <div class="dock-tabs" data-m="Dock tabs"><span class="dtab ${o.tab!=="tree"?"on":""}">Places</span><span class="dtab ${o.tab==="tree"?"on":""}">Tree</span><span class="dtab">Apps</span><span class="sp"></span><span class="ibs">${ic("panelL","s14")}</span></div>
+    <div class="dock-scroll">
+    ${o.tab==="tree"?treeBody():`
+      <div class="sec-h" data-m="Section header">Pinned <span class="sp"></span><span class="ibs">${ic("plus","s12")}</span></div>
+      <div class="nav-item" data-m="Nav item">${ic("desk","s14")} Desktop</div>
+      <div class="nav-item on">${fic({dir:1})} VibeCoding</div>
+      <div class="nav-item">${fic({dir:1})} Assets</div>
+      <div class="nav-item add">${ic("plus","s14")} New group</div>
+      <div class="sec-h">Locations</div>
+      <div class="nav-item">${ic("home","s14")} Home</div>
+      <div class="nav-item">${ic("down","s14")} Downloads</div>
+      <div class="nav-item">${ic("doc","s14")} Documents</div>
+      <div class="nav-item">${ic("image","s14")} Pictures</div>
+      <div class="nav-item">${ic("music","s14")} Music</div>
+      <div class="sec-h">Drives</div>
+      <div class="drive" data-m="Drive item">${ic("hdd","s14")}<div class="t"><div class="n">C: Windows <small>353/400 GB</small></div><div class="meter hot"><i style="width:88%"></i></div></div></div>
+      <div class="drive">${ic("hdd","s14")}<div class="t"><div class="n">D: Programs <small>502/552 GB</small></div><div class="meter hot"><i style="width:91%"></i></div></div></div>
+      <div class="drive">${ic("hdd","s14")}<div class="t"><div class="n">E: Composing <small>176/954 GB</small></div><div class="meter"><i style="width:18%"></i></div></div></div>
+      <div class="sec-h">Remote <span class="sp"></span><span class="ibs">${ic("plus","s12")}</span></div>
+      <div class="nav-item">${ic("server","s14")} nas.local <span class="cnt">sftp</span></div>
+      <div class="nav-item">${ic("server","s14")} build-box <span class="cnt">sftp</span></div>
+      <div class="sec-h">Other</div>
+      <div class="nav-item">${ic("trash","s14")} Recycle Bin <span class="cnt">12</span></div>
+      <div class="nav-item">${ic("search","s14")} Saved searches</div>`}
+    </div>
+  </div>`;
+}
+function treeBody(){
+  const t=(d,n,open,on,leaf)=>`<div class="nav-item ${on?"on":""}" style="padding-left:${8+d*16}px;gap:4px" ${d===2&&n==="docs"?'data-m="Tree node"':""}><span style="width:16px;display:grid;place-items:center;color:var(--faint)">${leaf?"":ic(open?"chd":"chr","s12")}</span>${fic({dir:1})}<span style="margin-left:4px">${n}</span></div>`;
+  return `<div class="sec-h">D:\\</div>${t(0,"MyWords",1)}${t(1,"VibeCoding",1)}${t(2,"mimi-arena",1,1)}${t(3,"crates")}${t(3,"dist",0,0,1)}${t(3,"docs")}${t(3,"node_modules")}${t(3,"public",0,0,1)}${t(3,"vendor")}${t(2,"DuckCommander")}${t(2,"owl-site")}${t(1,"Notes")}${t(0,"Programs")}${t(0,"Temp")}
+  <div class="nav-item" style="padding-left:56px;color:var(--faint)"><span class="spin"></span> Loading…</div>
+  <div class="nav-item" style="padding-left:40px;color:var(--danger)">${ic("alert","s14")} Access denied</div>`;
+}
+function preview(kind="text"){
+  if(kind==="image") return `<div class="preview" data-m="Preview dock"><div class="pv-h" data-m="Preview header">${ic("image","s14")}<span class="t">sunset-zebra.jpg</span><span class="ibs">${ic("pin","s14")}</span><span class="ibs">${ic("x","s14")}</span></div>
+    <div class="pv-body"><div class="pv-frame" style="height:200px;display:grid;place-items:center;background:repeating-conic-gradient(var(--surface) 0 25%,var(--bg) 0 50%) 0 0/12px 12px" data-m="Media frame"><div class="fake-img" style="width:260px;height:174px"></div></div>
+    <div class="pv-meta"><div class="k">Dimensions</div><div class="v">3840 × 2560</div><div class="k">Size</div><div class="v">2.4 MB</div><div class="k">Camera</div><div class="v">X-T5 · 23mm f/2</div><div class="k">Modified</div><div class="v">2026-09-28 17:36</div><div class="k">Location</div><div class="v">E:\\Music\\Art</div></div>
+    <div class="pv-actions"><span class="btn sm">${ic("ext","s14")} Open</span><span class="btn sm">${ic("eye","s14")} Quick look</span></div></div></div>`;
+  if(kind==="dir") return `<div class="preview" data-m="Preview dock"><div class="pv-h">${fic({dir:1})}<span class="t">node_modules</span><span class="ibs">${ic("pin","s14")}</span><span class="ibs">${ic("x","s14")}</span></div>
+    <div class="pv-body"><div class="pv-frame" style="padding:12px">
+    <div style="display:flex;justify-content:space-between;font-size:12px"><span class="muted">Folder size</span><b class="mono">412.8 MB</b></div>
+    <div class="meter" style="height:6px;margin:8px 0 12px"><i style="width:100%;background:var(--accent);opacity:1;animation:none"></i></div>
+    ${[["Folders","1,284"],["Files","18,902"],["Largest","esbuild.exe · 9.8 MB"],["Newest","vite · 2026-09-18"]].map(([k,v])=>`<div style="display:flex;justify-content:space-between;height:22px;align-items:center;font-size:12px"><span class="muted">${k}</span><span class="mono" style="font-size:11.5px">${v}</span></div>`).join("")}
+    </div>
+    <div class="sec-h" style="padding:12px 2px 0">Contents</div>
+    ${["@babel","@esbuild","@vitejs","esbuild","typescript","vite","vitest"].map(n=>`<div class="nav-item" style="margin:0">${fic({dir:1})} ${n}</div>`).join("")}
+    </div></div>`;
+  return `<div class="preview" data-m="Preview dock">
+    <div class="pv-h" data-m="Preview header">${fic({ext:"md"})}<span class="t">CHANGELOG.md</span><span class="ibs" title="Pin">${ic("pin","s14")}</span><span class="ibs" title="Close">${ic("x","s14")}</span></div>
+    <div class="pv-body">
+      <div class="pv-frame" data-m="Preview frame"><div class="pv-code">${["<span class='h'># Changelog</span>","","<span class='h'>## 0.9.4 — 2026-09-18</span>","- Tree view inside panes","- MFT name index for Ctrl+F","- SFTP pane provider","- Archive preview cache","","<span class='h'>## 0.9.3 — 2026-09-02</span>","- Tab tint colors","- Pinned tabs","- Drag reorder","- Bulk create overlay","","<span class='h'>## 0.9.2</span>","- Opener rules editor"].map((l,i)=>`<span class="ln">${i+1}</span>${l}`).join("\n")}</div></div>
+      <div class="pv-meta" data-m="Meta grid"><div class="k">Size</div><div class="v">76 KB</div><div class="k">Modified</div><div class="v">2026-09-18 17:39</div><div class="k">Created</div><div class="v">2026-03-02 09:12</div><div class="k">Type</div><div class="v">Markdown</div><div class="k">Owner</div><div class="v">villa</div><div class="k">Attributes</div><div class="v">A · –</div></div>
+      <div class="pv-actions"><span class="btn sm">${ic("ext","s14")} Open</span><span class="btn sm">${ic("pencil","s14")} Edit</span><span class="btn sm ghost">${ic("more","s14")}</span></div>
+    </div>
+  </div>`;
+}
+function bottomdock(){
+  const tr=(icn,t,s,pct,speed,eta,st)=>`<div class="taskrow" ${t.startsWith("Copy")?'data-m="Task row"':""}><span class="ico" style="color:var(--muted)">${ic(icn)}</span><div style="min-width:0"><div class="ttl">${t}</div><div class="sub">${s}</div></div><div><div class="p"><i style="width:${pct}%;${st==="err"?"background:var(--danger)":""}"></i></div><div class="sub" style="margin-top:4px">${pct}% · ${speed}</div></div><div class="sub">${eta}</div><div style="display:flex;gap:2px;justify-content:flex-end"><span class="ibs">${ic(st==="err"?"rot":"x","s14")}</span><span class="ibs">${ic("more","s14")}</span></div></div>`;
+  return `<div class="bottomdock" data-m="Bottom dock">
+    <div class="bd-tabs" data-m="Dock tab strip"><span class="bd-tab on">${ic("watch","s14")} Tasks <span class="b">2</span></span><span class="bd-tab">${ic("search","s14")} Search results</span><span class="bd-tab">${ic("term","s14")} Log</span><span class="sp"></span><span class="ibs">${ic("chd","s14")}</span><span class="ibs">${ic("x","s14")}</span></div>
+    <div class="bd-body">
+      ${tr("copy","Copy 1,204 items → E:\\Backup\\mimi-arena","D:\\MyWords\\VibeCoding\\mimi-arena · node_modules\\@esbuild\\win32-x64",62,"148 MB/s","00:41","")}
+      ${tr("archive","Extract Zebra Legacy Soundsets.zip","E:\\Music\\Installer → E:\\Music\\Installer\\Zebra Legacy",18,"62 MB/s","02:10","")}
+      ${tr("term","cargo +1.98.0 build --release","exit 101 · error[E0425]: cannot find value `ctx`",100,"failed","—","err")}
+    </div>
+  </div>`;
+}
+function statusbar(o={}){
+  const busy=o.busy??true;
+  return `<div class="statusbar" data-m="Status bar">
+    <span class="sb-btn" title="Toggle side dock" data-m="SB button">${ic("panelL","s14")}</span>
+    <span class="sb-sep"></span>
+    <span><span class="sb-num">27</span> items</span><span class="sb-sep"></span>
+    <span>Selected <span class="sb-num">2</span> · <span class="sb-num">76.4 KB</span></span><span class="sb-sep"></span>
+    <span>Folder <span class="sb-num">659.6 MB</span></span>
+    <span class="sb-sp"></span>
+    <span class="sb-msg" style="max-width:420px">Copied 2 items to clipboard</span>
+    <span class="sb-sp"></span>
+    <span class="chip" style="height:18px;font-size:10.5px">VISUAL</span>
+    <span class="chip" style="height:18px;font-size:10.5px;color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)">${ic("shield","s12")} Elevated</span>
+    <span class="sb-sep"></span>
+    <span class="sb-btn ${busy?"on":""}" data-open="activity" title="Activity  Ctrl Shift A" data-m="Activity button">${busy?`<span class="spin"></span>`:ic("watch","s14")} ${busy?`<span>Copying 62%</span><span class="badge">2</span>`:""}</span>
+    <span class="sb-btn" title="Bottom dock" data-tog="bottom">${ic("panelB","s14")}</span>
+    <span class="sb-btn" title="Preview dock" data-tog="preview">${ic("panelR","s14")}</span>
+  </div>`;
+}
+
+/* ============================================================
+   OVERLAYS (one source; used in window + gallery)
+   ============================================================ */
+function dlg({w,h,title,sub="",body,foot,m,icon=""}){
+  return `<div class="dialog surface" style="width:${w}px;${h?`height:${h}px`:""}" data-m="${m}">
+    <div class="dlg-h">${icon}${title}${sub?`<span class="sub">${sub}</span>`:""}<span class="sp"></span><span class="xbtn" data-close>${ic("x","s14")}</span></div>
+    <div class="dlg-b">${body}</div>
+    <div class="dlg-f">${foot}</div></div>`;
+}
+const OV={};
+OV.confirm=()=>dlg({w:400,m:"Dialog S",title:"Move 2 items to the Recycle Bin?",body:`
+  <p style="margin:0 0 12px;color:var(--muted)">You can restore them from the Recycle Bin later.</p>
+  <div class="pv-frame" style="padding:4px">${row(LEFT[12]).replace("sel","")}${row(LEFT[13]).replace("sel","")}</div>`,
+  foot:`<label class="note" style="display:flex;gap:6px;align-items:center;margin-right:auto">${chk(0)} Don't ask again</label><span class="btn" data-close>Cancel</span><span class="btn primary" data-close>Move to Recycle Bin</span>`});
+OV.danger=()=>dlg({w:440,m:"Dialog S+ (danger)",icon:`<span style="color:var(--danger);display:flex">${ic("alert","s20")}</span>`,title:"Permanently delete 2 items?",body:`
+  <div class="alert danger">${ic("alert")}<div><b>This can't be undone.</b> These items won't go to the Recycle Bin.<br><span class="muted">2 files · 76.8 KB total · on D: (NTFS)</span></div></div>
+  <div style="margin-top:12px;font-size:12.5px">${["CHANGELOG.md","CODE_OF_CONDUCT.md"].map(n=>`<div style="height:24px;display:flex;align-items:center;gap:8px">${fic({ext:"md"})} ${n}</div>`).join("")}</div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:12px;font-size:12.5px">${chk(1)} I understand these items will be permanently deleted</label>`,
+  foot:`<span class="btn" data-close>Cancel</span><span class="btn danger" data-close>${ic("trash","s14")} Delete permanently</span>`});
+OV.conflict=()=>dlg({w:640,m:"Dialog L",title:"3 items already exist in “Backup”",sub:"Copy 12 items",body:`
+  <table class="tbl" data-m="Conflict table"><tr><th></th><th>Name</th><th style="text-align:right">Existing</th><th style="text-align:right">Incoming</th><th></th></tr>
+  ${[["AGENTS.md","4 KB · 09-18 18:58","4 KB · 09-30 11:02","newer"],["Cargo.lock","147 KB · 09-18","151 KB · 09-30","newer"],["README.md","4 KB · 09-30","4 KB · 09-18","older"]].map(([n,a,b,t])=>`<tr><td style="width:24px">${chk(1)}</td><td>${fic({ext:n.split(".")[1]})} ${n}</td><td class="mono" style="text-align:right;color:var(--muted)">${a}</td><td class="mono" style="text-align:right">${b}</td><td><span class="chip ${t==="newer"?"on":""}">${t}</span></td></tr>`).join("")}</table>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px">
+  ${[["Replace","Overwrite the existing items",1],["Skip","Keep existing; don't copy these 3",0],["Keep both","Rename incoming: “name (2).ext”",0],["Replace if newer","Only 2 of 3 would be replaced",0]].map(([t,d,on])=>`<label style="display:flex;gap:10px;padding:10px 12px;border:1px solid ${on?"var(--accent)":"var(--border)"};border-radius:8px;background:${on?"var(--accent-soft)":"transparent"}"><span class="radio ${on?"on":""}" style="margin-top:2px"></span><span><b style="font-weight:600">${t}</b><br><span class="note">${d}</span></span></label>`).join("")}</div>`,
+  foot:`<label class="note" style="display:flex;gap:6px;align-items:center;margin-right:auto">${chk(1)} Apply to all conflicts in this operation</label><span class="btn" data-close>Cancel copy</span><span class="btn primary" data-close>Replace 3</span>`});
+OV.openwith=()=>dlg({w:480,m:"Dialog M",title:"Open “CHANGELOG.md” with",body:`
+  <div class="input sm focus" style="margin-bottom:8px">${ic("search","s14")}<span class="ph">Filter openers…</span></div>
+  ${[["edit","Edit","$EDITOR \"$@\"",1],["code","VS Code","code \"$@\"",0],["reveal","Reveal in Explorer","explorer /select,\"$0\"",0],["notepad","Notepad","notepad \"$0\"",0],["sys","System default","ShellExecute (open)",0]].map(([k,n,c,h],i)=>`<div class="ci two ${h?"hl":""}" ${i===0?'data-m="Pick row"':""}><span class="ico">${ic(i===4?"ext":"term","s14")}</span><span class="tx"><b>${n}</b><span>${c}</span></span>${i<4?`<span class="kbd">${i+1}</span>`:""}</div>`).join("")}`,
+  foot:`<label class="note" style="display:flex;gap:6px;align-items:center;margin-right:auto">${chk(0)} Always use for .md</label><span class="btn" data-close>Cancel</span><span class="btn primary" data-close>Open</span>`});
+OV.bulkrename=()=>dlg({w:720,h:560,m:"Dialog L+ (720)",title:"Bulk rename 6 items",body:`
+  <div style="display:flex;gap:8px;align-items:center"><div class="input focus mono" style="flex:1" data-m="Pattern input">{name}_{n:02}.{ext}</div><span class="seg"><span class="on">Pattern</span><span>Find/Replace</span><span>Editor</span></span></div>
+  <div style="display:flex;gap:6px;margin:8px 0 12px;flex-wrap:wrap">${["{name}","{ext}","{n}","{n:02}","{date}","{parent}","{upper}","{lower}"].map(t=>`<span class="chip mono">${t}</span>`).join("")}</div>
+  <table class="tbl"><tr><th style="width:44%">Old name</th><th></th><th>New name</th><th></th></tr>
+  ${[["IMG_4012.JPG","IMG_4012_01.JPG"],["IMG_4013.JPG","IMG_4013_02.JPG"],["IMG_4014.JPG","IMG_4014_03.JPG"],["IMG_4015.JPG","IMG_4015_04.JPG"],["notes.txt","notes_05.txt"],["notes_05.txt","notes_05_06.txt","warn"]].map(([a,b,w])=>`<tr><td class="mono">${a}</td><td style="color:var(--faint)">${ic("right","s14")}</td><td class="mono"><span class="diffnew">${b}</span></td><td>${w?`<span class="chip" style="color:var(--warn)">${ic("alert","s12")} chain</span>`:""}</td></tr>`).join("")}</table>`,
+  foot:`<span class="note" style="margin-right:auto">6 renames · 1 ordering dependency resolved · 0 conflicts</span><span class="btn" data-close>Cancel</span><span class="btn primary" data-close>Rename 6</span>`});
+OV.bulkcreate=()=>dlg({w:480,m:"Dialog M",title:"Create multiple items",sub:"in mimi-arena",body:`
+  <div style="margin-bottom:10px">${seg(["Files","Folders"],0)} <span class="note" style="margin-left:8px">End a line with “/” to make it a folder</span></div>
+  <div class="textarea" style="height:140px" data-m="Editor">src/app.ts\nsrc/lib/\ntests/app.test.ts\nREADME.md</div>
+  <div class="sec-h" style="padding:12px 0 4px">Preview</div>
+  ${[["src/app.ts","new"],["src/lib/","new folder"],["tests/app.test.ts","new + parent"],["README.md","exists — skipped"]].map(([n,s],i)=>`<div style="height:24px;display:flex;align-items:center;gap:8px;font-size:12.5px">${fic({dir:n.endsWith("/"),ext:n.split(".").pop()})}<span class="mono" style="flex:1">${n}</span><span class="note" style="${i===3?"color:var(--warn)":""}">${s}</span></div>`).join("")}`,
+  foot:`<span class="btn" data-close>Cancel</span><span class="btn primary" data-close>Create 3</span>`});
+OV.shell=()=>dlg({w:560,m:"Dialog M+ (560)",icon:ic("term"),title:"Run command",body:`
+  <div style="display:flex;gap:6px;margin-bottom:8px"><span class="chip mono">cwd: D:\\MyWords\\VibeCoding\\mimi-arena</span><span class="chip">2 selected</span></div>
+  <div class="textarea focus" style="height:88px;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)" data-m="Command editor">rg -n "TODO" "$@"<span style="display:inline-block;width:1px;height:16px;background:var(--accent);vertical-align:middle"></span></div>
+  <div class="note" style="margin:6px 0 12px"><span class="mono">$0</span> hovered · <span class="mono">$@</span> selection · <span class="mono">$1…$9</span> nth selected · <span class="kbd">Tab</span> complete from PATH</div>
+  <div style="display:flex;gap:8px;align-items:center;font-size:12.5px">${sw(1)} Capture output (block) <span class="note">— runs as a task; output goes to Activity</span></div>
+  <div class="sec-h" style="padding:12px 0 4px">History</div>
+  ${["cargo +1.98.0 test --locked --offline","git status","explorer ."].map(c=>`<div class="ci" style="height:28px;font:12px var(--mono)">${ic("rot","s12")} ${c}</div>`).join("")}`,
+  foot:`<span class="note" style="margin-right:auto">${kbd("Ctrl Enter")} run</span><span class="btn" data-close>Cancel</span><span class="btn primary" data-close>Run</span>`});
+OV.openers=()=>dlg({w:640,h:480,m:"Dialog L",title:"Opener rules",sub:"5 rules · yazi.toml [opener]",body:`
+  <table class="tbl"><tr><th style="width:24px"></th><th>Name</th><th>Match</th><th>Run</th><th></th></tr>
+  ${[["edit","*.md, *.txt, *.toml","$EDITOR \"$@\""],["play","*.mp3, *.flac","foobar2000 \"$@\""],["image","*.png, *.jpg","mspaint \"$0\""],["pdf","*.pdf","SumatraPDF \"$0\""],["reveal","*","explorer /select,\"$0\""]].map(([n,e,r])=>`<tr><td style="color:var(--faint)">${ic("grip","s14")}</td><td><b>${n}</b></td><td class="mono">${e}</td><td class="mono">${r}</td><td><span class="ibs">${ic("pencil","s14")}</span></td></tr>`).join("")}</table>
+  <div style="display:grid;grid-template-columns:120px 1fr 1fr auto;gap:8px;margin-top:12px"><div class="input sm"><span class="ph">name</span></div><div class="input sm"><span class="ph">*.ext, *.ext</span></div><div class="input sm mono"><span class="ph">command "$@"</span></div><span class="btn sm">${ic("plus","s14")} Add</span></div>`,
+  foot:`<span class="btn ghost" style="margin-right:auto">Open yazi.toml</span><span class="btn" data-close>Close</span>`});
+OV.help=()=>dlg({w:800,h:560,m:"Dialog XL",icon:ic("kbd"),title:"Keyboard shortcuts",body:`
+  <div style="display:flex;gap:16px;height:100%">
+   <div style="width:180px;flex:0 0 180px">${["All","Navigation","Selection","Clipboard","Files","Tabs & panes","Search","View","Yazi only"].map((c,i)=>`<div class="nav-item ${i===1?"on":""}" style="margin:0">${c}</div>`).join("")}</div>
+   <div style="flex:1;min-width:0">
+    <div style="display:flex;gap:8px;margin-bottom:8px"><div class="input sm focus" style="flex:1">${ic("search","s14")}<span class="ph">Search actions or press a key…</span></div>${seg(["Both","Windows","Yazi"],0)}</div>
+    <table class="tbl"><tr><th>Action</th><th>Windows</th><th>Yazi</th></tr>
+    ${[["Back","Alt ←","H"],["Forward","Alt →","L"],["Parent folder","Alt ↑","h"],["Enter folder / open","Enter","l"],["Go to path","Ctrl L","g Space"],["Go home","Alt Home","g h"],["Quick jump","Ctrl Shift O","z"],["Find in folder","Ctrl F","/"],["Filter","Ctrl Shift F","f"],["Toggle hidden","Ctrl H","."]].map(([a,w,y])=>`<tr><td>${a}</td><td>${kbd(w)}</td><td>${kbd(y)}</td></tr>`).join("")}</table>
+   </div></div>`,
+  foot:`<span class="note" style="margin-right:auto">Customize in Settings → Keys</span><span class="btn" data-close>Close</span>`});
+OV.quicklook=()=>`<div class="dialog surface" style="width:760px;height:540px" data-m="Quick look">
+  <div class="dlg-h" style="height:44px;flex-basis:44px;font-size:13px">${fic({ext:"jpg"})} sunset-zebra.jpg <span class="sub">3 / 14</span><span class="sp"></span><span class="xbtn">${ic("left","s14")}</span><span class="xbtn">${ic("right","s14")}</span><span class="btn sm">${ic("ext","s14")} Open</span><span class="xbtn" data-close>${ic("x","s14")}</span></div>
+  <div class="ql-img"><div class="fake-img"></div></div>
+  <div class="cmd-foot" style="height:32px"><span class="mono">3840 × 2560 · 2.4 MB · JPEG</span><span class="sp"></span><span>${kbd("Space")} close</span><span>${kbd("← →")} prev/next</span></div></div>`;
+OV.recycle=()=>dlg({w:640,h:440,m:"Dialog L",icon:ic("trash"),title:"Recycle Bin",body:`
+  <div style="display:flex;gap:8px;margin-bottom:8px">${seg(["System (12)","App soft-delete (3)"],0)}<div class="input sm" style="flex:1">${ic("search","s14")}<span class="ph">Filter</span></div></div>
+  <table class="tbl"><tr><th></th><th>Name</th><th>Original location</th><th style="text-align:right">Deleted</th><th style="text-align:right">Size</th></tr>
+  ${[["old-notes.md","D:\\MyWords","09-30 11:02","12 KB"],["build-t169.log","D:\\…\\DuckCommander","09-29 22:40","88 KB"],["Rewinder (copy)","E:\\Music\\Installer","09-28 20:11","1.2 GB"],["thumb.db","C:\\Users\\villa\\Pictures","09-27 08:15","4 KB"]].map(([n,o,d,s],i)=>`<tr><td style="width:24px">${chk(i===2)}</td><td>${fic({dir:i===2,ext:n.split(".").pop()})} ${n}</td><td class="mono" style="color:var(--muted)">${o}</td><td class="mono" style="text-align:right">${d}</td><td class="mono" style="text-align:right">${s}</td></tr>`).join("")}</table>`,
+  foot:`<span class="btn" style="color:var(--danger);margin-right:auto">Empty Recycle Bin…</span><span class="btn">Delete permanently</span><span class="btn primary" data-close>${ic("rot","s14")} Restore 1</span>`});
+
+/* --- command family --- */
+OV.palette=()=>`<div class="cmd surface" data-m="Command palette">
+  <div class="cmd-in" data-m="Palette input">${ic("search")}<span class="scope">${ic("cmd","s12")} Commands</span><span class="q">new f<span class="caret"></span></span><span class="kbd">Esc</span></div>
+  <div class="cmd-list">
+   <div class="cmd-g">Best match</div>
+   ${[["folderplus","<em>New f</em>older","Create","Ctrl Shift N",1],["fileplus","<em>New f</em>ile","Create","Ctrl Alt N"],["fileplus","Bulk create <em>f</em>iles…","Create",""]].map(([i,t,c,k,h],ix)=>`<div class="ci ${h?"hl":""}" ${ix===0?'data-m="Palette row"':""}><span class="ico">${ic(i,"s14")}</span><span class="tx"><b>${t}</b></span><span class="note">${c}</span>${k?kbd(k):""}</div>`).join("")}
+   <div class="cmd-g">Recent</div>
+   ${[["layout","Add pane right","Layout",""],["globe","Connect to nas.local","Remote",""],["eyeoff","Toggle hidden items","View","Ctrl H"],["sliders","Open settings: Appearance","Settings","Ctrl ,"]].map(([i,t,c,k])=>`<div class="ci"><span class="ico">${ic(i,"s14")}</span><span class="tx"><b>${t}</b></span><span class="note">${c}</span>${k?kbd(k):""}</div>`).join("")}
+  </div>
+  <div class="cmd-foot" data-m="Hint footer"><span>${kbd("↑ ↓")} navigate</span><span>${kbd("Enter")} run</span><span>${kbd("Tab")} switch scope</span><span class="sp"></span><span>&gt; commands · @ jump · / files</span></div></div>`;
+OV.jump=()=>`<div class="cmd surface" data-m="Quick jump">
+  <div class="cmd-in">${ic("search")}<span class="scope">${ic("right","s12")} Jump</span><span class="q">vib<span class="caret"></span></span><span class="kbd">Esc</span></div>
+  <div class="cmd-list">
+  ${[["VibeCoding","D:\\MyWords\\<em>Vib</em>eCoding",96,1],["mimi-arena","D:\\MyWords\\VibeCoding\\mimi-arena",72],["DuckCommander","D:\\MyWords\\VibeCoding\\DuckCommander",64],["vibes-2025","E:\\Music\\Projects\\vibes-2025",18],["vibrato-tests","D:\\Temp\\vibrato-tests",6]].map(([n,p,f,h],i)=>`<div class="ci two ${h?"hl":""}" ${i===0?'data-m="Jump row"':""}><span class="ico">${fic({dir:1})}</span><span class="tx"><b>${i===0?"<em>Vib</em>eCoding":n}</b><span>${p}</span></span><span style="width:48px" title="frecency"><span class="meter" style="margin:0"><i style="width:${f}%;background:var(--accent);opacity:1"></i></span></span></div>`).join("")}
+  </div>
+  <div class="cmd-foot"><span>${kbd("Enter")} open in pane</span><span>${kbd("Ctrl Enter")} new tab</span><span>${kbd("Shift Enter")} other pane</span><span class="sp"></span><span>ranked by frecency</span></div></div>`;
+OV.search=()=>`<div class="cmd surface" style="width:680px" data-m="File search">
+  <div class="cmd-in">${ic("search")}<span class="scope">${ic("hdd","s12")} D:\\ — MFT index</span><span class="q">zebra pdf<span class="caret"></span></span><span class="spin"></span></div>
+  <div style="display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border)"><span class="chip on">All</span><span class="chip">Folders</span><span class="chip">Files</span><span class="chip">.pdf</span><span class="chip">Modified ▾</span><span class="chip">Size ▾</span><span style="flex:1"></span><span class="chip">${ic("filter","s12")} Contents (rg)</span></div>
+  <div class="cmd-list" style="max-height:360px">
+  ${[["ZEBRA LEGACY - About The Soundsets.pdf","E:\\Music\\Installer","1.6 MB",1],["ZEBRA LEGACY - How To Install.pdf","E:\\Music\\Installer","38 KB"],["Zebra2 Manual.pdf","E:\\Music\\Installer\\01 Zebra2","4.2 MB"],["zebra-presets-index.pdf","D:\\MyWords\\Notes","210 KB"],["Zebra Legacy Soundsets","E:\\Music\\Installer","folder"]].map(([n,p,s,h],i)=>`<div class="ci two ${h?"hl":""}" ${i===0?'data-m="Result row"':""}><span class="ico">${fic({dir:s==="folder",ext:"pdf"})}</span><span class="tx"><b>${n.replace(/(zebra)/i,"<em>$1</em>").replace(/(pdf)/i,"<em>$1</em>")}</b><span>${p}</span></span><span class="mono note">${s}</span></div>`).join("")}
+  </div>
+  <div class="cmd-foot"><span>5 of 5 · 18 ms</span><span class="sp"></span><span>${kbd("Enter")} reveal</span><span>${kbd("Ctrl Enter")} open as pane</span><span>${kbd("Alt Enter")} open</span></div></div>`;
+OV.whichkey=()=>`<div class="wk surface" data-m="Which-key sheet">
+  <div class="wk-h"><span class="kbd" style="color:var(--accent);font-weight:700">g</span> <b>Go to…</b><span class="sp"></span><span class="note">${kbd("Esc")} cancel</span></div>
+  <div class="wk-grid">${[["h","Home"],["c","Config"],["d","Downloads"],["D","Desktop"],["t","Temp"],["r","Recycle Bin"],["Space","Path…"],["g","Top of list"],["e","Bottom of list"],["1–6","Pane 1–6"],["n","Next tab"],["p","Prev tab"]].map(([k,l])=>`<div><span class="kbd">${k}</span>${l}</div>`).join("")}</div></div>`;
+
+/* --- floating windows --- */
+const SETTABS=[["Appearance","palette"],["Behavior","sliders"],["Menus","menu"],["Keys","kbd"],["Advanced","term"],["About","info"]];
+function settingsPage(t){
+  const row=(b,s,ctl,m)=>`<div class="set-row" ${m?`data-m="${m}"`:""}><div class="lab"><b>${b}</b>${s?`<span>${s}</span>`:""}</div>${ctl}</div>`;
+  const grp=(h,inner)=>`<div class="set-group"><div class="gh">${h}</div>${inner}</div>`;
+  if(t===0){
+    if(SETSUB==="editor"){
+      const fam=familyById(ACTIVE.fam);
+      return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="btn sm ghost" data-setback>${ic("left","s14")} Themes</span></div>
+      <h2 class="set-page-h">Edit “${fam.name}” · ${ACTIVE.mode==="light"?"Light":"Dark"}</h2>
+      <p class="set-page-d">Seeds drive everything else. Override any derived token; a dot marks overridden tokens. Changes apply live.</p>
+      <div class="set-group" style="padding:0 14px 8px" data-m="Token editor">${colorEditorHTML()}</div>
+      ${grp("Icons",iconStyleHTML())}`;
+    }
+    const cards=allFamilies().map(f=>{const v=resolve(f.id,ACTIVE.mode),on=f.id===ACTIVE.fam;
+      return `<div class="theme-card ${on?"on":""}" data-fam="${f.id}"><div class="tp" style="background:${v.bg}"><div class="a" style="background:${v.chrome}"></div><div class="b"><div class="s" style="background:${v.surface}"></div><div class="m">${[70,50,85,40].map((w,i)=>`<i style="width:${w}%;background:${i===1?v.accent:v["border-strong"]}"></i>`).join("")}</div></div></div><div class="tn"><span>${f.name}</span><span style="display:flex;gap:6px;align-items:center">${["light","dark"].map(m=>{const x=resolve(f.id,m);return `<i data-variant="${f.id}:${m}" title="${m}" style="width:12px;height:12px;border-radius:50%;background:${x.bg};box-shadow:inset 0 0 0 3px ${x.accent},0 0 0 1px ${x["border-strong"]};cursor:pointer;${on&&ACTIVE.mode===m?"outline:2px solid var(--accent);outline-offset:1px":""}"></i>`}).join("")}<a data-setedit="${f.id}">Edit</a></span></div></div>`;}).join("");
+    return `<h2 class="set-page-h">Appearance</h2><p class="set-page-d">Theme, fonts and density. Changes apply immediately.</p>
+    ${grp(`Theme <span style="flex:1"></span><span class="btn sm ghost" data-act="import">${ic("upload","s14")} Import</span><span class="btn sm ghost" data-act="duplicate">${ic("plus","s14")} New from current</span>`,`<div class="themes" data-m="Theme grid">${cards}</div>`)}
+    ${grp("Mode",row("Color mode","Each theme has a light and a dark variant",`<span class="seg">${["light","dark"].map(m=>`<span class="${ACTIVE.mode===m?"on":""}" data-mode="${m}">${m==="light"?"Light":"Dark"}</span>`).join("")}<span>Follow Windows</span></span>`,"Settings row")+row("Accent","Seed color of the active variant",`<span class="accents">${[ "accent","ok","warn","danger","folder"].map((k,i)=>`<i class="${i===0?"on":""}" title="${k}" style="background:var(--${k})"></i>`).join("")}</span>`)+row("Workspace tab style","",seg(["Browser","Segmented","Underline"],0)))}
+    ${grp("Fonts & size",row("Interface size","Minimum 12 px, maximum 22 px",`<span class="stepper"><span>${ic("minus","s12")}</span><b>13 px</b><span>${ic("plus","s12")}</span></span>`)+row("CJK font","Used for Chinese, Japanese and Korean glyphs",`<span class="select">微软雅黑 UI<span class="sp"></span>${ic("chd","s12")}</span>`)+row("Latin font","",`<span style="display:flex;gap:8px;align-items:center"><label class="note" style="display:flex;gap:6px;align-items:center">${chk(0)} Same as CJK</label><span class="select">Segoe UI Variable<span class="sp"></span>${ic("chd","s12")}</span></span>`)+row("Monospace font","Sizes, dates, paths and code previews",`<span class="select">Cascadia Mono<span class="sp"></span>${ic("chd","s12")}</span>`)+row("List density","Row height 22 / 26 / 32 px",seg(["Compact","Default","Comfortable"],1)))}`;
+  }
+  if(t===1) return `<h2 class="set-page-h">Behavior</h2><p class="set-page-d">How clicks, drags and deletes behave.</p>
+    ${grp("Mouse",row("Single click on an item","Double-click always opens",seg(["Select","Open"],0))+row("Drag between panes","Drag onto a folder still follows Windows defaults (Shift = move, Ctrl = copy)",seg(["Copy","Move"],0))+row("Middle-click a folder","",seg(["New tab","Other pane"],0)))}
+    ${grp("Safety",row("Delete key","Shift+Delete always asks before a permanent delete",seg(["Recycle","Ask first"],0))+row("Confirm before closing a tab with running tasks","",sw(1))+row("Show a toast when a background task finishes","",sw(1)))}
+    ${grp("Startup",row("Launch privileges","Admin can read protected folders; needs UAC",seg(["Standard user","Administrator"],0))+row("Restore last session","Tabs, panes, and dock sizes",sw(1)))}`;
+  if(t===2) return `<h2 class="set-page-h">Menus</h2><p class="set-page-d">Choose and order context-menu items. Drag ⋮⋮ to reorder.</p>
+    ${grp("Source",row("Use the Windows shell menu","Show the full Explorer menu instead of the app menu",sw(0)))}
+    <div class="set-group"><table class="tbl" data-m="Menu table"><tr><th style="width:28px"></th><th>Item</th><th>Category</th><th>Shows for</th><th style="text-align:right">On</th></tr>
+    ${[["ext","Open","Open","Files & folders",1],["pencil","Rename","Edit","Files & folders",1],["copy","Copy","Clipboard","Files & folders",1],["cut","Cut","Clipboard","Files & folders",1],["paste","Paste","Clipboard","Blank area",1],["trash","Move to Recycle Bin","Edit","Files & folders",1],["term","Open with…","Open","Files",1],["","— separator —","","",2],["more","Show Windows menu…","Shell","All",1],["folderplus","New folder","Create","Blank area",1],["info","Properties","Shell","All",1],["eye","Preview","Open","Files",0]].map(([i,n,c,a,on])=>`<tr><td style="color:var(--faint)">${ic("grip","s14")}</td><td>${i?ic(i,"s14"):""} ${n}</td><td class="muted">${c}</td><td class="muted">${a}</td><td style="text-align:right">${on===2?`<span class="ibs" style="display:inline-grid;color:var(--danger)">${ic("x","s14")}</span>`:sw(on)}</td></tr>`).join("")}</table></div>`;
+  if(t===3) return `<h2 class="set-page-h">Keys</h2><p class="set-page-d">Windows shortcuts always work. Turn on the Yazi profile to add Vim-style bindings on top.</p>
+    <div style="display:flex;gap:8px;margin-bottom:12px"><div class="input sm" style="flex:1">${ic("search","s14")}<span class="ph">Search 142 actions</span></div>${seg(["Windows","Windows + Yazi"],1)}</div>
+    <div class="set-group"><table class="tbl" data-m="Keymap table"><tr><th>Action</th><th>Windows</th><th>Yazi</th><th></th></tr>
+    ${[["Command palette","Ctrl P",": "],["Quick jump","Ctrl Shift O","z"],["Find files","Ctrl F","/"],["Rename","F2","r"],["Move to Recycle Bin","Delete","d"],["Delete permanently","Shift Delete","D"],["Copy","Ctrl C","y"],["Paste","Ctrl V","p"],["Toggle hidden","Ctrl H","."],["New tab","Ctrl T","t"],["Close tab","Ctrl W","q"],["Split right","Ctrl \\","w l"]].map(([a,w,y])=>`<tr><td>${a}</td><td>${kbd(w)}</td><td>${kbd(y)}</td><td style="text-align:right"><span class="ibs" style="display:inline-grid">${ic("pencil","s12")}</span></td></tr>`).join("")}</table></div>`;
+  if(t===4) return `<h2 class="set-page-h">Advanced</h2><p class="set-page-d">yazi.toml options and external tools.</p>
+    ${grp("yazi.toml · [mgr]",row("Show hidden (dot) files","",sw(0))+row("Directories first","",sw(1))+row("Sort by","",`<span class="select" style="width:160px">alphabetical<span class="sp"></span>${ic("chd","s12")}</span>`)+row("Reverse order","",sw(0))+row("Line mode","Extra column next to the name",`<span class="select" style="width:160px">none<span class="sp"></span>${ic("chd","s12")}</span>`)+row("Reload configuration","Re-read yazi.toml, keymap.toml and theme.toml",`<span class="btn sm">${ic("rot","s14")} Reload</span>`))}
+    ${grp("Dependencies",[["fd","Name search","Available",1],["rg","Content search","Available",1],["pdftoppm / mutool","PDF preview","Install poppler-utils or mupdf-tools to render PDFs",0],["ffmpeg","Video thumbnails","Missing — falls back to system thumbnails",0],["OpenSSH ssh / sftp","Remote","Available",1]].map(([n,d,s,ok])=>row(`<span style="display:flex;gap:8px;align-items:center"><span class="dot ${ok?"ok":"warn"}"></span>${n}</span>`,d,`<span class="note" style="max-width:260px;text-align:right;${ok?"":"color:var(--warn)"}">${s}</span>`)).join(""))}`;
+  return `<div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:32px 0 16px">
+    <div style="width:64px;height:64px;border-radius:16px;background:var(--surface);display:grid;place-items:center;border:1px solid var(--border)" data-m="App icon">${OWL.replace('width="20" height="20"','width="36" height="36"')}</div>
+    <h2 style="margin:12px 0 2px;font-size:18px">OwlCommander</h2><div class="muted mono" style="font-size:12px">0.9.3 · x64 · built 2026-09-18 · Yazi 25.x engine</div>
+    <div class="alert info" style="margin:16px 0;width:420px;text-align:left">${ic("down")}<div><b>0.9.4 is available.</b><br><span class="muted">Tree view in panes, MFT search, SFTP panes.</span></div><span class="btn sm primary" style="margin-left:auto">Update</span></div>
+    <div style="display:flex;gap:8px"><span class="btn sm">Release notes</span><span class="btn sm">Third-party notices</span><span class="btn sm">Open data folder</span></div></div>`;
+}
+OV.settings=(t=0)=>`<div class="fwin surface" style="width:880px;height:600px" data-m="Settings window">
+  <div class="fw-title" data-m="Float titlebar">${ic("sliders")} Settings<span class="sp"></span><div class="input sm" style="width:220px;font-weight:400">${ic("search","s14")}<span class="ph">Search settings</span></div><span class="xbtn" data-close>${ic("x","s14")}</span></div>
+  <div class="fw-body">
+    <div class="set-nav" data-m="Settings nav">${SETTABS.map(([n,i],ix)=>`<div class="ni ${ix===t?"on":""}" data-settab="${ix}" ${ix===0?'data-m="Nav item"':""}>${ic(i)} ${n}</div>`).join("")}</div>
+    <div class="set-content" data-m="Content">${settingsPage(t)}</div>
+  </div>
+  <div class="fw-foot" data-m="Float footer"><span class="note">${ic("checksq","s12")} Saved to <span class="mono">%APPDATA%\\OwlCommander\\app-settings.json</span></span><span class="sp"></span><span class="btn sm">Reset this page</span><span class="btn sm primary" data-close>Done</span></div>
+</div>`;
+OV.remote=()=>`<div class="fwin surface" style="width:820px;height:600px" data-m="Remote window">
+  <div class="fw-title">${ic("globe")} Remote / SFTP <span class="chip" style="color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent);font-weight:500"><span class="dot ok"></span> Connected · nas.local</span><span class="sp"></span><span class="xbtn" data-close>${ic("x","s14")}</span></div>
+  <div class="fw-body">
+    <div class="set-nav" style="width:220px;flex-basis:220px" data-m="Bookmarks">
+      <div class="g" style="padding-top:4px;display:flex;justify-content:space-between">Bookmarks <span>${ic("plus","s12")}</span></div>
+      ${[["nas.local","villa@nas.local:22",1],["build-box","ci@10.0.0.12:2222"],["vps-tokyo","root@203.0.113.4"]].map(([n,a,on])=>`<div class="ni ${on?"on":""}" style="height:44px;align-items:center">${ic("server")}<span style="display:flex;flex-direction:column;min-width:0"><span>${n}</span><span class="mono note" style="font-weight:400;font-size:11px">${a}</span></span></div>`).join("")}
+    </div>
+    <div style="flex:1;display:flex;flex-direction:column;min-width:0">
+      <div style="padding:14px 16px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:48px 1fr 40px 72px;gap:8px 10px;align-items:center;font-size:12px" data-m="Connection form">
+        <span class="muted">Host</span><div class="input sm mono">nas.local</div><span class="muted">Port</span><div class="input sm mono">22</div>
+        <span class="muted">User</span><div class="input sm mono">villa</div><span class="muted">Auth</span>${seg(["Key","Pass"],0)}
+        <span class="muted">Key</span><div class="input sm mono" style="grid-column:span 3">C:\\Users\\villa\\.ssh\\id_ed25519 <span style="margin-left:auto" class="note">Browse…</span></div>
+        <span class="muted">Path</span><div class="input sm mono" style="grid-column:span 2">/volume1/music</div><span class="btn sm">Disconnect</span>
+      </div>
+      <div style="flex:1;overflow:auto">
+        <table class="tbl"><tr><th>Name</th><th style="text-align:right">Size</th><th style="text-align:right">Modified</th><th>Perms</th></tr>
+        ${[["..",""],["Albums","","2026-09-20","drwxr-xr-x",1],["Stems","","2026-09-18","drwxr-xr-x",1],["mixdown-v3.wav","412 MB","2026-09-30","-rw-r--r--"],["mixdown-v2.wav","409 MB","2026-09-28","-rw-r--r--"],["notes.txt","2 KB","2026-09-28","-rw-r--r--"]].map(([n,s,d,p,dir])=>`<tr><td>${n===".."?ic("up","s14"):fic({dir,ext:n.split(".").pop()})} ${n}</td><td class="mono" style="text-align:right">${s}</td><td class="mono" style="text-align:right">${d||""}</td><td class="mono muted">${p||""}</td></tr>`).join("")}</table>
+      </div>
+      <div style="height:48px;flex:0 0 48px;display:flex;gap:8px;align-items:center;padding:0 16px;border-top:1px solid var(--border)"><span class="muted" style="font-size:12px">Batch</span><div class="input sm mono" style="flex:1"><span class="ph">get mixdown-v3.wav D:\\Downloads</span></div><span class="btn sm">Run</span></div>
+    </div>
+  </div>
+  <div class="fw-foot"><span class="note">Tip: open <span class="mono">sftp://nas.local/volume1</span> in any pane's path bar to browse it as a pane.</span><span class="sp"></span><span class="btn sm">${ic("split","s14")} Open as pane</span><span class="btn sm primary">${ic("down","s14")} Download selected</span></div>
+</div>`;
+
+/* --- activity + toasts + menus --- */
+function activity(tab=0){
+  return `<div class="activity surface" data-m="Activity center">
+  <div class="ac-h" data-m="AC header"><span class="t">Activity</span><span class="sp"></span><span class="btn sm ghost">Cancel all</span><span class="xbtn" title="Open in bottom dock">${ic("panelB","s14")}</span><span class="xbtn" data-close>${ic("x","s14")}</span></div>
+  <div class="ac-tabs">${seg(["Running · 2","History"],tab)}</div>
+  <div class="ac-body">
+  ${tab===0?`
+   <div class="tcard" data-m="Task card"><div class="r1">${ic("copy","s14")}<span class="t">Copy 1,204 items → E:\\Backup</span><span class="mono note">62%</span><span class="ibs" title="Pause">${ic("minus","s12")}</span><span class="ibs" title="Cancel">${ic("x","s12")}</span></div><div class="p"><i style="width:62%"></i></div><div class="r3"><span>node_modules\\@esbuild\\win32-x64</span><span class="mono">148 MB/s · 00:41</span></div></div>
+   <div class="tcard"><div class="r1">${ic("archive","s14")}<span class="t">Extract Zebra Legacy.zip</span><span class="mono note">18%</span><span class="ibs">${ic("x","s12")}</span></div><div class="p"><i style="width:18%"></i></div><div class="r3"><span>Patches/Bass/…</span><span class="mono">62 MB/s · 02:10</span></div></div>
+   <div class="tcard err"><div class="r1" style="color:var(--danger)">${ic("errc","s14")}<span class="t" style="color:var(--text)">cargo +1.98.0 build --release</span><span class="btn sm">Retry</span></div><pre>error[E0425]: cannot find value \`ctx\` in this scope
+  --> app/crates/yazi-gui-app/src/main.rs:812:21
+exit status 101</pre></div>`:`
+   <div class="evt-day">Today</div>
+   ${[["okc","ok","Moved 2 items to Recycle Bin","mimi-arena","14:22",1],["okc","ok","Copied 38 files → E:\\Backup","1.2 GB in 9 s","14:10"],["errc","err","Access denied: C:\\System Volume Information","Listing failed","13:58"],["info","info","Update 0.9.4 available","Click the owl to install","13:02"],["alert","warn","3 conflicts skipped","Copy to Backup","12:44"]].map(([i,c,t,s,tm,u],ix)=>`<div class="evt" ${ix===0?'data-m="Event row"':""}><span style="color:var(--${c==="err"?"danger":c==="info"?"accent":c})">${ic(i)}</span><span class="tx"><b>${t}</b><span>${s}</span></span>${u?`<span class="btn sm ghost" style="color:var(--accent)">Undo</span>`:""}<span class="tm">${tm}</span></div>`).join("")}
+   <div class="evt-day">Yesterday</div>
+   <div class="evt"><span style="color:var(--ok)">${ic("okc")}</span><span class="tx"><b>Extracted Zebra2.zip</b><span>412 files</span></span><span class="tm">22:40</span></div>`}
+  </div></div>`;
+}
+function toasts(){
+  return `<div class="toasts" data-m="Toast stack">
+   <div class="toast surface ok" data-m="Toast">${ic("okc","s20")}<div class="tx"><b>Moved 2 items to Recycle Bin</b><span>CHANGELOG.md, CODE_OF_CONDUCT.md</span><div class="acts"><span class="btn sm">Undo</span></div></div><span class="xbtn">${ic("x","s14")}</span><span class="life"></span></div>
+   <div class="toast surface info">${ic("down","s20")}<div class="tx"><b>Copy finished</b><span>1,204 items · 3.8 GB in 26 s</span><div class="acts"><span class="btn sm">Show in pane</span></div></div><span class="xbtn">${ic("x","s14")}</span><span class="life" style="width:30%"></span></div>
+   <div class="toast surface err">${ic("errc","s20")}<div class="tx"><b>Couldn't delete “thumbs.db”</b><span>The file is open in another program.</span><div class="acts"><span class="btn sm">Retry</span><span class="btn sm ghost">Details</span></div></div><span class="xbtn">${ic("x","s14")}</span></div>
+  </div>`;
+}
+function ctxmenu(x,y){
+  return `<div class="menu surface" style="left:${x}px;top:${y}px" data-m="Context menu">
+   <div class="mi def hl" data-m="Menu item">${ic("ext","s14")}<span class="l">Open</span><span class="sc">Enter</span></div>
+   <div class="mi">${ic("term","s14")}<span class="l">Open with</span>${ic("chr","s12")}</div>
+   <div class="mi">${ic("eye","s14")}<span class="l">Quick look</span><span class="sc">Space</span></div>
+   <div class="msep"></div>
+   <div class="mi">${ic("cut","s14")}<span class="l">Cut</span><span class="sc">Ctrl X</span></div>
+   <div class="mi">${ic("copy","s14")}<span class="l">Copy</span><span class="sc">Ctrl C</span></div>
+   <div class="mi dis">${ic("paste","s14")}<span class="l">Paste into folder</span><span class="sc">Ctrl V</span></div>
+   <div class="mi">${ic("doc","s14")}<span class="l">Copy path</span>${ic("chr","s12")}</div>
+   <div class="msep"></div>
+   <div class="mi">${ic("pencil","s14")}<span class="l">Rename</span><span class="sc">F2</span></div>
+   <div class="mi">${ic("link","s14")}<span class="l">Create link</span>${ic("chr","s12")}</div>
+   <div class="mi">${ic("archive","s14")}<span class="l">Compress to .zip</span></div>
+   <div class="msep"></div>
+   <div class="mi">${ic("trash","s14")}<span class="l">Move to Recycle Bin</span><span class="sc">Del</span></div>
+   <div class="mi danger">${ic("x","s14")}<span class="l">Delete permanently…</span><span class="sc">Shift Del</span></div>
+   <div class="msep"></div>
+   <div class="mi">${ic("more","s14")}<span class="l">Show Windows menu</span><span class="sc">Shift F10</span></div>
+   <div class="mi">${ic("info","s14")}<span class="l">Properties</span><span class="sc">Alt Enter</span></div>
+  </div>`;
+}
+function tabmenu(x,y){
+  const hues=[0,25,45,90,150,190,220,275];const rows=[30,45,58,70,82];
+  return `<div class="menu surface" style="left:${x}px;top:${y}px;min-width:240px" data-m="Tab menu">
+   <div class="mi">${ic("pencil","s14")}<span class="l">Rename tab</span><span class="sc">F2</span></div>
+   <div class="mi">${ic("pin","s14")}<span class="l">Pin tab</span></div>
+   <div class="mi">${ic("copy","s14")}<span class="l">Duplicate tab</span></div>
+   <div class="msep"></div>
+   <div class="mhead">Tint</div>
+   <div class="tint-grid" data-m="Tint grid">${rows.map(l=>hues.map((h,i)=>`<i class="${l===58&&i===4?"on":""}" style="background:hsl(${h} ${l>75?55:70}% ${100-l}%)"></i>`).join("")).join("")}</div>
+   <div class="mi">${ic("x","s14")}<span class="l">Clear tint</span></div>
+   <div class="msep"></div>
+   <div class="mi">${ic("x","s14")}<span class="l">Close tab</span><span class="sc">Ctrl W</span></div>
+   <div class="mi">${ic("x","s14")}<span class="l">Close other tabs</span></div>
+  </div>`;
+}
+function layoutmenu(x,y){
+  return `<div class="menu surface" style="left:${x}px;top:${y}px" data-m="Dropdown menu">
+   <div class="mhead">Add pane</div>
+   <div class="mi">${ic("left","s14")}<span class="l">Left</span><span class="sc">Ctrl Alt ←</span></div>
+   <div class="mi hl">${ic("right","s14")}<span class="l">Right</span><span class="sc">Ctrl \\</span></div>
+   <div class="mi">${ic("up","s14")}<span class="l">Above</span></div>
+   <div class="mi dis">${ic("chd","s14")}<span class="l">Below</span><span class="sc">max 6 panes</span></div>
+   <div class="msep"></div>
+   <div class="mi">${ic("x","s14")}<span class="l">Close pane</span></div>
+   <div class="mi">${ic("split","s14")}<span class="l">Equalize panes</span></div>
+   <div class="msep"></div>
+   <div class="mi">${ic("panelL","s14")}<span class="l">Side dock</span>${chk(1)}</div>
+   <div class="mi">${ic("panelR","s14")}<span class="l">Preview dock</span>${chk(0)}</div>
+   <div class="mi">${ic("panelB","s14")}<span class="l">Bottom dock</span>${chk(0)}</div>
+  </div>`;
+}
+function crumbmenu(x,y){
+  return `<div class="menu surface" style="left:${x}px;top:${y}px;min-width:200px" data-m="Breadcrumb menu">
+   <div class="mhead">VibeCoding</div>
+   ${["DuckCommander","mimi-arena","owl-site","playground","prototypes"].map((n,i)=>`<div class="mi ${i===1?"hl":""}">${fic({dir:1})}<span class="l">${n}</span>${i===1?ic("checksq","s12").replace(P.checksq,"M5 12l5 5 9-10"):""}</div>`).join("")}
+  </div>`;
+}
+
+/* ============================================================
+   MAIN WINDOW
+   ============================================================ */
+const state={side:true,rail:false,preview:true,bottom:false,chooser:false,dens:1,overlay:null,settab:0};
+function renderWindow(){
+  const densCls=["dens-compact","","dens-comfy"][state.dens];
+  document.getElementById("winwrap").innerHTML=`<div class="win app ${densCls}" id="win">
+   ${titlebar()}
+   ${toolbar()}
+   ${state.chooser?`<div class="chooser" data-m="Chooser banner">${ic("alert","s14")}<b>Chooser mode</b><span class="muted">— pick a file and press Enter to return it to the caller. Esc cancels.</span><span class="sp"></span><span class="btn sm">Cancel</span><span class="btn sm primary">Choose</span></div>`:""}
+   <div class="wbody">
+     ${state.side?(state.rail?`<div class="rail" data-m="Rail">${["desk","home","down","hdd","server","trash"].map(i=>`<div class="tbtn">${ic(i)}</div>`).join("")}</div>`:sidedock()):""}
+     ${state.side?`<div class="vsplit" data-m="Splitter"></div>`:""}
+     <div class="center">
+       <div class="panes">
+         ${pane(LEFT,["MyWords","VibeCoding","mimi-arena"],{active:true,drive:"D:"})}
+         <div class="vsplit"></div>
+         ${pane(RIGHT,["Music","Installer"],{drive:"E:",m:false})}
+       </div>
+       ${state.bottom?`<div class="hsplit"></div>${bottomdock()}`:""}
+     </div>
+     ${state.preview?`<div class="vsplit"></div>${preview()}`:""}
+   </div>
+   ${statusbar()}
+   <div class="layer" id="layer">${overlayHTML(state.overlay)}</div>
+  </div>`;
+  fit(); measure();
+}
+function overlayHTML(o){
+  if(!o) return "";
+  if(o.k==="ctx") return ctxmenu(o.x,o.y);
+  if(o.k==="tabmenu") return tabmenu(o.x,o.y);
+  if(o.k==="activity") return activity(o.tab||0);
+  if(o.k==="toasts") return toasts();
+  if(o.k==="settings") return `<div class="scrim" data-close></div>`+OV.settings(state.settab);
+  if(o.k==="whichkey") return OV.whichkey();
+  return `<div class="scrim" data-close></div>`+OV[o.k]();
+}
+function open(k,extra={}){state.overlay={k,...extra};renderWindow();}
+function close(){state.overlay=null;renderWindow();}
+
+/* scale */
+let fitMode=true;
+function fit(){
+  const host=document.getElementById("winhost"),wrap=document.getElementById("winwrap");
+  const W=1442,H=902; const s=fitMode?Math.min(1,host.clientWidth/W):1;
+  wrap.style.transform=`scale(${s})`; wrap.dataset.s=s;
+  host.style.height=(H*s)+"px"; wrap.style.width=W+"px";
+  host.style.overflowX=fitMode?"hidden":"auto";
+}
+
+/* events in window */
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-tog],[data-open],[data-close],[data-settab],[data-gset]");
+  if(!t) {return;}
+  if(t.dataset.settab!==undefined){
+    state.settab=+t.dataset.settab; SETSUB=null;
+    if(t.closest("#win")) renderWindow(); else gallerySettings(state.settab);
+    return;
+  }
+  if(t.dataset.gset!==undefined){SETSUB=null;gallerySettings(+t.dataset.gset);return;}
+  if(t.dataset.close!==undefined && t.closest("#win")){close();return;}
+  if(t.dataset.tog){
+    const k=t.dataset.tog;
+    if(k==="dens") state.dens=(state.dens+1)%3; else state[k]=!state[k];
+    if(k==="rail"&&state.rail) state.side=true;
+    renderWindow();return;
+  }
+  if(t.dataset.open){
+    const k=t.dataset.open;
+    if(t.closest("#win")===null && t.closest("#demoBar")===null) return;
+    if(k==="ctx") open("ctx",{x:420,y:300});
+    else if(state.overlay&&state.overlay.k===k&&k==="activity") close();
+    else open(k);
+  }
+});
+document.addEventListener("contextmenu",e=>{
+  const win=document.getElementById("win"); if(!win||!win.contains(e.target)) return;
+  e.preventDefault();
+  const s=+document.getElementById("winwrap").dataset.s||1, r=win.getBoundingClientRect();
+  let x=(e.clientX-r.left)/s, y=(e.clientY-r.top)/s;
+  const isTab=e.target.closest(".wtab");
+  const mh=isTab?360:520, mw=isTab?240:260;
+  x=Math.min(x,1440-mw-8); y=Math.min(y,900-mh-8);
+  open(isTab?"tabmenu":"ctx",{x,y});
+});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&state.overlay){close();}
+  if(e.ctrlKey&&!e.shiftKey&&e.key.toLowerCase()==="p"){e.preventDefault();open("palette");}
+  if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==="o"){e.preventDefault();open("jump");}
+  if(e.key==="F1"){e.preventDefault();open("help");}
+});
+
+/* ============================================================
+   GALLERY
+   ============================================================ */
+const $=id=>document.getElementById(id);
+function put(id,html,cls="app"){const el=$(id); el.innerHTML=html; el.classList.add(...cls.split(" ").filter(Boolean));}
+function stageWin(inner,{w="100%",h="100%",fake=true}={}){return `${fake?'<div class="fakeapp"></div>':""}<div style="position:absolute;inset:0">${inner}</div>`;}
+
+function gallery(){
+  // chrome
+  put("stChrome",`<div style="position:absolute;left:12px;right:12px;top:12px;border:1px solid var(--border);border-radius:8px 8px 0 0;overflow:hidden">${titlebar()}${toolbar().replace('data-m="Toolbar"','')}</div>`);
+  const tabStates=[["Idle",{n:"mimi-arena"}],["Hover",{n:"mimi-arena",cls:"hoverx"}],["Active",{n:"Music · Installer",active:1}],["Tinted",{n:"owl-docs",tint:"#8e4ec6"}],["Pinned",{n:"Home",pin:1}],["Renaming",{n:"mimi-arena",active:1,cls:"renaming"}],["Dragging",{n:"owl-docs",tint:"#8e4ec6",cls:"drag"}],["Truncated (max 220)",{n:"A very long workspace tab title that truncates",active:1}]];
+  put("stTabs",`<div style="display:flex;flex-wrap:wrap;gap:20px">${tabStates.map(([l,t])=>`<div><div class="note" style="margin-bottom:6px">${l}</div><div style="background:var(--chrome);padding:8px 8px 0;border-radius:8px 8px 0 0;display:flex">${wtab(t,l==="Active"?"Tab":(l.startsWith("Trunc")?"Tab max":""))}</div></div>`).join("")}</div>`);
+  document.querySelectorAll("#stTabs .hoverx").forEach(e=>{e.style.background="var(--hover)";e.style.color="var(--text)";e.querySelector(".x").style.opacity=1});
+  put("stToolbar",`<div style="position:absolute;left:12px;right:12px;top:8px;border:1px solid var(--border);border-radius:8px;overflow:hidden">${toolbar()}</div>`);
+  // side
+  put("stSide",`<div style="position:absolute;left:24px;top:0;bottom:0;display:flex">${sidedock()}<div class="vsplit"></div></div>`);
+  put("stTree",`<div style="position:absolute;left:24px;top:0;bottom:0;display:flex">${sidedock({tab:"tree"}).replace('data-m="Side dock"','data-m="Side dock · Tree"')}<div class="vsplit"></div></div>`);
+  put("stRail",`<div style="position:absolute;left:24px;top:0;bottom:0;display:flex"><div class="rail" data-m="Rail">${["desk","home","down","hdd","server","trash"].map((i,ix)=>`<div class="tbtn ${ix===3?"on":""}" ${ix===0?'data-m="Rail btn"':""}>${ic(i)}</div>`).join("")}</div><div class="vsplit"></div></div>`);
+  // path
+  put("stPath",`<div style="position:absolute;left:16px;right:16px;top:12px;border:1px solid var(--border);border-radius:6px;overflow:visible;background:var(--bg)">
+     <div class="pane active" style="min-width:0">${pathbar(["MyWords","VibeCoding","mimi-arena"])}</div></div>
+     <div style="position:absolute;left:16px;right:16px;top:64px;border:1px solid var(--border);border-radius:6px;background:var(--bg)"><div class="pane active" style="min-width:0"><div class="pathbar edit" data-m="Path bar (editing)"><div class="pinput" data-m="Path input">D:\\MyWords\\VibeCoding\\mi<span style="display:inline-block;width:1px;height:14px;background:var(--accent)"></span><span class="faint">mi-arena</span></div><span class="btn sm ghost">${ic("right","s14")}</span></div></div></div>
+     <div style="position:absolute;left:28px;top:112px" class="note">Hovering a “›” opens sibling folders (see Menus). Clicking the drive chip opens the drive picker. Ctrl L or double-click switches to edit mode with completion.</div>`);
+  // rows
+  const demo=[{n:"..",up:1},F("docs",1,"2026-09-19 00:10","",null,{drop:1}),F("node_modules",1,"2026-09-18 18:45","",null),F(".gitignore",0,"2026-09-18 17:39","554 B","txt",{hid:1}),F("AGENTS.md",0,"2026-09-18 18:58","4 KB",null,{cut:1}),F("CHANGELOG.md",0,"2026-09-18 17:39","76 KB",null,{sel:1,focus:1,hl:"CHANGE"}),F("CODE_OF_CONDUCT.md",0,"2026-09-18 17:39","381 B",null,{sel:1}),F("package.json",0,"2026-09-18 18:34","2 KB"),F("README.md",0,"2026-09-18 17:39","4 KB"),F("vite.config.ts",0,"2026-09-19 00:00","1 KB")];
+  const labels=["Parent (..)","Drop target","Normal","Hidden (55%)","Cut (pending)","Selected + focused + find match","Selected","Hover","Normal","Normal"];
+  put("stRows",`<div style="position:absolute;left:16px;top:12px;bottom:12px;width:760px;border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--bg)"><div class="pane active" style="height:100%">
+     ${pathbar(["MyWords","VibeCoding","mimi-arena"],{m:false})}
+     <div class="filterbar" data-m="Filter bar">${ic("filter","s14")}<div class="fin">change<span style="display:inline-block;width:1px;height:12px;background:var(--accent)"></span></div><span class="chip on">Smart case</span><span class="chip">Regex</span><span class="muted">1 of 27</span><span class="ibs">${ic("chu","s12")}</span><span class="ibs">${ic("chd","s12")}</span><span class="ibs">${ic("x","s12")}</span></div>
+     ${colhead()}
+     <div class="list">${demo.map((f,i)=>row(f,i===7?'style="background:var(--hover)"':(i===2?'data-m="Row"':""))).join("")}</div>
+     <div class="band" style="left:120px;top:262px;width:260px;height:66px" data-m="Band select"></div>
+     <div class="dragghost" style="left:300px;top:150px">${fic({ext:"md"})} CHANGELOG.md <span class="b">2</span> <span class="note">Copy to docs</span></div>
+   </div></div>
+   <div style="position:absolute;left:800px;top:12px;right:16px" class="note">${labels.map((l,i)=>`<div style="height:26px;display:flex;align-items:center;gap:8px;margin-top:${i===0?116:0}px">← ${l}</div>`).join("")}</div>`);
+  // densities
+  $("stDens").innerHTML=[["Compact · 22","dens-compact"],["Default · 26",""],["Comfortable · 32","dens-comfy"]].map(([l,c])=>`<div><div class="note" style="margin-bottom:6px">${l}</div><div class="stage app ${c}" style="height:${c==="dens-comfy"?260:c?190:220}px"><div style="position:absolute;inset:0;display:flex"><div class="pane" style="min-width:0">${colhead(false)}<div class="list">${LEFT.slice(8,14).map((f,i)=>row({...f,sel:i===2,focus:i===2},i===0?`data-m="Row"`:"")).join("")}</div></div></div></div></div>`).join("");
+  // states
+  $("stPaneStates").innerHTML=`
+   <div class="stage app" style="height:340px"><div style="position:absolute;inset:0;display:flex"><div class="pane active" style="min-width:0">${pathbar(["Pictures","2026"],{drive:"C:",m:false})}
+     <div class="gridview">${["sunset-zebra.jpg","IMG_4012.JPG","IMG_4013.JPG","Album art","cover.png","scan.pdf"].map((n,i)=>`<div class="tile ${i===0?"sel":""}" ${i===1?'data-m="Grid tile"':""}><div class="th">${i<3||i===4?`<div class="fake-img" style="width:96px;height:80px;border-radius:0;filter:hue-rotate(${i*50}deg)"></div>`:fic({dir:i===3,ext:"pdf"})}</div><div class="tn">${n}</div></div>`).join("")}</div></div></div></div>
+   <div class="stage app" style="height:340px"><div style="position:absolute;inset:0;display:grid;grid-template-rows:1fr 1fr;grid-template-columns:1fr 1fr">
+     <div class="pane" style="min-width:0;border-right:1px solid var(--border);border-bottom:1px solid var(--border)"><div class="pane-empty" data-m="Empty state"><div class="ico">${ic("folder","s20")}</div><b>This folder is empty</b><span class="btn sm">${ic("folderplus","s14")} New folder</span></div></div>
+     <div class="pane" style="min-width:0;border-bottom:1px solid var(--border)">${colhead(false)}<div style="padding:8px 14px;display:flex;flex-direction:column;gap:12px">${[70,50,82,40,64,55].map(w=>`<div style="display:flex;gap:10px;align-items:center"><div class="skel" style="width:16px;height:16px;border-radius:4px"></div><div class="skel" style="width:${w}%"></div></div>`).join("")}</div></div>
+     <div class="pane" style="min-width:0;border-right:1px solid var(--border)"><div class="pane-empty"><div class="ico" style="color:var(--danger);background:var(--danger-soft)">${ic("alert","s20")}</div><b>Can't open “System Volume Information”</b><span class="note">Access is denied.</span><span style="display:flex;gap:6px"><span class="btn sm">Retry</span><span class="btn sm">${ic("shield","s14")} Open as admin</span></span></div></div>
+     <div class="pane" style="min-width:0"><div class="pane-empty"><div class="ico">${ic("search","s20")}</div><b>No matches for “zzz”</b><span class="note">Filter is hiding 27 items</span><span class="btn sm">Clear filter</span></div></div>
+   </div></div>`;
+  // preview
+  put("stPreview",`<div style="position:absolute;right:20px;top:0;bottom:0;display:flex"><div class="vsplit"></div>${preview()}</div>`);
+  put("stPreviewImg",`<div style="position:absolute;right:20px;top:0;bottom:0;display:flex"><div class="vsplit"></div>${preview("image")}</div>`);
+  put("stPreviewDir",`<div style="position:absolute;right:20px;top:0;bottom:0;display:flex"><div class="vsplit"></div>${preview("dir")}</div>`);
+  put("stBottom",`<div style="position:absolute;left:0;right:0;bottom:0;display:flex;flex-direction:column"><div class="hsplit"></div>${bottomdock()}</div>`);
+  put("stStatus",`<div style="position:absolute;left:12px;right:12px;top:14px">${statusbar()}</div>
+     <div style="position:absolute;left:12px;right:12px;top:64px">${statusbar({busy:false}).replace('data-m="Status bar"','data-m="Status bar (idle)"').replace(/<span class="chip"[\s\S]*?Elevated<\/span>/,"").replace('<span class="chip" style="height:18px;font-size:10.5px">VISUAL</span>',"")}</div>
+     <div style="position:absolute;left:24px;top:104px" class="note">Top: busy (spinner + live % + badge). Bottom: idle (clock glyph only). Flags only appear when they're active.</div>`);
+  // activity
+  put("stActivity",stageWin(activity(0)+`<div style="position:absolute;left:0;right:0;bottom:0">${statusbar().replace('data-m="Status bar"',"")}</div>`));
+  put("stActivityH",stageWin(activity(1)+`<div style="position:absolute;left:0;right:0;bottom:0">${statusbar({busy:false}).replace('data-m="Status bar"',"")}</div>`));
+  put("stToasts",stageWin(toasts()+`<div style="position:absolute;left:0;right:0;bottom:0">${statusbar().replace('data-m="Status bar"',"")}</div>`));
+  // menus
+  put("stMenus",stageWin(ctxmenu(24,20)+tabmenu(300,20)+layoutmenu(570,20)+crumbmenu(860,20)+
+     `<div class="tooltip" style="left:870px;top:260px" data-m="Tooltip">Copy <span class="kbd">Ctrl C</span></div>
+      <div class="tooltip" style="left:870px;top:300px">New version 0.9.4 — click to update</div>
+      <div class="menu surface" style="left:860px;top:350px;min-width:220px" data-m="Drive picker"><div class="mhead">Drives</div>${[["C: Windows","88%"],["D: Programs","91%"],["E: Composing","18%"]].map(([n,p],i)=>`<div class="mi ${i===1?"hl":""}" style="height:36px">${ic("hdd","s14")}<span class="l">${n}</span><span style="width:48px"><span class="meter" style="margin:0"><i style="width:${p}"></i></span></span></div>`).join("")}<div class="msep"></div><div class="mi">${ic("globe","s14")}<span class="l">Connect to server…</span></div></div>`));
+  // settings tabs bar + settings
+  $("setTabs").innerHTML=`<span class="lbl">Page</span>`+SETTABS.map(([n],i)=>`<button data-gset="${i}">${n}</button>`).join("");
+  gallerySettings(GSET);
+  put("stRemote",`<div class="scrim"></div>`+OV.remote());
+  // command
+  put("stPalette",`<div class="fakeapp"></div><div class="scrim"></div>`+OV.palette().replace("top:72px","top:40px"));
+  put("stJump",`<div class="fakeapp"></div><div class="scrim"></div>`+OV.jump().replace("top:72px","top:40px"));
+  put("stSearch",`<div class="fakeapp"></div><div class="scrim"></div>`+OV.search().replace("top:72px","top:40px"));
+  put("stWhich",`<div class="fakeapp"></div>`+OV.whichkey().replace("bottom:40px","bottom:24px"));
+  // dialogs
+  const D=[["confirm",400,300,"S 400 — Recycle confirm"],["danger",440,420,"S+ 440 — Permanent delete"],["openwith",480,460,"M 480 — Open with (pick)"],["bulkcreate",480,500,"M 480 — Bulk create"],["shell",560,500,"M+ 560 — Run command"],["conflict",640,520,"L 640 — Paste/move conflict"],["openers",640,540,"L 640 — Opener rules"],["recycle",640,520,"L 640 — Recycle Bin"],["bulkrename",720,620,"L+ 720 — Bulk rename"],["quicklook",760,600,"760×540 — Quick look"],["help",800,620,"XL 800 — Keyboard help"]];
+  $("dlgGrid").innerHTML=D.map(([k,w,h,l])=>`<div style="width:${w+64}px"><div class="note" style="margin-bottom:6px"><b>${l}</b></div><div class="stage app" style="height:${h}px"><div class="fakeapp"></div><div class="scrim"></div>${OV[k]()}</div></div>`).join("");
+  // responsive
+  const R=[["≥ 1440 px","All docks at default widths; toolbar fully expanded; search 280.",[232,1,1,320]],["1100–1439","Preview dock opens as an overlay sheet (doesn't shrink panes); search 220.",[232,1,1,0]],["900–1099","Toolbar groups Organize/Tools go into More ▾; search becomes an icon; side dock 200.",[200,1,1,0]],["720–899","Side dock becomes the 48 px rail; only the active pane is visible (others become tabs in the path bar).",[48,1,0,0]],["< 720 (min 720×480)","Not allowed. The window minimum goes from 640×480 to 720×480 so chrome never wraps.",[0,1,0,0]]];
+  $("respGrid").innerHTML=R.map(([t,d,[sd,p1,p2,pv]])=>`<div class="card"><div class="mini" style="height:110px"><div class="t"></div><div class="tb"></div><div class="b">${sd?`<div class="sd" style="width:${sd/6}px"></div>`:""}<div class="p"></div>${p2?'<div class="p"></div>':""}${pv?`<div class="pv" style="width:${pv/6}px"></div>`:""}</div><div class="s"></div></div><h3 style="margin:12px 0 4px">${t}</h3><div class="note">${d}</div></div>`).join("");
+}
+function gallerySettings(t){
+  GSET=t;
+  put("stSettings",`<div class="scrim"></div>`+OV.settings(t));
+  document.querySelectorAll("#setTabs button").forEach((b,i)=>b.classList.toggle("on",i===t));
+  measure();
+}
+
+/* ============================================================
+   TOKENS DISPLAY
+   ============================================================ */
+function tokens(){
+  $("spaceRow").innerHTML=[2,4,6,8,12,16,20,24,32,40,48].map(n=>`<div><span style="width:${n}px;height:${n}px"></span>${n}</div>`).join("");
+  $("typeRows").innerHTML=[["display · 18/24 · 600","OwlCommander",18,600],["title · 16/22 · 600","Settings page title",16,600],["heading · 14/20 · 600","Dialog title",14,600],["body · 13/18 · 400","File names, menus, buttons",13,400],["small · 12/16 · 400","Secondary labels, chips",12,400],["mono · 12/16 · 400","2026-09-18 17:39 · 76 KB",12,400,1],["caption · 11/14 · 600 caps","SECTION HEADER",11,600]].map(([k,s,sz,w,m])=>`<div class="type-row"><code>${k}</code><span style="font-size:${sz}px;font-weight:${w};${m?"font-family:var(--mono)":""};${k.startsWith("caption")?"letter-spacing:.05em;color:var(--faint)":""}">${s}</span></div>`).join("");
+  const v=resolve(ACTIVE.fam,ACTIVE.mode);
+  $("swatches").innerHTML=SCHEMA.filter(s=>s.type!=="shadow"&&s.g!=="Spec page").map(s=>`<div class="swatch"><i style="background:${v[s.k]}"></i><div><div>--${s.k}</div><code>${v[s.k]}</code></div></div>`).join("");
+}
+
+/* ============================================================
+   SPEC DATA  (cur = shipped source, now = proposed)
+   ============================================================ */
+const SPEC=[
+ ["window","Main window — default","1600×1200 (≤85% display)","1440×900 (≤90% display)","Opens centered; restores last bounds when a session exists."],
+ ["window","Main window — minimum","640×480","720×480","At 720 the side dock becomes the rail and one pane is shown."],
+ ["window","Window corner / border","OS / 0","8 radius (Win11 DWM), 1 px border-strong","Win11 rounds corners itself; on Win10 it's square."],
+ ["window","Max panes in grid","6","6","PaneLayout unchanged."],
+ ["chrome","Titlebar","40","40","Tabs bottom-aligned with an 8 px top inset."],
+ ["chrome","App mark (owl)","28×28 (right side)","44×40 (left, brand slot)","Owl moves left as the app identity; update state goes to the update chip."],
+ ["chrome","Workspace tab","h32 · min-w 100","h32 · min 112 · max 220","Radius 8 top only; active fills with toolbar color."],
+ ["chrome","Pinned tab","min-w 100 + 14 pin","40×32 icon-only","Pinned tabs collapse to an icon, like a browser."],
+ ["chrome","Tab tint strip","~3 px edge","3×14 pill, 4 px from left","Visible on inactive tabs too."],
+ ["chrome","Tab close (×)","xsmall button","20×20, icon 12","Shown on hover and on the active tab."],
+ ["chrome","Tab rename input","56–360 measured","fills tab; max 220","Inline; Enter/blur commits, Esc reverts."],
+ ["chrome","Add tab (+)","28×28","28×28","Unchanged."],
+ ["chrome","Update progress","96×4 bar + text","chip h24: icon + version + 72×4 bar","Green semantic (ok)."],
+ ["chrome","Title actions (theme, settings)","28×28","32×32, icon 16","Larger hit target."],
+ ["chrome","Caption buttons","OS","46×40 each (138 total)","Win11 metrics; close hover #C42B1C."],
+ ["toolbar","Toolbar","38","40","Same color as the active tab."],
+ ["toolbar","Icon button","~28 (xsmall)","32×32, icon 16, radius 6",""],
+ ["toolbar","Split button (Create ▾)","—","46×32 (32 + 14 chevron)","new"],
+ ["toolbar","Menu button (Organize ▾)","—","h32 · auto (~112)","new"],
+ ["toolbar","Group divider","1×20","1×20, margin 0 6",""],
+ ["toolbar","Search / command field","—","280×28 (220 < 1440, icon < 900)","new · opens the palette."],
+ ["toolbar","Button count","30 icons + 3 separators","22 visible + 2 menus","4 duplicate glyphs removed."],
+ ["side","Side dock width","150","232 (min 184 · max 360)","Dock tabs: Places / Tree / Apps."],
+ ["side","Collapsed rail","hidden","48 wide; 36×36 buttons","new"],
+ ["side","Dock tab strip","~30 (Tab row)","36; tabs h26","Segmented style."],
+ ["side","Section header","—","28, caption 11/600 caps","Hover shows a 24×24 + button."],
+ ["side","Nav item","~24","28, radius 6, inset 6","Icon 14–16, gap 8."],
+ ["side","Drive item","status-bar chip, 2 px bar","40 two-line, 4 px meter","Meter turns danger above 85% used."],
+ ["side","Tree node","—","28; indent 16/level; twisty 16","Decision 0033; lazy loading and error nodes."],
+ ["pane","Path bar","30","36","2 px accent top line on the active pane."],
+ ["pane","Breadcrumb segment","h20","h24, pad 0 6, radius 4","Last segment semibold."],
+ ["pane","Crumb separator (›)","10×10 icon","16×24 hit, 12 icon","Click opens the sibling-folder menu."],
+ ["pane","Pane action buttons","—","24×24 (filter, view, sort, more)","new"],
+ ["pane","Path edit input","inline","h26, mono 12.5, 3 px focus ring",""],
+ ["pane","Filter / find bar","inline label","32; input h24","Smart-case / regex chips, n/N, close."],
+ ["pane","Column header","~24","28","Resize grip: 1 px line, 8 px hit."],
+ ["pane","Columns (size · modified · type)","72 · auto · 40–72","84 · 136 · 72; name flex ≥160","Numbers in mono, tabular."],
+ ["pane","Column priority","all columns always","Type hidden < 520 pane width; Modified hidden < 380","new · keeps names readable in 3–6 pane grids."],
+ ["pane","File row","24","26 (compact 22 · comfy 32)","Radius 5, inset 4 px from pane edges."],
+ ["pane","Row icon","16","16, gap 8",""],
+ ["pane","Grid tile","—","112×128; thumb 96×80","new · gap 8, padding 12."],
+ ["pane","Splitter","9 hit / 1 line","1 line, 8 hit","Double-click resets the split."],
+ ["pane","Pane minimum width","—","280",""],
+ ["pane","Drag ghost","custom","h32, radius 8, count badge 18","Shows the drop verb (Copy / Move / Link)."],
+ ["preview","Preview dock width","260 (hidden)","320 (240–560), hidden by default",""],
+ ["preview","Preview header","26","36","Pin and close 24×24."],
+ ["preview","Preview frame","flex","flex; radius 8; padding 12 around",""],
+ ["preview","Metadata grid","footer, text rows","96 key column + value; row 22",""],
+ ["preview","Actions row","—","buttons h26","new"],
+ ["bottom","Bottom dock height","removed","220 (min 140 · max 50%)","Tasks / Search results / Log."],
+ ["bottom","Dock tab strip","—","32; tabs h24",""],
+ ["bottom","Task row","—","52; columns 28 · flex · 160 · 80 · 64",""],
+ ["status","Status bar","~28 (StatusBar)","28",""],
+ ["status","Status button","xsmall","h22 · min-w 22",""],
+ ["status","Drive chips","in status bar","moved to side dock","Frees ~560 px."],
+ ["status","Activity button","stopwatch 14 + count","h22: spinner/clock + label + 16 badge",""],
+ ["status","Mode flags","text prefix","chips h18 (VISUAL, CHOOSER, Elevated)",""],
+ ["activity","Activity center (was tasks popover)","400 × ≤320, radius 0","380 × ≤480, radius 10","right 8, bottom 36 (above status)."],
+ ["activity","AC header + tabs","text row","44 + 36","Running / History."],
+ ["activity","Task card","p8, 6 px bar (300 fixed)","≈64; 4 px bar (fluid); output ≤64","Pause, cancel, retry."],
+ ["activity","Event row","—","44 two-line","new · undo inline."],
+ ["activity","Toast","—","360 × ≥56, radius 10","right 16, bottom 44; max 3; 5 s (errors stay)."],
+ ["activity","App recycle popover","480 × ≤360","→ Recycle Bin dialog (L 640×440)",""],
+ ["menus","Context menu","gpui PopupMenu","min 220 · max 320, padding 4, radius 8",""],
+ ["menus","Menu item","~26","28; icon 14; shortcut mono 11",""],
+ ["menus","Separator","1","1 + 4 margin (9 total)",""],
+ ["menus","Section header","—","24, caption 11/600",""],
+ ["menus","Tab tint grid","14 swatches, 6 gap columns","8×5 grid of 16, gap 4","Selected: 2 px ring."],
+ ["menus","Tooltip","gpui Tooltip","h24, pad 0 8, radius 5, max-w 320","Delay 500 ms; shortcut in kbd."],
+ ["menus","Breadcrumb / drive menu","max-h 220, rows 22","min 200; rows 28 / 36 (drive)",""],
+ ["settings","Settings window","900×600, radius 0","880×600 (min 640×440), radius 10","Move + 8-edge resize; edge 6."],
+ ["settings","Float titlebar","32","40 (+ 220 search field)",""],
+ ["settings","Settings nav","200; item 36","200; item 32 with icon",""],
+ ["settings","Content padding","12","20 24 24",""],
+ ["settings","Settings row","32 (FONT_ROW_H)","≥48; label flex; control right",""],
+ ["settings","Select","220×28","220×28","Unchanged."],
+ ["settings","Switch","~36×20","32×18",""],
+ ["settings","Segmented","—","h28; segment h24",""],
+ ["settings","Theme card","list row 35","148×92 preview + 24 caption",""],
+ ["settings","Float footer","—","52","new · save path, reset, done."],
+ ["settings","Theme families","4 (Default Light/Dark, Kami, Kami Light)","10 families × light/dark + user customs","Pure Original = today's default; Warm Paper carries on Kami."],
+ ["settings","Theme editor","colors only (ThemeColors, 8)","45 tokens: 6 seeds + derived, α slider, icon pack","Same component as the 🎨 Customize drawer."],
+ ["remote","Remote window","780×640","820×600 (min 640×420)",""],
+ ["remote","Bookmark list","inline","220 wide; row 44",""],
+ ["remote","Form label / inputs","56 · 200/64/140/160","grid 48 · 1fr · 40 · 72; h28",""],
+ ["remote","Batch bar","row","48",""],
+ ["command","Command palette","(gpui list)","640 × ≤440; top 72; radius 12",""],
+ ["command","Palette input","—","48",""],
+ ["command","Palette row","—","36 (two-line 44)",""],
+ ["command","Hint footer","—","32",""],
+ ["command","Quick jump (spotter)","520 × ≤420","640 shell, rows 44 + frecency bar 48",""],
+ ["command","File search (Ctrl F)","560 × ≤440","680 × ≤480; filter-chip row 38",""],
+ ["command","Which-key","max-w 720","720 sheet, bottom 40; 3-col grid, rows 28",""],
+ ["dialogs","Dialog header / footer","text row / buttons","48 / 56",""],
+ ["dialogs","Dialog button","xsmall","h32 · min-w 88 (sm: h26)",""],
+ ["dialogs","Confirm (recycle)","420","S 400",""],
+ ["dialogs","Permanent delete","420 (same as confirm)","S+ 440 + danger alert + checkbox","Must never look like recycling."],
+ ["dialogs","Paste conflict","440","L 640",""],
+ ["dialogs","Pick / Open with","480 × ≤420","M 480; rows 44",""],
+ ["dialogs","Bulk rename","560 × ≤520","720×560",""],
+ ["dialogs","Bulk create","420","M 480",""],
+ ["dialogs","Shell command","480","560",""],
+ ["dialogs","Opener rules","560 × ≤420","L 640×480",""],
+ ["dialogs","Keyboard help","520 × ≤520","XL 800×560",""],
+ ["dialogs","Quick look","560 (two variants)","760×540 (or 70% of the viewport)",""],
+ ["dialogs","Chooser banner","h30 (PATH_BAR)","36; warn-soft",""],
+ ["dialogs","Scrim","#00000066","light 28% · dark 45%",""],
+];
+const SECNAME={window:"Window",chrome:"Titlebar & tabs",toolbar:"Toolbar",side:"Side dock",pane:"File pane",preview:"Preview",bottom:"Bottom dock",status:"Status bar",activity:"Activity & toasts",menus:"Menus",settings:"Settings",remote:"Remote",command:"Command",dialogs:"Dialogs"};
+function specTables(){
+  document.querySelectorAll("table[data-spec]").forEach(t=>{
+    const s=t.dataset.spec;
+    t.innerHTML=`<tr><th>Element</th><th>Proposed</th><th>Current</th><th>Notes</th></tr>`+SPEC.filter(r=>r[0]===s).map(r=>`<tr><td>${r[1]}</td><td class="sz">${r[3]}</td><td class="cur">${r[2]}</td><td>${r[4]}</td></tr>`).join("");
+  });
+  $("allSizes").innerHTML=`<tr><th>Area</th><th>Element</th><th>Proposed</th><th>Current</th><th>Notes</th></tr>`+SPEC.map(r=>`<tr><td class="muted">${SECNAME[r[0]]}</td><td>${r[1]}</td><td class="sz">${r[3]}</td><td class="cur">${r[2]}</td><td>${r[4]}</td></tr>`).join("");
+}
+
+/* ============================================================
+   MEASURE
+   ============================================================ */
+let measureOn=true;
+function measure(){
+  document.querySelectorAll(".mtag").forEach(t=>t.remove());
+  document.body.classList.toggle("measure",measureOn);
+  if(!measureOn) return;
+  document.querySelectorAll("[data-m]").forEach(el=>{
+    const w=el.offsetWidth,h=el.offsetHeight; if(!w||!h) return;
+    const cs=getComputedStyle(el);
+    if(cs.position==="static") el.style.position="relative";
+    const t=document.createElement("span"); t.className="mtag"; t.textContent=`${el.dataset.m} ${w}×${h}`;
+    el.appendChild(t);
+  });
+}
+
+/* ============================================================
+   THEME ENGINE
+   A theme = family { id, name, tag, light:seed, dark:seed }.
+   seed = 6 colors (+ optional status colors) + `over` (hand-tuned
+   derived values). resolve() = derive(seed) ⊕ family.over ⊕ user.
+   ============================================================ */
+const hex2rgb=h=>{h=h.replace("#","");if(h.length===3)h=[...h].map(c=>c+c).join("");return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16));};
+const rgb2hex=(r,g,b)=>"#"+[r,g,b].map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,"0")).join("");
+const mix=(a,b,t)=>{const A=hex2rgb(a.slice(0,7)),B=hex2rgb(b.slice(0,7));return rgb2hex(...A.map((v,i)=>v+(B[i]-v)*t));};
+const alpha=(h,a)=>h.slice(0,7)+Math.round(a*255).toString(16).padStart(2,"0");
+const lum=h=>{const c=hex2rgb(h.slice(0,7)).map(v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4});return .2126*c[0]+.7152*c[1]+.0722*c[2];};
+const contrast=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
+
+/* --- schema: every themeable token --- */
+const SCHEMA=[
+ {g:"Surfaces",k:"bg",l:"Background",kind:"seed",app:"background",rule:"—",use:"file lists, dialog bodies"},
+ {g:"Surfaces",k:"surface",l:"Surface",kind:"seed",app:"new",rule:"—",use:"docks, side panels, preview"},
+ {g:"Surfaces",k:"chrome",l:"Chrome",kind:"seed",app:"titlebar",rule:"—",use:"titlebar, tab track, status bar"},
+ {g:"Surfaces",k:"toolbar",l:"Toolbar",kind:"derived",app:"toolbar",rule:"= surface",use:"toolbar + active tab"},
+ {g:"Surfaces",k:"raised",l:"Raised",kind:"derived",app:"new",rule:"light: = bg · dark: mix(surface, text, 4%)",use:"menus, popovers, dialogs"},
+ {g:"Lines",k:"border",l:"Border",kind:"derived",app:"border",rule:"mix(surface, text, 10%)",use:"dividers, outlines"},
+ {g:"Lines",k:"border-strong",l:"Strong border",kind:"derived",app:"divider",rule:"mix(surface, text, 18%)",use:"inputs, window edge"},
+ {g:"Text",k:"text",l:"Text",kind:"seed",app:"foreground",rule:"—",use:"primary text, icons"},
+ {g:"Text",k:"muted",l:"Muted text",kind:"derived",app:"new",rule:"mix(bg, text, 62%)",use:"secondary labels"},
+ {g:"Text",k:"faint",l:"Faint text",kind:"derived",app:"new",rule:"mix(bg, text, 42%)",use:"hints, captions, disabled"},
+ {g:"Accent",k:"accent",l:"Accent",kind:"seed",app:"accent",rule:"—",use:"focus, primary buttons, progress"},
+ {g:"Accent",k:"accent-fg",l:"On accent",kind:"derived",app:"new",rule:"white or mix(accent, black, 82%), whichever has the higher WCAG contrast",use:"text and icons on accent"},
+ {g:"Accent",k:"accent-soft",l:"Accent wash",kind:"derived",app:"new",rule:"accent @ 12% (dark 16%)",use:"chips, focus rings"},
+ {g:"Accent",k:"sel",l:"Selection",kind:"derived",app:"selection",rule:"light: mix(bg, accent, 16%) · dark: accent @ 26%",use:"selected rows, active pane"},
+ {g:"Accent",k:"sel-inactive",l:"Selection, inactive",kind:"derived",app:"new",rule:"light: mix(bg, text, 7%) · dark: text @ 8%",use:"selected rows, other panes"},
+ {g:"Interaction",k:"hover",l:"Hover wash",kind:"derived",app:"new",rule:"text @ 5.5% (dark 6%)",use:"hover backgrounds"},
+ {g:"Interaction",k:"press",l:"Press wash",kind:"derived",app:"new",rule:"text @ 10%",use:"pressed backgrounds"},
+ {g:"Interaction",k:"scrim",l:"Modal scrim",kind:"derived",app:"new",rule:"light: text @ 28% · dark: black @ 45%",use:"behind dialogs"},
+ {g:"Status",k:"danger",l:"Danger",kind:"default",app:"new",rule:"mode default",use:"errors, destructive actions"},
+ {g:"Status",k:"danger-soft",l:"Danger wash",kind:"derived",app:"new",rule:"danger @ 11%",use:"error alerts"},
+ {g:"Status",k:"ok",l:"Success",kind:"default",app:"new",rule:"mode default",use:"done, update chip"},
+ {g:"Status",k:"ok-soft",l:"Success wash",kind:"derived",app:"new",rule:"ok @ 12%",use:"update chip"},
+ {g:"Status",k:"warn",l:"Warning",kind:"default",app:"new",rule:"mode default",use:"conflicts, elevated"},
+ {g:"Status",k:"warn-soft",l:"Warning wash",kind:"derived",app:"new",rule:"warn @ 12%",use:"chooser banner"},
+ {g:"Files",k:"folder",l:"Folder",kind:"seed",app:"new",rule:"—",use:"folder icons"},
+ {g:"Files",k:"folder-dk",l:"Folder edge",kind:"derived",app:"new",rule:"mix(folder, black, 14%)",use:"folder tab line, outline style"},
+ {g:"Files",k:"file-bg",l:"File page",kind:"derived",app:"new",rule:"light: = bg · dark: mix(bg, text, 7%)",use:"file icon body"},
+ {g:"Files",k:"file-bd",l:"File outline",kind:"derived",app:"new",rule:"mix(bg, text, 38%)",use:"file icon stroke"},
+ {g:"File types",k:"ext-doc",l:"Documents",kind:"default",app:"new",rule:"mode default",use:".md .txt .log"},
+ {g:"File types",k:"ext-data",l:"Data",kind:"default",app:"new",rule:"mode default",use:".json .toml .lock"},
+ {g:"File types",k:"ext-code",l:"Code",kind:"default",app:"new",rule:"mode default",use:".ts .rs .html"},
+ {g:"File types",k:"ext-pdf",l:"PDF",kind:"default",app:"new",rule:"mode default",use:".pdf"},
+ {g:"File types",k:"ext-image",l:"Images",kind:"default",app:"new",rule:"mode default",use:".png .jpg"},
+ {g:"File types",k:"ext-archive",l:"Archives",kind:"default",app:"new",rule:"mode default",use:".zip .7z"},
+ {g:"File types",k:"ext-audio",l:"Audio",kind:"default",app:"new",rule:"mode default",use:".mp3 .wav .flac"},
+ {g:"File types",k:"ext-other",l:"Other",kind:"default",app:"new",rule:"mode default",use:"everything else"},
+ {g:"Overlays",k:"tooltip-bg",l:"Tooltip",kind:"derived",app:"new",rule:"≈ text (inverted surface)",use:"tooltips"},
+ {g:"Overlays",k:"tooltip-fg",l:"Tooltip text",kind:"derived",app:"new",rule:"≈ bg",use:"tooltips"},
+ {g:"Overlays",k:"close-hover",l:"Window close hover",kind:"default",app:"new",rule:"Windows #C42B1C",use:"caption close button"},
+ {g:"Effects",k:"shadow-1",l:"Shadow 1",kind:"default",app:"new",rule:"mode default",use:"segmented, dock tabs",type:"shadow"},
+ {g:"Effects",k:"shadow-2",l:"Shadow 2",kind:"default",app:"new",rule:"mode default",use:"drag ghost, tooltips",type:"shadow"},
+ {g:"Effects",k:"shadow-3",l:"Shadow 3",kind:"default",app:"new",rule:"mode default",use:"popovers, dialogs, window",type:"shadow"},
+ {g:"Spec page",k:"page",l:"Page background",kind:"derived",app:"—",rule:"doc page only",use:"this document"},
+ {g:"Spec page",k:"page-card",l:"Page card",kind:"derived",app:"—",rule:"doc page only",use:"this document"},
+ {g:"Spec page",k:"m",l:"Size tag",kind:"default",app:"—",rule:"doc page only",use:"orange measurement tags"},
+];
+const SEEDS=["bg","surface","chrome","text","accent","folder"];
+const MODE_DEF={
+ light:{danger:"#d63a3a",ok:"#1f9d55",warn:"#c98a04","ext-doc":"#4b7bec","ext-data":"#d99a00","ext-code":"#3178c6","ext-pdf":"#d93025","ext-image":"#16a085","ext-archive":"#8e6e53","ext-audio":"#8e44ad","ext-other":"#a0a0a8","close-hover":"#c42b1c",m:"#e8590c",
+  "shadow-1":"0 1px 2px rgba(0,0,0,.06),0 2px 6px rgba(0,0,0,.06)","shadow-2":"0 4px 12px rgba(0,0,0,.10),0 1px 3px rgba(0,0,0,.08)","shadow-3":"0 16px 48px rgba(0,0,0,.18),0 4px 12px rgba(0,0,0,.10)"},
+ dark:{danger:"#ff6b6b",ok:"#4fd18b",warn:"#f0b43c","ext-doc":"#7aa2ff","ext-data":"#f5c242","ext-code":"#5a9cf0","ext-pdf":"#ff6b5e","ext-image":"#3fd0a8","ext-archive":"#c49a77","ext-audio":"#b57be0","ext-other":"#8a8a96","close-hover":"#c42b1c",m:"#ff8a3d",
+  "shadow-1":"0 1px 2px rgba(0,0,0,.4)","shadow-2":"0 6px 16px rgba(0,0,0,.45)","shadow-3":"0 20px 56px rgba(0,0,0,.6)"},
+};
+function derive(s,mode){
+  const L=mode==="light",d=MODE_DEF[mode],t={...d};
+  for(const k of ["danger","ok","warn"]) if(s[k]) t[k]=s[k];
+  Object.assign(t,{bg:s.bg,surface:s.surface,chrome:s.chrome,text:s.text,accent:s.accent,folder:s.folder});
+  t.toolbar=s.surface;
+  t.raised=L?s.bg:mix(s.surface,s.text,.04);
+  t.border=mix(s.surface,s.text,L?.10:.12);
+  t["border-strong"]=mix(s.surface,s.text,L?.18:.20);
+  t.muted=mix(s.bg,s.text,L?.62:.64);
+  t.faint=mix(s.bg,s.text,L?.42:.40);
+  const darkFg=mix(s.accent,"#000000",.82);
+  t["accent-fg"]=contrast(darkFg,s.accent)>contrast("#ffffff",s.accent)?darkFg:"#ffffff";
+  t["accent-soft"]=alpha(s.accent,L?.12:.16);
+  t.sel=L?mix(s.bg,s.accent,.16):alpha(s.accent,.26);
+  t["sel-inactive"]=L?mix(s.bg,s.text,.07):alpha(s.text,.08);
+  t.hover=alpha(s.text,L?.055:.06);
+  t.press=alpha(s.text,L?.10:.11);
+  t.scrim=L?alpha(mix(s.text,"#000000",.3),.28):alpha("#000000",.45);
+  t["danger-soft"]=alpha(t.danger,.11); t["ok-soft"]=alpha(t.ok,.12); t["warn-soft"]=alpha(t.warn,.12);
+  t["folder-dk"]=mix(s.folder,"#000000",.14);
+  t["file-bg"]=L?s.bg:mix(s.bg,s.text,.07);
+  t["file-bd"]=mix(s.bg,s.text,L?.38:.42);
+  t["tooltip-bg"]=L?mix(s.text,"#000000",.1):mix(s.text,s.bg,.04);
+  t["tooltip-fg"]=L?mix(s.bg,"#ffffff",.5):s.bg;
+  t.page=L?mix(s.chrome,s.bg,.45):mix(s.bg,"#000000",.4);
+  t["page-card"]=L?mix(s.bg,"#ffffff",.6):mix(s.bg,s.surface,.5);
+  return t;
+}
+
+/* --- families: light + dark for each --- */
+const FAMILIES=[
+ {id:"pure",name:"Pure Original",tag:"Neutral greys with a cobalt accent. The current default.",
+  light:{bg:"#ffffff",surface:"#f7f7f9",chrome:"#ececf0",text:"#1c1c22",accent:"#2f6bff",folder:"#f2b84b",
+   over:{border:"#e2e2e8","border-strong":"#cfcfd8",muted:"#6a6a77",faint:"#9a9aa6",hover:"#1414280e",press:"#1414281a","accent-fg":"#ffffff","accent-soft":"#2f6bff1f",sel:"#dce7ff","sel-inactive":"#ebebf0","danger-soft":"#d63a3a1a","ok-soft":"#1f9d551f","warn-soft":"#c98a041f","folder-dk":"#d99a24","file-bg":"#ffffff","file-bd":"#a9a9b4",scrim:"#12121a47",page:"#f2f2f5","page-card":"#ffffff",raised:"#ffffff","tooltip-bg":"#1f1f25","tooltip-fg":"#f2f2f6"}},
+  dark:{bg:"#1b1b20",surface:"#202026",chrome:"#141418",text:"#e8e8ee",accent:"#7896ff",folder:"#d9a441",
+   over:{raised:"#26262d",hover:"#ffffff0f",press:"#ffffff1c",border:"#2f2f37","border-strong":"#3d3d47",muted:"#9b9ba8",faint:"#6d6d79","accent-fg":"#0e1330","accent-soft":"#7896ff29",sel:"#7896ff42","sel-inactive":"#ffffff14","danger-soft":"#ff6b6b21","ok-soft":"#4fd18b21","warn-soft":"#f0b43c24","folder-dk":"#b5832a","file-bg":"#2a2a31","file-bd":"#6d6d79",scrim:"#00000073",page:"#0f0f12","page-card":"#17171b","tooltip-bg":"#f2f2f6","tooltip-fg":"#1c1c22"}}},
+ {id:"forest",name:"Forest Green",tag:"Moss, pine and bark. Calm for long sessions.",
+  light:{bg:"#fbfdfa",surface:"#f1f6ef",chrome:"#e2ebdf",text:"#18261c",accent:"#2e8b57",folder:"#d9a648"},
+  dark:{bg:"#121a15",surface:"#17221b",chrome:"#0d130f",text:"#dde9e0",accent:"#5fcf8f",folder:"#c99f4f"}},
+ {id:"ocean",name:"Ocean Blue",tag:"Deep sea and open sky.",
+  light:{bg:"#fafcff",surface:"#eef5fc",chrome:"#dce8f5",text:"#0f2238",accent:"#0b78d0",folder:"#f0b44c"},
+  dark:{bg:"#0c1622",surface:"#111e2d",chrome:"#08101a",text:"#d8e6f4",accent:"#4db2ff",folder:"#d6a64a"}},
+ {id:"pink",name:"Lovely Pink",tag:"Rose, blush and berry.",
+  light:{bg:"#fffafc",surface:"#fdf1f6",chrome:"#f7e0ea",text:"#3b1a2b",accent:"#e04680",folder:"#f4b562",danger:"#c8322f"},
+  dark:{bg:"#1e1319",surface:"#26171f",chrome:"#160d12",text:"#f6e3ec",accent:"#ff7eab",folder:"#e2a65c",danger:"#ff6a5c"}},
+ {id:"orange",name:"Fresh Orange",tag:"Citrus and sunshine. Energetic and warm.",
+  light:{bg:"#fffcf8",surface:"#fff4e9",chrome:"#fde5cf",text:"#2f1d0e",accent:"#f26b0f",folder:"#f6b23e",warn:"#a86d00"},
+  dark:{bg:"#1c150f",surface:"#241b13",chrome:"#140f0a",text:"#f7e8d9",accent:"#ff9545",folder:"#e3a148",warn:"#ffd166"}},
+ {id:"lavender",name:"Lavender Dream",tag:"A soft violet twilight.",
+  light:{bg:"#fcfbff",surface:"#f4f1fd",chrome:"#e6e1f8",text:"#241c3d",accent:"#7b5cf0",folder:"#f0b65a"},
+  dark:{bg:"#16131f",surface:"#1c1828",chrome:"#100e17",text:"#e9e4f8",accent:"#a995ff",folder:"#d4a85a"}},
+ {id:"mint",name:"Mint Breeze",tag:"Fresh teal and seafoam.",
+  light:{bg:"#f9fefd",surface:"#eef9f6",chrome:"#dcf1ec",text:"#10302a",accent:"#0e9f8c",folder:"#f2b54e"},
+  dark:{bg:"#0e1a18",surface:"#12221f",chrome:"#0a1312",text:"#d9f0eb",accent:"#3fdcc4",folder:"#d7a64e"}},
+ {id:"nord",name:"Nordic Frost",tag:"Arctic, calm and cool. Nord-inspired.",
+  light:{bg:"#f8fafc",surface:"#eef2f6",chrome:"#e0e6ee",text:"#2e3440",accent:"#5e81ac",folder:"#e5c07b"},
+  dark:{bg:"#2e3440",surface:"#343b48",chrome:"#262b35",text:"#eceff4",accent:"#88c0d0",folder:"#ebcb8b"}},
+ {id:"paper",name:"Warm Paper",tag:"Ink on paper. Carries on the Kami themes.",
+  light:{bg:"#fffdf8",surface:"#faf6ee",chrome:"#f0ebe0",text:"#2b2620",accent:"#b5562b",folder:"#d9a441"},
+  dark:{bg:"#1d1a16",surface:"#24201b",chrome:"#16130f",text:"#ece3d4",accent:"#e38b5b",folder:"#c9974a"}},
+ {id:"graphite",name:"Midnight Graphite",tag:"Monochrome with zero distraction.",
+  light:{bg:"#ffffff",surface:"#f5f5f5",chrome:"#e9e9e9",text:"#111111",accent:"#1f1f1f",folder:"#9a9a9a"},
+  dark:{bg:"#111111",surface:"#171717",chrome:"#0a0a0a",text:"#ededed",accent:"#f0f0f0",folder:"#6f6f6f"}},
+];
+
+/* --- persistence --- */
+const STORE_KEY="owlcommander.theme.v1";
+let STORE={active:{fam:"pure",mode:"light"},over:{},custom:[],icons:null};
+let ACTIVE=STORE.active, SETSUB=null, GSET=0;
+const DRAWER={open:false,tab:"colors",icon:null};
+function loadStore(){
+  try{const s=JSON.parse(localStorage.getItem(STORE_KEY)||"null"); if(s) STORE={...STORE,...s};}catch(e){}
+  if(!familyById(STORE.active.fam)) STORE.active={fam:"pure",mode:"light"};
+  ACTIVE=STORE.active;
+  if(STORE.icons) ICONCFG={...ICONCFG,...STORE.icons};
+}
+function save(){STORE.active=ACTIVE;STORE.icons=ICONCFG;try{localStorage.setItem(STORE_KEY,JSON.stringify(STORE));}catch(e){}}
+const allFamilies=()=>[...FAMILIES,...STORE.custom];
+const familyById=id=>allFamilies().find(f=>f.id===id);
+const vid=(f=ACTIVE.fam,m=ACTIVE.mode)=>`${f}:${m}`;
+function resolve(fid,mode){
+  const fam=familyById(fid)||FAMILIES[0], seed=fam[mode], user=STORE.over[vid(fid,mode)]||{};
+  const s={...seed}; for(const k of [...SEEDS,"danger","ok","warn"]) if(user[k]) s[k]=user[k];
+  const touched=SEEDS.some(k=>user[k]!==undefined);
+  return {...derive(s,mode),...(touched?{}:(seed.over||{})),...user};
+}
+
+/* --- apply --- */
+function applyVars(){
+  const v=resolve(ACTIVE.fam,ACTIVE.mode),root=document.documentElement.style;
+  for(const s of SCHEMA) root.setProperty("--"+s.k,v[s.k]);
+  root.setProperty("--icon-stroke",ICONCFG.stroke);
+  root.setProperty("--icon-cap",ICONCFG.cap==="square"?"square":"round");
+  root.setProperty("--icon-join",ICONCFG.cap==="square"?"miter":"round");
+  document.documentElement.dataset.theme=ACTIVE.mode;
+  for(const k of Object.keys(P)) P[k]=ICONCFG.paths[k]||P_DEF[k];
+  const b=$("bTheme"); if(b) b.textContent=ACTIVE.mode==="light"?"☾ Dark":"☀ Light";
+}
+function applyTheme(fam,mode,{silent=false}={}){
+  ACTIVE={fam,mode}; save(); applyVars();
+  if(!silent) rerenderAll();
+}
+let _rr=0;
+function rerenderAll(){
+  gallery(); renderWindow(); tokens(); renderThemesSection(); renderThemeBar();
+  if(DRAWER.open) renderDrawer();
+  measure();
+}
+let _lt;
+function scheduleLight(){clearTimeout(_lt);_lt=setTimeout(()=>{renderThemeBar();renderThemesSection();tokens();},250);}
+
+/* --- theme bar (top) --- */
+function vpill(fid,m){
+  const v=resolve(fid,m),on=ACTIVE.fam===fid&&ACTIVE.mode===m;
+  return `<button class="vpill ${on?"on":""}" data-variant="${fid}:${m}" title="${familyById(fid).name} · ${m==="light"?"Light":"Dark"}" style="background:linear-gradient(90deg,${v.chrome} 50%,${v.bg} 50%)"><b style="background:${v.accent}"></b><svg viewBox="0 0 24 24" style="stroke:${v.text}"><path d="${m==="light"?P_DEF.sun:P_DEF.moon}"/></svg></button>`;
+}
+function renderThemeBar(){
+  $("themebar").innerHTML=`<span class="lbl">Themes</span>`+allFamilies().map(f=>`<div class="tchip ${f.id===ACTIVE.fam?"on":""}" data-fam="${f.id}" title="${f.tag||""}"><span class="tn">${f.name}${f.custom?"<i>custom</i>":""}</span>${vpill(f.id,"light")}${vpill(f.id,"dark")}</div>`).join("")+
+  `<div class="tchip" data-act="duplicate" title="Copy the active theme into a new editable theme"><span class="tn">＋ New theme</span></div>`;
+}
+
+/* --- editors (shared by drawer and Settings → Appearance → Edit) --- */
+function tokRow(s,val,over){
+  const name=`<div class="nm"><b>${s.l}</b><span>--${s.k} · <em>${s.kind}</em>${over?` · <a data-tokreset="${s.k}" style="cursor:pointer">reset</a>`:""}</span></div>`;
+  if(s.type==="shadow") return `<div class="tokrow wide ${over?"over":""}" data-row="${s.k}">${name}<input class="hex text" data-tokhex="${s.k}" value="${val}" spellcheck="false"/></div>`;
+  const a=val.length===9?Math.round(parseInt(val.slice(7),16)/2.55):null;
+  return `<div class="tokrow ${over?"over":""}" data-row="${s.k}">
+    <label class="sw"><i style="background:${val}"></i><input type="color" data-tok="${s.k}" value="${val.slice(0,7)}"/></label>
+    ${name}<input class="hex" data-tokhex="${s.k}" value="${val}" spellcheck="false"/>
+    ${a!==null?`<div class="al">α <input type="range" min="0" max="100" value="${a}" data-toka="${s.k}"/><span>${a}%</span></div>`:""}</div>`;
+}
+function colorEditorHTML(){
+  const v=resolve(ACTIVE.fam,ACTIVE.mode),user=STORE.over[vid()]||{};
+  let g="",h="";
+  for(const s of SCHEMA){ if(s.g!==g){g=s.g;h+=`<div class="tokgrp"><span>${g}</span><span>${SCHEMA.filter(x=>x.g===g).length}</span></div>`;} h+=tokRow(s,v[s.k],user[s.k]!==undefined); }
+  return h;
+}
+function refreshEditorRows(){
+  const v=resolve(ACTIVE.fam,ACTIVE.mode),user=STORE.over[vid()]||{};
+  document.querySelectorAll("[data-row]").forEach(r=>{
+    const k=r.dataset.row,s=SCHEMA.find(x=>x.k===k),val=v[k],over=user[k]!==undefined;
+    r.classList.toggle("over",over);
+    const nm=r.querySelector(".nm span"); if(nm) nm.innerHTML=`--${k} · <em>${s.kind}</em>${over?` · <a data-tokreset="${k}" style="cursor:pointer">reset</a>`:""}`;
+    const i=r.querySelector(".sw i"); if(i) i.style.background=val;
+    const c=r.querySelector("[data-tok]"); if(c) c.value=val.slice(0,7);
+    const hx=r.querySelector("[data-tokhex]"); if(hx&&document.activeElement!==hx) hx.value=val;
+    const a=r.querySelector("[data-toka]"); if(a&&val.length===9){const p=Math.round(parseInt(val.slice(7),16)/2.55);a.value=p;a.nextElementSibling.textContent=p+"%";}
+  });
+}
+function setToken(k,val){
+  (STORE.over[vid()] ||= {})[k]=val; save();
+  if(SEEDS.includes(k)||["danger","ok","warn"].includes(k)) applyVars(); else document.documentElement.style.setProperty("--"+k,val);
+  refreshEditorRows(); scheduleLight();
+}
+function resetToken(k){const u=STORE.over[vid()]; if(u){delete u[k]; if(!Object.keys(u).length) delete STORE.over[vid()];} save(); applyVars(); refreshEditorRows(); scheduleLight();}
+const segA=(attr,opts,cur)=>`<span class="seg">${opts.map(([v,l])=>`<span class="${v===cur?"on":""}" ${attr}="${v}">${l}</span>`).join("")}</span>`;
+function iconStyleHTML(){
+  const r=(l,s,c)=>`<div class="set-row" style="min-height:44px"><div class="lab"><b>${l}</b>${s?`<span>${s}</span>`:""}</div>${c}</div>`;
+  return r("Stroke weight",`${ICONCFG.stroke} px · applies to every glyph`,`<span style="display:flex;gap:8px;align-items:center">${segA("data-istroke",[[1.25,"Thin"],[1.75,"Regular"],[2.25,"Bold"]],+ICONCFG.stroke)}<input type="range" min="1" max="2.75" step="0.05" value="${ICONCFG.stroke}" data-istrokeR style="width:90px;accent-color:var(--accent)"/></span>`)+
+    r("Line ends","",segA("data-icap",[["round","Rounded"],["square","Sharp"]],ICONCFG.cap))+
+    r("Folder icons","",segA("data-ifolder",[["filled","Filled"],["duotone","Duotone"],["outline","Outline"]],ICONCFG.folder))+
+    r("File-type badge","Colors come from the File types tokens",segA("data-ifile",[["band","Band"],["dot","Dot"]],ICONCFG.file));
+}
+function iconGridHTML(){
+  const sel=DRAWER.icon;
+  return `<div class="icgrid">${Object.keys(P_DEF).map(n=>`<button title="${n}" data-icon="${n}" class="${n===sel?"on":""} ${ICONCFG.paths[n]?"over":""}"><svg viewBox="0 0 24 24"><path d="${P[n]}"/></svg></button>`).join("")}</div>`;
+}
+function iconEditHTML(){
+  const n=DRAWER.icon; if(!n) return `<p class="note">Pick a glyph to replace it. It changes everywhere it's used: toolbar, menus, docks and dialogs.</p>`;
+  const sv=`<svg viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+  return `<div class="icedit"><div class="icprev"><span>${sv}</span><span>${sv}</span><span>${sv}</span><div class="note"><b>${n}</b><br>24 · 16 · on accent${ICONCFG.paths[n]?"<br><span style='color:var(--accent)'>customized</span>":""}</div></div>
+   <textarea data-ipath spellcheck="false" placeholder="Paste a path d or a whole &lt;svg&gt;">${P[n]}</textarea>
+   <div class="note" style="margin:4px 0 8px">Accepts a 24×24 path, or a whole &lt;svg&gt; from Lucide, Tabler or Material (path, circle, rect, line and polyline are converted).</div>
+   <div style="display:flex;gap:6px"><button class="dbtn primary" data-iapply>Apply</button><button class="dbtn" data-ireset ${ICONCFG.paths[n]?"":"disabled"}>Reset glyph</button></div></div>`;
+}
+function svgToPath(txt){
+  txt=txt.trim(); if(!txt.startsWith("<")) return txt;
+  const doc=new DOMParser().parseFromString(txt.includes("<svg")?txt:`<svg xmlns="http://www.w3.org/2000/svg">${txt}</svg>`,"image/svg+xml");
+  const out=[],n=(e,a)=>parseFloat(e.getAttribute(a)||0);
+  doc.querySelectorAll("path,circle,rect,line,polyline,polygon,ellipse").forEach(e=>{
+    const t=e.tagName;
+    if(t==="path") out.push(e.getAttribute("d"));
+    else if(t==="circle"||t==="ellipse"){const cx=n(e,"cx"),cy=n(e,"cy"),rx=n(e,t==="circle"?"r":"rx"),ry=t==="circle"?rx:n(e,"ry");out.push(`M${cx-rx} ${cy}a${rx} ${ry} 0 1 0 ${2*rx} 0a${rx} ${ry} 0 1 0 ${-2*rx} 0`);}
+    else if(t==="rect"){const x=n(e,"x"),y=n(e,"y"),w=n(e,"width"),h=n(e,"height");out.push(`M${x} ${y}h${w}v${h}h${-w}Z`);}
+    else if(t==="line") out.push(`M${n(e,"x1")} ${n(e,"y1")}L${n(e,"x2")} ${n(e,"y2")}`);
+    else {const p=(e.getAttribute("points")||"").trim().split(/[\s,]+/);let d="";for(let i=0;i<p.length-1;i+=2)d+=(i?"L":"M")+p[i]+" "+p[i+1];out.push(d+(t==="polygon"?"Z":""));}
+  });
+  return out.join("");
+}
+
+/* --- drawer --- */
+function exportObj(fid=ACTIVE.fam){
+  const f=familyById(fid);
+  return {schema:"owlcommander.theme/v1",id:f.id,name:f.name,tag:f.tag||"",
+    variants:{light:resolve(fid,"light"),dark:resolve(fid,"dark")},
+    icons:{stroke:+ICONCFG.stroke,cap:ICONCFG.cap,folder:ICONCFG.folder,file:ICONCFG.file,paths:ICONCFG.paths}};
+}
+function renderDrawer(){
+  const f=familyById(ACTIVE.fam),d=$("drawer"),tab=DRAWER.tab,nOver=Object.keys(STORE.over[vid()]||{}).length;
+  d.className="drawer app"+(DRAWER.open?" open":"");
+  d.innerHTML=`<div class="dr-h"><b>🎨 ${f.name} · ${ACTIVE.mode==="light"?"Light":"Dark"}</b>${segA("data-mode",[["light","☀"],["dark","☾"]],ACTIVE.mode)}<span class="xbtn" data-act="closedrawer">${ic("x","s14")}</span></div>
+  <div class="dr-tabs">${["colors","icons","json"].map(t=>`<button class="dbtn ${t===tab?"on":""}" data-dtab="${t}">${{colors:"Colors",icons:"Icons",json:"JSON"}[t]}</button>`).join("")}<span class="note" style="margin-left:auto">${nOver} override${nOver===1?"":"s"}</span></div>
+  ${f.custom?`<div style="padding:8px 16px;border-bottom:1px solid var(--border);display:flex;gap:8px;align-items:center"><span class="note">Name</span><input class="hex text" style="flex:1;height:28px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);padding:0 8px;font:12.5px var(--font)" data-rename value="${f.name}"/></div>`:""}
+  <div class="dr-body">${tab==="colors"?`<p class="note" style="margin:10px 0 0">Change a <b>seed</b> and its derived tokens follow. Override any derived token directly. Edits apply live.</p>${colorEditorHTML()}`
+    :tab==="icons"?`<div class="set-group" style="margin-top:12px">${iconStyleHTML()}</div><div class="tokgrp"><span>Glyphs</span><span>${Object.keys(P_DEF).length} · ${Object.keys(ICONCFG.paths).length} customized</span></div>${iconEditHTML()}${iconGridHTML()}<div style="margin-top:12px"><button class="dbtn danger" data-iresetall>Reset all icons</button></div>`
+    :`<p class="note" style="margin:10px 0">The file format for export and import. In the app, it lives in <span class="mono">app-settings.json → themes[]</span>.</p><pre style="font:11px/1.45 var(--mono);white-space:pre;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;margin:0">${JSON.stringify(exportObj(),null,2).replace(/</g,"&lt;")}</pre>`}</div>
+  <div class="dr-foot"><button class="dbtn" data-act="resetvariant">${ic("rot","s14")} Reset variant</button><button class="dbtn" data-act="duplicate">${ic("copy","s14")} Duplicate</button><button class="dbtn" data-act="export">${ic("down","s14")} Export</button><button class="dbtn" data-act="import">${ic("upload","s14")} Import</button>${f.custom?`<button class="dbtn danger" data-act="delete">${ic("trash","s14")} Delete</button>`:""}</div>`;
+}
+function toggleDrawer(open=!DRAWER.open){DRAWER.open=open;$("bCustom").classList.toggle("on",open);renderDrawer();}
+
+/* --- themes section --- */
+function mini(v){
+  return `<div style="width:124px;height:80px;border-radius:6px;overflow:hidden;border:1px solid ${v["border-strong"]};background:${v.bg};display:flex;flex-direction:column">
+   <div style="height:11px;background:${v.chrome};display:flex;align-items:flex-end;gap:2px;padding-left:6px"><span style="width:24px;height:7px;background:${v.toolbar};border-radius:2px 2px 0 0"></span><span style="width:18px;height:7px;border-radius:2px 2px 0 0;background:${v.hover}"></span></div>
+   <div style="height:9px;background:${v.toolbar};border-bottom:1px solid ${v.border};display:flex;gap:3px;align-items:center;padding-left:5px">${[0,1,2,3].map(()=>`<i style="width:4px;height:4px;border-radius:1px;background:${v.muted}"></i>`).join("")}</div>
+   <div style="flex:1;display:flex"><div style="width:30%;background:${v.surface};border-right:1px solid ${v.border};padding:4px 3px;display:flex;flex-direction:column;gap:3px">${[0,1,0,0].map(s=>`<i style="height:5px;border-radius:2px;background:${s?v.sel:v.border}"></i>`).join("")}</div>
+   <div style="flex:1;padding:4px;display:flex;flex-direction:column;gap:2px">${[0,1,0,0].map(s=>`<i style="display:flex;gap:3px;align-items:center;height:7px;padding:0 2px;border-radius:2px;background:${s?v.sel:"transparent"}"><b style="width:6px;height:4px;border-radius:1px;background:${v.folder}"></b><b style="flex:1;height:2px;background:${v.text};opacity:.45"></b></i>`).join("")}<span style="margin-top:auto;align-self:flex-end;width:24px;height:7px;border-radius:2px;background:${v.accent}"></span></div></div>
+   <div style="height:6px;background:${v.chrome};border-top:1px solid ${v.border}"></div></div>`;
+}
+function renderThemesSection(){
+  $("familyCards").innerHTML=allFamilies().map(f=>{const on=f.id===ACTIVE.fam;
+    return `<div class="card" style="width:300px;padding:14px;${on?"border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)":""}">
+     <div style="display:flex;justify-content:space-between;align-items:center"><b>${f.name}</b>${on?`<span class="pill">Active · ${ACTIVE.mode}</span>`:f.custom?`<span class="pill">custom</span>`:""}</div>
+     <div class="note" style="min-height:34px">${f.tag||""}</div>
+     <div style="display:flex;gap:12px;margin-top:8px">${["light","dark"].map(m=>`<div data-variant="${f.id}:${m}" style="cursor:pointer;${on&&ACTIVE.mode===m?"outline:2px solid var(--accent);outline-offset:3px;border-radius:7px":""}">${(v=>`${mini(v)}<div class="note" style="text-align:center;margin-top:4px">${m==="light"?"☀ Light":"☾ Dark"}</div><div class="note mono" style="text-align:center;font-size:10.5px" title="WCAG contrast: text on background · text on accent">Aa ${contrast(v.text,v.bg).toFixed(1)} · btn ${contrast(v["accent-fg"],v.accent).toFixed(1)}</div>`)(resolve(f.id,m))}</div>`).join("")}</div></div>`;}).join("");
+  const v=resolve(ACTIVE.fam,ACTIVE.mode),user=STORE.over[vid()]||{};
+  $("schemaCount").textContent=`${SCHEMA.length} tokens (${SEEDS.length} seeds), ${allFamilies().length} families × 2 variants`;
+  $("schemaTable").innerHTML=`<tr><th>Token</th><th>Group</th><th>Kind</th><th>App field</th><th>Rule</th><th>Used by</th><th>Active value</th></tr>`+
+    SCHEMA.map(s=>`<tr><td class="sz">--${s.k}</td><td>${s.g}</td><td>${s.kind==="seed"?`<span class="pill">seed</span>`:s.kind}</td><td class="mono" style="font-size:11.5px">${s.app==="new"?`<span class="pill">new</span>`:s.app}</td><td class="note">${s.rule}</td><td class="note">${s.use}</td><td class="sz">${s.type==="shadow"?`<span class="note">${v[s.k]}</span>`:`<span class="schema-sw" style="background:${v[s.k]}"></span>${v[s.k]}`}${user[s.k]!==undefined?" <span class='pill'>user</span>":""}</td></tr>`).join("");
+  $("themeJson").textContent=JSON.stringify(exportObj(),null,2);
+}
+
+/* --- actions --- */
+function duplicateActive(){
+  const src=familyById(ACTIVE.fam),id="custom-"+Date.now().toString(36);
+  const mk=m=>{const v=resolve(src.id,m);return {...Object.fromEntries(SEEDS.map(k=>[k,v[k]])),danger:v.danger,ok:v.ok,warn:v.warn,over:v};};
+  STORE.custom.push({id,name:src.name+" (custom)",tag:"Your copy of "+src.name+". Edit freely.",custom:true,light:mk("light"),dark:mk("dark")});
+  save(); applyTheme(id,ACTIVE.mode); toggleDrawer(true);
+}
+function importTheme(obj){
+  if(!obj||obj.schema!=="owlcommander.theme/v1"||!obj.variants) throw new Error("Not an owlcommander.theme/v1 file");
+  const id="custom-"+Date.now().toString(36);
+  const mk=m=>{const v={...resolve("pure",m),...(obj.variants[m]||obj.variants.light||{})};return {...Object.fromEntries(SEEDS.map(k=>[k,v[k]])),over:v};};
+  STORE.custom.push({id,name:obj.name||"Imported theme",tag:obj.tag||"Imported",custom:true,light:mk("light"),dark:mk("dark")});
+  if(obj.icons) ICONCFG={...ICONCFG,...obj.icons,paths:{...(obj.icons.paths||{})}};
+  save(); applyTheme(id,ACTIVE.mode);
+}
+function download(name,text){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
+function setIcons(patch){ICONCFG={...ICONCFG,...patch};save();applyVars();rerenderAll();}
+
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-variant],[data-fam],[data-mode],[data-act],[data-setedit],[data-setback],[data-dtab],[data-icon],[data-iapply],[data-ireset],[data-iresetall],[data-istroke],[data-icap],[data-ifolder],[data-ifile],[data-tokreset]");
+  if(!t) return;
+  const ds=t.dataset;
+  if(ds.variant){const [f,m]=ds.variant.split(":");applyTheme(f,m);return;}
+  if(ds.setedit){SETSUB="editor";state.settab=0;GSET=0;applyTheme(ds.setedit,ACTIVE.mode);return;}
+  if(ds.fam){applyTheme(ds.fam,ACTIVE.mode);return;}
+  if(ds.mode){if(ds.mode!==ACTIVE.mode) applyTheme(ACTIVE.fam,ds.mode);return;}
+  if(ds.setback!==undefined){SETSUB=null;rerenderAll();return;}
+  if(ds.dtab){DRAWER.tab=ds.dtab;renderDrawer();return;}
+  if(ds.tokreset){resetToken(ds.tokreset);return;}
+  if(ds.icon){DRAWER.icon=ds.icon;renderDrawer();return;}
+  if(ds.iapply!==undefined){const ta=document.querySelector("[data-ipath]");const d=svgToPath(ta.value);if(d){ICONCFG.paths[DRAWER.icon]=d;setIcons({});}return;}
+  if(ds.ireset!==undefined){delete ICONCFG.paths[DRAWER.icon];setIcons({});return;}
+  if(ds.iresetall!==undefined){ICONCFG.paths={};setIcons({});return;}
+  if(ds.istroke){setIcons({stroke:+ds.istroke});return;}
+  if(ds.icap){setIcons({cap:ds.icap});return;}
+  if(ds.ifolder){setIcons({folder:ds.ifolder});return;}
+  if(ds.ifile){setIcons({file:ds.ifile});return;}
+  switch(ds.act){
+    case "mode": applyTheme(ACTIVE.fam,ACTIVE.mode==="light"?"dark":"light"); break;
+    case "duplicate": duplicateActive(); break;
+    case "import": $("importFile").click(); break;
+    case "export": download(`${familyById(ACTIVE.fam).name.replace(/\W+/g,"-").toLowerCase()}.owltheme.json`,JSON.stringify(exportObj(),null,2)); break;
+    case "resetvariant": delete STORE.over[vid()]; save(); applyTheme(ACTIVE.fam,ACTIVE.mode); break;
+    case "delete": STORE.custom=STORE.custom.filter(f=>f.id!==ACTIVE.fam); delete STORE.over[vid(ACTIVE.fam,"light")]; delete STORE.over[vid(ACTIVE.fam,"dark")]; applyTheme("pure",ACTIVE.mode); break;
+    case "closedrawer": toggleDrawer(false); break;
+  }
+});
+document.addEventListener("input",e=>{
+  const t=e.target,ds=t.dataset;
+  if(ds.tok){const old=resolve(ACTIVE.fam,ACTIVE.mode)[ds.tok]||"";setToken(ds.tok,t.value+(old.length===9?old.slice(7):""));}
+  else if(ds.toka){const old=resolve(ACTIVE.fam,ACTIVE.mode)[ds.toka];setToken(ds.toka,alpha(old,t.value/100));}
+  else if(ds.istroker!==undefined){ICONCFG.stroke=+t.value;save();applyVars();}
+  else if(ds.rename!==undefined){const f=familyById(ACTIVE.fam);f.name=t.value||"Untitled";save();scheduleLight();}
+});
+document.addEventListener("change",e=>{
+  const t=e.target,ds=t.dataset;
+  if(ds.tokhex){const s=SCHEMA.find(x=>x.k===ds.tokhex),v=t.value.trim();
+    if(s.type==="shadow"||/^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) setToken(ds.tokhex,v.toLowerCase()); else refreshEditorRows();}
+  if(ds.istroker!==undefined) rerenderAll();
+});
+$("importFile").addEventListener("change",async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  try{importTheme(JSON.parse(await f.text()));}catch(err){alert("Import failed: "+err.message);}
+  e.target.value="";
+});
+
+/* ============================================================
+   BOOT
+   ============================================================ */
+$("bTheme").onclick=()=>applyTheme(ACTIVE.fam,ACTIVE.mode==="light"?"dark":"light");
+$("bCustom").onclick=()=>toggleDrawer();
+/* sticky header height drives toc / drawer offsets (theme bar may wrap) */
+new ResizeObserver(()=>document.documentElement.style.setProperty("--head-h",document.querySelector(".topbar").offsetHeight+"px")).observe(document.querySelector(".topbar"));
+$("bMeasure").onclick=()=>{measureOn=!measureOn;$("bMeasure").classList.toggle("on",measureOn);measure();};
+$("bScale").onclick=()=>{fitMode=!fitMode;$("bScale").textContent=fitMode?"Fit window":"Window 1:1";fit();};
+addEventListener("resize",()=>{fit();clearTimeout(window._mt);window._mt=setTimeout(measure,150);});
+loadStore(); applyVars(); specTables(); rerenderAll();
+</script>
+</body>
+</html>
