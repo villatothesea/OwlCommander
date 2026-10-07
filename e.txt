@@ -1,1 +1,0 @@
-[33mWarning: No project session found with id '01a114b4-cb69-70bd-a60c-9140b6f15f2f'; creating a new session with that id.[39m
