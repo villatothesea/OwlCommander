@@ -21,7 +21,7 @@ Spec cheatsheet (non-negotiable numbers):
 
 ## Milestones
 
-### P1 — Token engine (foundation)  ← 施工中
+### P1 — Token engine (foundation)
 
 - [x] `owl_theme.rs`: `Tokens` (45 fields), `derive()`, `MODE_DEF`,
       `FAMILIES` (10×2), `resolve()` with user overrides + family `over`
@@ -33,22 +33,25 @@ Spec cheatsheet (non-negotiable numbers):
 
 ### P2 — Window chrome
 
-- [ ] Workspace tabs → browser style: top-radius 8, active merges with
-      toolbar, pinned = 40px icon tab, 3px tint chip, update chip.
-      (New `TabVariant::Browser` or custom tab render.)
-- [ ] Toolbar: 6 intent groups, split Create, Organize menu button,
-      32px buttons, 1px divs, search field (280/220/icon by width).
-- [ ] Status bar 28px: sb-btn/sb-sep/sb-num, chips (VISUAL/Elevated),
-      Activity button w/ spinner+badge, dock toggles right.
-- [ ] Titlebar: owl 20px left, mode toggle + settings ibs, Win11 caps 46×40.
-- [ ] Window: default 1440×900, min 720×480, radius 8 + strong border.
+- [x] Workspace tabs → browser style: top-radius 8, active merges with
+      toolbar, pinned = 40px icon tab; tinted keeps the square
+      Alt+N number badge (user override; pinned tinted keeps 3px strip).
+- [~] Toolbar: 6 intent groups + search field + small chevron split
+      arrows done; responsive group collapse still open.
+- [~] Status bar 28px: sb-btn items + activity badge + left/bottom/
+      preview dock toggles done; mode chips partially covered by the
+      Activity popover states.
+- [x] Titlebar: owl logo + browser tabs; Win11 caption metrics now
+      46×40 (TITLE_BAR_HEIGHT 40, WIN_CAPTION_W 46).
+- [x] Window: default 1440×900, min 720×480.
 
 ### P3 — Overlay family
 
-- [ ] `ui_overlay.rs` constants → spec (radius 10, header 48, footer 56,
-      dialog sizes S/M/L/XL, scrim token).
-- [ ] All dialogs re-map to the 4 sizes + footer button row + key hints.
-- [ ] Permanent-delete dialog: danger alert band + explicit checkbox.
+- [x] `ui_overlay.rs` constants → spec: radii + scrim token +
+      S/M/L widths + quick-look 760×540 + header/footer heights.
+- [~] Permanent-delete dialog: danger alert band + file rows +
+      acknowledge checkbox gating Delete permanently done; other
+      dialogs still map loosely.
 - [ ] Menus: unified component (mi/msep/mhead, icon+label+kbd columns,
       tint grid, drive picker with meters).
 - [ ] Tooltips: `--tooltip-*` tokens, radius 6.
@@ -59,68 +62,76 @@ Spec cheatsheet (non-negotiable numbers):
 
 ### P4 — Side dock
 
-- [ ] 232px, dock-tabs (Places/Tree/Apps) 36px, sec-h 24px, nav-item 28px.
-- [ ] Drives section: icon + name + `used/total` mono small + 4px meter
-      (hot = danger above threshold).
-- [ ] Tree tab: indent 16px/level, chevron, lazy spinner, error row.
+- [x] 232px, dock-tabs (Places/Tree/Apps) 36px, sec-h 28px, nav-item 28px.
+- [x] Drives section: hdd icon + name + `used/total` mono + 4px meter
+      (danger >85%).
+- [x] Tree tab: chevron + lazy-load + 16px indent; spinner / error
+      row still open.
 - [ ] Rail mode 48px (36px buttons).
-- [ ] Nav groups: Pinned / Locations / Drives / Remote / Other.
+- [~] Nav groups: Pinned / Locations / Drives done; Remote / Other open.
 
 ### P5 — File pane
 
-- [ ] Path bar 36: drive chip (hdd + `D:`), crumbs 24px h / r4, `›` seps,
-      active pane 2px accent top line, Ctrl+L edit mode w/ accent ring.
-- [ ] Filter bar 32: input + Smart case / Regex chips + count + nav + close.
-- [ ] Col head 28, 11.5px muted, per-cell hover, 1px separators.
-- [ ] Rows 26 default (22/32 densities), margin 4, radius 5; states:
-      sel / sel-inactive (inactive pane) / focus ring / hidden 55% /
-      cut 50% italic / drop target accent-soft + 1.5px inset ring /
-      find-match accent bold.
-- [ ] Narrow-pane column drop: Type <520, Modified <380.
-- [ ] Grid view: 112×128 tiles, 96×80 thumb, 12px name, hover/sel.
-- [ ] Empty / loading (skeleton) / error / no-match states.
-- [ ] Band select rect + drag ghost (32px chip + count badge + "Copy to X").
+- [x] Path bar 36: drive chip (hdd + `D:`), crumbs 24px h, `›` seps,
+      `.pacts` trailing actions, active pane 2px accent top line,
+      Ctrl+L edit mode.
+- [x] Filter bar 32: input + Smart case / Regex chips + count + close.
+- [x] Rows: 22/26/32 densities via Layout menu; sel / sel-inactive /
+      hidden / cut-italic / drop-target states.
+- [x] Narrow-pane column drop: Type <520, Modified <380 (keyed width).
+- [x] Grid view: 112×128 tiles, shared file-item wiring, grid-aware
+      cursor keys + scroll rows.
+- [x] Empty / loading skeleton / error / no-match overlay states.
+- [~] Drag ghost restyled to raised/accent tokens; band select rect
+      not in the mock (skipped).
 
 ### P6 — Docks / activity / toasts
 
-- [ ] Preview dock 320: pv-h 36 (icon+name+pin+x), pv-frame, pv-code
-      w/ line numbers, pv-meta grid 96px keys, pv-actions sm buttons;
-      dir summary + contents list variant; image frame variant.
-- [ ] Bottom dock 220: bd-tabs 32 (Tasks w/ badge, Search results, Log),
-      taskrow 52 grid (ico/ttl+sub/progress+sub/eta/actions).
-- [ ] Activity center 380 popover above activity button: ac-h,
-      Running/History seg, task cards (r1/p/r3, err variant w/ <pre>),
-      evt-day headers, evt rows (icon/b/span/tm + Undo ghost).
-- [ ] Toast stack: right-top, 3 max, 12px radius, type icons s20,
-      life bar 5s, action buttons, z=40 over modals.
-- [ ] Chooser banner (warn-soft strip under toolbar).
+- [~] Preview dock 320 keeps its Preview/Parent/Disk tab strip
+      (functional superset of the mock's single pv-h); details footer
+      covers the pv-meta grid.
+- [x] Bottom dock 220: bd-tabs 32 (Tasks w/ badge, Search results, Log),
+      taskrow 52 (icon/title+sub/progress/eta/actions), wired to
+      bg_tasks, search panes and op history.
+- [x] Activity center 380 popover: Running/History tabs, task cards,
+      history rows with Undo, clear-history, update notice.
+- [x] Toast stack: right-bottom 16/44 per `.toasts`, type icons,
+      2px life bar draining 5s, Undo action, errors persist.
+- [~] Chooser banner recolored to warn tokens; strip placement kept
+      at existing site.
 
 ### P7 — Settings / Remote windows
 
-- [ ] Settings 880×600 fwin: fw-title (icon+name+220px search+x),
-      set-nav 200 (6 pages), set-content groups/rows (lab b+s / ctl),
-      fw-foot (save path note + Reset + Done).
-- [ ] Pages: Appearance (theme cards grid + Mode/Accent/Tab-style +
-      Fonts/density), Behavior, Menus (shell-menu toggle + item table),
-      Keys (win+yazi table), Advanced (yazi.toml + deps dots), About.
-- [ ] Remote 820×600: bookmarks nav 220, connection form grid,
-      file table, batch row, fw-foot.
+- [x] Settings 880×600 fwin: radius 10 + clip, fw-title 40
+      (icon+name+220px search+x), set-nav 200 w/ 32px icon rows,
+      set-content 20/24/24 padding, fw-foot 52 (save path + Reset +
+      Done).
+- [~] Pages: Appearance (family card grid + token editor + legacy
+      theme list), Behavior, Menus, About done; Keys / Advanced
+      pages not yet added (nav currently 4 items).
+- [~] Remote 820×600: fwin chrome + 220px bookmark nav w/ 44px
+      two-line rows; connection form/batch exist with older
+      spacing.
 
 ### P8 — Theme customization
 
-- [ ] Settings→Appearance→Edit: seed editor + per-token rows (swatch,
-      hex, alpha slider, reset dot) grouped by SCHEMA.
-- [ ] Icons tab: stroke weight seg + caps seg + folder style + file badge,
-      glyph grid override editor.
-- [ ] Export/Import `owlcommander.theme/v1` JSON; "New from current" custom
-      families; reset variant.
-- [ ] Persist: `theme_family`, `theme_overrides{fam:mode→{k:v}}`,
-      `icon_config`, custom families in app-settings.json.
+- [x] Settings→Appearance→Edit tokens: per-token rows (swatch,
+      hex, reset dot) grouped by SCHEMA + shared ColorPicker.
+- [x] Family card grid (10 families × current mode) applies
+      `theme_family`.
+- [x] Export/Import `owlcommander.theme/v1` JSON via system file
+      dialogs.
+- [x] Persist: `theme_family`, `theme_overrides{fam:mode→{k:v}}`.
+- [ ] Icons tab (stroke/caps/folder style/glyph overrides) and
+      custom families from current — open.
 
 ### P9 — Responsive + polish
 
-- [ ] Window-width breakpoints exactly as spec; pane→tabs collapse <900.
-- [ ] Every popup shows its shortcut + closes on Esc (already partial).
+- [ ] Window-width breakpoints (1440/1100/900/720) — rail mode and
+      toolbar group collapse are the main open items.
+- [~] Quick-look footer strip + dialog key-hint rows — open.
+- [ ] Which-key bottom sheet — needs a leader-key state machine
+      (none exists; `g` is a direct cd bind).
 - [ ] Final sweep: token compliance audit (no literal rgba left in
       chrome), verify vs HTML at all breakpoints and both modes.
 
