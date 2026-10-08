@@ -31,28 +31,9 @@ if (Test-Path -LiteralPath $helpSrc) {
 	Copy-Item -LiteralPath $helpSrc -Destination (Join-Path $stage "help.html")
 }
 
-$readme = @"
-OwlCommander $version - Windows x64 portable
-
-Contents
-  OwlCommander.exe   main program (Geist Mono embedded)
-
-Search
-  fd / rg are embedded in the exe; on first search they extract to
-  %APPDATA%\OwlCommander\runtime\search-tools\ (no manual tools\ needed).
-
-Config (portable.flag included, data stays inside the install folder)
-  Data\app-settings.json, Data\session.json etc.
-  Delete the whole folder to wipe config; do not delete only the exe.
-
-Running an exe without portable.flag still uses
-  %APPDATA%\OwlCommander\ (deleting only the exe leaves that folder behind).
-
-Update check
-  Settings -> About -> Check for updates
-  Local mock test: run scripts\serve-update-mock.ps1 first, then set env var
-  OWL_UPDATE_API_URL=http://127.0.0.1:8765/repos/owl/OwlCommander/releases/latest
-"@
+# Multilingual README, one section per UI language in Lang::ALL order.
+$readmeTemplate = Join-Path $PSScriptRoot "portable-README.txt"
+$readme = (Get-Content -LiteralPath $readmeTemplate -Raw -Encoding UTF8).Replace('@VERSION@', $version)
 Set-Content -LiteralPath (Join-Path $stage "README.txt") -Value $readme -Encoding UTF8
 
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
