@@ -75,6 +75,9 @@ flies to a perch next to it first. Key constraints from the design:
   banking rotation on the whole bird, wings flap on the flight's own clock
   (240–360 ms period). The bubble opens 120 ms after landing and closes
   600 ms before the owl flies home.
+- A resting owl re-seats its feet on its perch every frame (the marker is
+  re-reported whenever its cached view's bounds change), and a flight in
+  progress retargets the perch's current position.
 - Bubble: bottom-anchored to the owl's head (its height never matters),
   left-anchored 40 px left of the owl, or flush right when a 300 px bubble
   would not fit, with the tail anchored from the same side. The clock stops
@@ -108,8 +111,9 @@ flies to a perch next to it first. Key constraints from the design:
     the body (each wing box was centred on the shoulder but its art was not);
     the pane perch strip sat at the far right of the path bar instead of
     after the last crumb; the title perch overlapped the update button; the
-    Drives perch overhung the dock edge; the bubble floated ~40 px above
-    short messages; closed panes stayed perches; the flap phase was always ~0;
+    Drives perch overhung the dock edge; a resting owl never followed its
+    perch, so resizing the window or rearranging panes left it floating over
+    the file list; the bubble floated ~40 px above short messages; closed panes stayed perches; the flap phase was always ~0;
     animation ran off a 16 ms timer and the 500 ms pulse redrew the whole
     window twice a second at rest.
   - After the fixes: pupils, folded and flapping wings, and the bubble
@@ -120,13 +124,17 @@ flies to a perch next to it first. Key constraints from the design:
     "Hoo… easy." → "Stop it!" (red eyes) → "That's it. I'm out!" → out of the
     right edge → "The owl flew off" card, with `owl_companion=false` and
     `owl_huffed=true` persisted.
+  - Resize: with the owl landed on the left pane's path bar, the window was
+    resized 1456×908 → 1100×700 → 1500×950; the owl stayed seated just past
+    the `C:` crumb, bubble attached, each time.
   - Frame cadence while animating, from the app's own frame log without
     capture running (four flights/moves, ~500 frames): median 16.6–16.7 ms,
     p95 17.6–18.0 ms, worst 24.8 ms, two frames over 20 ms. Resting frames:
     none. (The previous timer-driven loop was not measured.)
-  - `cargo test -p example-dock`: 79 passed (20 owl tests: affine math,
+  - `cargo test -p example-dock`: 80 passed (21 owl tests: affine math,
     wing-stays-attached, bank rigidity, perch liveness, hover-pause,
-    angry-exit sequencing, queueing while airborne, SVG rasterization).
+    angry-exit sequencing, queueing while airborne, following a moved perch,
+    SVG rasterization).
   - Not yet exercised: reduced-motion, sleep, display scaling above 100 %,
     light themes with the final renderer, the Settings switch round trip,
     and Esc/hover on the bubble with a real pointer.
