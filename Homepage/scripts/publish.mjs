@@ -37,6 +37,18 @@ if (existsSync(guide)) {
   console.warn('warning: docs/guide not found; Support page will 404');
 }
 
+// Release zips ship inside the bundle so DOWNLOAD.url (dist/…) resolves.
+const dist = join(repo, 'dist');
+if (existsSync(dist)) {
+  for (const f of readdirSync(dist)) {
+    if (f.endsWith('.zip')) {
+      mkdirSync(join(out, 'dist'), { recursive: true });
+      cpSync(join(dist, f), join(out, 'dist', f));
+      copied++;
+    }
+  }
+}
+
 function size(dir) {
   let n = 0;
   for (const e of readdirSync(dir)) {
