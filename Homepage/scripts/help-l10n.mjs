@@ -12,7 +12,7 @@ import {dirname, join} from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..");
 const rsPath = join(root, "vendor/gpui-component/examples/dock/src/owl_lang.rs");
-const htmlPath = join(root, "Homepage/help.html");
+const htmlPath = join(root, "Homepage/js/replica.js");
 
 /* ---- parse the Rust TABLE: tuples of 7 string literals ---- */
 const rs = readFileSync(rsPath, "utf8");
@@ -58,4 +58,4 @@ if (process.argv.includes("--check")) {
   console.error("UIL10N stale — run node Homepage/scripts/help-l10n.mjs"); process.exit(1);
 }
 writeFileSync(htmlPath, out);
-console.log(`UIL10N: ${rows.length} table rows, ${kept} keys embedded into help.html`);
+console.log(`UIL10N: ${rows.length} table rows, ${kept} keys embedded into js/replica.js`);

@@ -6,6 +6,7 @@
 <title>OwlCommander — sharp eyes for every file</title>
 <link rel="icon" href="assets/images/owlcommander-mark.svg" />
 <meta name="description" content="OwlCommander is a GPU-rendered, keyboard-first file manager for Windows. Tabs, up to six panes, instant drive-wide search, SFTP and ZIP as folders. One exe, portable."/>
+<link rel="stylesheet" href="css/replica.css">
 <style>
 /* =====================================================================
    PAGE
@@ -161,8 +162,18 @@ h2{font-size:clamp(30px,4vw,48px);line-height:1.08;font-weight:700}
 .step b i{font-style:normal;width:26px;height:26px;border-radius:50%;background:var(--amber);color:#2a1700;display:grid;place-items:center;font:800 13px var(--mono)}
 .step p{margin:8px 0 0;color:#b9b4a8;font-size:14.5px}
 .req{margin-top:22px;color:#a9a497;font-size:13.5px;display:flex;flex-wrap:wrap;gap:6px 20px;justify-content:center}
-.ziplink{display:inline-block;margin-top:14px;color:#a9a497;font-size:13px;text-decoration:underline;text-underline-offset:3px}
-.ziplink:hover{color:#e8e6df}
+.dl-cards{display:grid;grid-template-columns:1fr 1fr;gap:14px;max-width:760px;margin:26px auto 0;text-align:left}
+.dl-card{position:relative;display:flex;flex-direction:column;gap:10px;padding:22px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#f4f1ea;text-decoration:none;transition:border-color .15s,background .15s,transform .15s}
+.dl-card:hover{border-color:var(--amber);background:rgba(255,255,255,.08);transform:translateY(-1px)}
+.dl-card.exe{background:linear-gradient(180deg,#ffc764,#ff9f3d);border-color:#ffb547;color:#2a1700}
+.dl-card.exe small,.dl-card.exe p{opacity:.78}
+.dl-card b{display:flex;align-items:center;gap:10px;font:700 17px/1.3 var(--display)}
+.dl-card b svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:0 0 20px}
+.dl-card p{margin:0;font-size:13.5px;line-height:1.55;color:inherit;opacity:.8;flex:1}
+.dl-card small{color:#8a877c;font:600 12px var(--mono)}
+.dl-card.exe small{color:inherit}
+.dlc-tag{position:absolute;top:-11px;right:14px;padding:3px 10px;border-radius:10px;background:#2a1700;color:#ffc764;font:700 11px var(--text);letter-spacing:.05em}
+@media (max-width:720px){.dl-cards{grid-template-columns:1fr}}
 @media (max-width:720px){.steps{grid-template-columns:1fr}}
 
 /* faq */
@@ -278,435 +289,7 @@ svg.owl .beak{transform-box:fill-box;transform-origin:50% 0}
 /* a dark owl over a dark section gets a soft light rim so it never disappears */
 .owl-fly[data-tone="day"] svg{filter:drop-shadow(0 0 1.5px rgba(255,255,255,.55)) drop-shadow(0 8px 14px rgba(0,0,0,.25))}
 
-/* =====================================================================
-   THE APP REPLICA — component CSS ported from docs/mocks/owlcommander-redesign.html
-   (the spec the app implements 1:1), scoped to .ow, theme tokens as --o-*.
-   Values come from the same token engine the app uses (owl_theme.rs ⇄ FAMILIES).
-   ===================================================================== */
-.mock-scale{transform-origin:0 0;position:absolute;left:0;top:0}
-.mock-host{contain:layout paint}
-.ow{--o-font:"Segoe UI Variable Text","Segoe UI",system-ui,"Microsoft YaHei UI",sans-serif;--o-mono:"Cascadia Mono","Cascadia Code",Consolas,"Microsoft YaHei UI",monospace;--o-icon-stroke:1.75;--o-icon-cap:round;--o-icon-join:round;
-  position:relative;display:flex;flex-direction:column;overflow:hidden;background:var(--o-bg);color:var(--o-text);font:13px/1.35 var(--o-font);border-radius:9px;outline:none;user-select:none;-webkit-user-select:none;cursor:default}
-.ow{font:13px/1.35 var(--o-font);color:var(--o-text)}
-.ow svg.i{width:16px;height:16px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:var(--o-icon-stroke);stroke-linecap:var(--o-icon-cap);stroke-linejoin:var(--o-icon-join)}
-.ow svg.i.s14{width:14px;height:14px}
-.ow svg.i.s12{width:12px;height:12px}
-.ow svg.i.s20{width:20px;height:20px}
-.ow svg.fic{width:16px;height:16px;flex:0 0 16px}
-.ow button{font:inherit;color:inherit}
-.ow .muted{color:var(--o-muted)} .ow .faint{color:var(--o-faint)} .ow .mono{font-family:var(--o-mono)}
 
-/* --- window --- */
-
-/* --- titlebar 40 --- */
-.ow .titlebar{height:40px;flex:0 0 40px;display:flex;align-items:stretch;background:var(--o-chrome);user-select:none}
-.ow .tb-brand{width:44px;display:grid;place-items:center;color:var(--o-text)}
-.ow .wtabs{display:flex;align-items:flex-end;gap:2px;min-width:0;padding-top:8px}
-.ow .wtab{position:relative;height:32px;min-width:112px;max-width:220px;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-radius:8px 8px 0 0;color:var(--o-muted);font-size:12.5px;cursor:default}
-.ow .wtab:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .wtab.active{background:var(--o-toolbar);color:var(--o-text);box-shadow:0 0 0 1px var(--o-border) inset;clip-path:inset(-1px -1px 0 -1px)}
-.ow .wtab .tint{width:3px;height:14px;border-radius:2px;flex:0 0 3px;margin-left:-4px}
-.ow .wtab .lbl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .wtab .x{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;opacity:0;color:var(--o-muted)}
-.ow .wtab:hover .x,.ow .wtab.active .x{opacity:1}
-.ow .wtab .x:hover{background:var(--o-press);color:var(--o-text)}
-.ow .wtab.pinned{min-width:40px;padding:0 10px}
-.ow .wtab.renaming .lbl{outline:2px solid var(--o-accent);outline-offset:1px;border-radius:3px;background:var(--o-bg);padding:0 4px;color:var(--o-text)}
-.ow .wtab.drag{opacity:.55;box-shadow:var(--o-shadow-2)}
-.ow .tab-add{width:28px;height:28px;margin:6px 0 0 4px;border-radius:6px;display:grid;place-items:center;color:var(--o-muted)}
-.ow .tab-add:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .tb-drag{flex:1}
-.ow .tb-act{display:flex;align-items:center;gap:2px;padding:0 4px}
-.ow .tb-act .ib{width:32px;height:32px;border-radius:6px;display:grid;place-items:center;color:var(--o-muted);position:relative}
-.ow .tb-act .ib:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .upd{display:flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:12px;background:var(--o-ok-soft);color:var(--o-ok);font-size:11.5px;font-weight:600}
-.ow .upd .bar{width:72px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--o-ok) 25%,transparent);overflow:hidden}
-.ow .upd .bar i{display:block;height:100%;width:62%;background:var(--o-ok)}
-.ow .caps{display:flex}
-.ow .caps div{width:46px;height:40px;display:grid;place-items:center;color:var(--o-text)}
-.ow .caps div:hover{background:var(--o-hover)}
-.ow .caps div.close:hover{background:var(--o-close-hover);color:#fff}
-
-/* --- toolbar 40 --- */
-.ow .toolbar{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:4px;padding:0 8px;background:var(--o-toolbar);border-bottom:1px solid var(--o-border)}
-.ow .tgroup{display:flex;align-items:center;gap:2px}
-.ow .tbtn{width:32px;height:32px;border-radius:6px;display:grid;place-items:center;color:var(--o-text);position:relative;cursor:default}
-.ow .tbtn:hover{background:var(--o-hover)} .ow .tbtn:active{background:var(--o-press)}
-.ow .tbtn.dis{color:var(--o-faint)}
-.ow .tbtn.on{background:var(--o-accent-soft);color:var(--o-accent)}
-.ow .tsplit{height:32px;display:flex;align-items:center;border-radius:6px;cursor:default}
-.ow .tsplit:hover{background:var(--o-hover)}
-.ow .tsplit .m{width:32px;height:32px;display:grid;place-items:center}
-.ow .tsplit .c{width:14px;height:32px;display:grid;place-items:center;color:var(--o-muted);border-left:1px solid transparent}
-.ow .tsplit:hover .c{border-left-color:var(--o-border)}
-.ow .tlabel{height:32px;display:flex;align-items:center;gap:6px;padding:0 10px;border-radius:6px;cursor:default;font-size:12.5px}
-.ow .tlabel:hover{background:var(--o-hover)}
-.ow .tdiv{width:1px;height:20px;background:var(--o-border);margin:0 6px}
-.ow .tsearch{width:280px;height:28px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border:1px solid var(--o-border);border-radius:6px;background:var(--o-bg);color:var(--o-faint);font-size:12.5px}
-.ow .tsearch .k{margin-left:auto}
-.ow .kbd{display:inline-flex;align-items:center;justify-content:center;height:20px;min-width:20px;padding:0 5px;border:1px solid var(--o-border);border-bottom-width:2px;border-radius:4px;font:11px var(--o-mono);color:var(--o-muted);background:var(--o-bg);white-space:nowrap}
-
-/* --- body --- */
-.ow .wbody{flex:1;display:flex;min-height:0}
-.ow .vsplit{width:1px;flex:0 0 1px;background:var(--o-border);position:relative;cursor:col-resize}
-.ow .vsplit::after{content:"";position:absolute;inset:0 -4px}
-.ow .vsplit:hover{background:var(--o-accent)}
-.ow .hsplit{height:1px;flex:0 0 1px;background:var(--o-border);position:relative;cursor:row-resize}
-.ow .hsplit::after{content:"";position:absolute;inset:-4px 0}
-
-/* --- side dock 232 --- */
-.ow .sidedock{width:232px;flex:0 0 232px;background:var(--o-surface);display:flex;flex-direction:column;min-height:0}
-.ow .dock-tabs{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--o-border)}
-.ow .dtab{height:26px;padding:0 10px;border-radius:6px;display:flex;align-items:center;font-size:12px;color:var(--o-muted);cursor:default}
-.ow .dtab:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .dtab.on{background:var(--o-bg);color:var(--o-text);box-shadow:var(--o-shadow-1)}
-.ow .dock-tabs .sp{flex:1}
-.ow .ibs{width:24px;height:24px;border-radius:5px;display:grid;place-items:center;color:var(--o-muted);cursor:default}
-.ow .ibs:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .dock-scroll{flex:1;overflow:auto;padding:4px 0 8px}
-.ow .sec-h{height:28px;display:flex;align-items:center;gap:4px;padding:0 8px 0 10px;font-size:11px;font-weight:600;color:var(--o-faint);text-transform:uppercase;letter-spacing:.05em}
-.ow .sec-h .sp{flex:1}
-.ow .sec-h .ibs{opacity:0}
-.ow .sec-h:hover .ibs{opacity:1}
-.ow .nav-item{height:28px;display:flex;align-items:center;gap:8px;margin:0 6px;padding:0 8px;border-radius:6px;cursor:default;font-size:12.5px;white-space:nowrap}
-.ow .nav-item:hover{background:var(--o-hover)}
-.ow .nav-item.on{background:var(--o-sel);}
-.ow .nav-item .cnt{margin-left:auto;font-size:11px;color:var(--o-faint)}
-.ow .nav-item.add{color:var(--o-faint)}
-.ow .drive{height:40px;display:flex;align-items:center;gap:8px;margin:0 6px;padding:0 8px;border-radius:6px;cursor:default}
-.ow .drive:hover{background:var(--o-hover)}
-.ow .drive .t{flex:1;min-width:0}
-.ow .drive .n{font-size:12.5px;display:flex;justify-content:space-between;gap:8px}
-.ow .drive .n small{font:11px var(--o-mono);color:var(--o-muted)}
-.ow .meter{height:4px;border-radius:2px;background:var(--o-border);overflow:hidden;margin-top:4px}
-.ow .meter i{display:block;height:100%;background:var(--o-text);opacity:.7;border-radius:2px}
-.ow .meter.hot i{background:var(--o-danger);opacity:1}
-.ow .rail{width:48px;flex:0 0 48px;background:var(--o-surface);display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0}
-.ow .rail .tbtn{width:36px;height:36px}
-
-/* --- center / panes --- */
-.ow .center{flex:1;min-width:0;display:flex;flex-direction:column}
-.ow .panes{flex:1;display:flex;min-height:0}
-.ow .pane{flex:1;min-width:280px;display:flex;flex-direction:column;background:var(--o-bg);position:relative;container-type:inline-size}
-/* columns drop by priority as a pane narrows: Type < 520, Modified < 380 */
-@container (max-width:520px){
-  .ow .colhead,.ow .row{grid-template-columns:minmax(120px,1fr) 76px 128px}
-  .ow .colhead>div:nth-child(4),.ow .row>.c-type{display:none}
-}
-@container (max-width:380px){
-  .ow .colhead,.ow .row{grid-template-columns:minmax(120px,1fr) 76px}
-  .ow .colhead>div:nth-child(3),.ow .row>.c-date{display:none}
-}
-.ow .pathbar{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:2px;padding:0 6px;border-bottom:1px solid var(--o-border);position:relative}
-.ow .pane.active .pathbar::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--o-accent)}
-.ow .crumb{height:24px;padding:0 6px;border-radius:4px;display:flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap;cursor:default}
-.ow .crumb:hover{background:var(--o-hover)}
-.ow .crumb.last{font-weight:600}
-.ow .csep{width:16px;height:24px;display:grid;place-items:center;color:var(--o-faint);border-radius:4px}
-.ow .csep:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .pathbar .sp{flex:1;align-self:stretch}
-.ow .pathbar.edit .pinput{flex:1;height:26px;border:1px solid var(--o-accent);border-radius:5px;box-shadow:0 0 0 3px var(--o-accent-soft);display:flex;align-items:center;padding:0 8px;font:12.5px var(--o-mono);background:var(--o-bg)}
-.ow .pacts{display:flex;gap:2px}
-.ow .filterbar{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid var(--o-border);background:var(--o-surface);font-size:12px}
-.ow .filterbar .fin{flex:1;height:24px;border:1px solid var(--o-border);border-radius:5px;background:var(--o-bg);display:flex;align-items:center;padding:0 8px;gap:6px}
-.ow .chip{height:22px;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:11px;border:1px solid var(--o-border);font-size:11.5px;color:var(--o-muted);background:var(--o-bg);white-space:nowrap}
-.ow .chip.on{border-color:var(--o-accent);color:var(--o-accent);background:var(--o-accent-soft)}
-.ow .colhead{height:28px;flex:0 0 28px;display:grid;grid-template-columns:minmax(160px,1fr) 84px 136px 72px;align-items:center;padding:0 8px;border-bottom:1px solid var(--o-border);font-size:11.5px;color:var(--o-muted);user-select:none}
-.ow .colhead>div{display:flex;align-items:center;gap:4px;height:100%;padding:0 6px;position:relative}
-.ow .colhead>div:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .colhead>div+div::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:1px;background:var(--o-border)}
-.ow .colhead .r{justify-content:flex-end}
-.ow .list{flex:1;overflow:auto;padding:2px 0}
-.ow .row{height:26px;display:grid;grid-template-columns:minmax(160px,1fr) 84px 136px 72px;align-items:center;padding:0 8px;margin:0 4px;border-radius:5px;cursor:default;position:relative}
-.ow .row>span{padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .row .c-name{display:flex;align-items:center;gap:8px}
-.ow .row .c-name .nm{overflow:hidden;text-overflow:ellipsis}
-.ow .row .c-size,.ow .row .c-date{text-align:right;font:12px var(--o-mono);color:var(--o-muted);font-variant-numeric:tabular-nums}
-.ow .row .c-type{text-align:right;font-size:11.5px;color:var(--o-faint)}
-.ow .row:hover{background:var(--o-hover)}
-.ow .row.sel{background:var(--o-sel)}
-.ow .pane:not(.active) .row.sel{background:var(--o-sel-inactive)}
-.ow .row.focus{box-shadow:inset 0 0 0 1px var(--o-accent)}
-.ow .row.hid .nm,.ow .row.hid svg{opacity:.55}
-.ow .row.cut .nm{opacity:.5;font-style:italic}
-.ow .row.drop{background:var(--o-accent-soft);box-shadow:inset 0 0 0 1.5px var(--o-accent)}
-.ow .row.up .nm{color:var(--o-muted)}
-.ow .row .mark{position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--o-accent)}
-.ow .row .fm{color:var(--o-accent);font-weight:600}
-.ow .dens-compact .row{height:22px}
-.ow .dens-comfy .row{height:32px}
-.ow .pane-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--o-muted);font-size:12.5px}
-.ow .pane-empty .ico{width:48px;height:48px;border-radius:12px;background:var(--o-surface);display:grid;place-items:center;color:var(--o-faint)}
-.ow .skel{height:10px;border-radius:5px;background:linear-gradient(90deg,var(--o-hover),var(--o-press),var(--o-hover));background-size:200% 100%;animation:o-sk 1.4s infinite}
-@keyframes o-sk{to{background-position:-200% 0}}
-.ow .gridview{display:grid;align-content:start;grid-template-columns:repeat(auto-fill,112px);gap:8px;padding:12px}
-.ow .tile{width:112px;height:128px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 6px;cursor:default}
-.ow .tile:hover{background:var(--o-hover)} .ow .tile.sel{background:var(--o-sel)}
-.ow .tile .th{width:96px;height:80px;border-radius:6px;display:grid;place-items:center;background:var(--o-surface);overflow:hidden}
-.ow .tile .th svg.fic{width:48px;height:48px}
-.ow .tile .tn{font-size:12px;text-align:center;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ow .band{position:absolute;border:1px solid var(--o-accent);background:var(--o-accent-soft);border-radius:2px;pointer-events:none}
-.ow .dragghost{position:absolute;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;background:var(--o-raised);box-shadow:var(--o-shadow-2);font-size:12px;border:1px solid var(--o-border)}
-.ow .dragghost .b{background:var(--o-accent);color:var(--o-accent-fg);border-radius:9px;height:18px;min-width:18px;padding:0 5px;font-size:11px;font-weight:700;display:grid;place-items:center}
-
-/* --- preview dock 320 --- */
-.ow .preview{width:320px;flex:0 0 320px;background:var(--o-surface);display:flex;flex-direction:column;min-height:0}
-.ow .pv-h{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:6px;padding:0 6px 0 12px;border-bottom:1px solid var(--o-border);font-size:12.5px}
-.ow .pv-h .t{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ow .pv-body{flex:1;overflow:auto;padding:12px}
-.ow .pv-frame{border:1px solid var(--o-border);border-radius:8px;background:var(--o-bg);overflow:hidden}
-.ow .pv-code{font:11.5px/18px var(--o-mono);padding:8px 0;white-space:pre;color:var(--o-text);overflow:hidden}
-.ow .pv-code .ln{display:inline-block;width:32px;text-align:right;padding-right:10px;color:var(--o-faint)}
-.ow .pv-code .h{color:var(--o-accent);font-weight:600}
-.ow .pv-meta{display:grid;grid-template-columns:96px 1fr;gap:0 8px;font-size:12px;padding:12px 2px 0}
-.ow .pv-meta div{height:22px;display:flex;align-items:center;overflow:hidden;white-space:nowrap}
-.ow .pv-meta .k{color:var(--o-muted)}
-.ow .pv-meta .v{font-family:var(--o-mono);font-size:11.5px}
-.ow .pv-actions{display:flex;gap:6px;padding:12px 0 0}
-
-/* --- bottom dock 220 --- */
-.ow .bottomdock{height:220px;flex:0 0 220px;background:var(--o-surface);display:flex;flex-direction:column;min-height:0}
-.ow .bd-tabs{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--o-border)}
-.ow .bd-tabs .sp{flex:1}
-.ow .bd-tab{height:24px;padding:0 10px;border-radius:5px;font-size:12px;color:var(--o-muted);display:flex;align-items:center;gap:6px;cursor:default}
-.ow .bd-tab.on{background:var(--o-bg);color:var(--o-text);box-shadow:var(--o-shadow-1)}
-.ow .bd-tab .b{font-size:10.5px;background:var(--o-accent);color:var(--o-accent-fg);border-radius:8px;padding:0 5px;line-height:16px}
-.ow .bd-body{flex:1;overflow:auto}
-.ow .taskrow{height:52px;display:grid;grid-template-columns:28px 1fr 160px 80px 64px;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--o-border);font-size:12px}
-.ow .taskrow .p{height:4px;border-radius:2px;background:var(--o-border);overflow:hidden}
-.ow .taskrow .p i{display:block;height:100%;background:var(--o-accent)}
-.ow .taskrow .ttl{font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .taskrow .sub{color:var(--o-muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-/* --- status bar 28 --- */
-.ow .statusbar{height:28px;flex:0 0 28px;display:flex;align-items:center;gap:4px;padding:0 4px;white-space:nowrap;overflow:hidden;background:var(--o-chrome);border-top:1px solid var(--o-border);font-size:11.5px;color:var(--o-muted)}
-.ow .sb-btn{height:22px;min-width:22px;padding:0 6px;border-radius:4px;display:flex;align-items:center;gap:6px;cursor:default;color:var(--o-muted);white-space:nowrap}
-.ow .sb-btn:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .sb-btn.on{color:var(--o-accent)}
-.ow .sb-sep{width:1px;height:14px;background:var(--o-border);margin:0 4px}
-.ow .sb-sp{flex:1}
-.ow .sb-msg{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ow .sb-num{font-family:var(--o-mono);color:var(--o-text)}
-.ow .badge{min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--o-accent);color:var(--o-accent-fg);font:700 10px/16px var(--o-font);text-align:center}
-.ow .spin{width:12px;height:12px;border:2px solid color-mix(in srgb,var(--o-accent) 30%,transparent);border-top-color:var(--o-accent);border-radius:50%;animation:o-rot 1s linear infinite}
-@keyframes o-rot{to{transform:rotate(360deg)}}
-
-/* chooser banner */
-.ow .chooser{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px;background:var(--o-warn-soft);border-bottom:1px solid color-mix(in srgb,var(--o-warn) 40%,transparent);font-size:12.5px}
-.ow .chooser .sp{flex:1}
-
-/* ============================================================
-   OVERLAYS
-   ============================================================ */
-.ow .layer{position:absolute;inset:0;z-index:100;pointer-events:none}
-.ow .layer>*{pointer-events:auto}
-.ow .scrim{position:absolute;inset:0;background:var(--o-scrim)}
-.ow .surface{background:var(--o-raised);border:1px solid var(--o-border);box-shadow:var(--o-shadow-3);color:var(--o-text)}
-.ow .dialog{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;border-radius:10px;overflow:hidden;max-height:calc(100% - 48px)}
-.ow .dlg-h{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 10px 0 20px;font-size:14px;font-weight:600}
-.ow .dlg-h .sp{flex:1}
-.ow .dlg-h .sub{font-weight:400;font-size:12px;color:var(--o-muted)}
-.ow .dlg-b{flex:1;min-height:0;overflow:auto;padding:0 20px 16px}
-.ow .dlg-f{height:56px;flex:0 0 56px;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 16px;border-top:1px solid var(--o-border);background:color-mix(in srgb,var(--o-surface) 60%,var(--o-raised))}
-.ow .dlg-f .sp{flex:1}
-.ow .dlg-f .note{font-size:11.5px}
-.ow .xbtn{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--o-muted);cursor:default}
-.ow .xbtn:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .btn{height:32px;min-width:88px;padding:0 14px;border-radius:6px;border:1px solid var(--o-border-strong);background:var(--o-bg);display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;cursor:default;white-space:nowrap}
-.ow .btn:hover{background:var(--o-hover)}
-.ow .btn.primary{background:var(--o-accent);border-color:var(--o-accent);color:var(--o-accent-fg);font-weight:600}
-.ow .btn.danger{background:var(--o-danger);border-color:var(--o-danger);color:#fff;font-weight:600}
-.ow .btn.ghost{border-color:transparent;background:transparent;min-width:0}
-.ow .btn.sm{height:26px;min-width:0;padding:0 10px;font-size:12px}
-.ow .input{height:32px;border:1px solid var(--o-border-strong);border-radius:6px;background:var(--o-bg);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:13px;color:var(--o-text);min-width:0}
-.ow .input.focus{border-color:var(--o-accent);box-shadow:0 0 0 3px var(--o-accent-soft)}
-.ow .input .ph{color:var(--o-faint)}
-.ow .input.sm{height:28px;font-size:12.5px}
-.ow .textarea{border:1px solid var(--o-border-strong);border-radius:6px;background:var(--o-bg);padding:8px 10px;font:12.5px/20px var(--o-mono);white-space:pre;overflow:auto}
-.ow .switch{display:inline-block;vertical-align:middle;width:32px;height:18px;border-radius:9px;background:var(--o-border-strong);position:relative;flex:0 0 32px}
-.ow .switch::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .12s}
-.ow .switch.on{background:var(--o-accent)} .ow .switch.on::after{left:16px}
-.ow .seg{display:inline-flex;height:28px;padding:2px;border-radius:7px;background:var(--o-chrome);gap:2px}
-.ow .seg span{height:24px;padding:0 12px;border-radius:5px;display:flex;align-items:center;font-size:12px;color:var(--o-muted);cursor:default;white-space:nowrap}
-.ow .seg span.on{background:var(--o-bg);color:var(--o-text);box-shadow:var(--o-shadow-1);font-weight:600}
-.ow .check{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--o-border-strong);display:inline-grid;place-items:center;flex:0 0 16px;vertical-align:middle}
-.ow .check.on{background:var(--o-accent);border-color:var(--o-accent);color:var(--o-accent-fg)}
-.ow .radio{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--o-border-strong);flex:0 0 16px;display:inline-block;position:relative;vertical-align:middle}
-.ow .radio.on{border-color:var(--o-accent)} .ow .radio.on::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--o-accent)}
-.ow .select{height:28px;border:1px solid var(--o-border-strong);border-radius:6px;background:var(--o-bg);display:flex;align-items:center;gap:6px;padding:0 6px 0 10px;font-size:12.5px;width:220px}
-.ow .select .sp{flex:1}
-.ow .alert{display:flex;gap:10px;padding:10px 12px;border-radius:8px;font-size:12.5px;align-items:flex-start}
-.ow .alert.warn{background:var(--o-warn-soft);color:var(--o-text)} .ow .alert.warn svg{color:var(--o-warn)}
-.ow .alert.danger{background:var(--o-danger-soft)} .ow .alert.danger svg{color:var(--o-danger)}
-.ow .alert.info{background:var(--o-accent-soft)} .ow .alert.info svg{color:var(--o-accent)}
-.ow .tbl{width:100%;border-collapse:collapse;font-size:12.5px}
-.ow .tbl th{height:28px;text-align:left;font-weight:500;font-size:11.5px;color:var(--o-muted);padding:0 8px;border-bottom:1px solid var(--o-border);position:sticky;top:0;background:var(--o-raised)}
-.ow .tbl td{height:32px;padding:0 8px;border-bottom:1px solid var(--o-border);white-space:nowrap}
-.ow .tbl tr:hover td{background:var(--o-hover)}
-.ow .tbl .mono{font-size:12px}
-.ow .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:0 0 8px}
-.ow .dot.ok{background:var(--o-ok)} .ow .dot.warn{background:var(--o-warn)} .ow .dot.err{background:var(--o-danger)}
-
-/* floating window (settings / remote) */
-.ow .fwin{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;border-radius:10px;overflow:hidden}
-.ow .fw-title{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-bottom:1px solid var(--o-border);background:var(--o-surface);font-size:13px;font-weight:600;cursor:move}
-.ow .fw-title .sp{flex:1}
-.ow .fw-body{flex:1;display:flex;min-height:0}
-.ow .fw-foot{height:52px;flex:0 0 52px;display:flex;align-items:center;gap:8px;padding:0 16px;border-top:1px solid var(--o-border);background:var(--o-surface)}
-.ow .fw-foot .sp{flex:1}
-.ow .set-nav{width:200px;flex:0 0 200px;border-right:1px solid var(--o-border);padding:8px;display:flex;flex-direction:column;gap:2px;background:var(--o-surface)}
-.ow .set-nav .ni{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:6px;font-size:13px;cursor:pointer;color:var(--o-text)}
-.ow .set-nav .ni:hover{background:var(--o-hover)}
-.ow .set-nav .ni.on{background:var(--o-sel);font-weight:600}
-.ow .set-nav .ni svg{color:var(--o-muted)}
-.ow .set-nav .g{font-size:11px;color:var(--o-faint);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.05em}
-.ow .set-content{flex:1;overflow:auto;padding:20px 24px 24px;min-width:0}
-.ow .set-page-h{margin:0 0 4px;font-size:16px;font-weight:600}
-.ow .set-page-d{margin:0 0 16px;color:var(--o-muted);font-size:12.5px}
-.ow .set-group{border:1px solid var(--o-border);border-radius:8px;margin:0 0 16px;background:var(--o-bg)}
-.ow .set-group>.gh{height:36px;display:flex;align-items:center;padding:0 14px;font-size:12px;font-weight:600;color:var(--o-muted);border-bottom:1px solid var(--o-border)}
-.ow .set-row{min-height:48px;display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--o-border)}
-.ow .set-row:last-child{border-bottom:0}
-.ow .set-row .lab{flex:1;min-width:0}
-.ow .set-row .lab b{display:block;font-weight:500;font-size:13px}
-.ow .set-row .lab span{display:block;color:var(--o-muted);font-size:11.5px}
-.ow .stepper{display:flex;align-items:center;height:28px;border:1px solid var(--o-border-strong);border-radius:6px;overflow:hidden}
-.ow .stepper span{width:28px;height:100%;display:grid;place-items:center;color:var(--o-muted)}
-.ow .stepper b{min-width:48px;text-align:center;font:500 12.5px var(--o-mono);border-left:1px solid var(--o-border);border-right:1px solid var(--o-border);line-height:26px}
-.ow .thgrid{display:grid;grid-template-columns:repeat(auto-fill,148px);gap:12px;padding:14px}
-.ow .theme-card{width:148px;cursor:pointer}
-.ow .theme-card .tpv{height:92px;border-radius:8px;border:1px solid var(--o-border-strong);overflow:hidden;display:flex;flex-direction:column}
-.ow .theme-card.on .tpv{outline:2px solid var(--o-accent);outline-offset:2px}
-.ow .theme-card .tn{display:flex;justify-content:space-between;font-size:12px;padding:6px 2px 0}
-.ow .theme-card .tn a{font-size:11.5px}
-.ow .tpv .a{height:14px} .ow .tpv .b{flex:1;display:flex} .ow .tpv .s{width:30%} .ow .tpv .m{flex:1;padding:6px;display:flex;flex-direction:column;gap:5px}
-.ow .tpv .m i{height:5px;border-radius:3px;display:block}
-.ow .accents{display:flex;gap:8px}
-.ow .accents i{width:20px;height:20px;border-radius:50%;display:block;cursor:pointer}
-.ow .accents i.on{box-shadow:0 0 0 2px var(--o-raised),0 0 0 4px var(--o-text)}
-
-/* popover / menus */
-.ow .menu{position:absolute;min-width:220px;max-width:320px;padding:4px;border-radius:8px;font-size:12.5px;z-index:5}
-.ow .mi{height:28px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:5px;cursor:default;white-space:nowrap}
-.ow .mi:hover,.ow .mi.hl{background:var(--o-accent);color:var(--o-accent-fg)}
-.ow .mi:hover .sc,.ow .mi.hl .sc,.ow .mi:hover svg,.ow .mi.hl svg{color:var(--o-accent-fg)}
-.ow .mi svg{color:var(--o-muted)}
-.ow .mi .l{flex:1}
-.ow .mi .sc{font:11px var(--o-mono);color:var(--o-faint)}
-.ow .mi.def .l{font-weight:700}
-.ow .mi.dis{color:var(--o-faint)} .ow .mi.dis:hover{background:transparent;color:var(--o-faint)}
-.ow .mi.dis:hover svg{color:var(--o-faint)}
-.ow .mi.danger{color:var(--o-danger)} .ow .mi.danger svg{color:var(--o-danger)}
-.ow .mi.danger:hover{background:var(--o-danger);color:#fff}
-.ow .msep{height:1px;background:var(--o-border);margin:4px 6px}
-.ow .mhead{height:24px;display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--o-faint);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-.ow .tint-grid{display:grid;grid-template-columns:repeat(8,16px);gap:4px;padding:6px 10px 8px}
-.ow .tint-grid i{width:16px;height:16px;border-radius:4px;display:block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15);cursor:pointer}
-.ow .tint-grid i.on{box-shadow:0 0 0 2px var(--o-raised),0 0 0 3.5px var(--o-text)}
-.ow .tooltip{position:absolute;height:24px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:5px;background:var(--o-tooltip-bg);color:var(--o-tooltip-fg);font-size:12px;white-space:nowrap;box-shadow:var(--o-shadow-2);z-index:6}
-.ow .tooltip .kbd{background:transparent;color:color-mix(in srgb,var(--o-tooltip-fg) 70%,var(--o-tooltip-bg));border-color:color-mix(in srgb,var(--o-tooltip-fg) 30%,var(--o-tooltip-bg))}
-
-/* activity center + toasts */
-.ow .activity{position:absolute;right:8px;bottom:36px;width:380px;max-height:480px;border-radius:10px;display:flex;flex-direction:column;overflow:hidden}
-.ow .ac-h{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:6px;padding:0 8px 0 14px;border-bottom:1px solid var(--o-border)}
-.ow .ac-h .t{font-weight:600;font-size:13px}
-.ow .ac-h .sp{flex:1}
-.ow .ac-tabs{height:36px;flex:0 0 36px;display:flex;gap:4px;align-items:center;padding:0 10px;border-bottom:1px solid var(--o-border)}
-.ow .ac-body{flex:1;overflow:auto;padding:8px}
-.ow .tcard{border:1px solid var(--o-border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--o-bg);display:flex;flex-direction:column;gap:6px}
-.ow .tcard .r1{display:flex;align-items:center;gap:8px;font-size:12.5px}
-.ow .tcard .r1 .t{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .tcard .p{height:4px;border-radius:2px;background:var(--o-border);overflow:hidden}
-.ow .tcard .p i{display:block;height:100%;background:var(--o-accent)}
-.ow .tcard.err .p i{background:var(--o-danger)}
-.ow .tcard .r3{display:flex;justify-content:space-between;font-size:11.5px;color:var(--o-muted)}
-.ow .tcard pre{margin:0;padding:6px 8px;border-radius:5px;background:var(--o-surface);font:11px/16px var(--o-mono);color:var(--o-muted);max-height:64px;overflow:hidden}
-.ow .evt{height:44px;display:flex;align-items:center;gap:10px;padding:0 6px;border-radius:6px;font-size:12.5px}
-.ow .evt:hover{background:var(--o-hover)}
-.ow .evt .tx{flex:1;min-width:0}
-.ow .evt .tx b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .evt .tx span{display:block;font-size:11px;color:var(--o-muted)}
-.ow .evt .tm{font:11px var(--o-mono);color:var(--o-faint)}
-.ow .evt-day{font-size:11px;color:var(--o-faint);padding:8px 6px 4px;text-transform:uppercase;letter-spacing:.05em}
-.ow .toasts{position:absolute;right:16px;bottom:44px;display:flex;flex-direction:column;gap:8px;width:360px;align-items:stretch}
-.ow .toast{min-height:56px;display:flex;gap:10px;padding:12px 8px 12px 14px;border-radius:10px;font-size:12.5px;position:relative;overflow:hidden}
-.ow .toast .tx{flex:1;min-width:0}
-.ow .toast .tx b{display:block;font-weight:600;font-size:13px}
-.ow .toast .tx span{color:var(--o-muted)}
-.ow .toast .acts{display:flex;gap:6px;margin-top:8px}
-.ow .toast .life{position:absolute;left:0;bottom:0;height:2px;background:var(--o-accent);width:60%}
-.ow .toast.ok>svg{color:var(--o-ok)} .ow .toast.err>svg{color:var(--o-danger)} .ow .toast.info>svg{color:var(--o-accent)} .ow .toast.warn>svg{color:var(--o-warn)}
-
-/* command palette family */
-.ow .cmd{position:absolute;left:50%;top:72px;transform:translateX(-50%);width:640px;border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
-.ow .cmd-in{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--o-border);font-size:14px}
-.ow .cmd-in .q{flex:1}
-.ow .cmd-in .caret{display:inline-block;width:1px;height:16px;background:var(--o-accent);vertical-align:middle;animation:o-blink 1s steps(1) infinite}
-@keyframes o-blink{50%{opacity:0}}
-.ow .scope{height:24px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:5px;background:var(--o-accent-soft);color:var(--o-accent);font-size:12px;font-weight:600;white-space:nowrap}
-.ow .cmd-list{max-height:360px;overflow:auto;padding:4px}
-.ow .cmd-g{height:24px;display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--o-faint);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-.ow .ci{height:36px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:6px;font-size:13px;cursor:default}
-.ow .ci.two{height:44px}
-.ow .ci .tx{flex:1;min-width:0;display:flex;flex-direction:column}
-.ow .ci .tx b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .ci .tx span{font-size:11.5px;color:var(--o-muted);font-family:var(--o-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .ci .tx b em{font-style:normal;color:var(--o-accent);font-weight:700}
-.ow .ci.hl{background:var(--o-sel)}
-.ow .ci .ico{width:28px;height:28px;border-radius:6px;background:var(--o-surface);display:grid;place-items:center;color:var(--o-muted);flex:0 0 28px}
-.ow .cmd-foot{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:14px;white-space:nowrap;overflow:hidden;padding:0 12px;border-top:1px solid var(--o-border);font-size:11.5px;color:var(--o-muted);background:var(--o-surface)}
-.ow .cmd-foot .sp{flex:1}
-.ow .cmd-foot span{display:flex;align-items:center;gap:4px}
-.ow .cmd-foot .kbd{height:18px;min-width:18px;font-size:10.5px}
-.ow .wk{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);width:720px;border-radius:12px;overflow:hidden}
-.ow .wk-h{height:36px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--o-border);font-size:12.5px}
-.ow .wk-h .sp{flex:1}
-.ow .wk-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 16px;padding:10px 14px 12px}
-.ow .wk-grid div{height:28px;display:flex;align-items:center;gap:10px;font-size:12.5px}
-.ow .wk-grid .kbd{min-width:24px;height:22px;color:var(--o-accent);font-weight:700}
-
-/* quick look */
-.ow .ql-img{flex:1;display:grid;place-items:center;background:
-  repeating-conic-gradient(var(--o-surface) 0 25%,var(--o-bg) 0 50%) 0 0/16px 16px;min-height:0}
-.ow .fake-img{width:420px;height:280px;border-radius:6px;background:linear-gradient(160deg,#ffcf8a 0%,#ff8d6b 35%,#6c5ce7 70%,#2d3436 100%);box-shadow:var(--o-shadow-2);position:relative;overflow:hidden}
-.ow .fake-img::after{content:"";position:absolute;left:-10%;right:-10%;bottom:-30%;height:60%;background:#1e272e;border-radius:50% 50% 0 0}
-.ow .diffnew{color:var(--o-ok);font-weight:600}
-.ow .diffold{color:var(--o-danger);text-decoration:line-through;opacity:.7}
-/* ---- replica-specific glue (behaviour the static design doesn't cover) ---- */
-.ow .wtabs{padding-left:8px}
-.ow .wtab .nb{width:15px;height:15px;flex:0 0 15px;display:grid;place-items:center;margin-left:-4px;color:#fff;font:700 10px/1 var(--o-font)}
-.ow .wtab .tabin{width:130px;height:22px;border:1px solid var(--o-accent);border-radius:4px;background:var(--o-bg);color:var(--o-text);font:inherit;padding:0 6px;outline:none}
-.ow .tb-act .owlb svg.owl{width:21px;height:auto;--owl-body:currentColor;--owl-wing:currentColor;--owl-eye:var(--o-chrome);--owl-pupil:currentColor;--owl-beak:var(--o-chrome)}
-.ow .panes{display:grid;gap:1px;background:var(--o-border)}
-.ow .pane{min-width:0;min-height:0}
-.ow .colhead .cc{margin-left:auto;padding-left:6px;color:var(--o-faint);display:flex}
-.ow .row input{width:100%;height:22px;border:1px solid var(--o-accent);background:var(--o-bg);color:var(--o-text);font:inherit;padding:0 6px;border-radius:4px;outline:none}
-.ow .row .nm em,.ow .tile em{font-style:normal;background:color-mix(in srgb,var(--o-warn) 35%,transparent);border-radius:2px}
-.ow .ztag{font-size:10.5px;padding:1px 6px;border-radius:4px;background:var(--o-accent-soft);color:var(--o-accent);margin-left:2px}
-.ow .layer>.ovl{position:absolute;inset:0}
-.ow .cmd .cmd-in input,.ow .filterbar input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--o-text);font:14px var(--o-font)}
-.ow .filterbar input{font-size:12.5px}
-.ow .cmd{width:600px} .ow .cmd.wide{width:680px}
-.ow .tsearch{white-space:nowrap;overflow:hidden;flex:0 1 280px;min-width:150px}
-.ow .tsearch .tx{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.ow .tsearch .k{flex:0 0 auto}
-.ow .cmd .kbd{margin-left:auto}
-.ow .ci .sz{font:11.5px var(--o-mono);color:var(--o-muted)}
-.ow .pv-frame .art{height:170px}
-.ow .pv-frame .wave{display:flex;align-items:center;gap:2px;height:80px;padding:0 8px}
-.ow .pv-frame .wave i{flex:1;background:var(--o-accent);border-radius:1px;opacity:.75}
-.ow .pv-frame .pdfp{display:flex;gap:6px;padding:10px}
-.ow .pv-frame .pdfp div{flex:1;height:96px;border:1px solid var(--o-border);border-radius:3px;padding:7px;display:flex;flex-direction:column;gap:5px;background:var(--o-bg)}
-.ow .pv-frame .pdfp i{display:block;height:3px;border-radius:2px;background:var(--o-faint);opacity:.55}
-.ow .pv-frame .flist{padding:6px}
-.ow .pv-frame .flist div{height:24px;display:flex;align-items:center;gap:8px;font-size:12.5px;padding:0 6px}
-.ow .tile .th .art{width:96px;height:80px}
-.ow .bottomdock .empty{padding:24px;text-align:center;color:var(--o-muted);font-size:12.5px}
-.ow .thgrid .theme-card .dots{display:flex;gap:6px;align-items:center}
-.ow .thgrid .theme-card .dots i{width:11px;height:11px;border-radius:50%;cursor:pointer;box-shadow:0 0 0 1px var(--o-border-strong)}
-.ow .thgrid .theme-card .dots i.on{box-shadow:0 0 0 2px var(--o-raised),0 0 0 3.5px var(--o-accent)}
-.ow .set-content a{color:var(--o-accent)}
-.ow .toast .xbtn{margin-left:auto}
 
 /* ---- language switcher ---- */
 code{font-family:var(--mono);font-size:.92em}
@@ -749,13 +332,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 .tp i{width:16px;height:16px;border-radius:50%;flex:0 0 16px}
 @media (max-width:980px){.tour-stage{height:auto}}
 
-/* ---- the replica's demo cursor ---- */
-.mcur{position:absolute;left:0;top:0;width:22px;height:22px;pointer-events:none;opacity:0;z-index:40;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
-.mcur svg{width:22px;height:22px;display:block}
-.mcur::after{content:"";position:absolute;left:-12px;top:-12px;width:28px;height:28px;border-radius:50%;border:2px solid #3b82f6;opacity:0;transform:scale(.3)}
-.mcur.clk::after{animation:mclk .5s ease-out}
-.mcur.rclk::after{border-color:#f59e0b;animation:mclk .5s ease-out}
-@keyframes mclk{0%{opacity:.95;transform:scale(.3)}100%{opacity:0;transform:scale(1.5)}}
+
 </style>
 </head>
 <body>
@@ -774,7 +351,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 <nav class="nav" id="nav">
   <div class="wrap">
     <a class="brand" href="#top" data-owl="nav"></a>
-    <div class="links"><a href="#tour" data-i="nav.0">Tour</a><a href="#features" data-i="nav.1">Features</a><a href="#ch-themes" data-i="nav.2">Themes</a><a href="#faq" data-i="nav.3">FAQ</a><a href="help.html" data-i="nav.5">Guide</a></div>
+    <div class="links"><a href="#tour" data-i="nav.0">Tour</a><a href="#features" data-i="nav.1">Features</a><a href="#ch-themes" data-i="nav.2">Themes</a><a href="#faq" data-i="nav.3">FAQ</a></div>
     <div class="lang" id="lang"><button class="lang-btn" id="langBtn" aria-haspopup="listbox" aria-expanded="false" title="Language"><svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="cur">EN</span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="lang-menu" id="langMenu" role="listbox"></div></div>
     <a class="btn btn-amber nav-dl" data-dl href="#download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span data-i="nav.4">Download</span></a>
   </div>
@@ -843,8 +420,10 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
     <div class="perch" id="ctaPerch"></div>
     <h2 data-i="cta.h2"></h2>
     <div class="steps"><div class="step"><b><i>1</i><span data-i="cta.steps.0.0"></span></b><p data-i="cta.steps.0.1"></p></div><div class="step"><b><i>2</i><span data-i="cta.steps.1.0"></span></b><p data-i="cta.steps.1.1"></p></div><div class="step"><b><i>3</i><span data-i="cta.steps.2.0"></span></b><p data-i="cta.steps.2.1"></p></div></div>
-    <a class="btn btn-amber" data-dl href="#" style="height:60px;padding:0 30px;font-size:17px"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span class="stack"><span data-i="cta.btn"></span><small data-i="cta.sub"></small></span></a>
-    <a class="ziplink" id="zipLink" href="#" data-i="cta.ziplink"></a>
+    <div class="dl-cards">
+      <a class="dl-card exe" data-dl href="#"><span class="dlc-tag" data-i="cta.exe.tag"></span><b><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span data-i="cta.exe.t"></span></b><p data-i="cta.exe.d"></p><small data-i="cta.exe.m"></small></a>
+      <a class="dl-card" id="zipLink" href="#"><b><svg viewBox="0 0 24 24"><path d="M12 2 4 5.5v6.4c0 5 3.4 9.7 8 12.1 4.6-2.4 8-7.1 8-12.1V5.5z"/><path d="M12 8v8M9.5 11.5 12 14l2.5-2.5"/></svg><span data-i="cta.zip.t"></span></b><p data-i="cta.zip.d"></p><small data-i="cta.zip.m"></small></a>
+    </div>
     <div class="req"><span data-i="cta.req.0"></span><span data-i="cta.req.1"></span><span data-i="cta.req.2"></span><span data-i="cta.req.3"></span></div>
   </div>
 </section>
@@ -876,6 +455,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 <a class="fab" id="fab" data-dl href="#download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span data-i="fab">Download</span> <small><span data-size></span></small></a>
 <div class="owl-fly" id="owl" data-tone="night" title="Hoo!"><div class="bubble" id="bubble"></div></div>
 
+<script src="js/replica.js"></script>
 <script>
 "use strict";
 /* =====================================================================
@@ -883,75 +463,9 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
    ===================================================================== */
 const DOWNLOAD={version:"0.1.04",size:"22 MB",url:"dl/OwlCommander.exe",zipUrl:"dist/OwlCommander-0.1.04-windows-x64-portable.zip"};
 
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const REDUCED=matchMedia("(prefers-reduced-motion: reduce)").matches;
-const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 
-/* =====================================================================
-   ICONS (Lucide — the same set gpui-component ships)
-   ===================================================================== */
-const P={
- left:"M19 12H5M12 19l-7-7 7-7",right:"M5 12h14M12 5l7 7-7 7",up:"M12 19V5M5 12l7-7 7 7",
- rotate:"M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
- eye:"M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
- eyeoff:"M9.88 9.88a3 3 0 1 0 4.24 4.24M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61M2 2l20 20",
- undo:"M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",redo:"M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13",
- copy:"M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2",
- replace:"M14 4a2 2 0 0 1 2-2M16 10a2 2 0 0 1-2-2M20 2a2 2 0 0 1 2 2M22 8a2 2 0 0 1-2 2M3 7l3 3 3-3M6 10V5a3 3 0 0 1 3-3h1M4 14h6v6H4z",
- inbox:"M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
- del:"M10 5a2 2 0 0 0-1.34.52l-6.33 5.74a1 1 0 0 0 0 1.48l6.33 5.74A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zM12 9l6 6M18 9l-6 6",
- filetext:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8",
- ext:"M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",check:"M20 6 9 17l-5-5",
- folder:"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z",
- network:"M16 16h6v6h-6zM2 16h6v6H2zM9 2h6v6H9zM5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8",
- help:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01",
- layout:"M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z",
- globe:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z",
- pie:"M21.21 15.89A10 10 0 1 1 8 2.83M22 12A10 10 0 0 0 12 2v10z",
- term:"M7 11l2-2-2-2M11 13h4M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
- book:"M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z",
- splitR:"M3 3h18v18H3zM12 3v18",splitD:"M3 3h18v18H3zM3 12h18",plus:"M12 5v14M5 12h14",x:"M18 6 6 18M6 6l12 12",minus:"M5 12h14",square:"M6 6h12v12H6z",
- sun:"M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
- sliders:"M20 7h-9M14 17H5M17 20a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM7 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
- panelL:"M3 3h18v18H3zM9 3v18",panelR:"M3 3h18v18H3zM15 3v18",
- watch:"M10 2h4M12 14l3-3M12 22a8 8 0 1 0 0-16 8 8 0 0 0 0 16z",
- pin:"M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
- chr:"M9 18l6-6-6-6",chd:"M6 9l6 6 6-6",chu:"M18 15l-6-6-6 6",
- search:"M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3",
- hdd:"M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01",
- server:"M2 2h20v8H2zM2 14h20v8H2zM6 6h.01M6 18h.01",
- trash:"M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6",
- pencil:"M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z",
- cut:"M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12",
- clip:"M9 2h6v4H9zM9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3",
- info:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 16v-4M12 8h.01",more:"M5 12h.01M12 12h.01M19 12h.01",
- kbd:"M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10",
- zap:"M13 2 3 14h9l-1 8 10-12h-9l1-8z",shield:"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
- archive:"M3 3h18v5H3zM5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4",
- lang:"M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6",
- link:"M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
- recycle:"M7 19H4.8a1.8 1.8 0 0 1-1.6-2.7L7 9.5M11 19h8.2a1.8 1.8 0 0 0 1.6-2.7l-1.2-2.1M14 16l-3 3 3 3M8.3 13.6 7 9.5l-4.2 1M9.3 5.6l1.2-2.1a1.8 1.8 0 0 1 3.1 0l4 6.6M17 6l1.6 3.7-4.3 1",
- move:"M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20",
- menu:"M3 6h18M3 12h18M3 18h18",layers:"M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5",
- refresh:"M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5",
- target:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
- palette:"M12 22a10 10 0 1 1 10-10c0 2.5-2 3-3.5 3H16a2 2 0 0 0-1.5 3.3A2 2 0 0 1 12 22zM7.5 10.5h.01M10.5 7h.01M15 7.5h.01",
- down:"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
- monitor:"M2 4h20v13H2zM8 21h8M12 17v4",home:"M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
- image:"M3 3h18v18H3zM9 10a1 1 0 1 0 0-2 1 1 0 0 0 0 2M21 15l-5-5L5 21",music:"M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
-};
-Object.assign(P,{
- moon:"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z",grid:"M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z",list:"M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
- tree:"M3 3h6v6H3zM15 15h6v6h-6zM6 9v6a2 2 0 0 0 2 2h7",folderplus:"M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2ZM12 10v6M9 13h6",
- sortl:"M3 6h18M6 12h12M10 18h4",filter:"M22 3H2l8 9.46V19l4 2v-8.54z",scaneye:"M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12s2-4 5-4 5 4 5 4-2 4-5 4-5-4-5-4zM12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2",
- desk:"M2 4h20v13H2zM8 21h8M12 17v4",doc:"M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8M10 9H8",
- paneL:"M3 3h18v18H3zM9 3v18M5 12h2",paneR:"M3 3h18v18H3zM15 3v18M17 12h2",paneU:"M3 3h18v18H3zM3 9h18M12 5v2",paneD:"M3 3h18v18H3zM3 15h18M12 17v2",
- eq:"M5 9h14M5 15h14",send:"M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z",panelB:"M3 3h18v18H3zM3 15h18",cols:"M3 3h18v18H3zM9 3v18M15 3v18",
- okc:"M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-3-3",errc:"M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM15 9l-6 6M9 9l6 6",
- alert:"M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01",
-});
-const ic=(n,c="")=>`<svg class="i ${c}" viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
-const icp=n=>`<svg viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+
+
 
 /* =====================================================================
    THE OWL (real logo body + live wings, eyes, lids)
@@ -1041,7 +555,6 @@ let lastMouse=0;
 
 /* ---------- flight controller ---------- */
 const OWL={el:null,rotEl:null,svg:null,mode:"idle",perch:null,pos:null,B:90,rot:0,fl:null,flying:false,trip:0};
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const toneAt=y=>["#top","#download"].some(s=>{const b=$(s).getBoundingClientRect();return y>=b.top&&y<=b.bottom;})?"night":"day";
 function perchTarget(name){
   const vis=r=>r.width>0;
@@ -1188,682 +701,6 @@ function choosePerch(){
 }
 
 /* =====================================================================
-   FAKE FILE SYSTEM (one copy per replica)
-   ===================================================================== */
-const KB=1024,MB=KB*1024,GB=MB*1024;
-let _d=0; const dt=(base)=>{const d=new Date(Date.UTC(2026,8,base[0],base[1],base[2]));return d.toISOString().slice(0,16).replace("T"," ");};
-const F=(n,s,d,x={})=>({n,s,m:d||"2026-09-18 17:39",...x});
-const D=(n,kids=[],d,x={})=>({n,dir:true,kids,m:d||"2026-09-18 17:39",...x});
-const MD_CHANGELOG=["# Changelog","","## 2.3.0 — 2026-09-26","- Dark mode for the canvas","- Faster PNG export","- New keyboard shortcuts","","## 2.2.1","- Fix crash on empty projects","- Smaller bundle size","","## 2.2.0","- Plugin API (beta)"];
-const ART={aurora:"linear-gradient(170deg,#0b1d3a 0%,#1c4e6b 35%,#4fd1a5 60%,#0b1d3a 100%)",forest:"linear-gradient(180deg,#0b132b,#1c2541 50%,#3a506b 80%,#5bc0be)",sketch:"radial-gradient(circle at 50% 40%,#fff8e7,#e9dcc0 60%,#c9b48f)",meadow:"linear-gradient(140deg,#a8e6cf,#3d8b6e 60%,#1e3d2f)",shot:"linear-gradient(160deg,#ffcf8a,#ff8d6b 38%,#6c5ce7 72%,#2d3436)"};
-const FS0=()=>({
- drives:{
-  "C:":{n:"C:",dir:true,label:"System",used:212.4,total:476.9,kids:[
-    D("Program Files",[D("OwlCommander",[F("OwlCommander.exe",21.8*MB,"2026-09-26 21:27"),F("portable.flag",0,"2026-09-26 20:07"),D("Data",[F("app-settings.json",23*KB),F("session.json",474)])]),D("Mozilla Firefox",[],null,{s:240*MB}),D("Windows Terminal",[],null,{s:52*MB})]),
-    D("Users",[D("alex",[
-      D("Desktop",[F("todo.md",2*KB,"2026-10-06 09:12",{md:["# Today","","- [x] Water the plants","- [ ] Send the invoice","- [ ] Try the OwlCommander themes"]}),F("screenshot-2026-10-05.png",612*KB,"2026-10-05 22:01",{art:ART.shot})]),
-      D("Documents",[D("Recipes",[F("midnight-ramen.md",3*KB,null,{md:["# Midnight ramen","","1. Boil water","2. Add noodles","3. Stay up late"]})]),F("lease-agreement.pdf",188*KB,"2026-08-14 10:20",{pdf:6}),F("notes.txt",4*KB,null,{md:["Call the dentist on Friday.","Book train tickets."]})]),
-      D("Downloads",[F("OwlCommander-0.1.04-windows-x64-portable.zip",8.3*MB,"2026-10-09 17:44",{zip:true,kids:[F("OwlCommander.exe",21.7*MB),F("portable.flag",0),F("README.txt",9*KB,null,{md:["OwlCommander","","Unzip anywhere and run OwlCommander.exe."]})]}),F("font-pack.zip",34*MB,"2026-09-12 18:02",{zip:true,kids:[F("Inter.ttf",800*KB),F("JetBrainsMono.ttf",270*KB)]}),F("travel-itinerary.pdf",420*KB,"2026-09-30 08:12",{pdf:4})]),
-      D("Pictures",[F("aurora-lake.jpg",3.4*MB,"2026-09-28 17:36",{art:ART.aurora}),F("night-forest.jpg",3.1*MB,"2026-09-21 23:10",{art:ART.forest}),F("owl-sketch.png",880*KB,"2026-09-12 10:02",{art:ART.sketch}),F("IMG_2041.JPG",4.2*MB,"2026-08-30 14:20",{art:ART.meadow})]),
-      D("Music",[F("lofi-owl.mp3",6.2*MB,"2026-09-02 01:12",{wave:1})])])]),
-    D("Windows",[D("System32",[],null,{s:6.2*GB}),D("Fonts",[],null,{s:740*MB})])]},
-  "D:":{n:"D:",dir:true,label:"Work",used:318.0,total:931.5,kids:[
-    D("Projects",[
-      D("moonlight-app",[D(".git",[],"2026-09-20 21:40",{s:24.6*MB}),D(".github",[],null,{s:12*KB}),D("assets",[F("logo.svg",4*KB),F("splash.png",220*KB,null,{art:ART.aurora})],"2026-09-06 20:09",{s:3.2*MB}),D("dist",[],"2026-09-19 13:32",{s:8.4*MB}),D("docs",[F("guide.md",12*KB,null,{md:["# Guide","","Draw with the mouse,","export with Ctrl+E."]})],"2026-09-19 00:10"),D("node_modules",[D("react",[],null,{s:4.1*MB}),D("vite",[],null,{s:61*MB}),D("vitest",[],null,{s:38*MB})],"2026-09-18 18:45",{s:79*MB}),D("public",[],null,{s:1.1*MB}),D("src",[F("main.ts",4*KB),F("canvas.ts",11*KB),F("theme.ts",2*KB)],"2026-09-30 17:14"),
-        F(".gitignore",554),F(".prettierrc",120,"2026-09-04 15:32"),F("build.log",145,"2026-09-13 17:14"),F("CHANGELOG.md",76*KB,null,{md:MD_CHANGELOG}),F("CONTRIBUTING.md",4*KB),F("eslint.config.js",1*KB,"2026-09-20 21:46"),F("index.html",3*KB,"2026-09-18 19:16"),F("LICENSE",1*KB),F("package-lock.json",239*KB,"2026-09-18 18:37"),F("package.json",2*KB,"2026-09-18 18:34"),F("README.md",4*KB,null,{md:["# moonlight-app","","A tiny drawing app for night owls.","","## Run","  npm install","  npm run dev"]}),F("tsconfig.json",640),F("vite.config.ts",1*KB,"2026-09-19 00:00")],"2026-09-18 17:39"),
-      D("owl-notes",[D("journal",[F("2026-10-01.md",2*KB),F("2026-10-02.md",3*KB)]),F("ideas.md",3*KB,null,{md:["# Ideas","","- A plant that waters itself","- Night-sky wallpaper generator"]}),F("inbox.md",1*KB),F("reading-list.md",1*KB)]),
-      D("pixel-garden",[D("src",[F("main.rs",9*KB)]),F("Cargo.toml",1.4*KB),F("README.md",2.1*KB)])]),
-    D("Notes",[F("meeting-2026-10-02.md",3*KB),F("roadmap.md",5*KB)]),
-    D("Tools",[D("fd",[],null,{s:4*MB}),D("rg",[],null,{s:5*MB})])]},
-  "E:":{n:"E:",dir:true,label:"Media",used:640.2,total:1863.0,kids:[
-    D("Music",[D("Albums",[],"2026-09-29 11:32",{s:42*GB}),
-      D("Sample Packs",[D("Analog Dreams",[],"2026-09-25 18:47",{s:1.2*GB}),D("Lo-Fi Drums",[],"2026-09-25 18:47",{s:640*MB}),D("Night Owl Synths",[],"2026-09-25 18:47",{s:2.4*GB}),D("Tape Echoes",[],"2026-09-30 17:38",{s:880*MB}),D("Vocal Chops",[],"2026-09-28 17:36",{s:210*MB}),D("Whispering Pads",[],"2026-09-28 20:10",{s:1.6*GB}),
-        F("Getting Started.pdf",38*KB,"2026-09-25 18:47",{pdf:2}),F("Night Owl Synths - Manual.pdf",1.6*MB,"2026-09-25 18:47",{pdf:12}),
-        F("Night Owl Synths.zip",412*MB,"2026-09-25 18:44",{zip:true,kids:[D("Bass",[F("Sub Growl.preset",14*KB),F("Rubber Pluck.preset",12*KB)]),D("Keys",[F("Glass Rhodes.preset",16*KB)]),D("Pads",[F("Night Flight.preset",18*KB),F("Moon Choir.preset",21*KB)]),F("readme.txt",3*KB,null,{md:["Night Owl Synths","","Copy the .preset files into","your synth's presets folder."]})]})],"2026-09-30 17:30"),
-      D("Projects",[],"2026-09-03 19:36",{s:18*GB}),D("Stems",[],"2026-09-25 14:50",{s:9.6*GB})],"2026-09-25 18:47"),
-    D("Photos",[D("2025",[],null,{s:61*GB}),D("2026",[],null,{s:38*GB})])]}},
- remote:{"nas.local":D("nas.local",[D("volume1",[D("music",[D("Albums",[],"2026-09-20 08:00",{s:38.2*GB}),D("Stems",[],"2026-09-18 22:10",{s:9.6*GB}),F("mixdown-v3.wav",412*MB,"2026-09-30 23:58",{wave:1}),F("mixdown-v2.wav",409*MB,"2026-09-28 01:12",{wave:1}),F("notes.txt",2*KB,"2026-09-28 01:20",{md:["mix notes","","- more air on the pad","- sidechain the bass"]})]),D("photos"),D("backup")])])},
- recycle:[],
-});
-const extOf=n=>{const i=n.lastIndexOf(".");return i>0?n.slice(i+1).toLowerCase():"";};
-function fmtSize(b){
-  if(b<KB) return `${b} B`; if(b<MB) return `${Math.round(b/KB)} KB`;
-  if(b<GB) return `${(b/MB).toFixed(1).replace(/\.0$/,"")} MB`;
-  return `${(b/GB).toFixed(1)} GB`;
-}
-function treeSize(n){return n.zip?n.s:n.dir?(n.kids||[]).reduce((a,k)=>a+treeSize(k),n.s||0):n.s||0;}
-
-/* file icons per spec: folder filled with a --folder-dk seam; files = --file-bg page + --ext-* band */
-const EXT_CAT={md:"doc",txt:"doc",log:"doc",json:"data",toml:"data",lock:"data",prettierrc:"data",gitignore:"data",html:"code",ts:"code",js:"code",rs:"code",exe:"code",pdf:"pdf",png:"image",jpg:"image",jpeg:"image",svg:"image",zip:"archive",mp3:"audio",wav:"audio",flac:"audio",preset:"audio"};
-const FOLDER_PATH="M1.5 4a1 1 0 0 1 1-1h3.4l1.5 1.5h6.1a1 1 0 0 1 1 1V12.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z";
-function fileIcon(n){
-  if(!n) return "";
-  if(n.dir) return `<svg class="fic" viewBox="0 0 16 16"><path d="${FOLDER_PATH}" fill="var(--o-folder)"/><path d="M1.5 6.2h13" stroke="var(--o-folder-dk)" stroke-width="1"/></svg>`;
-  const cat=n.zip?"archive":(EXT_CAT[extOf(n.n)||n.n.replace(/^\./,"")]||"other");
-  return `<svg class="fic" viewBox="0 0 16 16"><path d="M3.5 1.5h6l3 3v10h-9z" fill="var(--o-file-bg)" stroke="var(--o-file-bd)"/><path d="M9.5 1.5v3h3" fill="none" stroke="var(--o-file-bd)"/><rect x="2" y="9.5" width="8" height="4" rx="1" fill="var(--o-ext-${cat})"/>${n.zip?'<path d="M6 2v1.4M6 4.4v1.4M6 6.8v1.4" stroke="var(--o-file-bd)" stroke-width="1"/>':""}</svg>`;
-}
-
-/* =====================================================================
-   OwlApp — a working replica of OwlCommander's main window
-   ===================================================================== */
-/* ---- themes: same families + derivation rules as docs/mocks/owlcommander-redesign.html ---- */
-const hex2rgb=h=>{h=h.replace("#","");if(h.length===3)h=[...h].map(c=>c+c).join("");return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16));};
-const rgb2hex=(r,g,b)=>"#"+[r,g,b].map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,"0")).join("");
-const mix=(a,b,t)=>{const A=hex2rgb(a.slice(0,7)),B=hex2rgb(b.slice(0,7));return rgb2hex(...A.map((v,i)=>v+(B[i]-v)*t));};
-const alpha=(h,a)=>h.slice(0,7)+Math.round(a*255).toString(16).padStart(2,"0");
-const lum=h=>{const c=hex2rgb(h.slice(0,7)).map(v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4});return .2126*c[0]+.7152*c[1]+.0722*c[2];};
-const contrast=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
-const SEEDS=["bg","surface","chrome","text","accent","folder"];
-const MODE_DEF={
- light:{danger:"#d63a3a",ok:"#1f9d55",warn:"#c98a04","ext-doc":"#4b7bec","ext-data":"#d99a00","ext-code":"#3178c6","ext-pdf":"#d93025","ext-image":"#16a085","ext-archive":"#8e6e53","ext-audio":"#8e44ad","ext-other":"#a0a0a8","close-hover":"#c42b1c",m:"#e8590c",
-  "shadow-1":"0 1px 2px rgba(0,0,0,.06),0 2px 6px rgba(0,0,0,.06)","shadow-2":"0 4px 12px rgba(0,0,0,.10),0 1px 3px rgba(0,0,0,.08)","shadow-3":"0 16px 48px rgba(0,0,0,.18),0 4px 12px rgba(0,0,0,.10)"},
- dark:{danger:"#ff6b6b",ok:"#4fd18b",warn:"#f0b43c","ext-doc":"#7aa2ff","ext-data":"#f5c242","ext-code":"#5a9cf0","ext-pdf":"#ff6b5e","ext-image":"#3fd0a8","ext-archive":"#c49a77","ext-audio":"#b57be0","ext-other":"#8a8a96","close-hover":"#c42b1c",m:"#ff8a3d",
-  "shadow-1":"0 1px 2px rgba(0,0,0,.4)","shadow-2":"0 6px 16px rgba(0,0,0,.45)","shadow-3":"0 20px 56px rgba(0,0,0,.6)"},
-};
-function derive(s,mode){
-  const L=mode==="light",d=MODE_DEF[mode],t={...d};
-  for(const k of ["danger","ok","warn"]) if(s[k]) t[k]=s[k];
-  Object.assign(t,{bg:s.bg,surface:s.surface,chrome:s.chrome,text:s.text,accent:s.accent,folder:s.folder});
-  t.toolbar=s.surface;
-  t.raised=L?s.bg:mix(s.surface,s.text,.04);
-  t.border=mix(s.surface,s.text,L?.10:.12);
-  t["border-strong"]=mix(s.surface,s.text,L?.18:.20);
-  t.muted=mix(s.bg,s.text,L?.62:.64);
-  t.faint=mix(s.bg,s.text,L?.42:.40);
-  const darkFg=mix(s.accent,"#000000",.82);
-  t["accent-fg"]=contrast(darkFg,s.accent)>contrast("#ffffff",s.accent)?darkFg:"#ffffff";
-  t["accent-soft"]=alpha(s.accent,L?.12:.16);
-  t.sel=L?mix(s.bg,s.accent,.16):alpha(s.accent,.26);
-  t["sel-inactive"]=L?mix(s.bg,s.text,.07):alpha(s.text,.08);
-  t.hover=alpha(s.text,L?.055:.06);
-  t.press=alpha(s.text,L?.10:.11);
-  t.scrim=L?alpha(mix(s.text,"#000000",.3),.28):alpha("#000000",.45);
-  t["danger-soft"]=alpha(t.danger,.11); t["ok-soft"]=alpha(t.ok,.12); t["warn-soft"]=alpha(t.warn,.12);
-  t["folder-dk"]=mix(s.folder,"#000000",.14);
-  t["file-bg"]=L?s.bg:mix(s.bg,s.text,.07);
-  t["file-bd"]=mix(s.bg,s.text,L?.38:.42);
-  t["tooltip-bg"]=L?mix(s.text,"#000000",.1):mix(s.text,s.bg,.04);
-  t["tooltip-fg"]=L?mix(s.bg,"#ffffff",.5):s.bg;
-  t.page=L?mix(s.chrome,s.bg,.45):mix(s.bg,"#000000",.4);
-  t["page-card"]=L?mix(s.bg,"#ffffff",.6):mix(s.bg,s.surface,.5);
-  return t;
-}
-
-/* --- families: light + dark for each --- */
-const FAMILIES=[
- {id:"pure",name:"Pure Original",tag:"Neutral greys with a cobalt accent. The current default.",
-  light:{bg:"#ffffff",surface:"#f7f7f9",chrome:"#ececf0",text:"#1c1c22",accent:"#2f6bff",folder:"#f2b84b",
-   over:{border:"#e2e2e8","border-strong":"#cfcfd8",muted:"#6a6a77",faint:"#9a9aa6",hover:"#1414280e",press:"#1414281a","accent-fg":"#ffffff","accent-soft":"#2f6bff1f",sel:"#dce7ff","sel-inactive":"#ebebf0","danger-soft":"#d63a3a1a","ok-soft":"#1f9d551f","warn-soft":"#c98a041f","folder-dk":"#d99a24","file-bg":"#ffffff","file-bd":"#a9a9b4",scrim:"#12121a47",page:"#f2f2f5","page-card":"#ffffff",raised:"#ffffff","tooltip-bg":"#1f1f25","tooltip-fg":"#f2f2f6"}},
-  dark:{bg:"#1b1b20",surface:"#202026",chrome:"#141418",text:"#e8e8ee",accent:"#7896ff",folder:"#d9a441",
-   over:{raised:"#26262d",hover:"#ffffff0f",press:"#ffffff1c",border:"#2f2f37","border-strong":"#3d3d47",muted:"#9b9ba8",faint:"#6d6d79","accent-fg":"#0e1330","accent-soft":"#7896ff29",sel:"#7896ff42","sel-inactive":"#ffffff14","danger-soft":"#ff6b6b21","ok-soft":"#4fd18b21","warn-soft":"#f0b43c24","folder-dk":"#b5832a","file-bg":"#2a2a31","file-bd":"#6d6d79",scrim:"#00000073",page:"#0f0f12","page-card":"#17171b","tooltip-bg":"#f2f2f6","tooltip-fg":"#1c1c22"}}},
- {id:"forest",name:"Forest Green",tag:"Moss, pine and bark. Calm for long sessions.",
-  light:{bg:"#fbfdfa",surface:"#f1f6ef",chrome:"#e2ebdf",text:"#18261c",accent:"#2e8b57",folder:"#d9a648"},
-  dark:{bg:"#121a15",surface:"#17221b",chrome:"#0d130f",text:"#dde9e0",accent:"#5fcf8f",folder:"#c99f4f"}},
- {id:"ocean",name:"Ocean Blue",tag:"Deep sea and open sky.",
-  light:{bg:"#fafcff",surface:"#eef5fc",chrome:"#dce8f5",text:"#0f2238",accent:"#0b78d0",folder:"#f0b44c"},
-  dark:{bg:"#0c1622",surface:"#111e2d",chrome:"#08101a",text:"#d8e6f4",accent:"#4db2ff",folder:"#d6a64a"}},
- {id:"pink",name:"Lovely Pink",tag:"Rose, blush and berry.",
-  light:{bg:"#fffafc",surface:"#fdf1f6",chrome:"#f7e0ea",text:"#3b1a2b",accent:"#e04680",folder:"#f4b562",danger:"#c8322f"},
-  dark:{bg:"#1e1319",surface:"#26171f",chrome:"#160d12",text:"#f6e3ec",accent:"#ff7eab",folder:"#e2a65c",danger:"#ff6a5c"}},
- {id:"orange",name:"Fresh Orange",tag:"Citrus and sunshine. Energetic and warm.",
-  light:{bg:"#fffcf8",surface:"#fff4e9",chrome:"#fde5cf",text:"#2f1d0e",accent:"#f26b0f",folder:"#f6b23e",warn:"#a86d00"},
-  dark:{bg:"#1c150f",surface:"#241b13",chrome:"#140f0a",text:"#f7e8d9",accent:"#ff9545",folder:"#e3a148",warn:"#ffd166"}},
- {id:"lavender",name:"Lavender Dream",tag:"A soft violet twilight.",
-  light:{bg:"#fcfbff",surface:"#f4f1fd",chrome:"#e6e1f8",text:"#241c3d",accent:"#7b5cf0",folder:"#f0b65a"},
-  dark:{bg:"#16131f",surface:"#1c1828",chrome:"#100e17",text:"#e9e4f8",accent:"#a995ff",folder:"#d4a85a"}},
- {id:"mint",name:"Mint Breeze",tag:"Fresh teal and seafoam.",
-  light:{bg:"#f9fefd",surface:"#eef9f6",chrome:"#dcf1ec",text:"#10302a",accent:"#0e9f8c",folder:"#f2b54e"},
-  dark:{bg:"#0e1a18",surface:"#12221f",chrome:"#0a1312",text:"#d9f0eb",accent:"#3fdcc4",folder:"#d7a64e"}},
- {id:"nord",name:"Nordic Frost",tag:"Arctic, calm and cool. Nord-inspired.",
-  light:{bg:"#f8fafc",surface:"#eef2f6",chrome:"#e0e6ee",text:"#2e3440",accent:"#5e81ac",folder:"#e5c07b"},
-  dark:{bg:"#2e3440",surface:"#343b48",chrome:"#262b35",text:"#eceff4",accent:"#88c0d0",folder:"#ebcb8b"}},
- {id:"paper",name:"Warm Paper",tag:"Ink on paper. Carries on the Kami themes.",
-  light:{bg:"#fffdf8",surface:"#faf6ee",chrome:"#f0ebe0",text:"#2b2620",accent:"#b5562b",folder:"#d9a441"},
-  dark:{bg:"#1d1a16",surface:"#24201b",chrome:"#16130f",text:"#ece3d4",accent:"#e38b5b",folder:"#c9974a"}},
- {id:"graphite",name:"Midnight Graphite",tag:"Monochrome with zero distraction.",
-  light:{bg:"#ffffff",surface:"#f5f5f5",chrome:"#e9e9e9",text:"#111111",accent:"#1f1f1f",folder:"#9a9a9a"},
-  dark:{bg:"#111111",surface:"#171717",chrome:"#0a0a0a",text:"#ededed",accent:"#f0f0f0",folder:"#6f6f6f"}},
-];
-const famById=id=>FAMILIES.find(f=>f.id===id)||FAMILIES[0];
-function resolveTheme(id){const [f,m]=id.split(":"),s=famById(f)[m];return {...derive(s,m),...(s.over||{})};}
-const themeName=id=>{const [f,m]=id.split(":");return famById(f).name+(m==="dark"?" · Dark":" · Light");};
-/* redesign tokens → the replica's real chrome variables */
-function appVars(v,mode){const L=mode==="light";return {
- "--tb":v.chrome,"--track":mix(v.chrome,v.text,L?.04:.07),"--tab-on":v.bg,"--tab-idle":v.muted,"--tbb":v.border,
- "--toolbar":v.surface,"--ibh":v.press,"--st":v.chrome,"--st-on":v.bg,"--st-ul":v.accent,
- "--crumb":v.bg,"--crh":v.hover,"--hd":v.surface,"--hdf":v.muted,"--bg":v.bg,"--zebra":mix(v.bg,v.surface,.55),
- "--hover":v.hover,"--sel":v.sel,"--selb":v.accent,"--seli":v["sel-inactive"],"--split":v.border,"--fg":v.text,"--muted":v.muted,"--faint":v.faint,"--border":v.border,
- "--status":v.chrome,"--menu":v.raised,"--menuh":v.hover,"--pv":v.surface,"--pri":v.accent,"--prif":v["accent-fg"],
- "--danger":v.danger,"--ok":v.ok,"--warn":v.warn,"--mb":v.accent,"--gb":v.danger,"--scrim":v.scrim,
- "--shadow":v["shadow-3"]+",0 0 0 1px "+v.border,"--folder":v.folder,"--folder-dk":v["folder-dk"]};}
-/* the owl wears the theme: accent plumage; white eyes by day, glowing eyes by night */
-function owlColors(v,mode){
-  if(mode==="light") return {body:v.accent,wing:mix(v.accent,"#000000",.14),eye:"#ffffff",pupil:v.text,beak:mix(v.folder,"#ff9f3d",.5)};
-  return {body:mix(v.accent,v.text,.12),wing:mix(v.accent,"#000000",.18),eye:mix(v.accent,"#fffbe8",.8),pupil:v.bg,beak:mix(v.folder,"#ff9f3d",.5)};
-}
-const DEFAULT_TABS=()=>[
-  {title:"Home",pin:true,tint:null,panes:[pane("C:\\Users\\alex")],ap:0},
-  {title:"Projects",tint:"#e5484d",panes:[pane("D:\\Projects\\moonlight-app","CHANGELOG.md"),pane("D:\\Projects\\owl-notes")],ap:0},
-  {title:"Music",tint:"#12a594",panes:[pane("D:\\Projects\\moonlight-app","CHANGELOG.md"),pane("E:\\Music\\Sample Packs","Night Owl Synths - Manual.pdf")],ap:0},
-];
-function pane(path,sel){return {path,hist:[path],hi:0,sel:new Set(sel?[sel]:[]),cur:sel||null,anchor:sel||null,sort:"name",asc:true,scroll:0};}
-
-const ZOOM_OK=typeof CSS!=="undefined"&&CSS.supports&&CSS.supports("zoom","0.5");
-/* Context menu = the app's default menu scheme (app_settings.rs: enabled rows, in order). */
-const CTX_ITEMS=n=>[
-  ["ext","Open","Enter","open",0,1],["term","Open with","","openwith"],null,
-  ["cut","Cut","Ctrl+X","cut"],["copy","Copy","Ctrl+C","copy"],["clip","Paste","Ctrl+V","paste","noclip"],null,
-  ["trash","Delete","Del","delete"],["pencil","Rename","F2","rename"],null,
-  ["folderplus","New folder","Ctrl+Shift+N","newdir"],["rotate","Refresh","F5","refresh"],["info","Properties","Alt+Enter","props"],["more","Open system menu...","Shift+F10","winmenu"],["send","Send to Quick Launch","","qlaunch"],null,
-  ["paneL","Add pane to the left","","addl",n>=4],["paneR","Add pane to the right","","addr",n>=4],["paneU","Add pane above","","addu",n>=4],["paneD","Add pane below","","addb",n>=4],["x","Close pane","","closep",n<2],["eq","Equalize panes","","eq"]];
-const MENUS={
-  create:[["folderplus","New folder","Ctrl+Shift+N","newdir"],["doc","New file","","newfile"],["list","Bulk create…","","bulkc"]],
-  organize:[["link","Symlink","","symlink"],["link","Relative symlink","","relsym"],["link","Hard link","","hardlink"],null,["archive","Extract","","extract"],["pencil","Bulk rename…","","bulkr"],["doc","Copy path","","copypath"],null,["trash","Recycle Bin","","recycle"],["x","Empty Recycle Bin…","","empty"]],
-  sort:[["sortl","Name","","s:name"],["sortl","Size","","s:size"],["sortl","Modified","","s:modified"],null,["sort","Reverse order","","s:rev"]],
-  layout:[["paneL","Add pane to the left","","addl"],["paneR","Add pane to the right","Ctrl+\\","addr"],["paneU","Add pane above","","addu"],["paneD","Add pane below","","addb"],null,["x","Close pane","","closep"],["eq","Equalize panes","","eq"],null,["panelL","Side dock","","left"],["panelR","Preview dock","","preview"],["panelB","Bottom dock","","bottom"]],
-  pmore:[["filter","Filter…","Ctrl+Shift+F","filter"],["list","Details view","","vlist"],["grid","Grid view","","vgrid"],null,["doc","Copy path","","copypath"],["rotate","Refresh","F5","refresh"]],
-};
-const PAL=[["New tab","tabnew","Ctrl+T"],["Close tab","tabclose","Ctrl+W"],["Parent directory","up","Backspace"],["Refresh","refresh","Ctrl+R"],["Select all","selall","Ctrl+A"],["Clear selection","clearsel","Esc"],["Copy","copy","Ctrl+C"],["Cut","cut","Ctrl+X"],["Paste","paste","Ctrl+V"],["Delete","delete","Delete"],["Rename","rename","F2"],["Bulk rename","bulkr",""],["New folder","newdir","Ctrl+Shift+N"],["Toggle hidden files","hidden","Ctrl+H"],["Filter","filter","Ctrl+Shift+F"],["Add pane to the right","addr","Ctrl+\\"],["Add pane below","addb",""],["Toggle preview dock","preview",""],["Search files","search","Ctrl+F"],["Go to Downloads","gdl","g d"],["Go to Desktop","gdesk","g D"],["Connect to nas.local","remote",""],["Toggle light / dark","theme",""]];
-
-class OwlApp{
-  /* Lays out at real pixel size; shrinks via CSS zoom (crisp text) only when the column is narrower than minW. */
-  constructor(host,{minW=1180,ratio=.56,maxH=null,theme="pure:light"}={}){
-    this.minW=minW;this.ratio=ratio;this.maxH=maxH;this.W=minW;this.H=Math.round(minW*ratio);this.host=host;this.timers=[];this.ready=false;
-    host.innerHTML=`<div class="mock-scale"><div class="ow" tabindex="0" data-theme="light"></div><div class="mcur"><svg viewBox="0 0 24 24"><path d="M4 2.5 19 10l-6.6 1.9L9.3 18.6z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg></div></div>`;
-    this.scaleEl=host.firstChild;this.root=this.scaleEl.firstChild;this.curEl=this.scaleEl.lastChild;
-    this.theme=theme; this.paintTheme(); this.reset(true);
-    let rq=0; const refit=()=>{if(!rq)rq=requestAnimationFrame(()=>{rq=0;this.fit();});};
-    new ResizeObserver(refit).observe(host); addEventListener("resize",refit); this.fit();
-    this.bind(); this.ready=true; this.render();
-  }
-  fit(){
-    const hw=this.host.clientWidth||this.minW, z=Math.min(1,hw/this.minW);
-    const W=Math.round(hw/z); let H=Math.round(W*this.ratio);
-    if(this.maxH) H=Math.max(460,Math.min(H,Math.round(this.maxH()/z)));
-    this.s=z;
-    if(ZOOM_OK) this.scaleEl.style.zoom=z; else this.scaleEl.style.transform=`scale(${z})`;
-    Object.assign(this.root.style,{width:W+"px",height:H+"px"});
-    const hh=Math.round(H*z)+"px"; if(this.host.style.height!==hh) this.host.style.height=hh;
-    if(W!==this.W||H!==this.H){this.W=W;this.H=H;if(this.ready)this.render();}
-  }
-  reset(noRender){
-    this.clear(); if(this.curEl) this.curEl.style.opacity=0;
-    this.fs=FS0(); this.tabs=DEFAULT_TABS(); this.tab=2; this.leftOpen=true; this.side="places"; this.preview=false; this.bottom=false;
-    this.showHidden=true; this.ovl=null; this.clip=null; this.tasks=[]; this.events=[]; this.msg=""; this.undo=[]; this.redo=[];
-    this.ren=null; this.renTab=null; this.toast=null; this.setTab=0; this.acTab=0;
-    if(!noRender) this.render();
-  }
-  clear(){this.timers.forEach(clearTimeout);this.timers=[];}
-  later(ms,fn){this.timers.push(setTimeout(fn,ms));}
-  paintTheme(){const [,m]=this.theme.split(":"),v=resolveTheme(this.theme),st=this.root.style;this.root.dataset.theme=m;for(const k in v)st.setProperty("--o-"+k,v[k]);}
-  setTheme(t){this.theme=t;this.paintTheme();if(this.ready)this.render();}
-  get T(){return this.tabs[this.tab];}
-  get A(){return this.T.panes[this.T.ap];}
-  log(text,icon="okc"){this.events.unshift({text,icon,time:new Date().toTimeString().slice(0,5)});this.events.length=Math.min(this.events.length,12);}
-  /* ---- fs ---- */
-  segs(path){return path.startsWith("sftp://")?path.slice(7).split("/").filter(Boolean):path.split("\\").filter(Boolean);}
-  get(path){
-    const sg=this.segs(path); let n=path.startsWith("sftp://")?this.fs.remote[sg[0]]:this.fs.drives[sg[0]];
-    for(const s of sg.slice(1)){ if(!n) return null; n=(n.kids||[]).find(k=>k.n===s); }
-    return n;
-  }
-  join(path,name){return path.startsWith("sftp://")?path.replace(/\/$/,"")+"/"+name:path+"\\"+name;}
-  parentOf(path){const sg=this.segs(path);if(sg.length<=1)return null;return path.startsWith("sftp://")?"sftp://"+sg.slice(0,-1).join("/"):sg.slice(0,-1).join("\\");}
-  items(p){
-    const n=this.get(p.path); if(!n) return [];
-    const f=(p.filter||"").toLowerCase();
-    let k=(n.kids||[]).filter(x=>(this.showHidden||!x.n.startsWith("."))&&(!f||x.n.toLowerCase().includes(f)));
-    const dir=x=>x.dir?0:1, cmp={name:(a,b)=>a.n.localeCompare(b.n,undefined,{numeric:true,sensitivity:"base"}),size:(a,b)=>(treeSize(a)-treeSize(b)),modified:(a,b)=>a.m.localeCompare(b.m)}[p.sort];
-    return [...k].sort((a,b)=>dir(a)-dir(b)||cmp(a,b)*(p.asc?1:-1));
-  }
-  nav(p,path,{hist=true,sel=null}={}){
-    if(!this.get(path)) return;
-    if(hist&&path!==p.path){p.hist=p.hist.slice(0,p.hi+1);p.hist.push(path);p.hi=p.hist.length-1;}
-    const prev=p.path; p.path=path; p.sel=new Set(); p.cur=null; p.scroll=0; p.filter=""; p.filterOn=false;
-    const parentName=this.segs(prev).slice(-1)[0];
-    if(sel){p.sel.add(sel);p.cur=sel;}
-    else if(this.parentOf(prev)===path){p.sel.add(parentName);p.cur=parentName;}
-    else {const f=this.items(p)[0]; if(f){p.cur=f.n;p.sel.add(f.n);}}
-    p.anchor=p.cur;
-    const T=this.tabs.find(t=>t.panes.includes(p)); if(T&&!T.pin&&!T.named&&T.panes[T.ap]===p) T.title=this.segs(path).slice(-1)[0]||path;
-  }
-  open(p,name){
-    const n=this.get(this.join(p.path,name)); if(!n) return;
-    if(n.dir||n.zip){this.nav(p,this.join(p.path,name)); this.msg=n.zip?`opened archive ${name} (read-only)`:"";}
-    else this.ovl={k:"ql",path:this.join(p.path,name)};
-    this.render();
-  }
-  say(m){this.msg=m;this.render();}
-
-  /* =================== render =================== */
-  render(){
-    const r=this.root, keepIn=r.querySelector(".sp-in input"), q=keepIn?keepIn.value:null;
-    const keepF=r.querySelector("input[data-in=filter]"), fFocus=keepF&&document.activeElement===keepF;
-    r.innerHTML=this.titlebar()+this.toolbar()+
-      `<div class="wbody">${this.leftOpen?this.sidedock()+'<div class="vsplit"></div>':""}<div class="center">${this.panes()}${this.bottom?'<div class="hsplit"></div>'+this.bottomdock():""}</div>${this.preview?'<div class="vsplit"></div>'+this.previewDock():""}</div>`+
-      this.status()+`<div class="layer">${this.overlay()}${this.toastHTML()}</div>`;
-    const inp=r.querySelector(".sp-in input"); if(inp&&this.ovl){ if(q!==null) inp.value=q; inp.focus({preventScroll:true}); }
-    const fi=r.querySelector("input[data-in=filter]"); if(fi&&(fFocus||this.A.filterFocus)){fi.focus({preventScroll:true});fi.setSelectionRange(fi.value.length,fi.value.length);this.A.filterFocus=false;}
-    const ri=r.querySelector(".row input"); if(ri){ri.focus({preventScroll:true});const dot=ri.value.lastIndexOf(".");ri.setSelectionRange(0,dot>0?dot:ri.value.length);}
-    const ti=r.querySelector(".tabin"); if(ti){ti.focus({preventScroll:true});ti.select();}
-    r.querySelectorAll(".rows").forEach(el=>{const p=this.T.panes[+el.dataset.p];if(!p)return;const c=el.querySelector(".row.focus");
-      if(c){const top=c.offsetTop,ch=c.offsetHeight,h=el.clientHeight;if(top<p.scroll)p.scroll=top;else if(top+ch>p.scroll+h)p.scroll=top+ch-h;}el.scrollTop=p.scroll;});
-  }
-  titlebar(){
-    const tabs=this.tabs.map((t,i)=>{const on=i===this.tab;
-      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}">${t.tint?`<span class="tint" style="background:${t.tint}"></span>`:""}${ic("pin","s14")}</div>`;
-      const label=this.renTab===i?`<input class="tabin" data-tabren="${i}" value="${esc(t.title)}"/>`:`<span class="lbl">${esc(t.title)}</span>`;
-      return `<div class="wtab ${on?"active":""}" data-a="tab" data-i="${i}" title="Alt+${i+1}">${t.tint?`<span class="nb" style="background:${t.tint}">${i+1}</span>`:""}${label}<span class="x" data-a="tabx" data-i="${i}">${ic("x","s12")}</span></div>`;}).join("");
-    return `<div class="titlebar"><div class="wtabs">${tabs}</div><div class="tab-add" data-a="tabadd" title="New tab  Ctrl+T">${ic("plus","s14")}</div><div class="tb-drag"></div>
-      <div class="tb-act"><div class="ib owlb" title="OwlCommander">${owlSVG()}</div><div class="ib" data-a="theme" title="Theme">${ic(this.theme.endsWith("dark")?"moon":"sun")}</div><div class="ib" data-a="settings" title="Settings">${ic("sliders")}</div></div>
-      <div class="caps"><div>${ic("minus","s14")}</div><div>${ic("square","s12")}</div><div class="close">${ic("x","s14")}</div></div></div>`;
-  }
-  toolbar(){
-    const p=this.A, B=(k,n,t,cls="")=>`<div class="tbtn ${cls}" data-a="tb" data-k="${k}" title="${t}">${ic(n)}</div>`, S='<div class="tdiv"></div>';
-    return `<div class="toolbar">
-      <div class="tgroup">${B("back","left","Back  Alt+←",p.hi===0?"dis":"")}${B("fwd","right","Forward  Alt+→",p.hi>=p.hist.length-1?"dis":"")}${B("up","up","Up  Alt+↑",this.parentOf(p.path)?"":"dis")}${B("refresh","rotate","Refresh  F5")}</div>${S}
-      <div class="tgroup">${B("cut","cut","Cut  Ctrl+X")}${B("copy","copy","Copy  Ctrl+C")}${B("paste","clip","Paste  Ctrl+V",this.clip?"":"dis")}${B("rename","pencil","Rename  F2")}${B("delete","trash","Recycle  Del")}</div>${S}
-      <div class="tgroup">${B("undo","undo","Undo  Ctrl+Z",this.undo.length?"":"dis")}${B("redo","redo","Redo  Ctrl+Y",this.redo.length?"":"dis")}
-        <div class="tsplit" title="New folder  Ctrl+Shift+N"><div class="m" data-a="tb" data-k="newdir">${ic("folderplus")}</div><div class="c" data-a="tb" data-k="m:create">${ic("chd","s12")}</div></div>
-        <div class="tlabel" data-a="tb" data-k="m:organize">${ic("link","s14")}Organize${ic("chd","s12")}</div></div>${S}
-      <div class="tgroup">${B("hidden",this.showHidden?"eye":"eyeoff",this.showHidden?"Hide hidden items  Ctrl+H":"Show hidden items  Ctrl+H")}${B("vlist","list","Details view",p.view!=="grid"?"on":"")}${B("vgrid","grid","Grid view",p.view==="grid"?"on":"")}${B("vtree","tree","Tree",this.side==="tree"&&this.leftOpen?"on":"")}${B("m:sort","sortl","Sort")}${B("m:layout","layout","Layout")}</div>${this.W<1120?"":S+`
-      <div class="tgroup">${B("remote","globe","Remote / SFTP")}${B("scan","pie","Disk usage")}${B("ql","scaneye","Quick look  Ctrl+Shift+P")}${B("shell","term","Shell command  :")}</div>`}
-      <div style="flex:1"></div>
-      <div class="tsearch" data-a="tb" data-k="palette">${ic("search","s14")}<span class="tx">Search or run a command</span><span class="k"><span class="kbd">Ctrl P</span></span></div></div>`;
-  }
-  sidedock(){
-    const cur=this.A.path, NI=(icon,label,path,extra="")=>`<div class="nav-item ${cur===path?"on":""}" data-a="place" data-path="${esc(path)}">${icon}${label}${extra}</div>`;
-    const H=(t,add)=>`<div class="sec-h">${t}<span class="sp"></span>${add?`<span class="ibs" title="Add">${ic("plus","s12")}</span>`:""}</div>`;
-    let body="";
-    if(this.side==="places"){
-      body=H("Pinned",1)+NI(fileIcon({dir:1}),"Projects","D:\\Projects")+NI(fileIcon({dir:1}),"Sample Packs","E:\\Music\\Sample Packs")+NI(fileIcon({dir:1}),"owl-notes","D:\\Projects\\owl-notes")+`<div class="nav-item add">${ic("plus","s14")}New group</div>`
-        +H("Locations")+[["desk","Desktop","C:\\Users\\alex\\Desktop"],["home","Home","C:\\Users\\alex"],["down","Downloads","C:\\Users\\alex\\Downloads"],["doc","Documents","C:\\Users\\alex\\Documents"],["image","Pictures","C:\\Users\\alex\\Pictures"],["music","Music","C:\\Users\\alex\\Music"]].map(([i,l,p])=>NI(ic(i,"s14"),l,p)).join("")
-        +H("Drives")+Object.values(this.fs.drives).map(d=>{const u=d.used/d.total;return `<div class="drive" data-a="place" data-path="${d.n}">${ic("hdd","s14")}<div class="t"><div class="n">${d.n} ${d.label} <small>${d.used.toFixed(1)}/${d.total.toFixed(1)} GB</small></div><div class="meter ${u>.85?"hot":""}"><i style="width:${(u*100).toFixed(1)}%"></i></div></div></div>`;}).join("")
-        +H("Remote",1)+NI(ic("server","s14"),"nas.local","sftp://nas.local/volume1/music",'<span class="cnt">sftp</span>')
-        +H("Other")+`<div class="nav-item" data-a="tb" data-k="recycle">${ic("trash","s14")}Recycle Bin<span class="cnt">${this.fs.recycle.length||""}</span></div><div class="nav-item" data-a="tb" data-k="search">${ic("search","s14")}Saved searches</div>`;
-    } else if(this.side==="tree"){
-      const remote=cur.startsWith("sftp://"), sg=this.segs(cur);
-      const walk=(node,path,d)=>{let out="";for(const k of (node.kids||[]).filter(x=>x.dir||x.zip)){const p=this.join(path,k.n),open=!remote&&(cur===p||cur.startsWith(p+"\\"));
-        out+=`<div class="nav-item ${cur===p?"on":""}" data-a="place" data-path="${esc(p)}" style="padding-left:${8+d*16}px;gap:4px"><span style="width:16px;display:grid;place-items:center;color:var(--o-faint)">${(k.kids||[]).some(x=>x.dir)?ic(open?"chd":"chr","s12"):""}</span>${fileIcon(k)}<span style="margin-left:4px">${esc(k.n)}</span></div>`;
-        if(open) out+=walk(k,p,d+1);}return out;};
-      body=Object.values(this.fs.drives).map(dv=>{const open=!remote&&sg[0]===dv.n;return `<div class="nav-item ${cur===dv.n?"on":""}" data-a="place" data-path="${dv.n}" style="gap:4px"><span style="width:16px;display:grid;place-items:center;color:var(--o-faint)">${ic(open?"chd":"chr","s12")}</span>${ic("hdd","s14")}<span style="margin-left:4px">${dv.n} ${dv.label}</span></div>`+(open?walk(dv,dv.n,1):"");}).join("");
-    } else {
-      body=H("Quick Launch",1)+[["#2f80ed","VS Code"],["#1f1f1f","Terminal"],["#0ea5e9","Notepad"],["#f59e0b","Paint"]].map(([c,n])=>`<div class="nav-item" data-a="say" data-m="launched ${n}"><svg class="fic" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="3.5" fill="${c}"/></svg>${n}</div>`).join("");
-    }
-    return `<div class="sidedock"><div class="dock-tabs">${[["places","Places"],["tree","Tree"],["apps","Apps"]].map(([k,l])=>`<span class="dtab ${this.side===k?"on":""}" data-a="side" data-k="${k}">${l}</span>`).join("")}<span class="sp"></span><span class="ibs" data-a="left" title="Hide side dock">${ic("panelL","s14")}</span></div><div class="dock-scroll">${body}</div></div>`;
-  }
-  panes(){
-    const T=this.T, n=T.panes.length, L=T.layout||"row", A="abcd";
-    /* CSS single-quoted area strings: they sit inside a double-quoted style attribute */
-    let cols="1fr",rows="1fr",areas="'a'";
-    if(n===2){ if(L==="col"){rows="1fr 1fr";areas="'a' 'b'";} else {cols="1fr 1fr";areas="'a b'";} }
-    else if(n===3){ if(L==="tee"){cols="1fr 1fr";rows="1fr 1fr";areas="'a b' 'a c'";} else if(L==="stack"){rows="1fr 1fr 1fr";areas="'a' 'b' 'c'";} else {cols="1fr 1fr 1fr";areas="'a b c'";} }
-    else if(n>=4){cols="1fr 1fr";rows="1fr 1fr";areas="'a b' 'c d'";}
-    return `<div class="panes" style="flex:1;min-height:0;grid-template-columns:${cols};grid-template-rows:${rows};grid-template-areas:${areas}">${T.panes.map((p,i)=>this.paneHTML(p,i,A[i])).join("")}</div>`;
-  }
-  crumbs(p,pi){
-    const remote=p.path.startsWith("sftp://"), sg=this.segs(p.path), C=(path,label,cls="")=>`<div class="crumb ${cls}" data-a="crumb" data-p="${pi}" data-path="${esc(path)}">${label}</div>`;
-    const pth=i=>remote?"sftp://"+sg.slice(0,i+1).join("/"):sg.slice(0,i+1).join("\\"), sep=`<div class="csep">${ic("chr","s12")}</div>`;
-    let idx=sg.map((_,i)=>i).slice(1); if(idx.length>4) idx=[-1,...idx.slice(-3)];
-    let out=C(pth(0),(remote?ic("server","s14"):ic("hdd","s14"))+esc(sg[0]));
-    for(const i of idx){ out+=sep; if(i<0){out+=`<div class="crumb">…</div>`;continue;} const node=this.get(pth(i));
-      out+=C(pth(i),esc(sg[i])+(node&&node.zip?'<span class="ztag">zip</span>':""),i===sg.length-1?"last":""); }
-    return out+sep;
-  }
-  paneHTML(p,pi,area){
-    const T=this.T, act=pi===T.ap, items=this.items(p), par=this.parentOf(p.path), cut=this.clip&&this.clip.kind==="cut"?this.clip:null;
-    const ar=k=>p.sort===k?ic(p.asc?"chu":"chd","s12"):"", f=(p.filter||"").toLowerCase();
-    const nameHTML=n=>{const s=esc(n.n);if(!f)return s;const i=n.n.toLowerCase().indexOf(f);return i<0?s:esc(n.n.slice(0,i))+"<em>"+esc(n.n.slice(i,i+f.length))+"</em>"+esc(n.n.slice(i+f.length));};
-    let body;
-    if(p.view==="grid"){
-      body=`<div class="list rows gridview" data-p="${pi}">${items.map(n=>`<div class="tile ${p.sel.has(n.n)?"sel":""} ${p.cur===n.n?"focus":""}" data-a="row" data-p="${pi}" data-n="${esc(n.n)}"><div class="th">${n.art?`<div class="art" style="background:${n.art}"></div>`:fileIcon(n)}</div><div class="tn">${nameHTML(n)}</div></div>`).join("")}</div>`;
-    } else {
-      let rows=par?`<div class="row up ${p.cur===".."?"focus":""} ${p.sel.has("..")?"sel":""}" data-a="row" data-p="${pi}" data-n=".."><span class="c-name">${ic("up","s14")}<span class="nm">..</span></span><span class="c-size"></span><span class="c-date"></span><span class="c-type"></span></div>`:"";
-      rows+=items.map(n=>{
-        const sel=p.sel.has(n.n), cur=p.cur===n.n, hid=n.n.startsWith("."), isCut=cut&&cut.from===p.path&&cut.names.includes(n.n), ren=this.ren&&this.ren.p===pi&&this.ren.n===n.n;
-        return `<div class="row ${sel?"sel":""} ${cur&&act?"focus":""} ${hid?"hid":""} ${isCut?"cut":""}" data-a="row" data-p="${pi}" data-n="${esc(n.n)}">${sel?'<i class="mark"></i>':""}<span class="c-name">${fileIcon(n)}${ren?`<input value="${esc(n.n)}" data-ren="1"/>`:`<span class="nm">${nameHTML(n)}</span>`}</span><span class="c-size">${n.dir?"":fmtSize(n.s||0)}</span><span class="c-date">${n.m}</span><span class="c-type">${n.dir?"Folder":n.zip?"zip":(extOf(n.n)||"File")}</span></div>`;}).join("");
-      body=items.length||par?`<div class="list rows" data-p="${pi}">${rows}${items.length?"":`<div class="pane-empty" style="height:160px"><div class="ico">${ic(f?"search":"folder","s20")}</div>${f?`No matches for “${esc(p.filter)}”`:"This folder is empty"}</div>`}</div>`
-        :`<div class="pane-empty rows" data-p="${pi}"><div class="ico">${ic("folder","s20")}</div>This folder is empty</div>`;
-    }
-    const filter=p.filterOn?`<div class="filterbar">${ic("filter","s14")}<div class="fin"><input data-in="filter" data-p="${pi}" value="${esc(p.filter||"")}" placeholder="Filter this folder" spellcheck="false"/></div><span class="chip on">Smart case</span><span class="chip">Regex</span><span class="muted">${items.length} of ${(this.get(p.path).kids||[]).length}</span><span class="ibs" data-a="filterx" data-p="${pi}">${ic("x","s12")}</span></div>`:"";
-    return `<div class="pane ${act?"active":""}" data-a="pane" data-p="${pi}" style="grid-area:${area}">
-      <div class="pathbar">${this.crumbs(p,pi)}<div class="sp"></div><div class="pacts"><div class="ibs" data-a="filter" data-p="${pi}" title="Filter  Ctrl+Shift+F">${ic("filter","s14")}</div><div class="ibs" data-a="tb" data-k="m:sort" title="Sort">${ic("sortl","s14")}</div><div class="ibs" data-a="tb" data-k="m:pmore" title="More">${ic("more","s14")}</div></div></div>
-      ${filter}${p.view==="grid"?"":`<div class="colhead"><div data-a="sort" data-p="${pi}" data-k="name">Name ${ar("name")}</div><div class="r" data-a="sort" data-p="${pi}" data-k="size">Size ${ar("size")}</div><div class="r" data-a="sort" data-p="${pi}" data-k="modified">Modified ${ar("modified")}</div><div class="r">Type<span class="cc" title="Columns">${ic("cols","s12")}</span></div></div>`}
-      ${body}</div>`;
-  }
-  previewBody(path){
-    const n=this.get(path); if(!n) return `<div class="pane-empty">No file selected</div>`;
-    const name=path.split(/[\\/]/).pop(); let frame;
-    if(n.dir||n.zip){const k=n.kids||[];frame=`<div class="flist">${k.slice(0,10).map(x=>`<div>${fileIcon(x)}${esc(x.n)}</div>`).join("")||'<div class="muted">Empty folder</div>'}${k.length>10?`<div class="muted">+${k.length-10} more</div>`:""}</div>`;}
-    else if(n.art) frame=`<div class="art" style="background:${n.art}"></div>`;
-    else if(n.md) frame=`<div class="pv-code">${n.md.map((l,i)=>`<span class="ln">${i+1}</span>${l.startsWith("#")?`<span class="h">${esc(l)}</span>`:esc(l)}`).join("\n")}</div>`;
-    else if(n.pdf) frame=`<div style="padding:10px 10px 0;font-weight:600;font-size:12.5px">${esc(name.replace(/\.pdf$/i,""))}</div><div class="muted" style="padding:2px 10px 0;font-size:11.5px">PDF · ${n.pdf} pages</div><div class="pdfp">${[1,2,3].map(()=>`<div>${[80,60,92,70,48,66].map(w=>`<i style="width:${w}%"></i>`).join("")}</div>`).join("")}</div>`;
-    else if(n.wave) frame=`<div class="wave">${Array.from({length:52},(_,i)=>`<i style="height:${(16+Math.abs(Math.sin(i*1.7)*52+Math.sin(i*.4)*20))|0}%"></i>`).join("")}</div>`;
-    else frame=`<div class="pv-code"><span class="ln">1</span><span class="muted">binary file · ${fmtSize(n.s||0)}</span></div>`;
-    const typ=n.dir?"Folder":n.zip?"zip archive":(extOf(name)||"File");
-    return `<div class="pv-frame">${frame}</div><div class="pv-meta"><div class="k">Size</div><div class="v">${fmtSize(n.dir?treeSize(n):(n.s||0))}</div><div class="k">Modified</div><div class="v">${n.m}</div><div class="k">Type</div><div class="v">${typ}</div><div class="k">Location</div><div class="v">${esc(this.parentOf(path)||path)}</div></div>
-      <div class="pv-actions"><span class="btn sm" data-a="tb" data-k="open">${ic("ext","s14")}Open</span><span class="btn sm" data-a="tb" data-k="ql">${ic("scaneye","s14")}Quick look</span></div>`;
-  }
-  previewDock(){
-    const p=this.A, path=p.cur&&p.cur!==".."?this.join(p.path,p.cur):p.path, n=this.get(path);
-    return `<div class="preview"><div class="pv-h">${fileIcon(n)}<span class="t">${esc(path.split(/[\\/]/).pop())}</span><span class="ibs" title="Pin">${ic("pin","s14")}</span><span class="ibs" data-a="preview" title="Close">${ic("x","s14")}</span></div><div class="pv-body">${this.previewBody(path)}</div></div>`;
-  }
-  bottomdock(){
-    return `<div class="bottomdock"><div class="bd-tabs"><span class="bd-tab on">${ic("watch","s14")}Tasks${this.tasks.length?` <span class="b">${this.tasks.length}</span>`:""}</span><span class="bd-tab">${ic("search","s14")}Search results</span><span class="bd-tab">${ic("term","s14")}Log</span><span class="sp"></span><span class="ibs" data-a="bottom">${ic("x","s14")}</span></div>
-      <div class="bd-body">${this.tasks.length?this.tasks.map(t=>`<div class="taskrow"><span class="muted">${ic(t.icon||"copy")}</span><div style="min-width:0"><div class="ttl">${esc(t.label)}</div><div class="sub">${esc(t.detail)}</div></div><div><div class="p"><i style="width:${t.pct}%"></i></div><div class="sub" style="margin-top:4px">${t.pct|0}%</div></div><div class="sub">${t.pct<100?Math.max(1,((100-t.pct)/40)|0)+" s":"done"}</div><div></div></div>`).join(""):`<div class="empty">No tasks. Copies and moves show progress here.</div>`}</div></div>`;
-  }
-  status(){
-    const p=this.A, node=this.get(p.path)||{}, selN=[...p.sel].filter(n=>n!==".."), selSize=selN.reduce((a,n)=>{const x=(node.kids||[]).find(k=>k.n===n);return a+(x?treeSize(x):0);},0);
-    const running=this.tasks.filter(t=>t.pct<100), cnt=(node.kids||[]).filter(x=>this.showHidden||!x.n.startsWith(".")).length;
-    return `<div class="statusbar"><span class="sb-btn" data-a="left" title="Side dock">${ic("panelL","s14")}</span><span class="sb-sep"></span>
-      <span><span class="sb-num">${cnt}</span> items</span>${selN.length?`<span class="sb-sep"></span><span>Selected <span class="sb-num">${selN.length}</span> · <span class="sb-num">${fmtSize(selSize)}</span></span>`:""}<span class="sb-sep"></span><span>Folder <span class="sb-num">${fmtSize(treeSize(node))}</span></span>
-      <span class="sb-sp"></span><span class="sb-msg">${esc(this.msg||"")}</span><span class="sb-sp"></span>
-      <span class="sb-btn ${running.length?"on":""}" data-a="tasks" title="Activity">${running.length?`<span class="spin"></span><span>${esc(running[0].label)} ${running[0].pct|0}%</span><span class="badge">${running.length}</span>`:ic("watch","s14")}</span>
-      <span class="sb-btn ${this.bottom?"on":""}" data-a="bottom" title="Bottom dock">${ic("panelB","s14")}</span><span class="sb-btn ${this.preview?"on":""}" data-a="preview" title="Preview dock">${ic("panelR","s14")}</span></div>`;
-  }
-  menuHTML(items,x,y,keyAttr="ctxdo"){
-    const mh=items.reduce((a,it)=>a+(it?28:9),8), W=this.W,H=this.H;
-    const left=Math.max(4,Math.min(x,W-260)), top=Math.max(4,Math.min(y,H-mh-8));
-    return `<div class="ovl" data-a="close"></div><div class="menu surface" style="left:${left}px;top:${top}px">${items.map(it=>{if(!it)return '<div class="msep"></div>';
-      const dis=it[4]==="noclip"?!this.clip:!!it[4];
-      return `<div class="mi ${dis?"dis":""} ${it[5]?"def":""}" data-a="${keyAttr}" data-k="${it[3]}">${ic(it[0],"s14")}<span class="l">${it[1]}</span><span class="sc">${it[2]}</span></div>`;}).join("")}</div>`;
-  }
-  overlay(){
-    const o=this.ovl; if(!o) return "";
-    const W=this.W,H=this.H;
-    if(o.k==="ctx") return this.menuHTML(CTX_ITEMS(this.T.panes.length),o.x,o.y);
-    if(o.k==="menu") return this.menuHTML(MENUS[o.m],o.x,o.y);
-    if(o.k==="search") return `<div class="ovl" data-a="close"></div><div class="cmd wide surface"><div class="cmd-in sp-in">${ic("search")}<span class="scope">${ic("hdd","s12")}All drives · MFT index</span><input placeholder="Search file names…" data-in="search" spellcheck="false"/><span class="kbd">Esc</span></div><div class="cmd-list" id="spl">${this.searchHits(o.q||"")}</div><div class="cmd-foot"><span class="sfoot">${o.ms!=null&&o.hits?`${o.hits.length} results · ${o.ms} ms`:"Type to search"}</span><span class="sp"></span><span><span class="kbd">↑↓</span> select</span><span><span class="kbd">Enter</span> reveal</span></div></div>`;
-    if(o.k==="palette") return `<div class="ovl" data-a="close"></div><div class="cmd surface"><div class="cmd-in sp-in">${ic("search")}<input placeholder="Type a command or search..." data-in="palette" spellcheck="false"/><span class="kbd">Esc</span></div><div class="cmd-list" id="spl">${this.palHits(o.q||"")}</div><div class="cmd-foot"><span><span class="kbd">↑↓</span> navigate</span><span><span class="kbd">Enter</span> run</span><span class="sp"></span><span>&gt; commands</span></div></div>`;
-    if(o.k==="ql"){const n=this.get(o.path),name=o.path.split(/[\\/]/).pop(),w=Math.min(760,W-40),h=Math.min(540,H-40);
-      return `<div class="scrim" data-a="close"></div><div class="dialog surface" style="width:${w}px;height:${h}px"><div class="dlg-h" style="height:44px;flex-basis:44px;font-size:13px">${fileIcon(n)}${esc(name)}<span class="sub">quick look</span><span class="sp"></span><span class="xbtn" data-a="close">${ic("x","s14")}</span></div><div class="ql-img">${n&&n.art?`<div style="width:${Math.min(520,w-120)}px;height:${Math.min(340,h-150)}px;border-radius:6px;background:${n.art};box-shadow:var(--o-shadow-2)"></div>`:`<div style="width:${Math.min(560,w-80)}px;align-self:center">${this.previewBody(o.path)}</div>`}</div><div class="cmd-foot"><span>${n?(n.dir?"Folder":fmtSize(n.s||0)):""} · ${n?n.m:""}</span><span class="sp"></span><span><span class="kbd">Space</span> close</span></div></div>`;}
-    if(o.k==="tasks"){const run=this.tasks.filter(t=>t.pct<100);
-      return `<div class="ovl" data-a="close"></div><div class="activity surface"><div class="ac-h"><span class="t">Activity</span><span class="sp"></span><span class="btn sm ghost">Cancel all</span><span class="xbtn" data-a="bottom" title="Open in bottom dock">${ic("panelB","s14")}</span><span class="xbtn" data-a="close">${ic("x","s14")}</span></div>
-        <div class="ac-tabs"><span class="seg"><span class="${this.acTab===0?"on":""}" data-a="actab" data-i="0">Running · ${run.length}</span><span class="${this.acTab===1?"on":""}" data-a="actab" data-i="1">History</span></span></div>
-        <div class="ac-body">${this.acTab===0?(this.tasks.length?this.tasks.map(t=>`<div class="tcard"><div class="r1">${ic(t.icon||"copy","s14")}<span class="t">${esc(t.label)}</span><span class="mono muted">${t.pct|0}%</span></div><div class="p"><i style="width:${t.pct}%"></i></div><div class="r3"><span>${esc(t.detail)}</span><span class="mono">${t.pct<100?Math.max(1,((100-t.pct)/40)|0)+" s":"done"}</span></div></div>`).join(""):`<div class="evt-day">Nothing running</div><div class="muted" style="padding:0 6px 8px;font-size:12px">Copies and moves show progress here.</div>`)
-          :(this.events.length?`<div class="evt-day">Today</div>`+this.events.map(e=>`<div class="evt"><span style="color:var(--o-${e.icon==="okc"?"ok":"accent"})">${ic(e.icon)}</span><span class="tx"><b>${esc(e.text)}</b></span><span class="tm">${e.time}</span></div>`).join(""):`<div class="evt-day">No history yet</div>`)}</div></div>`;}
-    if(o.k==="wk") return `<div class="ovl" data-a="close"></div><div class="wk surface" style="width:${Math.min(720,W-40)}px"><div class="wk-h"><span class="kbd" style="color:var(--o-accent);font-weight:700">g</span><b>Go to…</b><span class="sp"></span><span class="muted"><span class="kbd">Esc</span> cancel</span></div><div class="wk-grid">${[["h","Home"],["c","Config"],["d","Downloads"],["D","Desktop"],["t","Temp"],["r","Recycle Bin"],["Space","Path…"],["g","Top of list"],["e","Bottom of list"]].map(([k,l])=>`<div><span class="kbd">${k}</span>${l}</div>`).join("")}</div></div>`;
-    if(o.k==="help") return `<div class="scrim" data-a="close"></div><div class="dialog surface" style="width:${Math.min(800,W-40)}px;height:${Math.min(520,H-40)}px"><div class="dlg-h">${ic("kbd")}Keyboard shortcuts<span class="sp"></span><span class="xbtn" data-a="close">${ic("x","s14")}</span></div><div class="dlg-b"><table class="tbl"><tr><th>Action</th><th>Windows</th><th>Yazi</th></tr>${[["Open","Enter","l"],["Parent folder","Backspace","h"],["Down / up","↓ ↑","j k"],["Back / forward","Alt ← →","H L"],["Find files","Ctrl F","/"],["Command palette","Ctrl P",":"],["Quick look","Space","Space"],["Rename","F2","r"],["Move to Recycle Bin","Delete","d"],["Copy / paste","Ctrl C / V","y / p"],["Undo","Ctrl Z","u"],["Select all","Ctrl A","Ctrl a"],["Next pane","Tab","Tab"],["New tab","Ctrl T","t"],["Toggle hidden","Ctrl H","."],["Go to…","—","g"]].map(([a,w,y])=>`<tr><td>${a}</td><td><span class="kbd">${w}</span></td><td><span class="kbd">${y}</span></td></tr>`).join("")}</table></div></div>`;
-    if(o.k==="settings"){const w=Math.min(880,W-40),h=Math.min(600,H-24);
-      return `<div class="scrim" data-a="close"></div><div class="fwin surface" style="width:${w}px;height:${h}px"><div class="fw-title">${ic("sliders")}Settings<span class="sp"></span><div class="input sm" style="width:220px;font-weight:400">${ic("search","s14")}<span class="ph">Search settings</span></div><span class="xbtn" data-a="close">${ic("x","s14")}</span></div>
-        <div class="fw-body"><div class="set-nav">${[["Appearance","palette"],["Behavior","sliders"],["Menus","menu"],["Keys","kbd"],["Advanced","term"],["About","info"]].map(([l,i],ix)=>`<div class="ni ${this.setTab===ix?"on":""}" data-a="settab" data-i="${ix}">${ic(i)}${l}</div>`).join("")}</div><div class="set-content">${this.settingsPage()}</div></div>
-        <div class="fw-foot"><span class="muted" style="font-size:12px">${ic("check","s12")} Saved to <span class="mono">%APPDATA%\\OwlCommander\\app-settings.json</span></span><span class="sp"></span><span class="btn sm">Reset this page</span><span class="btn sm primary" data-a="close">Done</span></div></div>`;}
-    return "";
-  }
-  toastHTML(){
-    if(!this.toast||(this.ovl&&this.ovl.k==="tasks")) return "";
-    return `<div class="toasts" style="width:${Math.min(360,this.W-32)}px"><div class="toast surface ok">${ic("okc","s20")}<div class="tx"><b>${esc(this.toast.t)}</b>${this.toast.sub?`<span>${esc(this.toast.sub)}</span>`:""}${this.toast.undo?`<div class="acts"><span class="btn sm" data-a="undo">Undo</span></div>`:""}</div><span class="xbtn" data-a="toastx">${ic("x","s14")}</span><span class="life"></span></div></div>`;
-  }
-  settingsPage(){
-    const t=this.setTab, [fam,mode]=this.theme.split(":");
-    const row=(b,s,ctl)=>`<div class="set-row"><div class="lab"><b>${b}</b>${s?`<span>${s}</span>`:""}</div>${ctl}</div>`, grp=(hd,inner)=>`<div class="set-group"><div class="gh">${hd}</div>${inner}</div>`;
-    const seg=(opts,on)=>`<span class="seg">${opts.map((o,i)=>`<span class="${i===on?"on":""}">${o}</span>`).join("")}</span>`;
-    if(t===0){
-      const card=f=>{const v=resolveTheme(f.id+":"+mode);return `<div class="theme-card ${f.id===fam?"on":""}" data-a="settheme" data-k="${f.id}:${mode}"><div class="tpv" style="background:${v.bg}"><div class="a" style="background:${v.chrome}"></div><div class="b"><div class="s" style="background:${v.surface}"></div><div class="m">${[70,50,85,40].map((w,i)=>`<i style="width:${w}%;background:${i===1?v.accent:v["border-strong"]}"></i>`).join("")}</div></div></div><div class="tn"><span>${f.name}</span><span class="dots">${["light","dark"].map(m=>{const x=resolveTheme(f.id+":"+m);return `<i class="${f.id===fam&&m===mode?"on":""}" data-a="settheme" data-k="${f.id}:${m}" title="${m}" style="background:${m==="light"?x.bg:x.accent}"></i>`;}).join("")}<a>Edit</a></span></div></div>`;};
-      return `<h2 class="set-page-h">Appearance</h2><p class="set-page-d">Theme, fonts and density. Changes apply immediately.</p>
-        ${grp(`Theme<span style="flex:1"></span><span class="btn sm ghost">Import</span><span class="btn sm ghost">New from current</span>`,`<div class="thgrid">${FAMILIES.map(card).join("")}</div>`)}
-        ${grp("Mode",row("Color mode","Each theme has a light and a dark variant",`<span class="seg">${["light","dark"].map(m=>`<span class="${m===mode?"on":""}" data-a="settheme" data-k="${fam}:${m}">${m==="light"?"Light":"Dark"}</span>`).join("")}<span>Follow Windows</span></span>`))}
-        ${grp("Fonts & size",row("Interface size","Minimum 12 px, maximum 22 px",`<span class="stepper"><span>${ic("minus","s12")}</span><b>13 px</b><span>${ic("plus","s12")}</span></span>`)+row("CJK font","Chinese, Japanese and Korean glyphs",`<span class="select">Microsoft YaHei UI<span class="sp"></span>${ic("chd","s12")}</span>`)+row("Latin font","",`<span class="select">Segoe UI Variable<span class="sp"></span>${ic("chd","s12")}</span>`)+row("Monospace font","Sizes, dates and paths",`<span class="select">Cascadia Mono<span class="sp"></span>${ic("chd","s12")}</span>`)+row("List density","Row height 22 / 26 / 32 px",seg(["Compact","Default","Comfortable"],1)))}`;
-    }
-    if(t===1) return `<h2 class="set-page-h">Behavior</h2><p class="set-page-d">How clicks, drags and deletes behave.</p>
-      ${grp("Mouse",row("Single click on an item","Double-click always opens",seg(["Select","Open"],0))+row("Drag between panes","Shift moves, Ctrl copies",seg(["Copy","Move"],0)))}
-      ${grp("Safety",row("Delete key","Shift+Delete always asks first",seg(["Recycle","Ask first"],0))+row("Confirm closing a tab with running tasks","",'<span class="switch on"></span>'))}
-      ${grp("Language",row("Interface language","Switches live, no restart",`<span class="select">English<span class="sp"></span>${ic("chd","s12")}</span>`)+row("Also available","",`<span class="muted" style="font-size:12px">简体中文 · 繁體中文 · 日本語 · 한국어 · Español · Deutsch · Français</span>`))}`;
-    if(t===2) return `<h2 class="set-page-h">Menus</h2><p class="set-page-d">Choose and order the right-click menu. Drag ⋮⋮ to reorder.</p>
-      ${grp("Source",row("Use the Windows shell menu","Show the full Explorer menu instead",'<span class="switch"></span>'))}
-      <div class="set-group"><table class="tbl"><tr><th>Item</th><th>Category</th><th>Shows for</th><th style="text-align:right">On</th></tr>${[["Open","Open","Files & folders",1],["Cut","Clipboard","Files & folders",1],["Copy","Clipboard","Files & folders",1],["Paste","Clipboard","Blank area",1],["Delete","Modify","Files & folders",1],["Rename","Modify","Files & folders",1],["New folder","New","Blank area",1],["Properties","Properties","All",1],["Send to Quick Launch","Quick","Files & folders",1],["Add pane to the right","Layout","All",1],["Run as administrator","Open","Programs",0],["Open in Terminal","Open","Folders",0]].map(([a,b,c,on])=>`<tr><td>${a}</td><td class="muted">${b}</td><td class="muted">${c}</td><td style="text-align:right"><span class="switch ${on?"on":""}"></span></td></tr>`).join("")}</table></div>`;
-    if(t===3) return `<h2 class="set-page-h">Keys</h2><p class="set-page-d">Windows shortcuts always work. The Yazi profile adds Vim-style keys on top.</p>
-      <div class="set-group"><table class="tbl"><tr><th>Action</th><th>Windows</th><th>Yazi</th></tr>${[["Command palette","Ctrl P",":"],["Find files","Ctrl F","/"],["Rename","F2","r"],["Move to Recycle Bin","Delete","d"],["Delete permanently","Shift Delete","D"],["Copy","Ctrl C","y"],["Paste","Ctrl V","p"],["Toggle hidden","Ctrl H","."],["New tab","Ctrl T","t"],["Split right","Ctrl \\","w l"]].map(([a,w,y])=>`<tr><td>${a}</td><td><span class="kbd">${w}</span></td><td><span class="kbd">${y}</span></td></tr>`).join("")}</table></div>`;
-    if(t===4) return `<h2 class="set-page-h">Advanced</h2><p class="set-page-d">yazi.toml options and external tools.</p>
-      ${grp("yazi.toml · [mgr]",row("Show hidden (dot) files","",`<span class="switch ${this.showHidden?"on":""}"></span>`)+row("Directories first","",'<span class="switch on"></span>')+row("Sort by","",`<span class="select" style="width:160px">alphabetical<span class="sp"></span>${ic("chd","s12")}</span>`))}
-      ${grp("Dependencies",[["fd","Name search","available",1],["rg","Content search","available",1],["pdftoppm / mutool","PDF preview","optional — install poppler or mupdf",0],["OpenSSH","Remote / SFTP","available",1]].map(([a,b,c,ok])=>row(`<span style="display:flex;gap:8px;align-items:center"><span class="dot ${ok?"ok":"warn"}"></span>${a}</span>`,b,`<span class="muted" style="font-size:12px">${c}</span>`)).join(""))}`;
-    return `<div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 0 10px"><div style="width:64px;height:64px;border-radius:16px;background:var(--o-surface);display:grid;place-items:center;border:1px solid var(--o-border);color:var(--o-text)"><div style="width:42px">${owlSVG()}</div></div><h2 style="margin:12px 0 2px;font-size:18px">OwlCommander</h2><div class="muted mono" style="font-size:12px">${DOWNLOAD.version} · x64 · portable</div><div style="display:flex;gap:8px;margin-top:16px"><span class="btn sm primary">Check for updates</span><span class="btn sm">Third-party notices</span></div></div>`;
-  }
-  allFiles(){const out=[];const walk=(n,path)=>{for(const k of n.kids||[]){const p=path+"\\"+k.n;out.push({n:k,path,full:p});if(k.dir)walk(k,p);}};for(const d of Object.values(this.fs.drives))walk(d,d.n);return out;}
-  searchHits(q){
-    if(!q){this.ovl.hits=null;return `<div class="cmd-g">Type to search names across C: D: E:</div>`;}
-    const t0=performance.now(), ql=q.toLowerCase();
-    const hits=this.allFiles().filter(f=>f.n.n.toLowerCase().includes(ql)).sort((a,b)=>a.n.n.toLowerCase().indexOf(ql)-b.n.n.toLowerCase().indexOf(ql)).slice(0,8);
-    this.ovl.ms=Math.max(1,Math.round(performance.now()-t0)); this.ovl.hits=hits; this.ovl.ix=Math.min(this.ovl.ix||0,Math.max(0,hits.length-1));
-    if(!hits.length) return `<div class="cmd-g">No matches for “${esc(q)}”</div>`;
-    const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"ig");
-    return hits.map((h,i)=>`<div class="ci two hit ${i===this.ovl.ix?"hl":""}" data-a="hit" data-i="${i}"><span class="ico">${fileIcon(h.n)}</span><span class="tx"><b>${esc(h.n.n).replace(re,m=>`<em>${m}</em>`)}</b><span>${esc(h.path)}</span></span><span class="sz">${h.n.dir?"folder":fmtSize(h.n.s||0)}</span></div>`).join("");
-  }
-  palCmds(){return [...PAL,...FAMILIES.map(f=>["Theme: "+f.name,"th:"+f.id,""]),["Settings","settings","Ctrl+,"],["Keyboard help","help","F1"]];}
-  palHits(q){
-    const ql=q.toLowerCase(), cmds=this.palCmds().filter(c=>!ql||c[0].toLowerCase().includes(ql)).slice(0,10);
-    this.ovl.hits=cmds; this.ovl.ix=Math.min(this.ovl.ix||0,Math.max(0,cmds.length-1));
-    const re=q?new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"ig"):null;
-    return cmds.map((c,i)=>`<div class="ci hit ${i===this.ovl.ix?"hl":""}" data-a="hit" data-i="${i}"><span class="tx"><b>${re?esc(c[0]).replace(re,m=>`<em>${m}</em>`):esc(c[0])}</b></span>${c[2]?`<span class="kbd">${c[2]}</span>`:""}</div>`).join("")||`<div class="cmd-g">No command</div>`;
-  }
-
-  /* =================== actions =================== */
-  selNames(p=this.A){return [...p.sel].filter(n=>n!=="..");}
-  addPane(where){
-    const T=this.T,p=this.A; if(T.panes.length>=4){this.msg="this demo stops at 4 panes (the app goes to 6)";return;}
-    const np=pane(p.path,p.cur&&p.cur!==".."?p.cur:null), before=where==="l"||where==="u", at=before?T.ap:T.ap+1;
-    T.panes.splice(at,0,np); T.ap=at; const n=T.panes.length, vert=where==="u"||where==="b";
-    T.layout=n===2?(vert?"col":"row"):n===3?(vert?"tee":(T.layout==="col"?"tee":"row")):"grid";
-    this.msg=`pane added ${{l:"to the left",r:"to the right",u:"above",b:"below"}[where]}`;
-  }
-  act(k,extra={}){
-    const p=this.A, T=this.T;
-    if(k.startsWith("m:")){this.ovl={k:"menu",m:k.slice(2),x:extra.x??400,y:extra.y??80};return this.render();}
-    if(k.startsWith("s:")){const s=k.slice(2); if(s==="rev") p.asc=!p.asc; else {p.asc=p.sort===s?!p.asc:true;p.sort=s;} return this.render();}
-    switch(k){
-      case "back": if(p.hi>0){p.hi--;this.nav(p,p.hist[p.hi],{hist:false});} break;
-      case "fwd": if(p.hi<p.hist.length-1){p.hi++;this.nav(p,p.hist[p.hi],{hist:false});} break;
-      case "up": {const par=this.parentOf(p.path); if(par) this.nav(p,par);} break;
-      case "refresh": this.msg="refreshed"; break;
-      case "hidden": this.showHidden=!this.showHidden; this.msg=this.showHidden?"showing hidden items":"hiding hidden items"; break;
-      case "selall": this.items(p).forEach(n=>p.sel.add(n.n)); this.msg="selected the whole list"; break;
-      case "clearsel": p.sel=new Set(); break;
-      case "copy": case "cut": {const names=this.selNames(); if(!names.length) break; this.clip={kind:k,from:p.path,names}; this.msg=`${k==="copy"?"copied":"cut"} ${names.length} item${names.length>1?"s":""}`;} break;
-      case "paste": this.paste(); return;
-      case "delete": this.del(); return;
-      case "undo": this.doUndo(); return;
-      case "redo": this.msg="nothing to redo"; break;
-      case "rename": {const n=this.selNames()[0]; if(n&&p.view!=="grid") this.ren={p:T.ap,n};} break;
-      case "open": if(p.cur) return this.open(p,p.cur); break;
-      case "openwith": this.msg="open with: Edit · VS Code · Notepad"; break;
-      case "newdir": case "newfile": {const node=this.get(p.path); if(!node||p.path.startsWith("sftp://")&&false) break; let base=k==="newdir"?"New folder":"New file.txt",nm=base,i=2; while((node.kids||[]).some(x=>x.n===nm)) nm=k==="newdir"?`${base} (${i++})`:`New file (${i++}).txt`; (node.kids=node.kids||[]).push(k==="newdir"?D(nm,[],"2026-10-08 10:00"):F(nm,0,"2026-10-08 10:00")); p.sel=new Set([nm]); p.cur=nm; p.view="list"; this.ren={p:T.ap,n:nm};} break;
-      case "ql": {const n=p.cur&&p.cur!==".."?p.cur:null; if(n) this.ovl={k:"ql",path:this.join(p.path,n)};} break;
-      case "help": this.ovl={k:"help"}; break;
-      case "remote": this.nav(p,"sftp://nas.local/volume1/music"); this.msg="connected · alex@nas.local:22"; this.log("Connected to nas.local","info"); break;
-      case "scan": {const s=fmtSize(treeSize(this.get(p.path)));this.msg=`disk usage · ${this.segs(p.path).pop()} · ${s}`;} break;
-      case "shell": this.msg="shell: type a command, $@ = selection"; break;
-      case "palette": this.ovl={k:"palette",q:"",ix:0}; break;
-      case "search": this.ovl={k:"search",q:"",ix:0}; break;
-      case "keymap": case "wk": this.ovl={k:"wk"}; break;
-      case "copypath": this.msg="copied path: "+(p.cur&&p.cur!==".."?this.join(p.path,p.cur):p.path); break;
-      case "recycle": this.msg=`Recycle Bin · ${this.fs.recycle.length} item${this.fs.recycle.length===1?"":"s"}`; break;
-      case "empty": this.msg=this.fs.recycle.length?"Empty Recycle Bin asks to confirm first":"Recycle Bin is already empty"; break;
-      case "symlink": case "hardlink": case "relsym": this.msg=`${k==="hardlink"?"hard link":k==="relsym"?"relative symlink":"symlink"} created`; break;
-      case "bulkc": case "bulkr": case "extract": this.msg={bulkc:"bulk create…",bulkr:"bulk rename…",extract:"extracting…"}[k]; break;
-      case "winmenu": this.msg="Windows context menu"; break;
-      case "props": this.msg="Windows Properties dialog"; break;
-      case "qlaunch": this.msg="Added to Quick Launch"; this.log("Added to Quick Launch","info"); break;
-      case "addl": this.addPane("l"); break; case "addr": this.addPane("r"); break; case "addu": this.addPane("u"); break; case "addb": this.addPane("b"); break;
-      case "closep": if(T.panes.length>1){T.panes.splice(T.ap,1);T.ap=Math.min(T.ap,T.panes.length-1);const n=T.panes.length;T.layout=n===3?"tee":n===2?(T.layout==="col"?"col":"row"):"row";this.msg="pane closed";} break;
-      case "eq": this.msg="panes equalized"; break;
-      case "filter": p.filterOn=true; p.filterFocus=true; break;
-      case "vlist": p.view="list"; break;
-      case "vgrid": p.view="grid"; this.ren=null; break;
-      case "vtree": this.leftOpen=true; this.side=this.side==="tree"?"places":"tree"; break;
-      case "left": this.leftOpen=!this.leftOpen; break;
-      case "preview": this.preview=!this.preview; break;
-      case "bottom": this.bottom=!this.bottom; this.ovl=null; break;
-      case "settings": this.ovl={k:"settings"}; break;
-      case "tabnew": this.tabs.push({title:"alex",tint:null,panes:[pane("C:\\Users\\alex")],ap:0}); this.tab=this.tabs.length-1; break;
-      case "tabclose": if(this.tabs.length>1&&!T.pin){this.tabs.splice(this.tab,1);this.tab=Math.max(0,this.tab-1);} break;
-      case "theme": {const [f,m]=this.theme.split(":");selectTheme(f+":"+(m==="light"?"dark":"light"));} return;
-      case "gdl": this.nav(p,"C:\\Users\\alex\\Downloads"); break;
-      case "gdesk": this.nav(p,"C:\\Users\\alex\\Desktop"); break;
-      case "ghome": this.nav(p,"C:\\Users\\alex"); break;
-      default: if(k.startsWith("th:")) return selectTheme(k.slice(3)+":"+this.theme.split(":")[1]);
-    }
-    this.render();
-  }
-  paste(){
-    const c=this.clip,p=this.A; if(!c) return;
-    const dst=this.get(p.path), src=this.get(c.from); if(!dst||!src) return;
-    const nodes=c.names.map(n=>(src.kids||[]).find(k=>k.n===n)).filter(Boolean); if(!nodes.length) return;
-    const total=nodes.reduce((a,n)=>a+treeSize(n),0);
-    const task={label:`${c.kind==="cut"?"Move":"Copy"} ${nodes.length} item${nodes.length>1?"s":""}`,detail:`${this.segs(c.from).pop()} → ${this.segs(p.path).pop()} · ${fmtSize(total)}`,pct:0,icon:c.kind==="cut"?"cut":"copy"};
-    this.tasks.unshift(task); this.msg=task.label+" started";
-    const step=()=>{task.pct=Math.min(100,task.pct+7+Math.random()*9);
-      if(task.pct>=100){
-        for(const n of nodes){let nm=n.n,i=2;while((dst.kids||[]).some(x=>x.n===nm)) nm=n.n.replace(/(\.[^.]+)?$/,m=>` (${i++})${m||""}`);(dst.kids=dst.kids||[]).push({...JSON.parse(JSON.stringify(n)),n:nm});}
-        if(c.kind==="cut"){src.kids=src.kids.filter(k=>!c.names.includes(k.n));this.clip=null;}
-        this.msg=`${task.label} done`; this.log(`${task.label} → ${this.segs(p.path).pop()}`); this.showToast(`${task.label} done`,task.detail);
-      } else this.later(120,step);
-      this.render();};
-    this.later(150,step); this.render();
-  }
-  showToast(t,sub,undo=false){this.toast={t,sub,undo};clearTimeout(this._tt);this._tt=setTimeout(()=>{this.toast=null;this.render();},3600);}
-  del(){
-    const p=this.A,node=this.get(p.path),names=this.selNames(); if(!names.length||!node) return;
-    const removed=node.kids.filter(k=>names.includes(k.n)); node.kids=node.kids.filter(k=>!names.includes(k.n));
-    this.fs.recycle.push(...removed); this.undo.push({k:"del",path:p.path,nodes:removed});
-    const nxt=this.items(p)[0]; p.sel=new Set(nxt?[nxt.n]:[]); p.cur=nxt?nxt.n:null;
-    const label=`Moved ${removed.length} item${removed.length>1?"s":""} to Recycle Bin`;
-    this.msg=label; this.log(label); this.showToast(label,removed.map(x=>x.n).join(", "),true);
-    this.render();
-  }
-  doUndo(){
-    const u=this.undo.pop(); if(!u){this.msg="nothing to undo";return this.render();}
-    if(u.k==="del"){const n=this.get(u.path); n.kids.push(...u.nodes); this.fs.recycle=this.fs.recycle.filter(x=>!u.nodes.includes(x)); const p=this.A; if(p.path===u.path){p.sel=new Set(u.nodes.map(x=>x.n));p.cur=u.nodes[0].n;} this.msg=`restored ${u.nodes.length} item${u.nodes.length>1?"s":""}`; this.log(this.msg,"rotate");}
-    this.toast=null; this.render();
-  }
-  commitRename(v){
-    const r=this.ren; if(!r) return; this.ren=null; const p=this.T.panes[r.p]; if(!p) return this.render(); const node=this.get(p.path), it=(node.kids||[]).find(k=>k.n===r.n);
-    v=(v||"").trim(); if(it&&v&&v!==r.n&&!node.kids.some(k=>k.n===v)){it.n=v;p.sel=new Set([v]);p.cur=v;this.msg=`renamed to ${v}`;this.log(`Renamed to ${v}`,"pencil");}
-    this.render();
-  }
-  commitTabRename(v){const i=this.renTab;this.renTab=null;const T=this.tabs[i];if(T&&(v||"").trim()){T.title=v.trim();T.named=true;}this.render();}
-  clickRow(pi,name,e){
-    const T=this.T; T.ap=pi; const p=T.panes[pi];
-    if(name===".."){p.sel=new Set([".."]);p.cur="..";return this.render();}
-    if(e.shiftKey&&p.anchor){const names=this.items(p).map(n=>n.n),a=names.indexOf(p.anchor),b=names.indexOf(name);if(a>=0&&b>=0){p.sel=new Set(names.slice(Math.min(a,b),Math.max(a,b)+1));}}
-    else if(e.ctrlKey||e.metaKey){p.sel.has(name)?p.sel.delete(name):p.sel.add(name);p.anchor=name;}
-    else {p.sel=new Set([name]);p.anchor=name;}
-    p.cur=name; this.render();
-  }
-  move(d){
-    const p=this.A,names=(this.parentOf(p.path)&&p.view!=="grid"?[".."]:[]).concat(this.items(p).map(n=>n.n)); if(!names.length) return;
-    let i=names.indexOf(p.cur); i=clamp(i<0?0:i+d,0,names.length-1); p.cur=names[i]; p.sel=new Set([p.cur]); p.anchor=p.cur; this.render();
-  }
-  enter(){const p=this.A; if(!p.cur) return; if(p.cur==="..") return this.act("up"); this.open(p,p.cur);}
-  runHit(i){
-    const o=this.ovl; if(!o||!o.hits||!o.hits[i]) return;
-    if(o.k==="search"){const h=o.hits[i];this.ovl=null;this.nav(this.A,h.path,{sel:h.n.n});this.msg=`revealed ${h.n.n}`;this.render();}
-    else {const c=o.hits[i];this.ovl=null;this.act(c[1]);}
-  }
-  /* =================== events =================== */
-  bind(){
-    const r=this.root, pos=e=>{const b=r.getBoundingClientRect(),k=this.W/(b.width||this.W);return {x:(e.clientX-b.left)*k,y:(e.clientY-b.top)*k};};
-    const below=el=>{const q=this.at(el,0,1);return {x:q.x,y:q.y+4};};
-    r.addEventListener("mousedown",e=>{ if(!e.target.closest("input")) r.focus({preventScroll:true}); });
-    r.addEventListener("click",e=>{
-      const t=e.target.closest("[data-a]"); if(!t) return; const a=t.dataset.a, ds=t.dataset;
-      if(this.ren&&!e.target.closest(".row input")) return this.commitRename(r.querySelector(".row input")?.value);
-      if(this.renTab!=null&&!e.target.closest(".tabin")) return this.commitTabRename(r.querySelector(".tabin")?.value);
-      switch(a){
-        case "tab": this.tab=+ds.i; this.ovl=null; this.render(); break;
-        case "tabx": e.stopPropagation(); if(this.tabs.length>1&&!this.tabs[+ds.i].pin){this.tabs.splice(+ds.i,1);if(this.tab>=+ds.i)this.tab=Math.max(0,this.tab-1);this.render();} break;
-        case "tabadd": this.act("tabnew"); break;
-        case "tb": {const k=ds.k; if(k.startsWith("m:")) this.act(k,below(t)); else {this.ovl=null; this.act(k);} } break;
-        case "theme": case "settings": case "left": case "preview": case "bottom": if(a!=="bottom") this.ovl=null; this.act(a); break;
-        case "tasks": this.ovl=this.ovl&&this.ovl.k==="tasks"?null:{k:"tasks"}; this.render(); break;
-        case "actab": this.acTab=+ds.i; this.render(); break;
-        case "side": this.side=ds.k; this.render(); break;
-        case "place": this.nav(this.A,ds.path); this.render(); break;
-        case "crumb": this.T.ap=+ds.p; this.nav(this.T.panes[+ds.p],ds.path); this.render(); break;
-        case "sort": {const p=this.T.panes[+ds.p];if(p.sort===ds.k)p.asc=!p.asc;else{p.sort=ds.k;p.asc=true;}this.render();} break;
-        case "filter": this.T.ap=+ds.p; this.act("filter"); break;
-        case "filterx": {const p=this.T.panes[+ds.p];p.filter="";p.filterOn=false;this.render();} break;
-        case "row": this.clickRow(+ds.p,ds.n,e); break;
-        case "pane": if(this.T.ap!==+ds.p){this.T.ap=+ds.p;this.render();} break;
-        case "close": this.ovl=null; this.render(); break;
-        case "ctxdo": if(t.classList.contains("dis")) break; this.ovl=null; this.act(ds.k); break;
-        case "hit": this.runHit(+ds.i); break;
-        case "settab": this.setTab=+ds.i; this.render(); break;
-        case "settheme": e.stopPropagation(); selectTheme(ds.k); break;
-        case "undo": this.doUndo(); break;
-        case "toastx": this.toast=null; this.render(); break;
-        case "say": this.msg=ds.m; this.render(); break;
-      }
-    });
-    r.addEventListener("dblclick",e=>{
-      const tb=e.target.closest("[data-a=tab]"); if(tb){const i=+tb.dataset.i; if(!this.tabs[i].pin){this.renTab=i;this.render();} return;}
-      const t=e.target.closest("[data-a=row]"); if(!t) return; const p=this.T.panes[+t.dataset.p]; if(t.dataset.n==="..") this.act("up"); else this.open(p,t.dataset.n);
-    });
-    r.addEventListener("contextmenu",e=>{e.preventDefault(); if(e.target.closest(".layer")) return;
-      const pn=e.target.closest("[data-a=pane]"); if(!pn) return; this.T.ap=+pn.dataset.p;
-      const t=e.target.closest("[data-a=row]"); if(t&&t.dataset.n!==".."){const p=this.T.panes[+t.dataset.p];if(!p.sel.has(t.dataset.n)){p.sel=new Set([t.dataset.n]);p.cur=t.dataset.n;}}
-      const q=pos(e); this.ovl={k:"ctx",x:q.x,y:q.y}; this.render();});
-    r.addEventListener("input",e=>{const k=e.target.dataset.in;
-      if(k==="filter"){const p=this.T.panes[+e.target.dataset.p];p.filter=e.target.value;this.render();return;}
-      if(!k||!this.ovl) return; this.ovl.q=e.target.value; this.ovl.ix=0; const l=r.querySelector("#spl"); if(l) l.innerHTML=k==="search"?this.searchHits(this.ovl.q):this.palHits(this.ovl.q);
-      const ft=r.querySelector(".sfoot"); if(ft) ft.textContent=this.ovl.hits?`${this.ovl.hits.length} results · ${this.ovl.ms} ms`:"Type to search";});
-    r.addEventListener("focusout",e=>{ if(e.target.classList&&e.target.classList.contains("tabin")&&this.renTab!=null) setTimeout(()=>{if(this.renTab!=null)this.commitTabRename(e.target.value);},0); });
-    r.addEventListener("keydown",e=>{
-      const key=e.key, ctrl=e.ctrlKey||e.metaKey;
-      if(e.target.dataset&&e.target.dataset.ren){ if(key==="Enter"){this.commitRename(e.target.value);e.preventDefault();} else if(key==="Escape"){this.ren=null;this.render();} e.stopPropagation(); return; }
-      if(e.target.classList&&e.target.classList.contains("tabin")){ if(key==="Enter"){this.commitTabRename(e.target.value);e.preventDefault();} else if(key==="Escape"){this.renTab=null;this.render();} e.stopPropagation(); return; }
-      if(e.target.dataset&&e.target.dataset.in==="filter"){ if(key==="Escape"){const p=this.A;p.filter="";p.filterOn=false;this.render();e.preventDefault();} else if(key==="Enter"||key==="ArrowDown"){r.focus();this.move(0);e.preventDefault();} e.stopPropagation(); return; }
-      const o=this.ovl;
-      if(o&&(o.k==="search"||o.k==="palette")){
-        if(key==="Escape"){this.ovl=null;this.render();}
-        else if(key==="ArrowDown"||key==="ArrowUp"){o.ix=clamp((o.ix||0)+(key==="ArrowDown"?1:-1),0,Math.max(0,(o.hits||[]).length-1)); r.querySelectorAll("#spl .hit").forEach((x,i)=>x.classList.toggle("hl",i===o.ix));}
-        else if(key==="Enter") this.runHit(o.ix||0);
-        else return;
-        e.preventDefault(); return;
-      }
-      if(o){ if(key==="Escape"||(o.k==="ql"&&key===" ")){this.ovl=null;this.render();e.preventDefault();} else if(o.k==="wk"){const m={h:"ghome",d:"gdl",D:"gdesk"}[key]; this.ovl=null; if(m) this.act(m); else this.render(); e.preventDefault();} return; }
-      let handled=true; const kl=key.toLowerCase();
-      if(ctrl&&e.shiftKey&&kl==="f") this.act("filter");
-      else if(ctrl&&kl==="f") this.act("search");
-      else if(ctrl&&kl==="p") this.act("palette");
-      else if(ctrl&&kl==="c") this.act("copy");
-      else if(ctrl&&kl==="x") this.act("cut");
-      else if(ctrl&&kl==="v") this.act("paste");
-      else if(ctrl&&kl==="z") this.act("undo");
-      else if(ctrl&&kl==="a") this.act("selall");
-      else if(ctrl&&kl==="h") this.act("hidden");
-      else if(ctrl&&kl==="t") this.act("tabnew");
-      else if(ctrl&&kl==="w") this.act("tabclose");
-      else if(e.altKey&&key==="ArrowLeft") this.act("back");
-      else if(e.altKey&&key==="ArrowRight") this.act("fwd");
-      else if(e.altKey&&key==="ArrowUp") this.act("up");
-      else if(e.altKey&&/^[1-9]$/.test(key)){const i=+key-1;if(this.tabs[i]){this.tab=i;this.render();}}
-      else if(key==="ArrowDown"||key==="j") this.move(1);
-      else if(key==="ArrowUp"||key==="k") this.move(-1);
-      else if(key==="Enter"||key==="l") this.enter();
-      else if(key==="Backspace"||key==="h") this.act("up");
-      else if(key===" ") this.act("ql");
-      else if(key==="Delete") this.act("delete");
-      else if(key==="F2") this.act("rename");
-      else if(key==="F1") this.act("help");
-      else if(key==="F5") this.act("refresh");
-      else if(key==="g") this.act("wk");
-      else if(key==="/") this.act("filter");
-      else if(key==="Tab"){this.T.ap=(this.T.ap+1)%this.T.panes.length;this.render();}
-      else if(key==="Escape"){this.ovl=null;this.act("clearsel");}
-      else handled=false;
-      if(handled){e.preventDefault();e.stopPropagation();}
-    });
-  }
-  /* =================== scripted helpers (tour) =================== */
-  at(sel,fx=.5,fy=.5){const el=typeof sel==="string"?this.root.querySelector(sel):sel;if(!el)return {x:this.W/2,y:this.H/2};const r=el.getBoundingClientRect(),R=this.root.getBoundingClientRect(),k=this.W/(R.width||this.W);return {x:(r.left-R.left+r.width*fx)*k,y:(r.top-R.top+r.height*fy)*k};}
-  cursor(p,ms=650){const c=this.curEl;c.style.transition=`left ${ms}ms cubic-bezier(.3,.7,.3,1),top ${ms}ms cubic-bezier(.3,.7,.3,1),opacity .25s`;c.style.left=p.x+"px";c.style.top=p.y+"px";c.style.opacity=1;}
-  click(right){const c=this.curEl;c.classList.remove("clk","rclk");void c.offsetWidth;c.classList.add(right?"rclk":"clk");}
-  hideCursor(){this.curEl.style.opacity=0;}
-  typeInto(text,ms=130,done){let i=0;const inp=()=>this.root.querySelector(".sp-in input");const step=()=>{const el=inp();if(!el||!this.ovl)return;this.ovl.q=text.slice(0,++i);el.value=this.ovl.q;el.dispatchEvent(new Event("input",{bubbles:true}));if(i<text.length)this.later(ms,step);else if(done)this.later(500,done);};this.later(ms,step);}
-}
-
-
-/* =====================================================================
    PAGE: hero replica, tour, themes, features, stars
    ===================================================================== */
 /* =====================================================================
@@ -1873,11 +710,11 @@ class OwlApp{
    ===================================================================== */
 const I18N={
 en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file",
- nav:["Tour","Features","Themes","FAQ","Download","Guide"],
+ nav:["Tour","Features","Themes","FAQ","Download"],
  pill:"Portable for Windows · <span data-size></span> · download and run",
  h1:["Sharp eyes for ","every file."],
  lead:"OwlCommander is a GPU-rendered, keyboard-first file manager for Windows. Tabs and up to six panes, search across whole drives as you type, SFTP servers and ZIP files that open like folders, all in an app you just download and run.",
- dl:"Download for Windows",dlsub:"v<span data-ver></span> · x64 · one .exe · <span data-size></span>",tourBtn:"Take the tour",
+ dl:"Download for Windows",dlsub:"v<span data-ver></span> · x64 · one .exe · <span data-size></span>",tourBtn:"Try it online",
  trust:["No installer","No admin rights","No account","Built in Rust on GPUI"],
  hint:"↑ Not a screenshot. It’s a live replica: double-click folders, right-click a file, press <kbd>Ctrl F</kbd>, <kbd>Ctrl P</kbd> or <kbd>Space</kbd>.",
  stats:[["files","indexed once in ~11 s. After that, every keystroke searches all of them in under 0.3 s.<sup>1</sup>"],["panes","per tab, in any grid you like"],["","one exe. Download, run, done."],["keymaps","at once: Windows shortcuts and Yazi keys"],["languages","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
@@ -1894,7 +731,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  replay:"Replay",pick:"Pick a theme",light:"Light",dark:"Dark",
  feat:["And the rest of the nest","Small things that save you a hundred clicks a day."],
  feats:[["Windows shell menu","The full Explorer right-click menu is one click away, or customize the app’s own menu item by item."],["Drag & drop with Explorer","Drag files in from Explorer or out to any app. Ctrl copies, Shift moves, Alt links."],["Recycle Bin, inside","Browse, restore and empty the real Windows Recycle Bin without leaving the window."],["Bulk rename & create","Rename dozens of files with a pattern, or type a list of paths and create them all at once."],["Opener rules","Decide which app opens which extension, with Yazi-style opener rules."],["Links, done right","Symlinks, relative symlinks and hard links straight from the toolbar."],["Folder sizes","See how big each folder really is, calculated in the background as you browse."],["Chooser mode","Let other tools ask OwlCommander to pick a file, Yazi-chooser style."],["Shell commands","Run a command on the selection. Blocking ones run as tasks and keep their output."],["Session restore","Tabs, panes and paths reopen exactly where you left off."],["Self-updating","When a new release lands, the titlebar owl turns green. Click it to update."],["Eight languages","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch and Français, switched live."]],
- cta:{h2:"Give it five minutes.<br/>The owl will do the rest.",steps:[["Download","One single <code>OwlCommander.exe</code>, <span data-size></span>. No installer and no account."],["Put it anywhere","Desktop, a USB stick, <code>D:\\Tools</code>. Settings live in <code>%APPDATA%</code> — or grab the zip below to keep them in a <code>Data</code> folder beside the exe."],["Run it","Done. Updates swap just the exe; your settings are never touched."]],btn:"Download OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"Prefer the portable bundle? Get the .zip (readme + portable flag)",req:["Windows, 64-bit (developed and tested on Windows 11)","Search tools (fd, rg) built in","SFTP uses Windows’ OpenSSH","PDF preview: optional poppler or mupdf"]},
+ cta:{h2:"Give it five minutes.<br/>The owl will do the rest.",steps:[["Download","One single <code>OwlCommander.exe</code>, <span data-size></span>. No installer and no account."],["Put it anywhere","Desktop, a USB stick, <code>D:\\Tools</code>. Settings live in <code>%APPDATA%</code> — or grab the zip below to keep them in a <code>Data</code> folder beside the exe."],["Run it","Done. Updates swap just the exe; your settings are never touched."]],exe:{tag:"Recommended",t:"OwlCommander.exe — single file",d:"Download and run — no installer, no account. Settings live in %APPDATA%; updates swap just this file.",m:"v<span data-ver></span> · x64 · <span data-size></span>"},zip:{t:"Portable .zip bundle",d:"The same exe plus portable.flag and a README — your data stays in a Data folder beside it. For USB sticks and multi-machine use.",m:"exe + portable.flag + README.txt"},req:["Windows, 64-bit (developed and tested on Windows 11)","Search tools (fd, rg) built in","SFTP uses Windows’ OpenSSH","PDF preview: optional poppler or mupdf"]},
  faq:{eyebrow:"Questions",h2:"Hoo’s asking?",lead:"Short answers to what people ask first.",qa:[
   ["Does it replace Explorer?","It works alongside it. The Windows shell context menu is one click away, drag and drop works both ways with Explorer, and deletes go to the real Recycle Bin, which you can browse and restore from inside OwlCommander."],
   ["I already use Yazi. Will it feel familiar?","Very. OwlCommander is inspired by Yazi and reads its configuration: <code>yazi.toml</code>, <code>keymap.toml</code> and opener rules. <b>h j k l</b>, the <b>g</b> prefix, visual mode and which-key hints work next to the standard Windows shortcuts."],
@@ -1907,11 +744,11 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  tips:["Hoo! Try me: double-click a folder.","Hoo! Double-click a folder in the window.","Press Ctrl+F in the window. Search is instant.","Right-click any file for the menu.","Select a file and press Space for Quick Look.","Try the sun ☀ in the titlebar.","22 MB, no installer. Go on, take me home! 🦉"]},
 
 "zh-CN":{name:"简体中文",short:"简",title:"OwlCommander — 一双锐眼，看清每个文件",
- nav:["导览","功能","主题","常见问题","下载","指南"],
+ nav:["导览","功能","主题","常见问题","下载"],
  pill:"Windows 便携版 · <span data-size></span> · 下载即用",
  h1:["一双锐眼，","看清每个文件。"],
  lead:"OwlCommander 是一款 GPU 渲染、键盘优先的 Windows 文件管理器。标签页与最多六个窗格、边输入边搜索整块磁盘、像文件夹一样打开 SFTP 服务器和 ZIP 文件——全部装在一个下载即可运行的应用里。",
- dl:"下载 Windows 版",dlsub:"v<span data-ver></span> · x64 · 单个 .exe · <span data-size></span>",tourBtn:"开始导览",
+ dl:"下载 Windows 版",dlsub:"v<span data-ver></span> · x64 · 单个 .exe · <span data-size></span>",tourBtn:"在线体验",
  trust:["无需安装","无需管理员权限","无需账号","基于 Rust 与 GPUI 构建"],
  hint:"↑ 这不是截图，而是可交互的实时复刻：双击文件夹、右键单击文件，或按 <kbd>Ctrl F</kbd>、<kbd>Ctrl P</kbd>、<kbd>Space</kbd> 试试。",
  stats:[["个文件","只需约 11 秒建立一次索引，之后每次按键都能在 0.3 秒内搜遍全部文件。<sup>1</sup>"],["个窗格","每个标签页，任意网格布局"],["","单个 exe。下载、运行，搞定。"],["套键位","同时可用：Windows 快捷键与 Yazi 按键"],["种语言","English、中文（简/繁）、日本語、한국어、Español、Deutsch、Français"]],
@@ -1928,7 +765,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  replay:"重播",pick:"选择主题",light:"浅色",dark:"深色",
  feat:["巢中还有更多","每天为你省下上百次点击的小细节。"],
  feats:[["Windows 外壳菜单","完整的资源管理器右键菜单一键即达，也可逐项自定义应用自己的菜单。"],["与资源管理器互相拖放","从资源管理器拖入文件，或拖出到任意应用。Ctrl 复制、Shift 移动、Alt 创建链接。"],["回收站，就在应用里","无需离开窗口，即可浏览、还原和清空真正的 Windows 回收站。"],["批量重命名与创建","用模式一次重命名几十个文件，或输入一串路径一次全部创建。"],["打开方式规则","用 Yazi 风格的规则，决定哪种扩展名由哪个应用打开。"],["链接，一步到位","符号链接、相对符号链接和硬链接，工具栏直接创建。"],["文件夹大小","浏览时在后台计算，看清每个文件夹的真实大小。"],["选择器模式","让其他工具调用 OwlCommander 来选取文件，Yazi chooser 风格。"],["Shell 命令","对选中项运行命令。阻塞型命令作为任务运行并保留输出。"],["会话恢复","标签页、窗格与路径，原样回到你离开时的样子。"],["自动更新","有新版本时，标题栏的猫头鹰会变绿。点击它即可更新。"],["八种语言","English、简体中文、繁體中文、日本語、한국어、Español、Deutsch 和 Français，可即时切换。"]],
- cta:{h2:"给它五分钟，<br/>剩下的交给猫头鹰。",steps:[["下载","一个 <code>OwlCommander.exe</code>，<span data-size></span>。无需安装，无需账号。"],["放到任意位置","桌面、U 盘、<code>D:\\Tools</code> 都行。设置保存在 <code>%APPDATA%</code>——或下载下面的 zip，让设置留在 exe 旁的 <code>Data</code> 文件夹。"],["运行即可","完成。更新只替换 exe 本身，绝不动你的设置。"]],btn:"下载 OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"想要便携套装？下载 .zip（含 readme 和 portable.flag）",req:["Windows 64 位（在 Windows 11 上开发和测试）","内置搜索工具（fd、rg）","SFTP 使用 Windows 自带的 OpenSSH","PDF 预览：可选安装 poppler 或 mupdf"]},
+ cta:{h2:"给它五分钟，<br/>剩下的交给猫头鹰。",steps:[["下载","一个 <code>OwlCommander.exe</code>，<span data-size></span>。无需安装，无需账号。"],["放到任意位置","桌面、U 盘、<code>D:\\Tools</code> 都行。设置保存在 <code>%APPDATA%</code>——或下载下面的 zip，让设置留在 exe 旁的 <code>Data</code> 文件夹。"],["运行即可","完成。更新只替换 exe 本身，绝不动你的设置。"]],exe:{tag:"推荐",t:"OwlCommander.exe 单文件",d:"下载即用，无需安装、无需账号。设置保存在 %APPDATA%；更新只替换这个 exe 文件。",m:"v<span data-ver></span> · x64 · <span data-size></span>"},zip:{t:"便携 .zip 包",d:"同一个 exe，附带 portable.flag 和 README——数据保存在旁边的 Data 文件夹。适合 U 盘或多机使用。",m:"exe + portable.flag + README.txt"},req:["Windows 64 位（在 Windows 11 上开发和测试）","内置搜索工具（fd、rg）","SFTP 使用 Windows 自带的 OpenSSH","PDF 预览：可选安装 poppler 或 mupdf"]},
  faq:{eyebrow:"问答",h2:"咕咕，谁在提问？",lead:"大家最先问的问题，简短作答。",qa:[
   ["它能取代资源管理器吗？","它与资源管理器协同工作。Windows 外壳右键菜单一键即达，与资源管理器双向拖放，删除的文件进入真正的回收站，并可在 OwlCommander 内浏览和还原。"],
   ["我已经在用 Yazi，会觉得熟悉吗？","非常熟悉。OwlCommander 受 Yazi 启发，并读取它的配置：<code>yazi.toml</code>、<code>keymap.toml</code> 和打开方式规则。<b>h j k l</b>、<b>g</b> 前缀、可视模式和 which-key 提示，都能与标准 Windows 快捷键同时使用。"],
@@ -1941,11 +778,11 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  tips:["咕！试试我：双击一个文件夹。","咕！在窗口里双击一个文件夹。","在窗口里按 Ctrl+F，搜索瞬间完成。","右键单击任意文件，打开菜单。","选中一个文件，按空格键快速查看。","试试标题栏里的太阳 ☀。","22 MB，无需安装。快带我回家吧！🦉"]},
 
 "zh-TW":{name:"繁體中文",short:"繁",title:"OwlCommander — 一雙銳眼，看清每個檔案",
- nav:["導覽","功能","主題","常見問題","下載","指南"],
+ nav:["導覽","功能","主題","常見問題","下載"],
  pill:"Windows 免安裝版 · <span data-size></span> · 下載即用",
  h1:["一雙銳眼，","看清每個檔案。"],
  lead:"OwlCommander 是一款以 GPU 繪製、鍵盤優先的 Windows 檔案管理員。分頁與最多六個窗格、邊輸入邊搜尋整顆磁碟、像資料夾一樣開啟 SFTP 伺服器與 ZIP 檔——全都在一個下載就能執行的應用程式裡。",
- dl:"下載 Windows 版",dlsub:"v<span data-ver></span> · x64 · 單一 .exe · <span data-size></span>",tourBtn:"開始導覽",
+ dl:"下載 Windows 版",dlsub:"v<span data-ver></span> · x64 · 單一 .exe · <span data-size></span>",tourBtn:"線上體驗",
  trust:["免安裝","不需系統管理員權限","不需帳號","以 Rust 與 GPUI 打造"],
  hint:"↑ 這不是截圖，而是可互動的即時複刻：雙擊資料夾、在檔案上按右鍵，或按 <kbd>Ctrl F</kbd>、<kbd>Ctrl P</kbd>、<kbd>Space</kbd> 試試看。",
  stats:[["個檔案","只需約 11 秒建立一次索引，之後每次按鍵都能在 0.3 秒內搜遍所有檔案。<sup>1</sup>"],["個窗格","每個分頁，任意格狀版面"],["","單一 exe。下載、執行，完成。"],["套按鍵配置","同時可用：Windows 快速鍵與 Yazi 按鍵"],["種語言","English、中文（簡/繁）、日本語、한국어、Español、Deutsch、Français"]],
@@ -1962,7 +799,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  replay:"重播",pick:"選擇主題",light:"淺色",dark:"深色",
  feat:["巢裡還有更多","每天幫你省下上百次點擊的小細節。"],
  feats:[["Windows 殼層選單","完整的檔案總管右鍵選單一鍵即達，也能逐項自訂應用程式自己的選單。"],["與檔案總管互相拖放","從檔案總管拖入檔案，或拖出到任何應用程式。Ctrl 複製、Shift 移動、Alt 建立連結。"],["資源回收筒，就在裡面","不必離開視窗，就能瀏覽、還原與清空真正的 Windows 資源回收筒。"],["批次重新命名與建立","用模式一次重新命名數十個檔案，或輸入一串路徑一次全部建立。"],["開啟方式規則","用 Yazi 風格的規則，決定哪種副檔名由哪個應用程式開啟。"],["連結，一步到位","符號連結、相對符號連結與硬式連結，直接從工具列建立。"],["資料夾大小","瀏覽時在背景計算，看清每個資料夾的實際大小。"],["選擇器模式","讓其他工具呼叫 OwlCommander 來挑選檔案，Yazi chooser 風格。"],["Shell 命令","對選取項目執行命令。會阻塞的命令以工作執行並保留輸出。"],["工作階段還原","分頁、窗格與路徑，原樣回到你離開時的位置。"],["自動更新","有新版本時，標題列的貓頭鷹會變綠。點一下即可更新。"],["八種語言","English、简体中文、繁體中文、日本語、한국어、Español、Deutsch 與 Français，可即時切換。"]],
- cta:{h2:"給它五分鐘，<br/>剩下的交給貓頭鷹。",steps:[["下載","一個 <code>OwlCommander.exe</code>，<span data-size></span>。不需安裝，也不需帳號。"],["放到任意位置","桌面、隨身碟、<code>D:\\Tools</code> 都行。設定保存在 <code>%APPDATA%</code>——或下載下面的 zip，讓設定留在 exe 旁的 <code>Data</code> 資料夾。"],["執行即可","完成。更新只替換 exe 本身，絕不動你的設定。"]],btn:"下載 OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"想要免安裝套裝？下載 .zip（含 readme 與 portable.flag）",req:["Windows 64 位元（於 Windows 11 開發與測試）","內建搜尋工具（fd、rg）","SFTP 使用 Windows 內建的 OpenSSH","PDF 預覽：可選擇安裝 poppler 或 mupdf"]},
+ cta:{h2:"給它五分鐘，<br/>剩下的交給貓頭鷹。",steps:[["下載","一個 <code>OwlCommander.exe</code>，<span data-size></span>。不需安裝，也不需帳號。"],["放到任意位置","桌面、隨身碟、<code>D:\\Tools</code> 都行。設定保存在 <code>%APPDATA%</code>——或下載下面的 zip，讓設定留在 exe 旁的 <code>Data</code> 資料夾。"],["執行即可","完成。更新只替換 exe 本身，絕不動你的設定。"]],exe:{tag:"推薦",t:"OwlCommander.exe 單一檔案",d:"下載即可執行，無需安裝、無需帳號。設定保存在 %APPDATA%；更新只替換這個 exe 檔案。",m:"v<span data-ver></span> · x64 · <span data-size></span>"},zip:{t:"可攜 .zip 套件",d:"同一個 exe，附帶 portable.flag 和 README——資料保存在旁邊的 Data 資料夾。適合隨身碟或多機使用。",m:"exe + portable.flag + README.txt"},req:["Windows 64 位元（於 Windows 11 開發與測試）","內建搜尋工具（fd、rg）","SFTP 使用 Windows 內建的 OpenSSH","PDF 預覽：可選擇安裝 poppler 或 mupdf"]},
  faq:{eyebrow:"問答",h2:"咕咕，誰在發問？",lead:"大家最先問的問題，簡短回答。",qa:[
   ["它能取代檔案總管嗎？","它與檔案總管協同運作。Windows 殼層右鍵選單一鍵即達，可與檔案總管雙向拖放，刪除的檔案會進入真正的資源回收筒，並能在 OwlCommander 內瀏覽與還原。"],
   ["我已經在用 Yazi，會覺得熟悉嗎？","非常熟悉。OwlCommander 受 Yazi 啟發，並讀取它的設定：<code>yazi.toml</code>、<code>keymap.toml</code> 與開啟方式規則。<b>h j k l</b>、<b>g</b> 前綴、視覺模式與 which-key 提示，都能與標準 Windows 快速鍵並用。"],
@@ -1975,11 +812,11 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  tips:["咕！試試我：雙擊一個資料夾。","咕！在視窗裡雙擊一個資料夾。","在視窗裡按 Ctrl+F，搜尋瞬間完成。","在任何檔案上按右鍵，開啟選單。","選取一個檔案，按空白鍵快速查看。","試試標題列裡的太陽 ☀。","22 MB，免安裝。快帶我回家吧！🦉"]},
 
 ja:{name:"日本語",short:"日",title:"OwlCommander — すべてのファイルを鋭く見通す",
- nav:["ツアー","機能","テーマ","よくある質問","ダウンロード","ガイド"],
+ nav:["ツアー","機能","テーマ","よくある質問","ダウンロード"],
  pill:"Windows 向けポータブル版 · <span data-size></span> · ダウンロードしてすぐ使える",
  h1:["すべてのファイルを、","鋭く見通す。"],
  lead:"OwlCommander は、GPU で描画するキーボード中心の Windows 用ファイルマネージャーです。タブと最大 6 つのペイン、入力するそばからドライブ全体を検索、SFTP サーバーや ZIP ファイルもフォルダーのように開けます。しかもダウンロードして実行するだけ。",
- dl:"Windows 版をダウンロード",dlsub:"v<span data-ver></span> · x64 · .exe ひとつ · <span data-size></span>",tourBtn:"ツアーを見る",
+ dl:"Windows 版をダウンロード",dlsub:"v<span data-ver></span> · x64 · .exe ひとつ · <span data-size></span>",tourBtn:"オンラインで体験",
  trust:["インストール不要","管理者権限不要","アカウント不要","Rust と GPUI で開発"],
  hint:"↑ スクリーンショットではありません。動くレプリカです：フォルダーをダブルクリック、ファイルを右クリック、<kbd>Ctrl F</kbd>・<kbd>Ctrl P</kbd>・<kbd>Space</kbd> を押してみてください。",
  stats:[["ファイル","約 11 秒で一度インデックス化。その後はキーを押すたびに、すべてを 0.3 秒以内で検索。<sup>1</sup>"],["ペイン","タブごとに、好きなグリッドで"],["","exe ひとつ。ダウンロードして実行するだけ。"],["キーマップ","同時に使える：Windows ショートカットと Yazi キー"],["言語","English、中文（简/繁）、日本語、한국어、Español、Deutsch、Français"]],
@@ -1996,7 +833,7 @@ ja:{name:"日本語",short:"日",title:"OwlCommander — すべてのファイ�
  replay:"もう一度",pick:"テーマを選ぶ",light:"ライト",dark:"ダーク",
  feat:["巣の中には、まだまだ","毎日のクリックを何百回も減らす、小さな工夫。"],
  feats:[["Windows シェルメニュー","エクスプローラーの右クリックメニューをワンクリックで。アプリ独自のメニューも項目ごとにカスタマイズできます。"],["エクスプローラーとドラッグ＆ドロップ","エクスプローラーから取り込むのも、任意のアプリへ出すのも自在。Ctrl でコピー、Shift で移動、Alt でリンク。"],["ごみ箱もこの中で","ウィンドウを離れずに、本物の Windows ごみ箱を閲覧・復元・空にできます。"],["一括リネームと一括作成","パターンで数十個のファイルを一度にリネーム。パスを並べて入力すればまとめて作成。"],["オープナールール","どの拡張子をどのアプリで開くかを、Yazi 風のルールで決められます。"],["リンクも思いのまま","シンボリックリンク、相対シンボリックリンク、ハードリンクをツールバーから直接。"],["フォルダーサイズ","閲覧中にバックグラウンドで計算し、各フォルダーの本当の大きさを表示。"],["チューザーモード","他のツールから OwlCommander を呼び出してファイルを選択。Yazi chooser と同じ流儀です。"],["シェルコマンド","選択項目にコマンドを実行。ブロックするコマンドはタスクとして実行し、出力を残します。"],["セッション復元","タブ・ペイン・パスが、前回やめたところからそのまま再開。"],["自動アップデート","新しいリリースが出ると、タイトルバーのフクロウが緑に。クリックで更新。"],["8 つの言語","English、简体中文、繁體中文、日本語、한국어、Español、Deutsch、Français をその場で切り替え。"]],
- cta:{h2:"5 分だけ試してみて。<br/>あとはフクロウにおまかせ。",steps:[["ダウンロード","<code>OwlCommander.exe</code> ひとつ、<span data-size></span>。インストールもアカウントも不要。"],["好きな場所に置く","デスクトップ、USB メモリ、<code>D:\\Tools</code> など。設定は <code>%APPDATA%</code> に保存——下の zip を使えば exe の隣の <code>Data</code> フォルダーにも置けます。"],["実行するだけ","以上です。更新は exe だけを差し替え、設定には触れません。"]],btn:"OwlCommander をダウンロード",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"ポータブル一式がいい場合は .zip を（readme + portable.flag）",req:["Windows 64 ビット（Windows 11 で開発・テスト）","検索ツール（fd、rg）を内蔵","SFTP は Windows の OpenSSH を使用","PDF プレビュー：poppler または mupdf（任意）"]},
+ cta:{h2:"5 分だけ試してみて。<br/>あとはフクロウにおまかせ。",steps:[["ダウンロード","<code>OwlCommander.exe</code> ひとつ、<span data-size></span>。インストールもアカウントも不要。"],["好きな場所に置く","デスクトップ、USB メモリ、<code>D:\\Tools</code> など。設定は <code>%APPDATA%</code> に保存——下の zip を使えば exe の隣の <code>Data</code> フォルダーにも置けます。"],["実行するだけ","以上です。更新は exe だけを差し替え、設定には触れません。"]],exe:{tag:"おすすめ",t:"OwlCommander.exe 単一ファイル",d:"ダウンロードして実行するだけ——インストーラーもアカウントも不要。設定は %APPDATA% に保存され、更新はこの exe だけを差し替えます。",m:"v<span data-ver></span> · x64 · <span data-size></span>"},zip:{t:"ポータブル .zip",d:"同じ exe に portable.flag と README を同梱——データは隣の Data フォルダーに保存。USB メモリや複数マシン向け。",m:"exe + portable.flag + README.txt"},req:["Windows 64 ビット（Windows 11 で開発・テスト）","検索ツール（fd、rg）を内蔵","SFTP は Windows の OpenSSH を使用","PDF プレビュー：poppler または mupdf（任意）"]},
  faq:{eyebrow:"質問",h2:"ホー、何でも聞いて",lead:"最初によく聞かれることに、手短にお答えします。",qa:[
   ["エクスプローラーの代わりになりますか？","エクスプローラーと一緒に使えます。Windows シェルの右クリックメニューはワンクリック、エクスプローラーとは双方向にドラッグ＆ドロップでき、削除したファイルは本物のごみ箱へ。OwlCommander の中から閲覧・復元もできます。"],
   ["すでに Yazi を使っています。なじめますか？","とても。OwlCommander は Yazi にインスパイアされ、その設定を読み込みます：<code>yazi.toml</code>、<code>keymap.toml</code>、オープナールール。<b>h j k l</b>、<b>g</b> プレフィックス、ビジュアルモード、which-key のヒントが、標準の Windows ショートカットと並んで使えます。"],
@@ -2009,11 +846,11 @@ ja:{name:"日本語",short:"日",title:"OwlCommander — すべてのファイ�
  tips:["ホー！ 試してみて：フォルダーをダブルクリック。","ホー！ ウィンドウ内のフォルダーをダブルクリックしてみて。","ウィンドウで Ctrl+F を押してみて。検索は一瞬です。","ファイルを右クリックするとメニューが出ます。","ファイルを選んで Space でクイックルック。","タイトルバーの太陽 ☀ を押してみて。","22 MB、インストール不要。さあ、連れて帰って！🦉"]},
 
 ko:{name:"한국어",short:"한",title:"OwlCommander — 모든 파일을 예리하게",
- nav:["둘러보기","기능","테마","자주 묻는 질문","다운로드","가이드"],
+ nav:["둘러보기","기능","테마","자주 묻는 질문","다운로드"],
  pill:"Windows용 포터블 · <span data-size></span> · 다운로드해서 바로 실행",
  h1:["모든 파일을 ","예리하게 꿰뚫어 보다."],
  lead:"OwlCommander는 GPU로 렌더링되는 키보드 중심의 Windows 파일 관리자입니다. 탭과 최대 6개의 패널, 입력하는 즉시 드라이브 전체 검색, 폴더처럼 열리는 SFTP 서버와 ZIP 파일까지. 다운로드해서 실행하면 됩니다.",
- dl:"Windows용 다운로드",dlsub:"v<span data-ver></span> · x64 · .exe 하나 · <span data-size></span>",tourBtn:"둘러보기 시작",
+ dl:"Windows용 다운로드",dlsub:"v<span data-ver></span> · x64 · .exe 하나 · <span data-size></span>",tourBtn:"온라인으로 체험",
  trust:["설치 불필요","관리자 권한 불필요","계정 불필요","Rust와 GPUI로 제작"],
  hint:"↑ 스크린샷이 아닙니다. 실제로 움직이는 복제본이에요: 폴더를 더블클릭하고, 파일을 마우스 오른쪽으로 클릭하고, <kbd>Ctrl F</kbd>, <kbd>Ctrl P</kbd>, <kbd>Space</kbd>를 눌러 보세요.",
  stats:[["개 파일","약 11초 만에 한 번 색인하면, 이후에는 키를 누를 때마다 0.3초 안에 전부 검색합니다.<sup>1</sup>"],["개 패널","탭마다 원하는 격자로"],["","exe 하나. 다운로드하고 실행하면 끝."],["가지 키맵","동시에 사용: Windows 단축키와 Yazi 키"],["개 언어","English, 中文(简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
@@ -2030,7 +867,7 @@ ko:{name:"한국어",short:"한",title:"OwlCommander — 모든 파일을 예리
  replay:"다시 보기",pick:"테마 선택",light:"라이트",dark:"다크",
  feat:["둥지 속 더 많은 기능","하루에 수백 번의 클릭을 줄여 주는 작은 배려들."],
  feats:[["Windows 셸 메뉴","탐색기의 전체 오른쪽 클릭 메뉴가 클릭 한 번이면 열리고, 앱 자체 메뉴도 항목별로 바꿀 수 있습니다."],["탐색기와 끌어서 놓기","탐색기에서 파일을 끌어오거나 다른 앱으로 끌어내세요. Ctrl은 복사, Shift는 이동, Alt는 링크."],["휴지통도 안에서","창을 떠나지 않고 실제 Windows 휴지통을 탐색, 복원, 비울 수 있습니다."],["일괄 이름 변경과 생성","패턴으로 수십 개 파일 이름을 한 번에 바꾸거나, 경로 목록을 입력해 한꺼번에 만드세요."],["열기 규칙","Yazi 스타일 규칙으로 어떤 확장자를 어떤 앱으로 열지 정합니다."],["링크도 제대로","심볼릭 링크, 상대 심볼릭 링크, 하드 링크를 도구 모음에서 바로."],["폴더 크기","탐색하는 동안 백그라운드에서 계산해 각 폴더의 실제 크기를 보여 줍니다."],["선택기 모드","다른 도구가 OwlCommander에 파일 선택을 맡길 수 있습니다. Yazi chooser 방식 그대로."],["셸 명령","선택 항목에 명령을 실행하세요. 차단형 명령은 작업으로 실행되고 출력이 남습니다."],["세션 복원","탭, 패널, 경로가 떠났던 바로 그 자리에서 다시 열립니다."],["자동 업데이트","새 릴리스가 나오면 제목 표시줄의 부엉이가 초록색으로 바뀝니다. 클릭하면 업데이트됩니다."],["8개 언어","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch, Français를 즉시 전환."]],
- cta:{h2:"5분만 써 보세요.<br/>나머지는 부엉이가 할게요.",steps:[["다운로드","<code>OwlCommander.exe</code> 하나, <span data-size></span>. 설치도 계정도 필요 없습니다."],["아무 곳에나 두기","바탕 화면, USB 드라이브, <code>D:\\Tools</code> 어디든. 설정은 <code>%APPDATA%</code>에 저장됩니다 — 아래 zip을 받으면 exe 옆 <code>Data</code> 폴더에 둘 수도 있습니다."],["실행하면 끝","끝입니다. 업데이트는 exe만 교체하고 설정은 건드리지 않습니다."]],btn:"OwlCommander 다운로드",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"포터블 패키지가 필요하면 .zip을 받으세요 (readme + portable.flag)",req:["Windows 64비트(Windows 11에서 개발 및 테스트)","검색 도구(fd, rg) 내장","SFTP는 Windows의 OpenSSH 사용","PDF 미리 보기: poppler 또는 mupdf(선택)"]},
+ cta:{h2:"5분만 써 보세요.<br/>나머지는 부엉이가 할게요.",steps:[["다운로드","<code>OwlCommander.exe</code> 하나, <span data-size></span>. 설치도 계정도 필요 없습니다."],["아무 곳에나 두기","바탕 화면, USB 드라이브, <code>D:\\Tools</code> 어디든. 설정은 <code>%APPDATA%</code>에 저장됩니다 — 아래 zip을 받으면 exe 옆 <code>Data</code> 폴더에 둘 수도 있습니다."],["실행하면 끝","끝입니다. 업데이트는 exe만 교체하고 설정은 건드리지 않습니다."]],exe:{tag:"권장",t:"OwlCommander.exe 단일 파일",d:"다운로드 후 바로 실행 — 설치 프로그램도 계정도 필요 없습니다. 설정은 %APPDATA%에 저장되고, 업데이트는 이 exe만 교체합니다.",m:"v<span data-ver></span> · x64 · <span data-size></span>"},zip:{t:"포터블 .zip 패키지",d:"같은 exe에 portable.flag와 README 동봉 — 데이터는 옆의 Data 폴더에 저장됩니다. USB 드라이브나 여러 PC용.",m:"exe + portable.flag + README.txt"},req:["Windows 64비트(Windows 11에서 개발 및 테스트)","검색 도구(fd, rg) 내장","SFTP는 Windows의 OpenSSH 사용","PDF 미리 보기: poppler 또는 mupdf(선택)"]},
  faq:{eyebrow:"질문",h2:"부엉, 궁금한 게 있나요?",lead:"가장 먼저 묻는 질문에 대한 짧은 답변.",qa:[
   ["탐색기를 대체하나요?","탐색기와 함께 쓰는 앱입니다. Windows 셸 오른쪽 클릭 메뉴가 클릭 한 번이면 열리고, 탐색기와 양방향으로 끌어서 놓을 수 있으며, 삭제한 파일은 실제 휴지통으로 가서 OwlCommander 안에서 탐색하고 복원할 수 있습니다."],
   ["이미 Yazi를 쓰고 있어요. 익숙할까요?","아주 익숙할 거예요. OwlCommander는 Yazi에서 영감을 받았고 그 설정을 읽습니다: <code>yazi.toml</code>, <code>keymap.toml</code>, 열기 규칙. <b>h j k l</b>, <b>g</b> 접두사, 비주얼 모드, which-key 힌트를 표준 Windows 단축키와 함께 쓸 수 있습니다."],
@@ -2043,11 +880,11 @@ ko:{name:"한국어",short:"한",title:"OwlCommander — 모든 파일을 예리
  tips:["부엉! 저를 써 보세요: 폴더를 더블클릭해요.","부엉! 창 안의 폴더를 더블클릭해 보세요.","창에서 Ctrl+F를 눌러 보세요. 검색이 순식간이에요.","파일을 오른쪽 클릭하면 메뉴가 나와요.","파일을 고르고 Space를 눌러 빠른 보기.","제목 표시줄의 해 ☀를 눌러 보세요.","22MB, 설치 없음. 어서 저를 데려가세요! 🦉"]},
 
 es:{name:"Español",short:"ES",title:"OwlCommander — ojos atentos para cada archivo",
- nav:["Recorrido","Funciones","Temas","Preguntas","Descargar","Guía"],
+ nav:["Recorrido","Funciones","Temas","Preguntas","Descargar"],
  pill:"Portable para Windows · <span data-size></span> · descarga y ejecuta",
  h1:["Ojos atentos para ","cada archivo."],
  lead:"OwlCommander es un gestor de archivos para Windows renderizado por GPU y pensado para el teclado. Pestañas y hasta seis paneles, búsqueda en discos enteros mientras escribes, servidores SFTP y archivos ZIP que se abren como carpetas, todo en una app que solo hay que descargar y ejecutar.",
- dl:"Descargar para Windows",dlsub:"v<span data-ver></span> · x64 · un solo .exe · <span data-size></span>",tourBtn:"Hacer el recorrido",
+ dl:"Descargar para Windows",dlsub:"v<span data-ver></span> · x64 · un solo .exe · <span data-size></span>",tourBtn:"Probar en línea",
  trust:["Sin instalador","Sin permisos de administrador","Sin cuenta","Hecho en Rust con GPUI"],
  hint:"↑ No es una captura. Es una réplica en vivo: haz doble clic en carpetas, clic derecho en un archivo, o pulsa <kbd>Ctrl F</kbd>, <kbd>Ctrl P</kbd> o <kbd>Espacio</kbd>.",
  stats:[["archivos","indexados una vez en ~11 s. Después, cada pulsación busca en todos en menos de 0,3 s.<sup>1</sup>"],["paneles","por pestaña, en la cuadrícula que quieras"],["","un solo exe. Descarga, ejecuta y listo."],["mapas de teclas","a la vez: atajos de Windows y teclas de Yazi"],["idiomas","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
@@ -2064,7 +901,7 @@ es:{name:"Español",short:"ES",title:"OwlCommander — ojos atentos para cada ar
  replay:"Repetir",pick:"Elige un tema",light:"Claro",dark:"Oscuro",
  feat:["Y el resto del nido","Pequeños detalles que te ahorran cien clics al día."],
  feats:[["Menú contextual de Windows","El menú completo del Explorador a un clic, o personaliza el menú propio de la app elemento a elemento."],["Arrastrar y soltar con el Explorador","Arrastra archivos desde el Explorador o hacia cualquier app. Ctrl copia, Mayús mueve, Alt enlaza."],["La Papelera, por dentro","Explora, restaura y vacía la verdadera Papelera de reciclaje de Windows sin salir de la ventana."],["Renombrar y crear en lote","Renombra decenas de archivos con un patrón, o escribe una lista de rutas y créalas todas a la vez."],["Reglas de apertura","Decide qué app abre cada extensión, con reglas al estilo de Yazi."],["Enlaces bien hechos","Enlaces simbólicos, simbólicos relativos y duros, directamente desde la barra de herramientas."],["Tamaño de carpetas","Descubre cuánto ocupa realmente cada carpeta, calculado en segundo plano mientras navegas."],["Modo selector","Deja que otras herramientas pidan a OwlCommander que elija un archivo, al estilo del chooser de Yazi."],["Comandos de shell","Ejecuta un comando sobre la selección. Los que bloquean se ejecutan como tareas y guardan su salida."],["Restaurar sesión","Pestañas, paneles y rutas se reabren justo donde los dejaste."],["Actualización automática","Cuando sale una versión nueva, el búho de la barra de título se vuelve verde. Haz clic para actualizar."],["Ocho idiomas","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch y Français, con cambio en vivo."]],
- cta:{h2:"Dale cinco minutos.<br/>El búho se encarga del resto.",steps:[["Descargar","Un solo <code>OwlCommander.exe</code>, <span data-size></span>. Sin instalador y sin cuenta."],["Ponlo donde quieras","Escritorio, una memoria USB, <code>D:\\Tools</code>. La configuración vive en <code>%APPDATA%</code> — o usa el zip de abajo para tenerla en una carpeta <code>Data</code> junto al exe."],["Ejecútalo","Listo. Las actualizaciones cambian solo el exe; tu configuración no se toca."]],btn:"Descargar OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"¿Prefieres el paquete portable? Baja el .zip (readme + portable flag)",req:["Windows de 64 bits (desarrollado y probado en Windows 11)","Herramientas de búsqueda (fd, rg) incluidas","SFTP usa el OpenSSH de Windows","Vista previa de PDF: poppler o mupdf opcional"]},
+ cta:{h2:"Dale cinco minutos.<br/>El búho se encarga del resto.",steps:[["Descargar","Un solo <code>OwlCommander.exe</code>, <span data-size></span>. Sin instalador y sin cuenta."],["Ponlo donde quieras","Escritorio, una memoria USB, <code>D:\\Tools</code>. La configuración vive en <code>%APPDATA%</code> — o usa el zip de abajo para tenerla en una carpeta <code>Data</code> junto al exe."],["Ejecútalo","Listo. Las actualizaciones cambian solo el exe; tu configuración no se toca."]],exe:{tag:"Recomendado",t:"OwlCommander.exe — archivo único",d:"Descarga y ejecuta — sin instalador ni cuenta. Los ajustes van a %APPDATA%; las actualizaciones solo reemplazan este archivo.",m:"v<span data-ver></span> · x64 · <span data-size></span>"},zip:{t:"Paquete .zip portátil",d:"El mismo exe más portable.flag y un README — los datos quedan en una carpeta Data junto a él. Para memoria USB o uso en varios equipos.",m:"exe + portable.flag + README.txt"},req:["Windows de 64 bits (desarrollado y probado en Windows 11)","Herramientas de búsqueda (fd, rg) incluidas","SFTP usa el OpenSSH de Windows","Vista previa de PDF: poppler o mupdf opcional"]},
  faq:{eyebrow:"Preguntas",h2:"¿Uh-uh, quién pregunta?",lead:"Respuestas breves a lo que más se pregunta.",qa:[
   ["¿Sustituye al Explorador?","Funciona junto a él. El menú contextual de Windows está a un clic, arrastrar y soltar funciona en ambos sentidos con el Explorador, y lo que eliminas va a la Papelera de reciclaje real, que puedes explorar y restaurar desde OwlCommander."],
   ["Ya uso Yazi. ¿Me resultará familiar?","Mucho. OwlCommander se inspira en Yazi y lee su configuración: <code>yazi.toml</code>, <code>keymap.toml</code> y las reglas de apertura. <b>h j k l</b>, el prefijo <b>g</b>, el modo visual y las pistas de which-key conviven con los atajos estándar de Windows."],
@@ -2077,11 +914,11 @@ es:{name:"Español",short:"ES",title:"OwlCommander — ojos atentos para cada ar
  tips:["¡Uh-uh! Pruébame: haz doble clic en una carpeta.","¡Uh-uh! Haz doble clic en una carpeta de la ventana.","Pulsa Ctrl+F en la ventana. La búsqueda es instantánea.","Haz clic derecho en un archivo para ver el menú.","Selecciona un archivo y pulsa Espacio para la vista rápida.","Prueba el sol ☀ de la barra de título.","22 MB, sin instalador. ¡Venga, llévame a casa! 🦉"]},
 
 de:{name:"Deutsch",short:"DE",title:"OwlCommander — scharfe Augen für jede Datei",
- nav:["Tour","Funktionen","Designs","FAQ","Download","Anleitung"],
+ nav:["Tour","Funktionen","Designs","FAQ","Download"],
  pill:"Portabel für Windows · <span data-size></span> · laden und loslegen",
  h1:["Scharfe Augen für ","jede Datei."],
  lead:"OwlCommander ist ein GPU-gerenderter Dateimanager für Windows, gemacht für die Tastatur. Tabs und bis zu sechs Bereiche, Suche über ganze Laufwerke, während du tippst, SFTP-Server und ZIP-Dateien, die sich wie Ordner öffnen, alles in einer App, die du nur lädst und startest.",
- dl:"Für Windows herunterladen",dlsub:"v<span data-ver></span> · x64 · eine .exe · <span data-size></span>",tourBtn:"Tour starten",
+ dl:"Für Windows herunterladen",dlsub:"v<span data-ver></span> · x64 · eine .exe · <span data-size></span>",tourBtn:"Online ausprobieren",
  trust:["Kein Installer","Keine Adminrechte","Kein Konto","In Rust mit GPUI gebaut"],
  hint:"↑ Kein Screenshot, sondern ein lebendiger Nachbau: Ordner doppelklicken, Datei rechtsklicken, <kbd>Strg F</kbd>, <kbd>Strg P</kbd> oder <kbd>Leertaste</kbd> drücken.",
  stats:[["Dateien","einmal in ~11 s indiziert. Danach durchsucht jeder Tastendruck alle in unter 0,3 s.<sup>1</sup>"],["Bereiche","pro Tab, in jedem Raster, das du willst"],["","eine Exe. Laden, starten, fertig."],["Tastenbelegungen","gleichzeitig: Windows-Kürzel und Yazi-Tasten"],["Sprachen","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
@@ -2098,7 +935,7 @@ de:{name:"Deutsch",short:"DE",title:"OwlCommander — scharfe Augen für jede Da
  replay:"Nochmal",pick:"Design wählen",light:"Hell",dark:"Dunkel",
  feat:["Und der Rest des Nests","Kleine Dinge, die dir jeden Tag hundert Klicks sparen."],
  feats:[["Windows-Kontextmenü","Das komplette Explorer-Rechtsklickmenü ist einen Klick entfernt, oder du passt das App-eigene Menü Eintrag für Eintrag an."],["Drag & Drop mit dem Explorer","Dateien aus dem Explorer hereinziehen oder in jede App hinaus. Strg kopiert, Umschalt verschiebt, Alt verknüpft."],["Papierkorb, gleich drin","Den echten Windows-Papierkorb durchsuchen, wiederherstellen und leeren, ohne das Fenster zu verlassen."],["Massenumbenennen & -erstellen","Dutzende Dateien per Muster umbenennen oder eine Pfadliste eintippen und alles auf einmal anlegen."],["Öffnen-mit-Regeln","Lege fest, welche App welche Dateiendung öffnet, mit Regeln im Yazi-Stil."],["Links, richtig gemacht","Symbolische Links, relative symbolische Links und Hardlinks direkt aus der Symbolleiste."],["Ordnergrößen","Sieh, wie groß jeder Ordner wirklich ist, im Hintergrund berechnet, während du stöberst."],["Auswahlmodus","Andere Tools können OwlCommander bitten, eine Datei auszuwählen, ganz im Stil des Yazi-Choosers."],["Shell-Befehle","Führe einen Befehl auf der Auswahl aus. Blockierende laufen als Aufgaben und behalten ihre Ausgabe."],["Sitzung wiederherstellen","Tabs, Bereiche und Pfade öffnen sich genau dort, wo du aufgehört hast."],["Selbst-Update","Wenn eine neue Version erscheint, wird die Eule in der Titelleiste grün. Ein Klick aktualisiert."],["Acht Sprachen","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch und Français, live umschaltbar."]],
- cta:{h2:"Gib ihr fünf Minuten.<br/>Den Rest erledigt die Eule.",steps:[["Herunterladen","Eine einzige <code>OwlCommander.exe</code>, <span data-size></span>. Kein Installer, kein Konto."],["Lege sie irgendwo ab","Desktop, USB-Stick, <code>D:\\Tools</code>. Die Einstellungen liegen in <code>%APPDATA%</code> — oder nimm das Zip unten für einen <code>Data</code>-Ordner neben der Exe."],["Starten","Fertig. Updates tauschen nur die Exe aus; deine Einstellungen bleiben unangetastet."]],btn:"OwlCommander herunterladen",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"Lieber das portable Paket? Hol dir das .zip (Readme + portable flag)",req:["Windows, 64-Bit (entwickelt und getestet unter Windows 11)","Suchwerkzeuge (fd, rg) eingebaut","SFTP nutzt das OpenSSH von Windows","PDF-Vorschau: optional poppler oder mupdf"]},
+ cta:{h2:"Gib ihr fünf Minuten.<br/>Den Rest erledigt die Eule.",steps:[["Herunterladen","Eine einzige <code>OwlCommander.exe</code>, <span data-size></span>. Kein Installer, kein Konto."],["Lege sie irgendwo ab","Desktop, USB-Stick, <code>D:\\Tools</code>. Die Einstellungen liegen in <code>%APPDATA%</code> — oder nimm das Zip unten für einen <code>Data</code>-Ordner neben der Exe."],["Starten","Fertig. Updates tauschen nur die Exe aus; deine Einstellungen bleiben unangetastet."]],exe:{tag:"Empfohlen",t:"OwlCommander.exe — eine Datei",d:"Herunterladen und starten — kein Installer, kein Konto. Einstellungen liegen in %APPDATA%; Updates ersetzen nur diese Datei.",m:"v<span data-ver></span> · x64 · <span data-size></span>"},zip:{t:"Portables .zip-Paket",d:"Dieselbe exe plus portable.flag und README — Daten bleiben in einem Data-Ordner daneben. Für USB-Sticks oder mehrere Rechner.",m:"exe + portable.flag + README.txt"},req:["Windows, 64-Bit (entwickelt und getestet unter Windows 11)","Suchwerkzeuge (fd, rg) eingebaut","SFTP nutzt das OpenSSH von Windows","PDF-Vorschau: optional poppler oder mupdf"]},
  faq:{eyebrow:"Fragen",h2:"Schuhu, wer fragt?",lead:"Kurze Antworten auf das, was man uns zuerst fragt.",qa:[
   ["Ersetzt es den Explorer?","Es arbeitet mit ihm zusammen. Das Windows-Kontextmenü ist einen Klick entfernt, Drag & Drop funktioniert in beide Richtungen mit dem Explorer, und Gelöschtes landet im echten Papierkorb, den du in OwlCommander durchsuchen und wiederherstellen kannst."],
   ["Ich nutze schon Yazi. Fühlt es sich vertraut an?","Sehr. OwlCommander ist von Yazi inspiriert und liest dessen Konfiguration: <code>yazi.toml</code>, <code>keymap.toml</code> und Öffnen-mit-Regeln. <b>h j k l</b>, das <b>g</b>-Präfix, der visuelle Modus und which-key-Hinweise funktionieren neben den üblichen Windows-Kürzeln."],
@@ -2111,11 +948,11 @@ de:{name:"Deutsch",short:"DE",title:"OwlCommander — scharfe Augen für jede Da
  tips:["Schuhu! Probier mich aus: Doppelklick auf einen Ordner.","Schuhu! Doppelklicke einen Ordner im Fenster.","Drück Strg+F im Fenster. Die Suche ist sofort da.","Rechtsklick auf eine Datei öffnet das Menü.","Datei auswählen und Leertaste für die Schnellansicht.","Probier die Sonne ☀ in der Titelleiste.","22 MB, kein Installer. Komm, nimm mich mit nach Hause! 🦉"]},
 
 fr:{name:"Français",short:"FR",title:"OwlCommander — un regard perçant sur chaque fichier",
- nav:["Visite","Fonctions","Thèmes","FAQ","Télécharger","Guide"],
+ nav:["Visite","Fonctions","Thèmes","FAQ","Télécharger"],
  pill:"Portable pour Windows · <span data-size></span> · téléchargez et c’est parti",
  h1:["Un regard perçant sur ","chaque fichier."],
  lead:"OwlCommander est un gestionnaire de fichiers pour Windows rendu par le GPU et pensé pour le clavier. Onglets et jusqu’à six volets, recherche sur des disques entiers pendant la frappe, serveurs SFTP et fichiers ZIP qui s’ouvrent comme des dossiers, le tout dans une app qu’il suffit de télécharger et de lancer.",
- dl:"Télécharger pour Windows",dlsub:"v<span data-ver></span> · x64 · un seul .exe · <span data-size></span>",tourBtn:"Faire la visite",
+ dl:"Télécharger pour Windows",dlsub:"v<span data-ver></span> · x64 · un seul .exe · <span data-size></span>",tourBtn:"Essayer en ligne",
  trust:["Sans installation","Sans droits administrateur","Sans compte","Conçu en Rust avec GPUI"],
  hint:"↑ Ce n’est pas une capture d’écran, c’est une réplique vivante : double-cliquez sur les dossiers, faites un clic droit sur un fichier, appuyez sur <kbd>Ctrl F</kbd>, <kbd>Ctrl P</kbd> ou <kbd>Espace</kbd>.",
  stats:[["fichiers","indexés une fois en ~11 s. Ensuite, chaque frappe les parcourt tous en moins de 0,3 s.<sup>1</sup>"],["volets","par onglet, dans la grille de votre choix"],["","un seul exe. On télécharge, on lance, c’est fait."],["jeux de touches","en même temps : raccourcis Windows et touches Yazi"],["langues","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
@@ -2132,7 +969,7 @@ fr:{name:"Français",short:"FR",title:"OwlCommander — un regard perçant sur c
  replay:"Revoir",pick:"Choisir un thème",light:"Clair",dark:"Sombre",
  feat:["Et le reste du nid","De petites choses qui vous épargnent cent clics par jour."],
  feats:[["Menu contextuel Windows","Le menu clic droit complet de l’Explorateur à un clic, ou personnalisez le menu de l’app élément par élément."],["Glisser-déposer avec l’Explorateur","Glissez des fichiers depuis l’Explorateur ou vers n’importe quelle app. Ctrl copie, Maj déplace, Alt crée un lien."],["La Corbeille, à l’intérieur","Parcourez, restaurez et videz la vraie Corbeille de Windows sans quitter la fenêtre."],["Renommer et créer en masse","Renommez des dizaines de fichiers avec un modèle, ou tapez une liste de chemins pour tous les créer d’un coup."],["Règles d’ouverture","Choisissez quelle app ouvre quelle extension, avec des règles à la Yazi."],["Des liens bien faits","Liens symboliques, liens symboliques relatifs et liens physiques, directement depuis la barre d’outils."],["Taille des dossiers","Voyez la taille réelle de chaque dossier, calculée en arrière-plan pendant que vous naviguez."],["Mode sélecteur","Laissez d’autres outils demander à OwlCommander de choisir un fichier, à la manière du chooser de Yazi."],["Commandes shell","Lancez une commande sur la sélection. Les commandes bloquantes tournent comme des tâches et gardent leur sortie."],["Restauration de session","Onglets, volets et chemins se rouvrent exactement là où vous les aviez laissés."],["Mise à jour automatique","Quand une nouvelle version sort, le hibou de la barre de titre devient vert. Un clic pour mettre à jour."],["Huit langues","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch et Français, changement en direct."]],
- cta:{h2:"Donnez-lui cinq minutes.<br/>Le hibou fera le reste.",steps:[["Télécharger","Un seul <code>OwlCommander.exe</code>, <span data-size></span>. Sans installation, sans compte."],["Posez-le où vous voulez","Bureau, clé USB, <code>D:\\Tools</code>. Les paramètres vivent dans <code>%APPDATA%</code> — ou prenez le zip ci-dessous pour un dossier <code>Data</code> à côté de l’exe."],["Lancez-le","C’est tout. Les mises à jour ne remplacent que l’exe ; vos paramètres ne sont jamais touchés."]],btn:"Télécharger OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"Vous préférez le pack portable ? Prenez le .zip (readme + portable flag)",req:["Windows 64 bits (développé et testé sous Windows 11)","Outils de recherche (fd, rg) intégrés","Le SFTP utilise l’OpenSSH de Windows","Aperçu PDF : poppler ou mupdf en option"]},
+ cta:{h2:"Donnez-lui cinq minutes.<br/>Le hibou fera le reste.",steps:[["Télécharger","Un seul <code>OwlCommander.exe</code>, <span data-size></span>. Sans installation, sans compte."],["Posez-le où vous voulez","Bureau, clé USB, <code>D:\\Tools</code>. Les paramètres vivent dans <code>%APPDATA%</code> — ou prenez le zip ci-dessous pour un dossier <code>Data</code> à côté de l’exe."],["Lancez-le","C’est tout. Les mises à jour ne remplacent que l’exe ; vos paramètres ne sont jamais touchés."]],exe:{tag:"Recommandé",t:"OwlCommander.exe — fichier unique",d:"Téléchargez et lancez — sans installeur ni compte. Les paramètres vont dans %APPDATA% ; les mises à jour ne remplacent que ce fichier.",m:"v<span data-ver></span> · x64 · <span data-size></span>"},zip:{t:"Pack .zip portable",d:"Le même exe plus portable.flag et un README — les données restent dans un dossier Data à côté. Pour clé USB ou usage multi-machines.",m:"exe + portable.flag + README.txt"},req:["Windows 64 bits (développé et testé sous Windows 11)","Outils de recherche (fd, rg) intégrés","Le SFTP utilise l’OpenSSH de Windows","Aperçu PDF : poppler ou mupdf en option"]},
  faq:{eyebrow:"Questions",h2:"Hou hou, qui demande ?",lead:"Des réponses courtes aux questions qu’on nous pose en premier.",qa:[
   ["Remplace-t-il l’Explorateur ?","Il travaille à ses côtés. Le menu contextuel de Windows est à un clic, le glisser-déposer fonctionne dans les deux sens avec l’Explorateur, et ce que vous supprimez va dans la vraie Corbeille, que vous pouvez parcourir et restaurer depuis OwlCommander."],
   ["J’utilise déjà Yazi. Vais-je m’y retrouver ?","Tout à fait. OwlCommander s’inspire de Yazi et lit sa configuration : <code>yazi.toml</code>, <code>keymap.toml</code> et les règles d’ouverture. <b>h j k l</b>, le préfixe <b>g</b>, le mode visuel et les indices which-key fonctionnent à côté des raccourcis Windows habituels."],
@@ -2224,6 +1061,7 @@ function buildLangMenu(){
   $("#langBtn .cur").textContent=L().short;
 }
 function applyLang(code,{save=true}={}){
+  if(hero)hero.render();if(tour)tour.render();
   LANG=I18N[code]?code:"en"; const d=L();
   document.documentElement.lang=LANG; document.title=d.title;
   $$("[data-i]").forEach(el=>{if(el.closest(".ow"))return; const v=getPath(d,el.dataset.i); if(v!=null) el.innerHTML=v;});
@@ -2258,8 +1096,8 @@ function boot(){
   $("footer .brand svg").style.setProperty("--owl-eye","#faf9f5");
   $(".nav .brand svg").style.cssText="width:34px;--owl-body:currentColor;--owl-wing:currentColor;--owl-eye:#ffc24d;--owl-pupil:#1b1530";
 
-  hero=new OwlApp($("#heroMock"),{minW:1180,ratio:.56});
-  tour=new OwlApp($("#tourMock"),{minW:1040,ratio:.62,maxH:()=>innerWidth<980?innerHeight*.52:innerHeight-84-150});
+  hero=new HelpApp($("#heroMock"),{minW:1180,ratio:.56});
+  tour=new HelpApp($("#tourMock"),{minW:1040,ratio:.62,maxH:()=>innerWidth<980?innerHeight*.52:innerHeight-84-150});
   try{const t=localStorage.getItem("owlcommander.home.theme");if(t&&FAMILIES.some(f=>f.id===t.split(":")[0]))SELECTED=t;}catch(e){}
   applyLang(detectLang(),{save:false});
   starfield($("#stars"),170); starfield($("#stars2"),120);
