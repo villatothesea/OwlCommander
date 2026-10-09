@@ -1,0 +1,8 @@
+# Keep the marketing site and design mockups out of GitHub's language stats.
+Homepage/** linguist-documentation
+site/** linguist-documentation
+docs/**/*.html linguist-documentation
+
+# Generated / build artifacts that Linguist would otherwise miscount.
+dist/** linguist-generated
+build-*.log linguist-generated
