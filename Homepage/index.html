@@ -455,6 +455,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 <a class="fab" id="fab" data-dl href="#download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span data-i="fab">Download</span> <small><span data-size></span></small></a>
 <div class="owl-fly" id="owl" data-tone="night" title="Hoo!"><div class="bubble" id="bubble"></div></div>
 
+<script src="js/geo.js"></script>
 <script src="js/replica.js"></script>
 <script>
 "use strict";
@@ -1051,6 +1052,7 @@ function selectTheme(id,{quiet=false}={}){
 const getPath=(o,path)=>path.split(".").reduce((a,k)=>a==null?a:a[k],o);
 function detectLang(){
   try{const s=localStorage.getItem("owlcommander.home.lang");if(s&&I18N[s])return s;}catch(e){}
+  const g=window.geoLang&&geoLang(); if(g) return I18N[g]?g:"en";
   for(const l of (navigator.languages||[navigator.language||"en"])){const x=String(l).toLowerCase();
     if(x.startsWith("zh")) return /tw|hk|mo|hant/.test(x)?"zh-TW":"zh-CN";
     const b=x.split("-")[0]; if(I18N[b]) return b;}

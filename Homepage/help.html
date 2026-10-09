@@ -711,6 +711,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
   </main>
 </div>
 
+<script src="js/geo.js"></script>
 <script src="js/replica.js"></script>
 <script>
 "use strict";
@@ -783,6 +784,7 @@ const UI={
 function detectLang(){
   try{const q=new URLSearchParams(location.search).get("lang");if(LANGS.includes(q))return q;}catch(_){}
   try{const s=localStorage.getItem("owlcommander.home.lang");if(LANGS.includes(s))return s;}catch(_){}
+  const g=window.geoLang&&geoLang(); if(g) return LANGS.includes(g)?g:"en";
   const n=(navigator.language||"en").toLowerCase();
   if(n.includes("hant")||n.startsWith("zh-tw")||n.startsWith("zh-hk")||n.startsWith("zh-mo"))return"zh-TW";
   if(n.startsWith("zh"))return"zh-CN";

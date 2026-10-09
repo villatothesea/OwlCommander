@@ -46,6 +46,8 @@
       const l = localStorage.getItem('owl-lang');
       if (l && LANGS.some(([id]) => id === l)) return l;
     } catch (e) {}
+    const g = window.geoLang && window.geoLang();
+    if (g) return LANGS.some(([id]) => id === g) ? g : 'en';
     const nav = (navigator.language || 'en').trim();
     const hit = LANGS.find(([id]) => nav === id || nav.startsWith(id.split('-')[0] + '-')) ||
       LANGS.find(([id]) => nav.toLowerCase().startsWith(id.toLowerCase().split('-')[0]));
