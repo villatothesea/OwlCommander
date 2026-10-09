@@ -147,4 +147,4 @@ function size(dir) {
 }
 
 console.log(`built _site/ (${copied} entries, ${(size(out) / 1024).toFixed(0)} KiB)`);
-console.log('deploy: npx wrangler pages deploy _site --project-name owlcommander');
+console.log('deploy: npx wrangler pages deploy _site --project-name owlcommander --branch master');

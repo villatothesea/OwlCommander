@@ -790,7 +790,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
     <p class="lead" data-i="lead">OwlCommander is a GPU-rendered, keyboard-first file manager for Windows.</p>
     <div class="cta-row">
       <a class="btn btn-amber" data-dl href="#download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span class="stack"><span data-i="dl"></span><small data-i="dlsub"></small></span></a>
-      <a class="btn btn-ghost" href="#tour"><svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg><span data-i="tourBtn"></span></a>
+      <a class="btn btn-ghost" href="help.html"><svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg><span data-i="tourBtn"></span></a>
     </div>
     <div class="trust"><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.0"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.1"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.2"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.3"></span></span></div>
   </div>
@@ -881,7 +881,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 /* =====================================================================
    CONFIG — point DOWNLOAD.url at the published release asset.
    ===================================================================== */
-const DOWNLOAD={version:"0.1.01",size:"22 MB",url:"dl/OwlCommander.exe",zipUrl:"dist/OwlCommander-0.1.01-windows-x64-portable.zip"};
+const DOWNLOAD={version:"0.1.04",size:"22 MB",url:"dl/OwlCommander.exe",zipUrl:"dist/OwlCommander-0.1.04-windows-x64-portable.zip"};
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const REDUCED=matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1203,7 +1203,7 @@ const FS0=()=>({
     D("Users",[D("alex",[
       D("Desktop",[F("todo.md",2*KB,"2026-10-06 09:12",{md:["# Today","","- [x] Water the plants","- [ ] Send the invoice","- [ ] Try the OwlCommander themes"]}),F("screenshot-2026-10-05.png",612*KB,"2026-10-05 22:01",{art:ART.shot})]),
       D("Documents",[D("Recipes",[F("midnight-ramen.md",3*KB,null,{md:["# Midnight ramen","","1. Boil water","2. Add noodles","3. Stay up late"]})]),F("lease-agreement.pdf",188*KB,"2026-08-14 10:20",{pdf:6}),F("notes.txt",4*KB,null,{md:["Call the dentist on Friday.","Book train tickets."]})]),
-      D("Downloads",[F("OwlCommander-0.1.0-windows-x64-portable.zip",8.7*MB,"2026-10-08 13:44",{zip:true,kids:[F("OwlCommander.exe",22.0*MB),F("help.html",590*KB),F("portable.flag",0),F("README.txt",9*KB,null,{md:["OwlCommander","","Unzip anywhere and run OwlCommander.exe."]})]}),F("font-pack.zip",34*MB,"2026-09-12 18:02",{zip:true,kids:[F("Inter.ttf",800*KB),F("JetBrainsMono.ttf",270*KB)]}),F("travel-itinerary.pdf",420*KB,"2026-09-30 08:12",{pdf:4})]),
+      D("Downloads",[F("OwlCommander-0.1.04-windows-x64-portable.zip",8.3*MB,"2026-10-09 17:44",{zip:true,kids:[F("OwlCommander.exe",21.7*MB),F("portable.flag",0),F("README.txt",9*KB,null,{md:["OwlCommander","","Unzip anywhere and run OwlCommander.exe."]})]}),F("font-pack.zip",34*MB,"2026-09-12 18:02",{zip:true,kids:[F("Inter.ttf",800*KB),F("JetBrainsMono.ttf",270*KB)]}),F("travel-itinerary.pdf",420*KB,"2026-09-30 08:12",{pdf:4})]),
       D("Pictures",[F("aurora-lake.jpg",3.4*MB,"2026-09-28 17:36",{art:ART.aurora}),F("night-forest.jpg",3.1*MB,"2026-09-21 23:10",{art:ART.forest}),F("owl-sketch.png",880*KB,"2026-09-12 10:02",{art:ART.sketch}),F("IMG_2041.JPG",4.2*MB,"2026-08-30 14:20",{art:ART.meadow})]),
       D("Music",[F("lofi-owl.mp3",6.2*MB,"2026-09-02 01:12",{wave:1})])])]),
     D("Windows",[D("System32",[],null,{s:6.2*GB}),D("Fonts",[],null,{s:740*MB})])]},

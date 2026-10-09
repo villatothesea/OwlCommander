@@ -5,7 +5,7 @@ OwlCommander @VERSION@ - Windows x64 portable
 
 Contents
   OwlCommander.exe   main program (Geist Mono embedded)
-  help.html          offline user guide (press F1 in the app)
+  user guide         https://owlcommander.pages.dev/help
   portable.flag      empty marker file; keeps settings inside this folder
 
 Search
@@ -31,7 +31,7 @@ OwlCommander @VERSION@ - Windows x64 便携版
 
 内容
   OwlCommander.exe   主程序（内嵌 Geist Mono 字体）
-  help.html          离线用户指南（在程序中按 F1 打开）
+  使用指南             https://owlcommander.pages.dev/help
   portable.flag      空标记文件：让设置保存在本文件夹内
 
 搜索
@@ -57,7 +57,7 @@ OwlCommander @VERSION@ - Windows x64 免安裝版
 
 內容
   OwlCommander.exe   主程式（內建 Geist Mono 字型）
-  help.html          離線使用指南（在程式中按 F1 開啟）
+  使用指南             https://owlcommander.pages.dev/help
   portable.flag      空標記檔案：讓設定儲存在本資料夾內
 
 搜尋
@@ -83,7 +83,7 @@ OwlCommander @VERSION@ - Windows x64 portabel
 
 Inhalt
   OwlCommander.exe   Hauptprogramm (Geist Mono eingebettet)
-  help.html          Offline-Benutzerhandbuch (F1 in der App)
+  Benutzerhandbuch   https://owlcommander.pages.dev/help
   portable.flag      leere Markierungsdatei: Einstellungen bleiben in diesem Ordner
 
 Suche
@@ -112,7 +112,7 @@ OwlCommander @VERSION@ - Windows x64 portable
 
 Contenu
   OwlCommander.exe   programme principal (Geist Mono intégré)
-  help.html          guide utilisateur hors ligne (F1 dans l'app)
+  guide utilisateur  https://owlcommander.pages.dev/help
   portable.flag      fichier marqueur vide : les réglages restent dans ce dossier
 
 Recherche
@@ -141,7 +141,7 @@ OwlCommander @VERSION@ - Windows x64 ポータブル
 
 内容
   OwlCommander.exe   メインプログラム（Geist Mono 内蔵）
-  help.html          オフラインユーザーガイド（アプリ内で F1）
+  ユーザーガイド         https://owlcommander.pages.dev/help
   portable.flag      空のマーカーファイル：設定をこのフォルダー内に保持します
 
 検索
@@ -171,7 +171,7 @@ OwlCommander @VERSION@ - Windows x64 포터블
 
 구성
   OwlCommander.exe   메인 프로그램(Geist Mono 내장)
-  help.html          오프라인 사용 설명서(앱에서 F1)
+  사용 설명서          https://owlcommander.pages.dev/help
   portable.flag      빈 표시 파일: 설정을 이 폴더 안에 보관합니다
 
 검색
