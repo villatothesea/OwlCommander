@@ -1,52 +1,52 @@
 {
-  "schema_version": 1,
-  "captured_at": "2026-09-18T00:00:00+08:00",
-  "toolchain": {
-    "rust": "1.98.0-x86_64-pc-windows-msvc",
-    "cargo": "1.98.0"
-  },
-  "sources": [
-    {
-      "name": "yazi",
-      "repository": "https://github.com/sxyazi/yazi.git",
-      "commit": "a228e69df26b9b9a68de6805099c471af5a86719",
-      "path": "vendor/yazi",
-      "role": "frozen engine source",
-      "license": "MIT"
+    "schema_version": 1,
+    "captured_at": "2026-09-18T00:00:00+08:00",
+    "toolchain": {
+        "rust": "1.98.0-x86_64-pc-windows-msvc",
+        "cargo": "1.98.0"
     },
-    {
-      "name": "gpui-component",
-      "repository": "https://github.com/longbridge/gpui-component.git",
-      "commit": "4925db8f6f7a47af096c6df29c0022400930c03f",
-      "path": "vendor/gpui-component",
-      "role": "frozen UI component source and GPUI dependency graph",
-      "license": "Apache-2.0"
+    "sources": [
+        {
+            "name": "yazi",
+            "repository": "https://github.com/sxyazi/yazi.git",
+            "commit": "a228e69df26b9b9a68de6805099c471af5a86719",
+            "path": "vendor/yazi",
+            "role": "frozen engine source",
+            "license": "MIT"
+        },
+        {
+            "name": "gpui-component",
+            "repository": "https://github.com/longbridge/gpui-component.git",
+            "commit": "f8c5a401c649b0afb01278dcad64027511f556e3",
+            "path": "vendor/gpui-component",
+            "role": "frozen UI component source and GPUI dependency graph",
+            "license": "Apache-2.0"
+        },
+        {
+            "name": "zed",
+            "repository": "https://github.com/zed-industries/zed.git",
+            "commit": "68ec865bfd13752328b781c376429e6c4ef29fa5",
+            "path": "vendor/zed",
+            "role": "sparse audit-only GPUI source; never linked as an app dependency",
+            "license": "Apache-2.0",
+            "sparse_paths": [
+                "crates/gpui",
+                "crates/ui",
+                "crates/workspace",
+                "crates/project_panel",
+                "crates/fs",
+                "crates/settings",
+                "crates/theme"
+            ]
+        }
+    ],
+    "resolved_gui_stack": {
+        "gpui_kit": "0.6.1, source=vendor/gpui-component/crates/kit",
+        "gpui_component": "0.6.1, source=vendor/gpui-component/crates/component",
+        "gpui": "package gpui-pre, versions 0.3.5 (published gpui-kit 0.6.1, checksum 2a9ca98fdcad06276de623c2f48ebd710f1e7724eebef2f2673c583e85dc8335) + 0.3.6 (vendor/gpui-component workspace =0.3.6 pin)"
     },
-    {
-      "name": "zed",
-      "repository": "https://github.com/zed-industries/zed.git",
-      "commit": "68ec865bfd13752328b781c376429e6c4ef29fa5",
-      "path": "vendor/zed",
-      "role": "sparse audit-only GPUI source; never linked as an app dependency",
-      "license": "Apache-2.0",
-      "sparse_paths": [
-        "crates/gpui",
-        "crates/ui",
-        "crates/workspace",
-        "crates/project_panel",
-        "crates/fs",
-        "crates/settings",
-        "crates/theme"
-      ]
+    "integrity": {
+        "cargo_lock_sha256": "7305902fb5e8980f5fca4879494e801a7b9d44fdf0ecdd27cdc1db2c56db8fc4",
+        "cargo_vendor_manifest_sha256": "d8fade4c664597cdec9b3f176d7e615981a83e346ccbe70f6f2a9657e4671e79"
     }
-  ],
-  "resolved_gui_stack": {
-    "gpui_kit": "0.6.1, source=vendor/gpui-component/crates/kit",
-    "gpui_component": "0.6.1, source=vendor/gpui-component/crates/component",
-    "gpui": "package gpui-pre, versions 0.3.5 (published gpui-kit 0.6.1, checksum 2a9ca98fdcad06276de623c2f48ebd710f1e7724eebef2f2673c583e85dc8335) + 0.3.6 (vendor/gpui-component workspace =0.3.6 pin)"
-  },
-  "integrity": {
-    "cargo_lock_sha256": "7305902fb5e8980f5fca4879494e801a7b9d44fdf0ecdd27cdc1db2c56db8fc4",
-    "cargo_vendor_manifest_sha256": "d8fade4c664597cdec9b3f176d7e615981a83e346ccbe70f6f2a9657e4671e79"
-  }
 }
