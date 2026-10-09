@@ -774,7 +774,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 <nav class="nav" id="nav">
   <div class="wrap">
     <a class="brand" href="#top" data-owl="nav"></a>
-    <div class="links"><a href="#tour" data-i="nav.0">Tour</a><a href="#features" data-i="nav.1">Features</a><a href="#ch-themes" data-i="nav.2">Themes</a><a href="#faq" data-i="nav.3">FAQ</a></div>
+    <div class="links"><a href="#tour" data-i="nav.0">Tour</a><a href="#features" data-i="nav.1">Features</a><a href="#ch-themes" data-i="nav.2">Themes</a><a href="#faq" data-i="nav.3">FAQ</a><a href="help.html" data-i="nav.5">Guide</a></div>
     <div class="lang" id="lang"><button class="lang-btn" id="langBtn" aria-haspopup="listbox" aria-expanded="false" title="Language"><svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="cur">EN</span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="lang-menu" id="langMenu" role="listbox"></div></div>
     <a class="btn btn-amber nav-dl" data-dl href="#download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span data-i="nav.4">Download</span></a>
   </div>
@@ -1873,7 +1873,7 @@ class OwlApp{
    ===================================================================== */
 const I18N={
 en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file",
- nav:["Tour","Features","Themes","FAQ","Download"],
+ nav:["Tour","Features","Themes","FAQ","Download","Guide"],
  pill:"Portable for Windows · <span data-size></span> · download and run",
  h1:["Sharp eyes for ","every file."],
  lead:"OwlCommander is a GPU-rendered, keyboard-first file manager for Windows. Tabs and up to six panes, search across whole drives as you type, SFTP servers and ZIP files that open like folders, all in an app you just download and run.",
@@ -1907,7 +1907,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  tips:["Hoo! Try me: double-click a folder.","Hoo! Double-click a folder in the window.","Press Ctrl+F in the window. Search is instant.","Right-click any file for the menu.","Select a file and press Space for Quick Look.","Try the sun ☀ in the titlebar.","22 MB, no installer. Go on, take me home! 🦉"]},
 
 "zh-CN":{name:"简体中文",short:"简",title:"OwlCommander — 一双锐眼，看清每个文件",
- nav:["导览","功能","主题","常见问题","下载"],
+ nav:["导览","功能","主题","常见问题","下载","指南"],
  pill:"Windows 便携版 · <span data-size></span> · 下载即用",
  h1:["一双锐眼，","看清每个文件。"],
  lead:"OwlCommander 是一款 GPU 渲染、键盘优先的 Windows 文件管理器。标签页与最多六个窗格、边输入边搜索整块磁盘、像文件夹一样打开 SFTP 服务器和 ZIP 文件——全部装在一个下载即可运行的应用里。",
@@ -1941,7 +1941,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  tips:["咕！试试我：双击一个文件夹。","咕！在窗口里双击一个文件夹。","在窗口里按 Ctrl+F，搜索瞬间完成。","右键单击任意文件，打开菜单。","选中一个文件，按空格键快速查看。","试试标题栏里的太阳 ☀。","22 MB，无需安装。快带我回家吧！🦉"]},
 
 "zh-TW":{name:"繁體中文",short:"繁",title:"OwlCommander — 一雙銳眼，看清每個檔案",
- nav:["導覽","功能","主題","常見問題","下載"],
+ nav:["導覽","功能","主題","常見問題","下載","指南"],
  pill:"Windows 免安裝版 · <span data-size></span> · 下載即用",
  h1:["一雙銳眼，","看清每個檔案。"],
  lead:"OwlCommander 是一款以 GPU 繪製、鍵盤優先的 Windows 檔案管理員。分頁與最多六個窗格、邊輸入邊搜尋整顆磁碟、像資料夾一樣開啟 SFTP 伺服器與 ZIP 檔——全都在一個下載就能執行的應用程式裡。",
@@ -1975,7 +1975,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  tips:["咕！試試我：雙擊一個資料夾。","咕！在視窗裡雙擊一個資料夾。","在視窗裡按 Ctrl+F，搜尋瞬間完成。","在任何檔案上按右鍵，開啟選單。","選取一個檔案，按空白鍵快速查看。","試試標題列裡的太陽 ☀。","22 MB，免安裝。快帶我回家吧！🦉"]},
 
 ja:{name:"日本語",short:"日",title:"OwlCommander — すべてのファイルを鋭く見通す",
- nav:["ツアー","機能","テーマ","よくある質問","ダウンロード"],
+ nav:["ツアー","機能","テーマ","よくある質問","ダウンロード","ガイド"],
  pill:"Windows 向けポータブル版 · <span data-size></span> · ダウンロードしてすぐ使える",
  h1:["すべてのファイルを、","鋭く見通す。"],
  lead:"OwlCommander は、GPU で描画するキーボード中心の Windows 用ファイルマネージャーです。タブと最大 6 つのペイン、入力するそばからドライブ全体を検索、SFTP サーバーや ZIP ファイルもフォルダーのように開けます。しかもダウンロードして実行するだけ。",
@@ -2009,7 +2009,7 @@ ja:{name:"日本語",short:"日",title:"OwlCommander — すべてのファイ�
  tips:["ホー！ 試してみて：フォルダーをダブルクリック。","ホー！ ウィンドウ内のフォルダーをダブルクリックしてみて。","ウィンドウで Ctrl+F を押してみて。検索は一瞬です。","ファイルを右クリックするとメニューが出ます。","ファイルを選んで Space でクイックルック。","タイトルバーの太陽 ☀ を押してみて。","22 MB、インストール不要。さあ、連れて帰って！🦉"]},
 
 ko:{name:"한국어",short:"한",title:"OwlCommander — 모든 파일을 예리하게",
- nav:["둘러보기","기능","테마","자주 묻는 질문","다운로드"],
+ nav:["둘러보기","기능","테마","자주 묻는 질문","다운로드","가이드"],
  pill:"Windows용 포터블 · <span data-size></span> · 다운로드해서 바로 실행",
  h1:["모든 파일을 ","예리하게 꿰뚫어 보다."],
  lead:"OwlCommander는 GPU로 렌더링되는 키보드 중심의 Windows 파일 관리자입니다. 탭과 최대 6개의 패널, 입력하는 즉시 드라이브 전체 검색, 폴더처럼 열리는 SFTP 서버와 ZIP 파일까지. 다운로드해서 실행하면 됩니다.",
@@ -2043,7 +2043,7 @@ ko:{name:"한국어",short:"한",title:"OwlCommander — 모든 파일을 예리
  tips:["부엉! 저를 써 보세요: 폴더를 더블클릭해요.","부엉! 창 안의 폴더를 더블클릭해 보세요.","창에서 Ctrl+F를 눌러 보세요. 검색이 순식간이에요.","파일을 오른쪽 클릭하면 메뉴가 나와요.","파일을 고르고 Space를 눌러 빠른 보기.","제목 표시줄의 해 ☀를 눌러 보세요.","22MB, 설치 없음. 어서 저를 데려가세요! 🦉"]},
 
 es:{name:"Español",short:"ES",title:"OwlCommander — ojos atentos para cada archivo",
- nav:["Recorrido","Funciones","Temas","Preguntas","Descargar"],
+ nav:["Recorrido","Funciones","Temas","Preguntas","Descargar","Guía"],
  pill:"Portable para Windows · <span data-size></span> · descarga y ejecuta",
  h1:["Ojos atentos para ","cada archivo."],
  lead:"OwlCommander es un gestor de archivos para Windows renderizado por GPU y pensado para el teclado. Pestañas y hasta seis paneles, búsqueda en discos enteros mientras escribes, servidores SFTP y archivos ZIP que se abren como carpetas, todo en una app que solo hay que descargar y ejecutar.",
@@ -2077,7 +2077,7 @@ es:{name:"Español",short:"ES",title:"OwlCommander — ojos atentos para cada ar
  tips:["¡Uh-uh! Pruébame: haz doble clic en una carpeta.","¡Uh-uh! Haz doble clic en una carpeta de la ventana.","Pulsa Ctrl+F en la ventana. La búsqueda es instantánea.","Haz clic derecho en un archivo para ver el menú.","Selecciona un archivo y pulsa Espacio para la vista rápida.","Prueba el sol ☀ de la barra de título.","22 MB, sin instalador. ¡Venga, llévame a casa! 🦉"]},
 
 de:{name:"Deutsch",short:"DE",title:"OwlCommander — scharfe Augen für jede Datei",
- nav:["Tour","Funktionen","Designs","FAQ","Download"],
+ nav:["Tour","Funktionen","Designs","FAQ","Download","Anleitung"],
  pill:"Portabel für Windows · <span data-size></span> · laden und loslegen",
  h1:["Scharfe Augen für ","jede Datei."],
  lead:"OwlCommander ist ein GPU-gerenderter Dateimanager für Windows, gemacht für die Tastatur. Tabs und bis zu sechs Bereiche, Suche über ganze Laufwerke, während du tippst, SFTP-Server und ZIP-Dateien, die sich wie Ordner öffnen, alles in einer App, die du nur lädst und startest.",
@@ -2111,7 +2111,7 @@ de:{name:"Deutsch",short:"DE",title:"OwlCommander — scharfe Augen für jede Da
  tips:["Schuhu! Probier mich aus: Doppelklick auf einen Ordner.","Schuhu! Doppelklicke einen Ordner im Fenster.","Drück Strg+F im Fenster. Die Suche ist sofort da.","Rechtsklick auf eine Datei öffnet das Menü.","Datei auswählen und Leertaste für die Schnellansicht.","Probier die Sonne ☀ in der Titelleiste.","22 MB, kein Installer. Komm, nimm mich mit nach Hause! 🦉"]},
 
 fr:{name:"Français",short:"FR",title:"OwlCommander — un regard perçant sur chaque fichier",
- nav:["Visite","Fonctions","Thèmes","FAQ","Télécharger"],
+ nav:["Visite","Fonctions","Thèmes","FAQ","Télécharger","Guide"],
  pill:"Portable pour Windows · <span data-size></span> · téléchargez et c’est parti",
  h1:["Un regard perçant sur ","chaque fichier."],
  lead:"OwlCommander est un gestionnaire de fichiers pour Windows rendu par le GPU et pensé pour le clavier. Onglets et jusqu’à six volets, recherche sur des disques entiers pendant la frappe, serveurs SFTP et fichiers ZIP qui s’ouvrent comme des dossiers, le tout dans une app qu’il suffit de télécharger et de lancer.",
