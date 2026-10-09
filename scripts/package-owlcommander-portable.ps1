@@ -15,10 +15,15 @@ if (Test-Path -LiteralPath $cargoToml) {
 	if ($m) { $version = $m.Matches.Groups[1].Value }
 }
 
+# Display form keeps a two-digit patch ("0.1.01") — semver forbids a
+# leading zero in the manifest, so the pad happens at packaging time.
+$parts = $version.Split('.')
+$dispVersion = if ($parts.Count -ge 3) { "{0}.{1}.{2}" -f $parts[0], $parts[1], $parts[2].PadLeft(2, '0') } else { $version }
+
 $exeSrc = Join-Path $gpuiRoot "target\$Profile\OwlCommander.exe"
 $dist = Join-Path $root "dist"
-$stage = Join-Path $dist "OwlCommander-$version-portable"
-$zip = Join-Path $dist "OwlCommander-$version-windows-x64-portable.zip"
+$stage = Join-Path $dist "OwlCommander-$dispVersion-portable"
+$zip = Join-Path $dist "OwlCommander-$dispVersion-windows-x64-portable.zip"
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -33,7 +38,7 @@ if (Test-Path -LiteralPath $helpSrc) {
 
 # Multilingual README, one section per UI language in Lang::ALL order.
 $readmeTemplate = Join-Path $PSScriptRoot "portable-README.txt"
-$readme = (Get-Content -LiteralPath $readmeTemplate -Raw -Encoding UTF8).Replace('@VERSION@', $version)
+$readme = (Get-Content -LiteralPath $readmeTemplate -Raw -Encoding UTF8).Replace('@VERSION@', $dispVersion)
 Set-Content -LiteralPath (Join-Path $stage "README.txt") -Value $readme -Encoding UTF8
 
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }

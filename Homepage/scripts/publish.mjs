@@ -49,6 +49,13 @@ const cargoToml = join(repo, 'vendor', 'gpui-component', 'examples', 'dock', 'Ca
 const crateVer = existsSync(cargoToml)
   ? (/^\s*version\s*=\s*"([^"]+)"/m.exec(readFileSync(cargoToml, 'utf8')) || [])[1]
   : null;
+// Display form pads the patch to two digits ("0.1.1" -> "0.1.01"); semver
+// forbids a literal leading zero, so the pad happens at publication time.
+const padPatch = v => {
+  const p = (v || '').split('.');
+  return p.length >= 3 ? `${p[0]}.${p[1]}.${p[2].padStart(2, '0')}` : v;
+};
+const crateVerDisp = padPatch(crateVer);
 
 const sha256 = p => createHash('sha256').update(readFileSync(p)).digest('hex');
 const candidates = [];
@@ -75,10 +82,15 @@ if (existsSync(art)) {
     if (exe) candidates.push({ version: m[1], exe: join(art, d, exe) });
   }
 }
-// Prefer the crate's declared version; among equals, newest exe wins.
+// Prefer the crate's declared version (either raw or padded form); among
+// equals, newest exe wins.
 const rel = candidates
   .sort((a, b) => statSync(b.exe).mtimeMs - statSync(a.exe).mtimeMs)
-  .sort((a, b) => (b.version === crateVer) - (a.version === crateVer))[0];
+  .sort(
+    (a, b) =>
+      (b.version === crateVer || b.version === crateVerDisp) -
+      (a.version === crateVer || a.version === crateVerDisp),
+  )[0];
 
 if (rel) {
   const dl = join(out, 'dl');
@@ -86,8 +98,9 @@ if (rel) {
   copyFileSync(rel.exe, join(dl, 'OwlCommander.exe'));
   const exeHash = sha256(rel.exe);
   writeFileSync(join(dl, 'OwlCommander.exe.sha256'), `${exeHash}  OwlCommander.exe\n`);
+  const relVer = padPatch(rel.version);
   const manifest = {
-    version: rel.version,
+    version: relVer,
     exe_url: 'dl/OwlCommander.exe',
     exe_size: statSync(join(dl, 'OwlCommander.exe')).size,
     sha256_url: 'dl/OwlCommander.exe.sha256',
@@ -98,15 +111,27 @@ if (rel) {
     manifest.readme_sha256 = sha256(rel.readme);
   }
   writeFileSync(join(dl, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
-  console.log(`dl/: v${rel.version} (${manifest.exe_size} bytes) from ${rel.exe}`);
+  console.log(`dl/: v${relVer} (${manifest.exe_size} bytes) from ${rel.exe}`);
   copied += 3;
 
   // First-install bundle: only the zip matching the shipped release —
   // older zips may carry a stray Data/ snapshot.
   if (rel.zip && existsSync(rel.zip)) {
     mkdirSync(join(out, 'dist'), { recursive: true });
-    cpSync(rel.zip, join(out, 'dist', `OwlCommander-${rel.version}-windows-x64-portable.zip`));
+    cpSync(rel.zip, join(out, 'dist', `OwlCommander-${relVer}-windows-x64-portable.zip`));
     copied++;
+  }
+
+  // Keep the landing page's DOWNLOAD block in sync with the release so the
+  // button label and zip link never drift from what is actually shipped.
+  const idx = join(out, 'index.html');
+  if (existsSync(idx)) {
+    let html = readFileSync(idx, 'utf8');
+    html = html.replace(
+      /const DOWNLOAD=\{version:"[^"]*",size:"[^"]*",url:"dl\/OwlCommander\.exe",zipUrl:"[^"]*"\}/,
+      `const DOWNLOAD={version:"${relVer}",size:"${(manifest.exe_size / 1048576).toFixed(0)} MB",url:"dl/OwlCommander.exe",zipUrl:"dist/OwlCommander-${relVer}-windows-x64-portable.zip"}`,
+    );
+    writeFileSync(idx, html);
   }
 } else {
   console.warn('warning: no release exe found; dl/ skipped');
