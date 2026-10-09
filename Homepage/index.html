@@ -4,7 +4,8 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>OwlCommander — sharp eyes for every file</title>
-<meta name="description" content="OwlCommander is a GPU-rendered, keyboard-first file manager for Windows. Tabs, up to six panes, instant drive-wide search, SFTP and ZIP as folders. 8.7 MB, portable."/>
+<link rel="icon" href="assets/images/owlcommander-mark.svg" />
+<meta name="description" content="OwlCommander is a GPU-rendered, keyboard-first file manager for Windows. Tabs, up to six panes, instant drive-wide search, SFTP and ZIP as folders. One exe, portable."/>
 <style>
 /* =====================================================================
    PAGE
@@ -160,6 +161,8 @@ h2{font-size:clamp(30px,4vw,48px);line-height:1.08;font-weight:700}
 .step b i{font-style:normal;width:26px;height:26px;border-radius:50%;background:var(--amber);color:#2a1700;display:grid;place-items:center;font:800 13px var(--mono)}
 .step p{margin:8px 0 0;color:#b9b4a8;font-size:14.5px}
 .req{margin-top:22px;color:#a9a497;font-size:13.5px;display:flex;flex-wrap:wrap;gap:6px 20px;justify-content:center}
+.ziplink{display:inline-block;margin-top:14px;color:#a9a497;font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.ziplink:hover{color:#e8e6df}
 @media (max-width:720px){.steps{grid-template-columns:1fr}}
 
 /* faq */
@@ -199,12 +202,14 @@ svg.owl .lid{transform-box:fill-box;transform-origin:50% 0;transform:scaleY(0);t
 svg.owl.blink .lid{transform:scaleY(1)}
 svg.owl.cock .tiltg{transform:rotate(-9deg)}
 svg.owl.cock2 .tiltg{transform:rotate(7deg)}
-.owl-fly svg.owl.flying .wing{opacity:1;animation:flap .3s ease-in-out infinite}
+.owl-fly svg.owl.flying .wing{opacity:1;animation:flap var(--flap,.3s) ease-in-out infinite}
 @keyframes flap{0%,100%{transform:rotate(40deg)}50%{transform:rotate(-34deg)}}
 .owl-fly svg.owl.land .tiltg{animation:squash .42s ease}
 @keyframes squash{0%{transform:scale(1.06,.9)}45%{transform:scale(.95,1.06)}100%{transform:none}}
 .owl-fly{position:fixed;left:0;top:0;z-index:90;pointer-events:auto;cursor:pointer;will-change:transform;-webkit-tap-highlight-color:transparent}
 .owl-fly svg{width:100%;height:auto;filter:drop-shadow(0 8px 14px rgba(0,0,0,.25))}
+/* banking/looping rotates only the bird; the bubble, z's and particles stay upright */
+.owl-rot{width:100%;transform-origin:50% 62%;will-change:transform}
 .owl-fly[data-tone="night"]{--owl-body:#f3ead8;--owl-wing:#e3d6bc;--owl-eye:#ffc24d;--owl-pupil:#1b1530;--owl-beak:#ff9f3d}
 .owl-fly[data-tone="night"] svg{filter:drop-shadow(0 0 18px rgba(255,194,77,.25)) drop-shadow(0 8px 14px rgba(0,0,0,.35))}
 .owl-fly[data-tone="day"]{--owl-body:#141413;--owl-wing:#2b2a26;--owl-eye:#ffffff;--owl-pupil:#141413;--owl-beak:#f2a33a}
@@ -229,7 +234,44 @@ svg.owl.cock2 .tiltg{transform:rotate(7deg)}
 .owl-fly.sleeping .zz{animation:owlzz 2.6s ease-in-out infinite}
 .owl-fly.sleeping .zz.z2{animation-delay:1.3s;font-size:11px}
 @keyframes owlzz{0%{opacity:0;transform:translate(0,8px) scale(.6)}25%{opacity:1}100%{opacity:0;transform:translate(18px,-28px) scale(1.15)}}
-@media (prefers-reduced-motion:reduce){.owl-fly svg.owl,.owl-fly svg.owl *{animation:none!important}}
+/* click / idle repertoire */
+svg.owl .eye{transform-box:fill-box;transform-origin:center;transition:fill .6s,transform .18s cubic-bezier(.3,1.6,.5,1)}
+svg.owl .beak{transform-box:fill-box;transform-origin:50% 0}
+.owl-fly svg.owl.dance{animation:owldance 1.3s ease-in-out}
+.owl-fly svg.owl.dance .wing{opacity:1;animation:flap .32s ease-in-out 4}
+@keyframes owldance{0%,50%,100%{transform:none}12%,62%{transform:translate(-5%,-4%) rotate(-9deg)}25%,75%{transform:translateY(1%)}37%,87%{transform:translate(5%,-4%) rotate(9deg)}}
+.owl-fly svg.owl.nod .tiltg{animation:owlnod .9s ease}
+@keyframes owlnod{0%,100%{transform:none}20%,60%{transform:translateY(5%) rotate(2deg)}40%,80%{transform:translateY(-1%)}}
+.owl-fly svg.owl.wink .tiltg{transform:rotate(-6deg)}
+.owl-fly svg.owl.wink rect.lid:first-of-type{transform:scaleY(1);transition:transform .08s}
+.owl-fly svg.owl.surprise{animation:owlstartle .7s cubic-bezier(.3,.7,.4,1)}
+.owl-fly svg.owl.surprise .eye{transform:scale(1.2)}
+.owl-fly svg.owl.surprise .wing{opacity:1;transform:rotate(-30deg) scale(.85);transition:transform .15s,opacity .1s}
+@keyframes owlstartle{0%,100%{transform:none}25%{transform:translateY(-13%) scale(1.05)}60%{transform:translateY(-2%)}}
+.owl-fly svg.owl.swivel .tiltg{animation:owlswivel 1.1s ease-in-out}
+@keyframes owlswivel{0%,100%{transform:none}18%,42%{transform:rotate(-14deg) scaleX(.9)}58%,84%{transform:rotate(13deg) scaleX(.9)}}
+.owl-fly svg.owl.shiver{animation:owlshiver .55s linear}
+@keyframes owlshiver{0%,100%{transform:none}10%,30%,50%,70%,90%{transform:translateX(-2.5%) rotate(-1deg)}20%,40%,60%,80%{transform:translateX(2.5%) rotate(1deg)}}
+.owl-fly svg.owl.flutter{animation:owlflutter 1.25s ease-in-out}
+.owl-fly svg.owl.flutter .wing{opacity:1;animation:flap .2s ease-in-out infinite}
+@keyframes owlflutter{0%,100%{transform:none}30%,70%{transform:translateY(-20%)}50%{transform:translateY(-15%)}}
+.owl-fly svg.owl.bow .tiltg{animation:owlbow 1.15s ease}
+.owl-fly svg.owl.bow .wing{opacity:1;transform:rotate(34deg) scale(.8);transition:transform .3s,opacity .2s}
+@keyframes owlbow{0%,100%{transform:none}35%,65%{transform:translateY(8%) scale(1,.9)}}
+.owl-fly svg.owl.love .lid{transform:scaleY(.55);transition:transform .15s}
+.owl-fly svg.owl.love{animation:owlhop .58s cubic-bezier(.3,.6,.4,1) 2}
+.owl-fly svg.owl.think .tiltg{transform:rotate(-12deg) translateX(-3%)}
+.owl-fly svg.owl.think .wl{opacity:1;transform:rotate(-58deg) scale(.7);transition:transform .35s,opacity .2s}
+.owl-fly svg.owl.yawn .beak{animation:owlyawn 1.5s ease}
+.owl-fly svg.owl.yawn .lid{transform:scaleY(.75);transition:transform .4s}
+.owl-fly svg.owl.yawn{animation:owlstretchup 1.5s ease}
+@keyframes owlyawn{0%,100%{transform:none}30%,70%{transform:scale(1.3,2)}}
+@keyframes owlstretchup{0%,100%{transform:none}30%,70%{transform:scale(.96,1.06)}}
+.owl-fly svg.owl.waddle{animation:owlwaddle 1.3s ease-in-out}
+@keyframes owlwaddle{0%,100%{transform:none}12%{transform:translateX(-5%) rotate(-7deg)}25%{transform:translateX(-10%) rotate(6deg)}38%{transform:translateX(-14%) rotate(-6deg)}50%{transform:translateX(-14%)}62%{transform:translateX(-9%) rotate(7deg)}75%{transform:translateX(-4%) rotate(-6deg)}88%{transform:translateX(0) rotate(5deg)}}
+.owl-fx{position:absolute;left:50%;top:4%;font:800 18px/1 var(--display);color:#ffd27a;pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.35);animation:owlfx 1.3s ease-out forwards}
+@keyframes owlfx{0%{opacity:0;transform:translate(var(--fx0,0px),6px) scale(.5)}20%{opacity:1}100%{opacity:0;transform:translate(var(--fx,0px),-50px) scale(1.15)}}
+@media (prefers-reduced-motion:reduce){.owl-fly svg.owl,.owl-fly svg.owl *{animation:none!important}.owl-fx{display:none}}
 .bubble{position:absolute;left:50%;bottom:100%;transform:translate(calc(-50% + var(--bx,0px)),-6px) scale(.8);opacity:0;pointer-events:none;width:max-content;max-width:min(280px,calc(100vw - 24px));white-space:normal;text-align:center;background:#fff;color:var(--ink);font:600 13.5px/1.3 var(--text);padding:9px 13px;border-radius:12px;box-shadow:0 12px 30px -8px rgba(0,0,0,.4);transition:opacity .2s,transform .25s}
 .bubble::after{content:"";position:absolute;left:calc(50% + var(--ax,0px));top:100%;margin-left:-7px;border:7px solid transparent;border-top-color:#fff}
 .bubble.on{opacity:1;transform:translate(calc(-50% + var(--bx,0px)),-10px) scale(1)}
@@ -802,6 +844,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
     <h2 data-i="cta.h2"></h2>
     <div class="steps"><div class="step"><b><i>1</i><span data-i="cta.steps.0.0"></span></b><p data-i="cta.steps.0.1"></p></div><div class="step"><b><i>2</i><span data-i="cta.steps.1.0"></span></b><p data-i="cta.steps.1.1"></p></div><div class="step"><b><i>3</i><span data-i="cta.steps.2.0"></span></b><p data-i="cta.steps.2.1"></p></div></div>
     <a class="btn btn-amber" data-dl href="#" style="height:60px;padding:0 30px;font-size:17px"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span class="stack"><span data-i="cta.btn"></span><small data-i="cta.sub"></small></span></a>
+    <a class="ziplink" id="zipLink" href="#" data-i="cta.ziplink"></a>
     <div class="req"><span data-i="cta.req.0"></span><span data-i="cta.req.1"></span><span data-i="cta.req.2"></span><span data-i="cta.req.3"></span></div>
   </div>
 </section>
@@ -838,7 +881,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 /* =====================================================================
    CONFIG — point DOWNLOAD.url at the published release asset.
    ===================================================================== */
-const DOWNLOAD={version:"0.1.0",size:"8.7 MB",url:"dist/OwlCommander-0.1.0-windows-x64-portable.zip"};
+const DOWNLOAD={version:"0.1.0",size:"22 MB",url:"dl/OwlCommander.exe",zipUrl:"dist/OwlCommander-0.1.0-windows-x64-portable.zip"};
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const REDUCED=matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -951,14 +994,29 @@ function blinkLoop(){
 
 
 /* ---------- personality: idle motions, sleep, reactions ---------- */
-const MOTION_CLASSES=["cock","cock2","stretchL","stretchR","hop","ruffle","wave","peek","balance"];
-const MOTION_MS={cock:1100,cock2:1100,stretchL:1300,stretchR:1300,hop:600,ruffle:700,wave:1350,peek:1300};
-let lastInput=performance.now(), sleeping=false, lastMotion="";
+const MOTION_MS={cock:1100,cock2:1100,stretchL:1300,stretchR:1300,hop:600,ruffle:700,wave:1350,peek:1300,
+  dance:1350,nod:950,wink:700,surprise:900,swivel:1150,shiver:600,flutter:1300,bow:1200,love:1250,think:1500,yawn:1550,waddle:1350};
+const MOTION_CLASSES=[...Object.keys(MOTION_MS),"balance"];
+/* little floating marks for some motions; they sit outside the rotating bird */
+const MOTION_FX={dance:["♪","♫"],love:["♥","♥"],think:["?"],surprise:["!"],yawn:["z"],shiver:["❄"]};
+const FX_COLOR={love:"#ff5c8a",shiver:"#9fd8ff"};
+let lastInput=performance.now(), sleeping=false, lastMotion="", lastClick="";
+const pick=a=>a[(Math.random()*a.length)|0];
+const jit=(v,k=.2)=>v*(1-k+Math.random()*2*k);
+function owlFx(m){
+  const marks=MOTION_FX[m]; if(!marks||REDUCED) return;
+  marks.forEach((ch,i)=>setTimeout(()=>{
+    const s=document.createElement("span"), dx=(i%2?1:-1)*(10+Math.random()*16);
+    s.className="owl-fx"; s.textContent=ch;
+    s.style.cssText=`--fx0:${(dx*.3).toFixed(0)}px;--fx:${dx.toFixed(0)}px;margin-left:${(dx*.4-6).toFixed(0)}px`+(FX_COLOR[m]?`;color:${FX_COLOR[m]}`:"");
+    OWL.el.appendChild(s); setTimeout(()=>s.remove(),1350);
+  },i*260));
+}
 function doMotion(m){
   const s=OWL.svg; if(!s||REDUCED||OWL.flying||OWL.mode!=="perched") return;
   if(m==="look") return lookAround();
-  s.classList.remove(...MOTION_CLASSES); s.getBoundingClientRect(); s.classList.add(m);
-  setTimeout(()=>s.classList.remove(m),MOTION_MS[m]||900);
+  s.classList.remove(...MOTION_CLASSES); s.getBoundingClientRect(); s.classList.add(m); owlFx(m);
+  clearTimeout(doMotion.t); doMotion.t=setTimeout(()=>s.classList.remove(m),MOTION_MS[m]||900);
 }
 function lookAround(){
   const pu=OWL.svg&&OWL.svg.querySelector(".pupils"); if(!pu||performance.now()-lastMouse<2500) return;
@@ -967,12 +1025,13 @@ function lookAround(){
 function balance(){const s=OWL.svg;if(!s||s.classList.contains("balance"))return;s.classList.add("balance");clearTimeout(balance.t);balance.t=setTimeout(()=>s.classList.remove("balance"),380);}
 function sleep(){if(sleeping||REDUCED)return;sleeping=true;OWL.svg.classList.add("sleep");OWL.el.classList.add("sleeping");}
 function wake(){if(!sleeping)return;sleeping=false;OWL.svg.classList.remove("sleep");OWL.el.classList.remove("sleeping");setTimeout(()=>doMotion("ruffle"),120);}
+const IDLE=["cock","cock2","stretchL","stretchR","hop","ruffle","wave","peek","look","look","nod","wink","swivel","yawn","waddle","think"];
 function idleLoop(){
-  if(OWL.svg&&OWL.mode==="perched"&&!OWL.flying&&!document.hidden){
+  if(OWL.svg&&OWL.mode==="perched"&&!OWL.flying&&!document.hidden&&!(OWL.perch&&OWL.perch.tmp)){
     if(performance.now()-lastInput>20000) sleep();
     else if(!sleeping){
-      const pool=["cock","cock2","stretchL","stretchR","hop","ruffle","wave","peek","look","look"].filter(m=>m!==lastMotion);
-      lastMotion=pool[(Math.random()*pool.length)|0]; doMotion(lastMotion);
+      if(Math.random()<.08) hover();
+      else {lastMotion=pick(IDLE.filter(m=>m!==lastMotion)); doMotion(lastMotion);}
     }
   }
   setTimeout(idleLoop,3200+Math.random()*3600);
@@ -981,42 +1040,63 @@ let lastMouse=0;
 ["mousemove","scroll","keydown","touchstart","wheel"].forEach(ev=>addEventListener(ev,()=>{lastInput=performance.now();if(ev==="mousemove")lastMouse=lastInput;if(sleeping)wake();},{passive:true}));
 
 /* ---------- flight controller ---------- */
-const OWL={el:null,svg:null,mode:"idle",perch:null,pos:null,B:90,rot:0,fl:null,flying:false};
+const OWL={el:null,rotEl:null,svg:null,mode:"idle",perch:null,pos:null,B:90,rot:0,fl:null,flying:false,trip:0};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const toneAt=y=>["#top","#download"].some(s=>{const b=$(s).getBoundingClientRect();return y>=b.top&&y<=b.bottom;})?"night":"day";
 function perchTarget(name){
   const vis=r=>r.width>0;
   if(name==="hero"){const r=$("#heroMock").getBoundingClientRect();return vis(r)&&{x:r.left+r.width*.84,y:r.top+2,B:clamp(r.width*.078,54,104),tone:"night"};}
   if(name==="tour"){const r=$("#tourMock").getBoundingClientRect();return vis(r)&&{x:r.left+r.width*.86,y:r.top+2,B:clamp(r.width*.06,42,78),tone:"day"};}
   if(name==="cta"){const r=$("#ctaPerch").getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+4,B:118,tone:"night"};}
-  if(name==="fab"){const r=$("#fab").getBoundingClientRect(),y=r.top-20;
-    const overDark=["#top","#download"].some(s=>{const b=$(s).getBoundingClientRect();return y>=b.top&&y<=b.bottom;});
-    return {x:r.left+r.width-28,y:r.top+3,B:42,tone:overDark?"night":"day"};}
+  if(name==="fab"){const r=$("#fab").getBoundingClientRect();return {x:r.left+r.width-28,y:r.top+3,B:42,tone:toneAt(r.top-20)};}
   if(name&&name.tmp) return name.tmp;
   return null;
 }
-let _owlW="",_owlT="";
+let _owlW="",_owlT="",_owlR="";
 function placeOwl(x,y,B,rot){
   const W=B*752/438, H=W*470/752, w=W.toFixed(1)+"px";
-  const t=`translate3d(${(x-W/2).toFixed(1)}px,${(y-H*(479-20)/470).toFixed(1)}px,0) rotate(${rot.toFixed(1)}deg)`;
+  const t=`translate3d(${(x-W/2).toFixed(1)}px,${(y-H*(479-20)/470).toFixed(1)}px,0)`, r=`rotate(${rot.toFixed(1)}deg)`;
   if(w!==_owlW){OWL.el.style.width=w;_owlW=w;}
   if(t!==_owlT){OWL.el.style.transform=t;_owlT=t;}
+  if(r!==_owlR){OWL.rotEl.style.transform=r;_owlR=r;}
 }
 function setOwlOpacity(v){if(OWL._op!==v){OWL._op=v;OWL.el.style.opacity=v;}}
 const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
 function bez(a,b,c,d,t){const u=1-t;return u*u*u*a+3*u*u*t*b+3*u*t*t*c+t*t*t*d;}
+/* every flight draws a fresh path: a random shape, jittered, plus a little wobble.
+   a = position along the line, h = lift above it (negative dives), o = sideways bend */
+const FLIGHT_STYLES={
+  arc:      {a1:.3, a2:.75,h1:1,  h2:.8, o:0},
+  high:     {a1:.3, a2:.7, h1:1.7,h2:1.3,o:0},
+  swoop:    {a1:.25,a2:.75,h1:-.7,h2:1.1,o:0},
+  s:        {a1:.3, a2:.7, h1:.5, h2:.5, o:.38},
+  overshoot:{a1:.3, a2:1.3,h1:.9, h2:.6, o:0},
+  skim:     {a1:.33,a2:.66,h1:.25,h2:.2, o:.12},
+};
 function flyTo(name,opts={}){
   const tgt=perchTarget(name); if(!tgt) return;
   OWL.perch=name;
   if(REDUCED||!OWL.pos){OWL.pos={x:tgt.x,y:tgt.y};OWL.B=tgt.B;OWL.el.dataset.tone=tgt.tone;OWL.mode="perched";return;}
   const start={...OWL.pos}, dist=Math.hypot(tgt.x-start.x,tgt.y-start.y);
-  OWL.fl={t0:performance.now(),dur:opts.dur||clamp(dist*1.15,700,2200),start,B0:OWL.B,lift:opts.lift??(80+dist*.22),c1:opts.c1,c2:opts.c2,then:opts.then};
+  const st=FLIGHT_STYLES[opts.style||pick(Object.keys(FLIGHT_STYLES))], side=Math.random()<.5?-1:1;
+  OWL.fl={t0:performance.now(),dur:opts.dur||clamp(jit(dist*1.15,.18),650,2400),start,B0:OWL.B,lift:opts.lift??jit(80+dist*.22,.25),c1:opts.c1,c2:opts.c2,then:opts.then,
+    a1:jit(st.a1,.15),a2:jit(st.a2,.1),h1:jit(st.h1),h2:jit(st.h2),o1:st.o*side*jit(1),o2:-st.o*side*jit(1),
+    wob:opts.wob??Math.random()*Math.min(22,dist*.05),wf:2+Math.random()*3};
   OWL.mode="fly"; OWL.flying=true; wake(); OWL.svg.classList.remove("land","glide",...MOTION_CLASSES);
+  OWL.svg.style.setProperty("--flap",(.24+Math.random()*.12).toFixed(2)+"s");
   OWL.svg.classList.add("takeoff","flying"); setTimeout(()=>OWL.svg.classList.remove("takeoff"),260);
   setTimeout(()=>{OWL.el.dataset.tone=tgt.tone;},(OWL.fl.dur*.45)|0);
+}
+function land(){
+  OWL.mode="perched"; OWL.flying=false; OWL._glide=false; OWL.svg.classList.remove("flying","glide");
+  OWL.svg.classList.add("land"); setTimeout(()=>OWL.svg.classList.remove("land"),450);
 }
 function owlFrame(now){
   requestAnimationFrame(owlFrame);
   if(OWL.mode==="idle") return;
+  /* theme colours only while the owl sits on the tour window in the Themes chapter */
+  const paint=curScene==="themes"&&OWL.perch==="tour"?OWL_PAINT:"";
+  if(paint!==OWL._paint){OWL._paint=paint;paint?paintOwl(paint):unpaintOwl();}
   const tgt=perchTarget(OWL.perch);
   if(!tgt){setOwlOpacity(0);return;} setOwlOpacity(1);
   if(OWL.mode==="loop"){
@@ -1024,29 +1104,27 @@ function owlFrame(now){
     const Lp=OWL.loop, t=clamp((now-Lp.t0)/Lp.dur,0,1), e=ease(t), a=Math.PI/2-2*Math.PI*e;
     const x=tgt.x+Lp.r*Math.cos(a), y=tgt.y-Lp.r+Lp.r*Math.sin(a);
     OWL.rot=-360*e; OWL.pos={x,y}; placeOwl(x,y,OWL.B,OWL.rot);
-    if(t>=1){OWL.mode="perched";OWL.flying=false;OWL.rot=0;OWL.svg.classList.remove("flying");OWL.svg.classList.add("land");setTimeout(()=>OWL.svg.classList.remove("land"),450);}
+    if(t>=1){OWL.rot=0;land();}
     clampBubble(); return;
   }
   if(OWL.mode==="fly"){
     const f=OWL.fl, t=clamp((now-f.t0)/f.dur,0,1), e=ease(t);
-    const dx=tgt.x-f.start.x;
-    const c1=f.c1||{x:f.start.x+dx*.3,y:Math.min(f.start.y,tgt.y)-f.lift};
-    const c2=f.c2||{x:tgt.x-dx*.25,y:Math.min(f.start.y,tgt.y)-f.lift*.8};
-    const x=bez(f.start.x,c1.x,c2.x,tgt.x,e), y=bez(f.start.y,c1.y,c2.y,tgt.y,e);
-    const vx=OWL.pos?x-OWL.pos.x:0; OWL.rot+= (clamp(vx*1.4,-22,22)-OWL.rot)*.18;
+    const dx=tgt.x-f.start.x, dy=tgt.y-f.start.y, d=Math.hypot(dx,dy)||1, nx=-dy/d, ny=dx/d;
+    const ctl=(a,h,o)=>({x:clamp(f.start.x+dx*a+nx*o*d,-40,innerWidth+40),y:clamp(f.start.y+dy*a+ny*o*d-f.lift*h,24,innerHeight-30)});
+    const c1=f.c1||ctl(f.a1,f.h1,f.o1), c2=f.c2||ctl(f.a2,f.h2,f.o2);
+    const w=f.wob*Math.sin(Math.PI*t)*Math.sin(t*Math.PI*2*f.wf);
+    const x=bez(f.start.x,c1.x,c2.x,tgt.x,e)+nx*w, y=bez(f.start.y,c1.y,c2.y,tgt.y,e)+ny*w;
+    const vx=OWL.pos?x-OWL.pos.x:0; OWL.rot+=(clamp(vx*1.4,-22,22)-OWL.rot)*.18;
     const bob=Math.sin(now/90)*3*(1-t);
     const glide=f.dur>1000&&t>.3&&t<.72; if(glide!==OWL._glide){OWL._glide=glide;OWL.svg.classList.toggle("glide",glide);}
     OWL.pos={x,y}; OWL.B=f.B0+(tgt.B-f.B0)*e;
     placeOwl(x,y+bob,OWL.B,OWL.rot);
-    if(t>=1){
-      OWL.mode="perched"; OWL.flying=false; OWL._glide=false; OWL.svg.classList.remove("flying","glide");
-      OWL.svg.classList.add("land"); setTimeout(()=>OWL.svg.classList.remove("land"),450);
-      if(f.then) f.then();
-    }
+    if(t>=1){land(); if(f.then) f.then();}
   } else {
     OWL.rot=Math.abs(OWL.rot)<.05?0:OWL.rot*.8; OWL.B=Math.abs(tgt.B-OWL.B)<.05?tgt.B:OWL.B+(tgt.B-OWL.B)*.2;
     const dy=OWL.pos?tgt.y-OWL.pos.y:0; if(Math.abs(dy)>28&&!REDUCED) balance(); OWL.pos={x:tgt.x,y:tgt.y};
-    placeOwl(tgt.x,tgt.y,OWL.B,OWL.rot);
+    const hov=OWL.svg.classList.contains("flying")?Math.sin(now/110)*4:0;
+    placeOwl(tgt.x,tgt.y+hov,OWL.B,OWL.rot);
     if(tgt.tone&&OWL.el.dataset.tone!==tgt.tone) OWL.el.dataset.tone=tgt.tone;
   }
   clampBubble();
@@ -1067,10 +1145,34 @@ function hoot(text){
   const b=$("#bubble"); b.textContent=text; b.style.removeProperty("--bx"); b.style.removeProperty("--ax");
   b.classList.add("on"); clampBubble(); clearTimeout(tipT); tipT=setTimeout(()=>b.classList.remove("on"),2600);
 }
+/* each click picks something different from last time; a few of them are short trips */
+const CLICK_ACTS=["dance","nod","wink","surprise","swivel","shiver","flutter","bow","love","think","yawn","waddle","wave","hop","ruffle","stretchL","stretchR","hover","hover","explore","explore","loop"];
 function owlClick(){
   {const T=L().tips;hoot(T[1+(tipIx++%(T.length-1))]);}
   if(REDUCED||OWL.mode!=="perched") return;
-  wake(); OWL.loop={t0:performance.now(),dur:1150,r:clamp(OWL.B*.9,40,80)}; OWL.mode="loop"; OWL.flying=true;
+  wake();
+  const a=pick(CLICK_ACTS.filter(x=>x!==lastClick)); lastClick=a;
+  if(a==="hover") hover(); else if(a==="explore") explore(); else if(a==="loop") loopTheLoop(); else doMotion(a);
+}
+function goHome(){OWL.perch=null;choosePerch();}
+/* flap up a little, hang in the air, drop back */
+function hover(){
+  const p=OWL.pos; if(!p||REDUCED) return; const T=++OWL.trip;
+  const x=clamp(p.x+(Math.random()*2-1)*90,60,innerWidth-60), y=clamp(p.y-70-Math.random()*90,90,innerHeight-40);
+  flyTo({tmp:{x,y,B:OWL.B,tone:toneAt(y)}},{dur:jit(650),lift:30,wob:6,then:()=>{
+    OWL.svg.classList.remove("land"); OWL.svg.classList.add("flying");
+    setTimeout(()=>{if(OWL.trip===T)goHome();},500+Math.random()*500);}});
+}
+/* visit a random spot on screen, do something there, come back */
+function explore(){
+  const p=OWL.pos; if(!p||REDUCED) return; const T=++OWL.trip; let x=0,y=0;
+  for(let i=0;i<6;i++){x=innerWidth*(.1+Math.random()*.8);y=innerHeight*(.22+Math.random()*.55);if(Math.hypot(x-p.x,y-p.y)>220)break;}
+  flyTo({tmp:{x,y,B:clamp(OWL.B,48,86),tone:toneAt(y)}},{then:()=>{
+    setTimeout(()=>doMotion(pick(["cock","peek","wave","nod","swivel","dance","think"])),200);
+    setTimeout(()=>{if(OWL.trip===T)goHome();},1700+Math.random()*900);}});
+}
+function loopTheLoop(){
+  OWL.loop={t0:performance.now(),dur:1150,r:clamp(OWL.B*.9,40,80)}; OWL.mode="loop"; OWL.flying=true;
   OWL.svg.classList.remove(...MOTION_CLASSES); OWL.svg.classList.add("flying");
 }
 function choosePerch(){
@@ -1772,13 +1874,13 @@ class OwlApp{
 const I18N={
 en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file",
  nav:["Tour","Features","Themes","FAQ","Download"],
- pill:"Portable for Windows · <span data-size></span> · just unzip and run",
+ pill:"Portable for Windows · <span data-size></span> · download and run",
  h1:["Sharp eyes for ","every file."],
- lead:"OwlCommander is a GPU-rendered, keyboard-first file manager for Windows. Tabs and up to six panes, search across whole drives as you type, SFTP servers and ZIP files that open like folders, all in an app you just unzip and run.",
- dl:"Download for Windows",dlsub:"v<span data-ver></span> · x64 · portable .zip · <span data-size></span>",tourBtn:"Take the tour",
+ lead:"OwlCommander is a GPU-rendered, keyboard-first file manager for Windows. Tabs and up to six panes, search across whole drives as you type, SFTP servers and ZIP files that open like folders, all in an app you just download and run.",
+ dl:"Download for Windows",dlsub:"v<span data-ver></span> · x64 · one .exe · <span data-size></span>",tourBtn:"Take the tour",
  trust:["No installer","No admin rights","No account","Built in Rust on GPUI"],
  hint:"↑ Not a screenshot. It’s a live replica: double-click folders, right-click a file, press <kbd>Ctrl F</kbd>, <kbd>Ctrl P</kbd> or <kbd>Space</kbd>.",
- stats:[["files","indexed once in ~11 s. After that, every keystroke searches all of them in under 0.3 s.<sup>1</sup>"],["panes","per tab, in any grid you like"],["","portable zip. Unzip, run, done."],["keymaps","at once: Windows shortcuts and Yazi keys"],["languages","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
+ stats:[["files","indexed once in ~11 s. After that, every keystroke searches all of them in under 0.3 s.<sup>1</sup>"],["panes","per tab, in any grid you like"],["","one exe. Download, run, done."],["keymaps","at once: Windows shortcuts and Yazi keys"],["languages","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
  tour:["A guided flight","Everything Explorer does. Then the things you wished it did.","Scroll along. The window on the right is the real OwlCommander interface, rebuilt in your browser, and it acts out each chapter. Click into it at any time."],
  ch:[
   ["Tabs and panes, your way","Every tab holds its own layout of up to six panes. Right-click to split a pane or close it. Pin, rename, tint and reorder tabs, and your session comes back exactly as you left it.",["Split right or split down from the right-click menu","Close a pane just as quickly","Pinned and tinted workspace tabs"],"Right-click → Split right · Split down · Close pane"],
@@ -1792,27 +1894,27 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  replay:"Replay",pick:"Pick a theme",light:"Light",dark:"Dark",
  feat:["And the rest of the nest","Small things that save you a hundred clicks a day."],
  feats:[["Windows shell menu","The full Explorer right-click menu is one click away, or customize the app’s own menu item by item."],["Drag & drop with Explorer","Drag files in from Explorer or out to any app. Ctrl copies, Shift moves, Alt links."],["Recycle Bin, inside","Browse, restore and empty the real Windows Recycle Bin without leaving the window."],["Bulk rename & create","Rename dozens of files with a pattern, or type a list of paths and create them all at once."],["Opener rules","Decide which app opens which extension, with Yazi-style opener rules."],["Links, done right","Symlinks, relative symlinks and hard links straight from the toolbar."],["Folder sizes","See how big each folder really is, calculated in the background as you browse."],["Chooser mode","Let other tools ask OwlCommander to pick a file, Yazi-chooser style."],["Shell commands","Run a command on the selection. Blocking ones run as tasks and keep their output."],["Session restore","Tabs, panes and paths reopen exactly where you left off."],["Self-updating","When a new release lands, the titlebar owl turns green. Click it to update."],["Eight languages","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch and Français, switched live."]],
- cta:{h2:"Give it five minutes.<br/>The owl will do the rest.",steps:[["Download","One portable .zip, <span data-size></span>. No installer and no account."],["Unzip anywhere","Desktop, a USB stick, <code>D:\\Tools</code>. Settings stay in the <code>Data</code> folder next to it."],["Run OwlCommander.exe","Done. To remove it, delete the folder. Nothing is left behind."]],btn:"Download OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",req:["Windows, 64-bit (developed and tested on Windows 11)","Search tools (fd, rg) built in","SFTP uses Windows’ OpenSSH","PDF preview: optional poppler or mupdf"]},
+ cta:{h2:"Give it five minutes.<br/>The owl will do the rest.",steps:[["Download","One single <code>OwlCommander.exe</code>, <span data-size></span>. No installer and no account."],["Put it anywhere","Desktop, a USB stick, <code>D:\\Tools</code>. Settings live in <code>%APPDATA%</code> — or grab the zip below to keep them in a <code>Data</code> folder beside the exe."],["Run it","Done. Updates swap just the exe; your settings are never touched."]],btn:"Download OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"Prefer the portable bundle? Get the .zip (readme + portable flag)",req:["Windows, 64-bit (developed and tested on Windows 11)","Search tools (fd, rg) built in","SFTP uses Windows’ OpenSSH","PDF preview: optional poppler or mupdf"]},
  faq:{eyebrow:"Questions",h2:"Hoo’s asking?",lead:"Short answers to what people ask first.",qa:[
   ["Does it replace Explorer?","It works alongside it. The Windows shell context menu is one click away, drag and drop works both ways with Explorer, and deletes go to the real Recycle Bin, which you can browse and restore from inside OwlCommander."],
   ["I already use Yazi. Will it feel familiar?","Very. OwlCommander is inspired by Yazi and reads its configuration: <code>yazi.toml</code>, <code>keymap.toml</code> and opener rules. <b>h j k l</b>, the <b>g</b> prefix, visual mode and which-key hints work next to the standard Windows shortcuts."],
   ["What does “portable” mean here?","The zip contains <code>OwlCommander.exe</code> and a <code>portable.flag</code>. All settings and your session live in a <code>Data</code> folder beside the exe. Move the folder and everything moves with it. Delete it and nothing is left in AppData."],
   ["How is search so fast?","On NTFS drives, OwlCommander builds a name index from the Master File Table, the same idea that makes Everything instant. A small helper process reads it with elevated rights while the main window stays a normal app, so drag and drop keeps working."],
-  ["Does it send anything over the network?","On its own it only checks GitHub Releases for a new version. When one is available, the little owl in the titlebar turns green, and clicking it updates. Remote panes connect only to servers you add."],
+  ["Does it send anything over the network?","On its own it only checks this homepage for a new version (GitHub Releases as a fallback). When one is available, the little owl in the titlebar turns green, and clicking it swaps just the exe — your settings stay put. Remote panes connect only to servers you add."],
   ["Which languages are available?","Eight: English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch and Français. Switch them live in Settings → Behavior, with no restart needed."]]},
  foot:["Built with Rust, GPUI and gpui-component. Inspired by Yazi.","Third-party notices","<sup>1</sup> Measured on a Windows 11 x64 dev machine with three NTFS drives (C: D: E:): 2,527,453 entries indexed in about 11 s with the drives read in parallel. A name query over all of them then takes 85–270 ms."],
  fab:"Download",
- tips:["Hoo! Try me: double-click a folder.","Hoo! Double-click a folder in the window.","Press Ctrl+F in the window. Search is instant.","Right-click any file for the menu.","Select a file and press Space for Quick Look.","Try the sun ☀ in the titlebar.","13 MB, no installer. Go on, take me home! 🦉"]},
+ tips:["Hoo! Try me: double-click a folder.","Hoo! Double-click a folder in the window.","Press Ctrl+F in the window. Search is instant.","Right-click any file for the menu.","Select a file and press Space for Quick Look.","Try the sun ☀ in the titlebar.","22 MB, no installer. Go on, take me home! 🦉"]},
 
 "zh-CN":{name:"简体中文",short:"简",title:"OwlCommander — 一双锐眼，看清每个文件",
  nav:["导览","功能","主题","常见问题","下载"],
- pill:"Windows 便携版 · <span data-size></span> · 解压即用",
+ pill:"Windows 便携版 · <span data-size></span> · 下载即用",
  h1:["一双锐眼，","看清每个文件。"],
- lead:"OwlCommander 是一款 GPU 渲染、键盘优先的 Windows 文件管理器。标签页与最多六个窗格、边输入边搜索整块磁盘、像文件夹一样打开 SFTP 服务器和 ZIP 文件——全部装在一个解压即可运行的应用里。",
- dl:"下载 Windows 版",dlsub:"v<span data-ver></span> · x64 · 便携 .zip · <span data-size></span>",tourBtn:"开始导览",
+ lead:"OwlCommander 是一款 GPU 渲染、键盘优先的 Windows 文件管理器。标签页与最多六个窗格、边输入边搜索整块磁盘、像文件夹一样打开 SFTP 服务器和 ZIP 文件——全部装在一个下载即可运行的应用里。",
+ dl:"下载 Windows 版",dlsub:"v<span data-ver></span> · x64 · 单个 .exe · <span data-size></span>",tourBtn:"开始导览",
  trust:["无需安装","无需管理员权限","无需账号","基于 Rust 与 GPUI 构建"],
  hint:"↑ 这不是截图，而是可交互的实时复刻：双击文件夹、右键单击文件，或按 <kbd>Ctrl F</kbd>、<kbd>Ctrl P</kbd>、<kbd>Space</kbd> 试试。",
- stats:[["个文件","只需约 11 秒建立一次索引，之后每次按键都能在 0.3 秒内搜遍全部文件。<sup>1</sup>"],["个窗格","每个标签页，任意网格布局"],["","便携 zip。解压、运行，搞定。"],["套键位","同时可用：Windows 快捷键与 Yazi 按键"],["种语言","English、中文（简/繁）、日本語、한국어、Español、Deutsch、Français"]],
+ stats:[["个文件","只需约 11 秒建立一次索引，之后每次按键都能在 0.3 秒内搜遍全部文件。<sup>1</sup>"],["个窗格","每个标签页，任意网格布局"],["","单个 exe。下载、运行，搞定。"],["套键位","同时可用：Windows 快捷键与 Yazi 按键"],["种语言","English、中文（简/繁）、日本語、한국어、Español、Deutsch、Français"]],
  tour:["一次导览飞行","资源管理器能做的，它都能做。还有你一直想要的那些。","向下滚动。右侧窗口是在浏览器中重建的真实 OwlCommander 界面，它会逐章演示每项功能。随时可以点进去亲自操作。"],
  ch:[
   ["标签页与窗格，随心布局","每个标签页都有自己的布局，最多六个窗格。右键即可拆分或关闭窗格。标签页可固定、重命名、着色和拖动排序，下次打开会话原样恢复。",["右键菜单：向右拆分或向下拆分","关闭窗格同样快捷","固定与着色的工作区标签页"],"右键 → 向右拆分 · 向下拆分 · 关闭窗格"],
@@ -1826,27 +1928,27 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  replay:"重播",pick:"选择主题",light:"浅色",dark:"深色",
  feat:["巢中还有更多","每天为你省下上百次点击的小细节。"],
  feats:[["Windows 外壳菜单","完整的资源管理器右键菜单一键即达，也可逐项自定义应用自己的菜单。"],["与资源管理器互相拖放","从资源管理器拖入文件，或拖出到任意应用。Ctrl 复制、Shift 移动、Alt 创建链接。"],["回收站，就在应用里","无需离开窗口，即可浏览、还原和清空真正的 Windows 回收站。"],["批量重命名与创建","用模式一次重命名几十个文件，或输入一串路径一次全部创建。"],["打开方式规则","用 Yazi 风格的规则，决定哪种扩展名由哪个应用打开。"],["链接，一步到位","符号链接、相对符号链接和硬链接，工具栏直接创建。"],["文件夹大小","浏览时在后台计算，看清每个文件夹的真实大小。"],["选择器模式","让其他工具调用 OwlCommander 来选取文件，Yazi chooser 风格。"],["Shell 命令","对选中项运行命令。阻塞型命令作为任务运行并保留输出。"],["会话恢复","标签页、窗格与路径，原样回到你离开时的样子。"],["自动更新","有新版本时，标题栏的猫头鹰会变绿。点击它即可更新。"],["八种语言","English、简体中文、繁體中文、日本語、한국어、Español、Deutsch 和 Français，可即时切换。"]],
- cta:{h2:"给它五分钟，<br/>剩下的交给猫头鹰。",steps:[["下载","一个便携 .zip，<span data-size></span>。无需安装，无需账号。"],["解压到任意位置","桌面、U 盘、<code>D:\\Tools</code> 都行。设置保存在旁边的 <code>Data</code> 文件夹里。"],["运行 OwlCommander.exe","完成。要卸载，删掉文件夹即可，不留任何痕迹。"]],btn:"下载 OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",req:["Windows 64 位（在 Windows 11 上开发和测试）","内置搜索工具（fd、rg）","SFTP 使用 Windows 自带的 OpenSSH","PDF 预览：可选安装 poppler 或 mupdf"]},
+ cta:{h2:"给它五分钟，<br/>剩下的交给猫头鹰。",steps:[["下载","一个 <code>OwlCommander.exe</code>，<span data-size></span>。无需安装，无需账号。"],["放到任意位置","桌面、U 盘、<code>D:\\Tools</code> 都行。设置保存在 <code>%APPDATA%</code>——或下载下面的 zip，让设置留在 exe 旁的 <code>Data</code> 文件夹。"],["运行即可","完成。更新只替换 exe 本身，绝不动你的设置。"]],btn:"下载 OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"想要便携套装？下载 .zip（含 readme 和 portable.flag）",req:["Windows 64 位（在 Windows 11 上开发和测试）","内置搜索工具（fd、rg）","SFTP 使用 Windows 自带的 OpenSSH","PDF 预览：可选安装 poppler 或 mupdf"]},
  faq:{eyebrow:"问答",h2:"咕咕，谁在提问？",lead:"大家最先问的问题，简短作答。",qa:[
   ["它能取代资源管理器吗？","它与资源管理器协同工作。Windows 外壳右键菜单一键即达，与资源管理器双向拖放，删除的文件进入真正的回收站，并可在 OwlCommander 内浏览和还原。"],
   ["我已经在用 Yazi，会觉得熟悉吗？","非常熟悉。OwlCommander 受 Yazi 启发，并读取它的配置：<code>yazi.toml</code>、<code>keymap.toml</code> 和打开方式规则。<b>h j k l</b>、<b>g</b> 前缀、可视模式和 which-key 提示，都能与标准 Windows 快捷键同时使用。"],
   ["这里的“便携”是什么意思？","zip 中包含 <code>OwlCommander.exe</code> 和一个 <code>portable.flag</code>。所有设置和会话都保存在 exe 旁边的 <code>Data</code> 文件夹中。移动文件夹，一切随之移动；删除它，AppData 里不会留下任何东西。"],
   ["搜索为什么这么快？","在 NTFS 磁盘上，OwlCommander 会根据主文件表（MFT）建立文件名索引，这正是 Everything 能瞬间出结果的原理。一个小型辅助进程以提升的权限读取索引，主窗口仍作为普通应用运行，因此拖放照常工作。"],
-  ["它会通过网络发送数据吗？","它自己只会检查 GitHub Releases 上是否有新版本。有新版本时，标题栏里的小猫头鹰会变绿，点击即可更新。远程窗格只连接你添加的服务器。"],
+  ["它会通过网络发送数据吗？","它自己只会向本主页检查是否有新版本（GitHub Releases 作为备用）。有新版本时，标题栏里的小猫头鹰会变绿，点击后只替换 exe——你的设置原样保留。远程窗格只连接你添加的服务器。"],
   ["支持哪些语言？","八种：English、简体中文、繁體中文、日本語、한국어、Español、Deutsch 和 Français。在“设置 → 行为”中即时切换，无需重启。"]]},
  foot:["使用 Rust、GPUI 和 gpui-component 构建，灵感来自 Yazi。","第三方声明","<sup>1</sup> 在一台装有三块 NTFS 磁盘（C: D: E:）的 Windows 11 x64 开发机上测得：并行读取各磁盘，约 11 秒索引 2,527,453 个条目；之后在全部条目中查询文件名耗时 85–270 毫秒。"],
  fab:"下载",
- tips:["咕！试试我：双击一个文件夹。","咕！在窗口里双击一个文件夹。","在窗口里按 Ctrl+F，搜索瞬间完成。","右键单击任意文件，打开菜单。","选中一个文件，按空格键快速查看。","试试标题栏里的太阳 ☀。","13 MB，无需安装。快带我回家吧！🦉"]},
+ tips:["咕！试试我：双击一个文件夹。","咕！在窗口里双击一个文件夹。","在窗口里按 Ctrl+F，搜索瞬间完成。","右键单击任意文件，打开菜单。","选中一个文件，按空格键快速查看。","试试标题栏里的太阳 ☀。","22 MB，无需安装。快带我回家吧！🦉"]},
 
 "zh-TW":{name:"繁體中文",short:"繁",title:"OwlCommander — 一雙銳眼，看清每個檔案",
  nav:["導覽","功能","主題","常見問題","下載"],
- pill:"Windows 免安裝版 · <span data-size></span> · 解壓縮即可使用",
+ pill:"Windows 免安裝版 · <span data-size></span> · 下載即用",
  h1:["一雙銳眼，","看清每個檔案。"],
- lead:"OwlCommander 是一款以 GPU 繪製、鍵盤優先的 Windows 檔案管理員。分頁與最多六個窗格、邊輸入邊搜尋整顆磁碟、像資料夾一樣開啟 SFTP 伺服器與 ZIP 檔——全都在一個解壓縮就能執行的應用程式裡。",
- dl:"下載 Windows 版",dlsub:"v<span data-ver></span> · x64 · 免安裝 .zip · <span data-size></span>",tourBtn:"開始導覽",
+ lead:"OwlCommander 是一款以 GPU 繪製、鍵盤優先的 Windows 檔案管理員。分頁與最多六個窗格、邊輸入邊搜尋整顆磁碟、像資料夾一樣開啟 SFTP 伺服器與 ZIP 檔——全都在一個下載就能執行的應用程式裡。",
+ dl:"下載 Windows 版",dlsub:"v<span data-ver></span> · x64 · 單一 .exe · <span data-size></span>",tourBtn:"開始導覽",
  trust:["免安裝","不需系統管理員權限","不需帳號","以 Rust 與 GPUI 打造"],
  hint:"↑ 這不是截圖，而是可互動的即時複刻：雙擊資料夾、在檔案上按右鍵，或按 <kbd>Ctrl F</kbd>、<kbd>Ctrl P</kbd>、<kbd>Space</kbd> 試試看。",
- stats:[["個檔案","只需約 11 秒建立一次索引，之後每次按鍵都能在 0.3 秒內搜遍所有檔案。<sup>1</sup>"],["個窗格","每個分頁，任意格狀版面"],["","免安裝 zip。解壓縮、執行，完成。"],["套按鍵配置","同時可用：Windows 快速鍵與 Yazi 按鍵"],["種語言","English、中文（簡/繁）、日本語、한국어、Español、Deutsch、Français"]],
+ stats:[["個檔案","只需約 11 秒建立一次索引，之後每次按鍵都能在 0.3 秒內搜遍所有檔案。<sup>1</sup>"],["個窗格","每個分頁，任意格狀版面"],["","單一 exe。下載、執行，完成。"],["套按鍵配置","同時可用：Windows 快速鍵與 Yazi 按鍵"],["種語言","English、中文（簡/繁）、日本語、한국어、Español、Deutsch、Français"]],
  tour:["一趟導覽飛行","檔案總管能做的，它都能做。還有你一直希望它能做的。","往下捲動。右側視窗是在瀏覽器中重建的真實 OwlCommander 介面，會逐章示範每項功能。隨時都能點進去親手操作。"],
  ch:[
   ["分頁與窗格，隨心配置","每個分頁都有自己的版面，最多六個窗格。按右鍵即可分割或關閉窗格。分頁可釘選、重新命名、上色與拖曳排序，下次開啟時工作階段原樣還原。",["右鍵選單：向右分割或向下分割","關閉窗格一樣快速","釘選與上色的工作區分頁"],"右鍵 → 向右分割 · 向下分割 · 關閉窗格"],
@@ -1860,27 +1962,27 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  replay:"重播",pick:"選擇主題",light:"淺色",dark:"深色",
  feat:["巢裡還有更多","每天幫你省下上百次點擊的小細節。"],
  feats:[["Windows 殼層選單","完整的檔案總管右鍵選單一鍵即達，也能逐項自訂應用程式自己的選單。"],["與檔案總管互相拖放","從檔案總管拖入檔案，或拖出到任何應用程式。Ctrl 複製、Shift 移動、Alt 建立連結。"],["資源回收筒，就在裡面","不必離開視窗，就能瀏覽、還原與清空真正的 Windows 資源回收筒。"],["批次重新命名與建立","用模式一次重新命名數十個檔案，或輸入一串路徑一次全部建立。"],["開啟方式規則","用 Yazi 風格的規則，決定哪種副檔名由哪個應用程式開啟。"],["連結，一步到位","符號連結、相對符號連結與硬式連結，直接從工具列建立。"],["資料夾大小","瀏覽時在背景計算，看清每個資料夾的實際大小。"],["選擇器模式","讓其他工具呼叫 OwlCommander 來挑選檔案，Yazi chooser 風格。"],["Shell 命令","對選取項目執行命令。會阻塞的命令以工作執行並保留輸出。"],["工作階段還原","分頁、窗格與路徑，原樣回到你離開時的位置。"],["自動更新","有新版本時，標題列的貓頭鷹會變綠。點一下即可更新。"],["八種語言","English、简体中文、繁體中文、日本語、한국어、Español、Deutsch 與 Français，可即時切換。"]],
- cta:{h2:"給它五分鐘，<br/>剩下的交給貓頭鷹。",steps:[["下載","一個免安裝 .zip，<span data-size></span>。不需安裝，也不需帳號。"],["解壓縮到任何地方","桌面、隨身碟、<code>D:\\Tools</code> 都行。設定保存在旁邊的 <code>Data</code> 資料夾。"],["執行 OwlCommander.exe","完成。要移除時，刪掉資料夾即可，不留任何痕跡。"]],btn:"下載 OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",req:["Windows 64 位元（於 Windows 11 開發與測試）","內建搜尋工具（fd、rg）","SFTP 使用 Windows 內建的 OpenSSH","PDF 預覽：可選擇安裝 poppler 或 mupdf"]},
+ cta:{h2:"給它五分鐘，<br/>剩下的交給貓頭鷹。",steps:[["下載","一個 <code>OwlCommander.exe</code>，<span data-size></span>。不需安裝，也不需帳號。"],["放到任意位置","桌面、隨身碟、<code>D:\\Tools</code> 都行。設定保存在 <code>%APPDATA%</code>——或下載下面的 zip，讓設定留在 exe 旁的 <code>Data</code> 資料夾。"],["執行即可","完成。更新只替換 exe 本身，絕不動你的設定。"]],btn:"下載 OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"想要免安裝套裝？下載 .zip（含 readme 與 portable.flag）",req:["Windows 64 位元（於 Windows 11 開發與測試）","內建搜尋工具（fd、rg）","SFTP 使用 Windows 內建的 OpenSSH","PDF 預覽：可選擇安裝 poppler 或 mupdf"]},
  faq:{eyebrow:"問答",h2:"咕咕，誰在發問？",lead:"大家最先問的問題，簡短回答。",qa:[
   ["它能取代檔案總管嗎？","它與檔案總管協同運作。Windows 殼層右鍵選單一鍵即達，可與檔案總管雙向拖放，刪除的檔案會進入真正的資源回收筒，並能在 OwlCommander 內瀏覽與還原。"],
   ["我已經在用 Yazi，會覺得熟悉嗎？","非常熟悉。OwlCommander 受 Yazi 啟發，並讀取它的設定：<code>yazi.toml</code>、<code>keymap.toml</code> 與開啟方式規則。<b>h j k l</b>、<b>g</b> 前綴、視覺模式與 which-key 提示，都能與標準 Windows 快速鍵並用。"],
   ["這裡的「免安裝」是什麼意思？","zip 內含 <code>OwlCommander.exe</code> 與一個 <code>portable.flag</code>。所有設定與工作階段都保存在 exe 旁的 <code>Data</code> 資料夾。移動資料夾，一切跟著走；刪除它，AppData 裡不會留下任何東西。"],
   ["搜尋為什麼這麼快？","在 NTFS 磁碟上，OwlCommander 會根據主檔案表（MFT）建立檔名索引，這正是 Everything 能瞬間出結果的原理。一個小型輔助程序以提高的權限讀取索引，主視窗仍是一般應用程式，因此拖放照常運作。"],
-  ["它會透過網路傳送資料嗎？","它自己只會檢查 GitHub Releases 是否有新版本。有新版本時，標題列裡的小貓頭鷹會變綠，點一下即可更新。遠端窗格只會連線到你新增的伺服器。"],
+  ["它會透過網路傳送資料嗎？","它自己只會向本主頁檢查是否有新版本（GitHub Releases 作為備用）。有新版本時，標題列裡的小貓頭鷹會變綠，點一下只會替換 exe——你的設定原樣保留。遠端窗格只會連線到你新增的伺服器。"],
   ["支援哪些語言？","八種：English、简体中文、繁體中文、日本語、한국어、Español、Deutsch 與 Français。在「設定 → 行為」中即時切換，不需重新啟動。"]]},
  foot:["以 Rust、GPUI 與 gpui-component 打造，靈感來自 Yazi。","第三方聲明","<sup>1</sup> 於一台配有三顆 NTFS 磁碟（C: D: E:）的 Windows 11 x64 開發機測得：平行讀取各磁碟，約 11 秒索引 2,527,453 個項目；之後在所有項目中查詢檔名需 85–270 毫秒。"],
  fab:"下載",
- tips:["咕！試試我：雙擊一個資料夾。","咕！在視窗裡雙擊一個資料夾。","在視窗裡按 Ctrl+F，搜尋瞬間完成。","在任何檔案上按右鍵，開啟選單。","選取一個檔案，按空白鍵快速查看。","試試標題列裡的太陽 ☀。","13 MB，免安裝。快帶我回家吧！🦉"]},
+ tips:["咕！試試我：雙擊一個資料夾。","咕！在視窗裡雙擊一個資料夾。","在視窗裡按 Ctrl+F，搜尋瞬間完成。","在任何檔案上按右鍵，開啟選單。","選取一個檔案，按空白鍵快速查看。","試試標題列裡的太陽 ☀。","22 MB，免安裝。快帶我回家吧！🦉"]},
 
 ja:{name:"日本語",short:"日",title:"OwlCommander — すべてのファイルを鋭く見通す",
  nav:["ツアー","機能","テーマ","よくある質問","ダウンロード"],
- pill:"Windows 向けポータブル版 · <span data-size></span> · 展開してすぐ使える",
+ pill:"Windows 向けポータブル版 · <span data-size></span> · ダウンロードしてすぐ使える",
  h1:["すべてのファイルを、","鋭く見通す。"],
- lead:"OwlCommander は、GPU で描画するキーボード中心の Windows 用ファイルマネージャーです。タブと最大 6 つのペイン、入力するそばからドライブ全体を検索、SFTP サーバーや ZIP ファイルもフォルダーのように開けます。しかも展開して実行するだけ。",
- dl:"Windows 版をダウンロード",dlsub:"v<span data-ver></span> · x64 · ポータブル .zip · <span data-size></span>",tourBtn:"ツアーを見る",
+ lead:"OwlCommander は、GPU で描画するキーボード中心の Windows 用ファイルマネージャーです。タブと最大 6 つのペイン、入力するそばからドライブ全体を検索、SFTP サーバーや ZIP ファイルもフォルダーのように開けます。しかもダウンロードして実行するだけ。",
+ dl:"Windows 版をダウンロード",dlsub:"v<span data-ver></span> · x64 · .exe ひとつ · <span data-size></span>",tourBtn:"ツアーを見る",
  trust:["インストール不要","管理者権限不要","アカウント不要","Rust と GPUI で開発"],
  hint:"↑ スクリーンショットではありません。動くレプリカです：フォルダーをダブルクリック、ファイルを右クリック、<kbd>Ctrl F</kbd>・<kbd>Ctrl P</kbd>・<kbd>Space</kbd> を押してみてください。",
- stats:[["ファイル","約 11 秒で一度インデックス化。その後はキーを押すたびに、すべてを 0.3 秒以内で検索。<sup>1</sup>"],["ペイン","タブごとに、好きなグリッドで"],["","ポータブル zip。展開して実行するだけ。"],["キーマップ","同時に使える：Windows ショートカットと Yazi キー"],["言語","English、中文（简/繁）、日本語、한국어、Español、Deutsch、Français"]],
+ stats:[["ファイル","約 11 秒で一度インデックス化。その後はキーを押すたびに、すべてを 0.3 秒以内で検索。<sup>1</sup>"],["ペイン","タブごとに、好きなグリッドで"],["","exe ひとつ。ダウンロードして実行するだけ。"],["キーマップ","同時に使える：Windows ショートカットと Yazi キー"],["言語","English、中文（简/繁）、日本語、한국어、Español、Deutsch、Français"]],
  tour:["ガイド付きフライト","エクスプローラーにできることは全部。そして、あったらいいなと思っていたことも。","スクロールしてみてください。右のウィンドウはブラウザー上に再現した本物の OwlCommander の画面で、各章の内容を実演します。いつでもクリックして操作できます。"],
  ch:[
   ["タブとペインを自在に","タブごとに最大 6 つのペインで独自のレイアウトを持てます。右クリックでペインを分割したり閉じたり。タブの固定・名前変更・色付け・並べ替えもでき、セッションは前回のまま復元されます。",["右クリックメニューで右に分割・下に分割","ペインを閉じるのも一瞬","固定・色付けできるワークスペースタブ"],"右クリック → 右に分割 · 下に分割 · ペインを閉じる"],
@@ -1894,27 +1996,27 @@ ja:{name:"日本語",short:"日",title:"OwlCommander — すべてのファイ�
  replay:"もう一度",pick:"テーマを選ぶ",light:"ライト",dark:"ダーク",
  feat:["巣の中には、まだまだ","毎日のクリックを何百回も減らす、小さな工夫。"],
  feats:[["Windows シェルメニュー","エクスプローラーの右クリックメニューをワンクリックで。アプリ独自のメニューも項目ごとにカスタマイズできます。"],["エクスプローラーとドラッグ＆ドロップ","エクスプローラーから取り込むのも、任意のアプリへ出すのも自在。Ctrl でコピー、Shift で移動、Alt でリンク。"],["ごみ箱もこの中で","ウィンドウを離れずに、本物の Windows ごみ箱を閲覧・復元・空にできます。"],["一括リネームと一括作成","パターンで数十個のファイルを一度にリネーム。パスを並べて入力すればまとめて作成。"],["オープナールール","どの拡張子をどのアプリで開くかを、Yazi 風のルールで決められます。"],["リンクも思いのまま","シンボリックリンク、相対シンボリックリンク、ハードリンクをツールバーから直接。"],["フォルダーサイズ","閲覧中にバックグラウンドで計算し、各フォルダーの本当の大きさを表示。"],["チューザーモード","他のツールから OwlCommander を呼び出してファイルを選択。Yazi chooser と同じ流儀です。"],["シェルコマンド","選択項目にコマンドを実行。ブロックするコマンドはタスクとして実行し、出力を残します。"],["セッション復元","タブ・ペイン・パスが、前回やめたところからそのまま再開。"],["自動アップデート","新しいリリースが出ると、タイトルバーのフクロウが緑に。クリックで更新。"],["8 つの言語","English、简体中文、繁體中文、日本語、한국어、Español、Deutsch、Français をその場で切り替え。"]],
- cta:{h2:"5 分だけ試してみて。<br/>あとはフクロウにおまかせ。",steps:[["ダウンロード","ポータブル .zip ひとつ、<span data-size></span>。インストールもアカウントも不要。"],["好きな場所に展開","デスクトップ、USB メモリ、<code>D:\\Tools</code> など。設定はすぐ隣の <code>Data</code> フォルダーに保存されます。"],["OwlCommander.exe を実行","以上です。削除するときはフォルダーを消すだけ。何も残りません。"]],btn:"OwlCommander をダウンロード",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",req:["Windows 64 ビット（Windows 11 で開発・テスト）","検索ツール（fd、rg）を内蔵","SFTP は Windows の OpenSSH を使用","PDF プレビュー：poppler または mupdf（任意）"]},
+ cta:{h2:"5 分だけ試してみて。<br/>あとはフクロウにおまかせ。",steps:[["ダウンロード","<code>OwlCommander.exe</code> ひとつ、<span data-size></span>。インストールもアカウントも不要。"],["好きな場所に置く","デスクトップ、USB メモリ、<code>D:\\Tools</code> など。設定は <code>%APPDATA%</code> に保存——下の zip を使えば exe の隣の <code>Data</code> フォルダーにも置けます。"],["実行するだけ","以上です。更新は exe だけを差し替え、設定には触れません。"]],btn:"OwlCommander をダウンロード",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"ポータブル一式がいい場合は .zip を（readme + portable.flag）",req:["Windows 64 ビット（Windows 11 で開発・テスト）","検索ツール（fd、rg）を内蔵","SFTP は Windows の OpenSSH を使用","PDF プレビュー：poppler または mupdf（任意）"]},
  faq:{eyebrow:"質問",h2:"ホー、何でも聞いて",lead:"最初によく聞かれることに、手短にお答えします。",qa:[
   ["エクスプローラーの代わりになりますか？","エクスプローラーと一緒に使えます。Windows シェルの右クリックメニューはワンクリック、エクスプローラーとは双方向にドラッグ＆ドロップでき、削除したファイルは本物のごみ箱へ。OwlCommander の中から閲覧・復元もできます。"],
   ["すでに Yazi を使っています。なじめますか？","とても。OwlCommander は Yazi にインスパイアされ、その設定を読み込みます：<code>yazi.toml</code>、<code>keymap.toml</code>、オープナールール。<b>h j k l</b>、<b>g</b> プレフィックス、ビジュアルモード、which-key のヒントが、標準の Windows ショートカットと並んで使えます。"],
   ["ここでいう「ポータブル」とは？","zip には <code>OwlCommander.exe</code> と <code>portable.flag</code> が入っています。設定もセッションもすべて exe の隣の <code>Data</code> フォルダーに保存。フォルダーを移せば一緒に移動し、削除すれば AppData には何も残りません。"],
   ["なぜ検索がこんなに速いのですか？","NTFS ドライブでは、マスターファイルテーブル（MFT）から名前のインデックスを作ります。Everything が一瞬で結果を出すのと同じ考え方です。小さなヘルパープロセスが昇格した権限でそれを読み取り、メインウィンドウは通常のアプリのままなので、ドラッグ＆ドロップもそのまま使えます。"],
-  ["ネットワークに何か送信しますか？","自発的に行うのは、GitHub Releases で新しいバージョンを確認することだけです。新版があるとタイトルバーの小さなフクロウが緑になり、クリックで更新できます。リモートペインは、あなたが追加したサーバーにだけ接続します。"],
+  ["ネットワークに何か送信しますか？","自発的に行うのは、このホームページで新しいバージョンを確認することだけです（予備として GitHub Releases）。新版があるとタイトルバーの小さなフクロウが緑になり、クリックすると exe だけが差し替わり、設定はそのままです。リモートペインは、あなたが追加したサーバーにだけ接続します。"],
   ["どの言語に対応していますか？","8 つです：English、简体中文、繁體中文、日本語、한국어、Español、Deutsch、Français。設定 → 動作 から再起動なしで切り替えられます。"]]},
  foot:["Rust、GPUI、gpui-component で開発。Yazi にインスパイアされました。","サードパーティー通知","<sup>1</sup> NTFS ドライブ 3 台（C: D: E:）を搭載した Windows 11 x64 の開発マシンで計測：ドライブを並列に読み込み、2,527,453 件を約 11 秒でインデックス化。その後、全件に対する名前検索は 85～270 ミリ秒。"],
  fab:"ダウンロード",
- tips:["ホー！ 試してみて：フォルダーをダブルクリック。","ホー！ ウィンドウ内のフォルダーをダブルクリックしてみて。","ウィンドウで Ctrl+F を押してみて。検索は一瞬です。","ファイルを右クリックするとメニューが出ます。","ファイルを選んで Space でクイックルック。","タイトルバーの太陽 ☀ を押してみて。","13 MB、インストール不要。さあ、連れて帰って！🦉"]},
+ tips:["ホー！ 試してみて：フォルダーをダブルクリック。","ホー！ ウィンドウ内のフォルダーをダブルクリックしてみて。","ウィンドウで Ctrl+F を押してみて。検索は一瞬です。","ファイルを右クリックするとメニューが出ます。","ファイルを選んで Space でクイックルック。","タイトルバーの太陽 ☀ を押してみて。","22 MB、インストール不要。さあ、連れて帰って！🦉"]},
 
 ko:{name:"한국어",short:"한",title:"OwlCommander — 모든 파일을 예리하게",
  nav:["둘러보기","기능","테마","자주 묻는 질문","다운로드"],
- pill:"Windows용 포터블 · <span data-size></span> · 압축만 풀면 바로 실행",
+ pill:"Windows용 포터블 · <span data-size></span> · 다운로드해서 바로 실행",
  h1:["모든 파일을 ","예리하게 꿰뚫어 보다."],
- lead:"OwlCommander는 GPU로 렌더링되는 키보드 중심의 Windows 파일 관리자입니다. 탭과 최대 6개의 패널, 입력하는 즉시 드라이브 전체 검색, 폴더처럼 열리는 SFTP 서버와 ZIP 파일까지. 압축만 풀고 실행하면 됩니다.",
- dl:"Windows용 다운로드",dlsub:"v<span data-ver></span> · x64 · 포터블 .zip · <span data-size></span>",tourBtn:"둘러보기 시작",
+ lead:"OwlCommander는 GPU로 렌더링되는 키보드 중심의 Windows 파일 관리자입니다. 탭과 최대 6개의 패널, 입력하는 즉시 드라이브 전체 검색, 폴더처럼 열리는 SFTP 서버와 ZIP 파일까지. 다운로드해서 실행하면 됩니다.",
+ dl:"Windows용 다운로드",dlsub:"v<span data-ver></span> · x64 · .exe 하나 · <span data-size></span>",tourBtn:"둘러보기 시작",
  trust:["설치 불필요","관리자 권한 불필요","계정 불필요","Rust와 GPUI로 제작"],
  hint:"↑ 스크린샷이 아닙니다. 실제로 움직이는 복제본이에요: 폴더를 더블클릭하고, 파일을 마우스 오른쪽으로 클릭하고, <kbd>Ctrl F</kbd>, <kbd>Ctrl P</kbd>, <kbd>Space</kbd>를 눌러 보세요.",
- stats:[["개 파일","약 11초 만에 한 번 색인하면, 이후에는 키를 누를 때마다 0.3초 안에 전부 검색합니다.<sup>1</sup>"],["개 패널","탭마다 원하는 격자로"],["","포터블 zip. 압축 풀고, 실행하면 끝."],["가지 키맵","동시에 사용: Windows 단축키와 Yazi 키"],["개 언어","English, 中文(简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
+ stats:[["개 파일","약 11초 만에 한 번 색인하면, 이후에는 키를 누를 때마다 0.3초 안에 전부 검색합니다.<sup>1</sup>"],["개 패널","탭마다 원하는 격자로"],["","exe 하나. 다운로드하고 실행하면 끝."],["가지 키맵","동시에 사용: Windows 단축키와 Yazi 키"],["개 언어","English, 中文(简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
  tour:["안내 비행","탐색기가 하는 모든 것. 그리고 늘 바랐던 것들까지.","스크롤해 보세요. 오른쪽 창은 브라우저에 재현한 실제 OwlCommander 화면으로, 각 장을 직접 시연합니다. 언제든 클릭해서 써 볼 수 있어요."],
  ch:[
   ["탭과 패널을 내 마음대로","탭마다 최대 6개 패널로 나만의 레이아웃을 가집니다. 마우스 오른쪽 클릭으로 패널을 분할하거나 닫으세요. 탭은 고정, 이름 변경, 색상 지정, 순서 변경이 가능하고, 세션은 떠났던 그대로 돌아옵니다.",["오른쪽 클릭 메뉴에서 오른쪽/아래로 분할","패널 닫기도 순식간에","고정하고 색칠하는 작업 공간 탭"],"오른쪽 클릭 → 오른쪽으로 분할 · 아래로 분할 · 패널 닫기"],
@@ -1928,27 +2030,27 @@ ko:{name:"한국어",short:"한",title:"OwlCommander — 모든 파일을 예리
  replay:"다시 보기",pick:"테마 선택",light:"라이트",dark:"다크",
  feat:["둥지 속 더 많은 기능","하루에 수백 번의 클릭을 줄여 주는 작은 배려들."],
  feats:[["Windows 셸 메뉴","탐색기의 전체 오른쪽 클릭 메뉴가 클릭 한 번이면 열리고, 앱 자체 메뉴도 항목별로 바꿀 수 있습니다."],["탐색기와 끌어서 놓기","탐색기에서 파일을 끌어오거나 다른 앱으로 끌어내세요. Ctrl은 복사, Shift는 이동, Alt는 링크."],["휴지통도 안에서","창을 떠나지 않고 실제 Windows 휴지통을 탐색, 복원, 비울 수 있습니다."],["일괄 이름 변경과 생성","패턴으로 수십 개 파일 이름을 한 번에 바꾸거나, 경로 목록을 입력해 한꺼번에 만드세요."],["열기 규칙","Yazi 스타일 규칙으로 어떤 확장자를 어떤 앱으로 열지 정합니다."],["링크도 제대로","심볼릭 링크, 상대 심볼릭 링크, 하드 링크를 도구 모음에서 바로."],["폴더 크기","탐색하는 동안 백그라운드에서 계산해 각 폴더의 실제 크기를 보여 줍니다."],["선택기 모드","다른 도구가 OwlCommander에 파일 선택을 맡길 수 있습니다. Yazi chooser 방식 그대로."],["셸 명령","선택 항목에 명령을 실행하세요. 차단형 명령은 작업으로 실행되고 출력이 남습니다."],["세션 복원","탭, 패널, 경로가 떠났던 바로 그 자리에서 다시 열립니다."],["자동 업데이트","새 릴리스가 나오면 제목 표시줄의 부엉이가 초록색으로 바뀝니다. 클릭하면 업데이트됩니다."],["8개 언어","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch, Français를 즉시 전환."]],
- cta:{h2:"5분만 써 보세요.<br/>나머지는 부엉이가 할게요.",steps:[["다운로드","포터블 .zip 하나, <span data-size></span>. 설치도 계정도 필요 없습니다."],["아무 곳에나 압축 해제","바탕 화면, USB 드라이브, <code>D:\\Tools</code> 어디든. 설정은 바로 옆 <code>Data</code> 폴더에 저장됩니다."],["OwlCommander.exe 실행","끝입니다. 지우고 싶으면 폴더만 삭제하세요. 아무것도 남지 않습니다."]],btn:"OwlCommander 다운로드",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",req:["Windows 64비트(Windows 11에서 개발 및 테스트)","검색 도구(fd, rg) 내장","SFTP는 Windows의 OpenSSH 사용","PDF 미리 보기: poppler 또는 mupdf(선택)"]},
+ cta:{h2:"5분만 써 보세요.<br/>나머지는 부엉이가 할게요.",steps:[["다운로드","<code>OwlCommander.exe</code> 하나, <span data-size></span>. 설치도 계정도 필요 없습니다."],["아무 곳에나 두기","바탕 화면, USB 드라이브, <code>D:\\Tools</code> 어디든. 설정은 <code>%APPDATA%</code>에 저장됩니다 — 아래 zip을 받으면 exe 옆 <code>Data</code> 폴더에 둘 수도 있습니다."],["실행하면 끝","끝입니다. 업데이트는 exe만 교체하고 설정은 건드리지 않습니다."]],btn:"OwlCommander 다운로드",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"포터블 패키지가 필요하면 .zip을 받으세요 (readme + portable.flag)",req:["Windows 64비트(Windows 11에서 개발 및 테스트)","검색 도구(fd, rg) 내장","SFTP는 Windows의 OpenSSH 사용","PDF 미리 보기: poppler 또는 mupdf(선택)"]},
  faq:{eyebrow:"질문",h2:"부엉, 궁금한 게 있나요?",lead:"가장 먼저 묻는 질문에 대한 짧은 답변.",qa:[
   ["탐색기를 대체하나요?","탐색기와 함께 쓰는 앱입니다. Windows 셸 오른쪽 클릭 메뉴가 클릭 한 번이면 열리고, 탐색기와 양방향으로 끌어서 놓을 수 있으며, 삭제한 파일은 실제 휴지통으로 가서 OwlCommander 안에서 탐색하고 복원할 수 있습니다."],
   ["이미 Yazi를 쓰고 있어요. 익숙할까요?","아주 익숙할 거예요. OwlCommander는 Yazi에서 영감을 받았고 그 설정을 읽습니다: <code>yazi.toml</code>, <code>keymap.toml</code>, 열기 규칙. <b>h j k l</b>, <b>g</b> 접두사, 비주얼 모드, which-key 힌트를 표준 Windows 단축키와 함께 쓸 수 있습니다."],
   ["여기서 “포터블”이란 무슨 뜻인가요?","zip에는 <code>OwlCommander.exe</code>와 <code>portable.flag</code>가 들어 있습니다. 모든 설정과 세션은 exe 옆 <code>Data</code> 폴더에 저장됩니다. 폴더를 옮기면 모두 함께 옮겨지고, 삭제하면 AppData에 아무것도 남지 않습니다."],
   ["검색이 왜 이렇게 빠른가요?","NTFS 드라이브에서 OwlCommander는 마스터 파일 테이블(MFT)로 이름 색인을 만듭니다. Everything을 즉각적으로 만드는 바로 그 아이디어입니다. 작은 도우미 프로세스가 높은 권한으로 이를 읽고, 메인 창은 일반 앱으로 남아 있어 끌어서 놓기가 계속 작동합니다."],
-  ["네트워크로 무언가를 보내나요?","스스로 하는 일은 GitHub Releases에서 새 버전을 확인하는 것뿐입니다. 새 버전이 있으면 제목 표시줄의 작은 부엉이가 초록색이 되고, 클릭하면 업데이트됩니다. 원격 패널은 사용자가 추가한 서버에만 연결합니다."],
+  ["네트워크로 무언가를 보내나요?","스스로 하는 일은 이 홈페이지에서 새 버전을 확인하는 것뿐입니다(GitHub Releases는 예비). 새 버전이 있으면 제목 표시줄의 작은 부엉이가 초록색이 되고, 클릭하면 exe만 교체되고 설정은 그대로입니다. 원격 패널은 사용자가 추가한 서버에만 연결합니다."],
   ["어떤 언어를 지원하나요?","8개입니다: English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch, Français. 설정 → 동작에서 다시 시작하지 않고 바로 전환할 수 있습니다."]]},
  foot:["Rust, GPUI, gpui-component로 만들었습니다. Yazi에서 영감을 받았습니다.","타사 고지","<sup>1</sup> NTFS 드라이브 3개(C: D: E:)가 있는 Windows 11 x64 개발용 PC에서 측정: 드라이브를 병렬로 읽어 2,527,453개 항목을 약 11초 만에 색인. 이후 전체 항목에 대한 이름 검색은 85~270ms."],
  fab:"다운로드",
- tips:["부엉! 저를 써 보세요: 폴더를 더블클릭해요.","부엉! 창 안의 폴더를 더블클릭해 보세요.","창에서 Ctrl+F를 눌러 보세요. 검색이 순식간이에요.","파일을 오른쪽 클릭하면 메뉴가 나와요.","파일을 고르고 Space를 눌러 빠른 보기.","제목 표시줄의 해 ☀를 눌러 보세요.","13MB, 설치 없음. 어서 저를 데려가세요! 🦉"]},
+ tips:["부엉! 저를 써 보세요: 폴더를 더블클릭해요.","부엉! 창 안의 폴더를 더블클릭해 보세요.","창에서 Ctrl+F를 눌러 보세요. 검색이 순식간이에요.","파일을 오른쪽 클릭하면 메뉴가 나와요.","파일을 고르고 Space를 눌러 빠른 보기.","제목 표시줄의 해 ☀를 눌러 보세요.","22MB, 설치 없음. 어서 저를 데려가세요! 🦉"]},
 
 es:{name:"Español",short:"ES",title:"OwlCommander — ojos atentos para cada archivo",
  nav:["Recorrido","Funciones","Temas","Preguntas","Descargar"],
- pill:"Portable para Windows · <span data-size></span> · descomprime y ejecuta",
+ pill:"Portable para Windows · <span data-size></span> · descarga y ejecuta",
  h1:["Ojos atentos para ","cada archivo."],
- lead:"OwlCommander es un gestor de archivos para Windows renderizado por GPU y pensado para el teclado. Pestañas y hasta seis paneles, búsqueda en discos enteros mientras escribes, servidores SFTP y archivos ZIP que se abren como carpetas, todo en una app que solo hay que descomprimir y ejecutar.",
- dl:"Descargar para Windows",dlsub:"v<span data-ver></span> · x64 · .zip portable · <span data-size></span>",tourBtn:"Hacer el recorrido",
+ lead:"OwlCommander es un gestor de archivos para Windows renderizado por GPU y pensado para el teclado. Pestañas y hasta seis paneles, búsqueda en discos enteros mientras escribes, servidores SFTP y archivos ZIP que se abren como carpetas, todo en una app que solo hay que descargar y ejecutar.",
+ dl:"Descargar para Windows",dlsub:"v<span data-ver></span> · x64 · un solo .exe · <span data-size></span>",tourBtn:"Hacer el recorrido",
  trust:["Sin instalador","Sin permisos de administrador","Sin cuenta","Hecho en Rust con GPUI"],
  hint:"↑ No es una captura. Es una réplica en vivo: haz doble clic en carpetas, clic derecho en un archivo, o pulsa <kbd>Ctrl F</kbd>, <kbd>Ctrl P</kbd> o <kbd>Espacio</kbd>.",
- stats:[["archivos","indexados una vez en ~11 s. Después, cada pulsación busca en todos en menos de 0,3 s.<sup>1</sup>"],["paneles","por pestaña, en la cuadrícula que quieras"],["","zip portable. Descomprime, ejecuta y listo."],["mapas de teclas","a la vez: atajos de Windows y teclas de Yazi"],["idiomas","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
+ stats:[["archivos","indexados una vez en ~11 s. Después, cada pulsación busca en todos en menos de 0,3 s.<sup>1</sup>"],["paneles","por pestaña, en la cuadrícula que quieras"],["","un solo exe. Descarga, ejecuta y listo."],["mapas de teclas","a la vez: atajos de Windows y teclas de Yazi"],["idiomas","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
  tour:["Un vuelo guiado","Todo lo que hace el Explorador. Y lo que siempre quisiste que hiciera.","Sigue bajando. La ventana de la derecha es la interfaz real de OwlCommander, recreada en tu navegador, y representa cada capítulo. Haz clic en ella cuando quieras."],
  ch:[
   ["Pestañas y paneles, a tu manera","Cada pestaña tiene su propio diseño de hasta seis paneles. Haz clic derecho para dividir un panel o cerrarlo. Fija, renombra, colorea y reordena pestañas; tu sesión vuelve tal como la dejaste.",["Dividir a la derecha o hacia abajo desde el menú contextual","Cerrar un panel es igual de rápido","Pestañas fijadas y con color"],"Clic derecho → Dividir a la derecha · Dividir abajo · Cerrar panel"],
@@ -1962,27 +2064,27 @@ es:{name:"Español",short:"ES",title:"OwlCommander — ojos atentos para cada ar
  replay:"Repetir",pick:"Elige un tema",light:"Claro",dark:"Oscuro",
  feat:["Y el resto del nido","Pequeños detalles que te ahorran cien clics al día."],
  feats:[["Menú contextual de Windows","El menú completo del Explorador a un clic, o personaliza el menú propio de la app elemento a elemento."],["Arrastrar y soltar con el Explorador","Arrastra archivos desde el Explorador o hacia cualquier app. Ctrl copia, Mayús mueve, Alt enlaza."],["La Papelera, por dentro","Explora, restaura y vacía la verdadera Papelera de reciclaje de Windows sin salir de la ventana."],["Renombrar y crear en lote","Renombra decenas de archivos con un patrón, o escribe una lista de rutas y créalas todas a la vez."],["Reglas de apertura","Decide qué app abre cada extensión, con reglas al estilo de Yazi."],["Enlaces bien hechos","Enlaces simbólicos, simbólicos relativos y duros, directamente desde la barra de herramientas."],["Tamaño de carpetas","Descubre cuánto ocupa realmente cada carpeta, calculado en segundo plano mientras navegas."],["Modo selector","Deja que otras herramientas pidan a OwlCommander que elija un archivo, al estilo del chooser de Yazi."],["Comandos de shell","Ejecuta un comando sobre la selección. Los que bloquean se ejecutan como tareas y guardan su salida."],["Restaurar sesión","Pestañas, paneles y rutas se reabren justo donde los dejaste."],["Actualización automática","Cuando sale una versión nueva, el búho de la barra de título se vuelve verde. Haz clic para actualizar."],["Ocho idiomas","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch y Français, con cambio en vivo."]],
- cta:{h2:"Dale cinco minutos.<br/>El búho se encarga del resto.",steps:[["Descargar","Un solo .zip portable, <span data-size></span>. Sin instalador y sin cuenta."],["Descomprime donde quieras","Escritorio, una memoria USB, <code>D:\\Tools</code>. La configuración se guarda en la carpeta <code>Data</code> de al lado."],["Ejecuta OwlCommander.exe","Listo. Para quitarlo, borra la carpeta. No queda nada."]],btn:"Descargar OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",req:["Windows de 64 bits (desarrollado y probado en Windows 11)","Herramientas de búsqueda (fd, rg) incluidas","SFTP usa el OpenSSH de Windows","Vista previa de PDF: poppler o mupdf opcional"]},
+ cta:{h2:"Dale cinco minutos.<br/>El búho se encarga del resto.",steps:[["Descargar","Un solo <code>OwlCommander.exe</code>, <span data-size></span>. Sin instalador y sin cuenta."],["Ponlo donde quieras","Escritorio, una memoria USB, <code>D:\\Tools</code>. La configuración vive en <code>%APPDATA%</code> — o usa el zip de abajo para tenerla en una carpeta <code>Data</code> junto al exe."],["Ejecútalo","Listo. Las actualizaciones cambian solo el exe; tu configuración no se toca."]],btn:"Descargar OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"¿Prefieres el paquete portable? Baja el .zip (readme + portable flag)",req:["Windows de 64 bits (desarrollado y probado en Windows 11)","Herramientas de búsqueda (fd, rg) incluidas","SFTP usa el OpenSSH de Windows","Vista previa de PDF: poppler o mupdf opcional"]},
  faq:{eyebrow:"Preguntas",h2:"¿Uh-uh, quién pregunta?",lead:"Respuestas breves a lo que más se pregunta.",qa:[
   ["¿Sustituye al Explorador?","Funciona junto a él. El menú contextual de Windows está a un clic, arrastrar y soltar funciona en ambos sentidos con el Explorador, y lo que eliminas va a la Papelera de reciclaje real, que puedes explorar y restaurar desde OwlCommander."],
   ["Ya uso Yazi. ¿Me resultará familiar?","Mucho. OwlCommander se inspira en Yazi y lee su configuración: <code>yazi.toml</code>, <code>keymap.toml</code> y las reglas de apertura. <b>h j k l</b>, el prefijo <b>g</b>, el modo visual y las pistas de which-key conviven con los atajos estándar de Windows."],
   ["¿Qué significa aquí «portable»?","El zip contiene <code>OwlCommander.exe</code> y un <code>portable.flag</code>. Toda la configuración y tu sesión viven en una carpeta <code>Data</code> junto al exe. Mueve la carpeta y todo se mueve con ella. Bórrala y no queda nada en AppData."],
   ["¿Por qué la búsqueda es tan rápida?","En unidades NTFS, OwlCommander crea un índice de nombres a partir de la Master File Table, la misma idea que hace instantáneo a Everything. Un pequeño proceso auxiliar lo lee con permisos elevados mientras la ventana principal sigue siendo una app normal, así que arrastrar y soltar sigue funcionando."],
-  ["¿Envía algo por la red?","Por su cuenta, solo consulta GitHub Releases en busca de una versión nueva. Cuando la hay, el pequeño búho de la barra de título se vuelve verde y al hacer clic se actualiza. Los paneles remotos solo se conectan a los servidores que tú añadas."],
+  ["¿Envía algo por la red?","Por su cuenta, solo consulta esta página en busca de una versión nueva (GitHub Releases como respaldo). Cuando la hay, el pequeño búho de la barra de título se vuelve verde y al hacer clic solo se sustituye el exe; tu configuración queda intacta. Los paneles remotos solo se conectan a los servidores que tú añadas."],
   ["¿Qué idiomas hay disponibles?","Ocho: English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch y Français. Cámbialos en vivo en Configuración → Comportamiento, sin reiniciar."]]},
  foot:["Hecho con Rust, GPUI y gpui-component. Inspirado en Yazi.","Avisos de terceros","<sup>1</sup> Medido en un equipo de desarrollo con Windows 11 x64 y tres unidades NTFS (C: D: E:): 2.527.453 entradas indexadas en unos 11 s leyendo las unidades en paralelo. Después, una búsqueda de nombres sobre todas ellas tarda entre 85 y 270 ms."],
  fab:"Descargar",
- tips:["¡Uh-uh! Pruébame: haz doble clic en una carpeta.","¡Uh-uh! Haz doble clic en una carpeta de la ventana.","Pulsa Ctrl+F en la ventana. La búsqueda es instantánea.","Haz clic derecho en un archivo para ver el menú.","Selecciona un archivo y pulsa Espacio para la vista rápida.","Prueba el sol ☀ de la barra de título.","13 MB, sin instalador. ¡Venga, llévame a casa! 🦉"]},
+ tips:["¡Uh-uh! Pruébame: haz doble clic en una carpeta.","¡Uh-uh! Haz doble clic en una carpeta de la ventana.","Pulsa Ctrl+F en la ventana. La búsqueda es instantánea.","Haz clic derecho en un archivo para ver el menú.","Selecciona un archivo y pulsa Espacio para la vista rápida.","Prueba el sol ☀ de la barra de título.","22 MB, sin instalador. ¡Venga, llévame a casa! 🦉"]},
 
 de:{name:"Deutsch",short:"DE",title:"OwlCommander — scharfe Augen für jede Datei",
  nav:["Tour","Funktionen","Designs","FAQ","Download"],
- pill:"Portabel für Windows · <span data-size></span> · entpacken und loslegen",
+ pill:"Portabel für Windows · <span data-size></span> · laden und loslegen",
  h1:["Scharfe Augen für ","jede Datei."],
- lead:"OwlCommander ist ein GPU-gerenderter Dateimanager für Windows, gemacht für die Tastatur. Tabs und bis zu sechs Bereiche, Suche über ganze Laufwerke, während du tippst, SFTP-Server und ZIP-Dateien, die sich wie Ordner öffnen, alles in einer App, die du nur entpackst und startest.",
- dl:"Für Windows herunterladen",dlsub:"v<span data-ver></span> · x64 · portables .zip · <span data-size></span>",tourBtn:"Tour starten",
+ lead:"OwlCommander ist ein GPU-gerenderter Dateimanager für Windows, gemacht für die Tastatur. Tabs und bis zu sechs Bereiche, Suche über ganze Laufwerke, während du tippst, SFTP-Server und ZIP-Dateien, die sich wie Ordner öffnen, alles in einer App, die du nur lädst und startest.",
+ dl:"Für Windows herunterladen",dlsub:"v<span data-ver></span> · x64 · eine .exe · <span data-size></span>",tourBtn:"Tour starten",
  trust:["Kein Installer","Keine Adminrechte","Kein Konto","In Rust mit GPUI gebaut"],
  hint:"↑ Kein Screenshot, sondern ein lebendiger Nachbau: Ordner doppelklicken, Datei rechtsklicken, <kbd>Strg F</kbd>, <kbd>Strg P</kbd> oder <kbd>Leertaste</kbd> drücken.",
- stats:[["Dateien","einmal in ~11 s indiziert. Danach durchsucht jeder Tastendruck alle in unter 0,3 s.<sup>1</sup>"],["Bereiche","pro Tab, in jedem Raster, das du willst"],["","portables Zip. Entpacken, starten, fertig."],["Tastenbelegungen","gleichzeitig: Windows-Kürzel und Yazi-Tasten"],["Sprachen","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
+ stats:[["Dateien","einmal in ~11 s indiziert. Danach durchsucht jeder Tastendruck alle in unter 0,3 s.<sup>1</sup>"],["Bereiche","pro Tab, in jedem Raster, das du willst"],["","eine Exe. Laden, starten, fertig."],["Tastenbelegungen","gleichzeitig: Windows-Kürzel und Yazi-Tasten"],["Sprachen","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
  tour:["Ein geführter Flug","Alles, was der Explorer kann. Und alles, was du dir immer von ihm gewünscht hast.","Scroll weiter. Das Fenster rechts ist die echte OwlCommander-Oberfläche, im Browser nachgebaut, und spielt jedes Kapitel vor. Klick jederzeit hinein."],
  ch:[
   ["Tabs und Bereiche, wie du willst","Jeder Tab hat sein eigenes Layout mit bis zu sechs Bereichen. Per Rechtsklick teilst oder schließt du einen Bereich. Tabs lassen sich anheften, umbenennen, einfärben und umsortieren, und deine Sitzung kommt genau so zurück, wie du sie verlassen hast.",["Rechts oder unten teilen per Rechtsklickmenü","Einen Bereich genauso schnell schließen","Angeheftete und eingefärbte Arbeitsbereich-Tabs"],"Rechtsklick → Rechts teilen · Unten teilen · Bereich schließen"],
@@ -1996,27 +2098,27 @@ de:{name:"Deutsch",short:"DE",title:"OwlCommander — scharfe Augen für jede Da
  replay:"Nochmal",pick:"Design wählen",light:"Hell",dark:"Dunkel",
  feat:["Und der Rest des Nests","Kleine Dinge, die dir jeden Tag hundert Klicks sparen."],
  feats:[["Windows-Kontextmenü","Das komplette Explorer-Rechtsklickmenü ist einen Klick entfernt, oder du passt das App-eigene Menü Eintrag für Eintrag an."],["Drag & Drop mit dem Explorer","Dateien aus dem Explorer hereinziehen oder in jede App hinaus. Strg kopiert, Umschalt verschiebt, Alt verknüpft."],["Papierkorb, gleich drin","Den echten Windows-Papierkorb durchsuchen, wiederherstellen und leeren, ohne das Fenster zu verlassen."],["Massenumbenennen & -erstellen","Dutzende Dateien per Muster umbenennen oder eine Pfadliste eintippen und alles auf einmal anlegen."],["Öffnen-mit-Regeln","Lege fest, welche App welche Dateiendung öffnet, mit Regeln im Yazi-Stil."],["Links, richtig gemacht","Symbolische Links, relative symbolische Links und Hardlinks direkt aus der Symbolleiste."],["Ordnergrößen","Sieh, wie groß jeder Ordner wirklich ist, im Hintergrund berechnet, während du stöberst."],["Auswahlmodus","Andere Tools können OwlCommander bitten, eine Datei auszuwählen, ganz im Stil des Yazi-Choosers."],["Shell-Befehle","Führe einen Befehl auf der Auswahl aus. Blockierende laufen als Aufgaben und behalten ihre Ausgabe."],["Sitzung wiederherstellen","Tabs, Bereiche und Pfade öffnen sich genau dort, wo du aufgehört hast."],["Selbst-Update","Wenn eine neue Version erscheint, wird die Eule in der Titelleiste grün. Ein Klick aktualisiert."],["Acht Sprachen","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch und Français, live umschaltbar."]],
- cta:{h2:"Gib ihr fünf Minuten.<br/>Den Rest erledigt die Eule.",steps:[["Herunterladen","Ein portables .zip, <span data-size></span>. Kein Installer, kein Konto."],["Irgendwohin entpacken","Desktop, USB-Stick, <code>D:\\Tools</code>. Die Einstellungen liegen im <code>Data</code>-Ordner daneben."],["OwlCommander.exe starten","Fertig. Zum Entfernen löschst du den Ordner. Es bleibt nichts zurück."]],btn:"OwlCommander herunterladen",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",req:["Windows, 64-Bit (entwickelt und getestet unter Windows 11)","Suchwerkzeuge (fd, rg) eingebaut","SFTP nutzt das OpenSSH von Windows","PDF-Vorschau: optional poppler oder mupdf"]},
+ cta:{h2:"Gib ihr fünf Minuten.<br/>Den Rest erledigt die Eule.",steps:[["Herunterladen","Eine einzige <code>OwlCommander.exe</code>, <span data-size></span>. Kein Installer, kein Konto."],["Lege sie irgendwo ab","Desktop, USB-Stick, <code>D:\\Tools</code>. Die Einstellungen liegen in <code>%APPDATA%</code> — oder nimm das Zip unten für einen <code>Data</code>-Ordner neben der Exe."],["Starten","Fertig. Updates tauschen nur die Exe aus; deine Einstellungen bleiben unangetastet."]],btn:"OwlCommander herunterladen",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"Lieber das portable Paket? Hol dir das .zip (Readme + portable flag)",req:["Windows, 64-Bit (entwickelt und getestet unter Windows 11)","Suchwerkzeuge (fd, rg) eingebaut","SFTP nutzt das OpenSSH von Windows","PDF-Vorschau: optional poppler oder mupdf"]},
  faq:{eyebrow:"Fragen",h2:"Schuhu, wer fragt?",lead:"Kurze Antworten auf das, was man uns zuerst fragt.",qa:[
   ["Ersetzt es den Explorer?","Es arbeitet mit ihm zusammen. Das Windows-Kontextmenü ist einen Klick entfernt, Drag & Drop funktioniert in beide Richtungen mit dem Explorer, und Gelöschtes landet im echten Papierkorb, den du in OwlCommander durchsuchen und wiederherstellen kannst."],
   ["Ich nutze schon Yazi. Fühlt es sich vertraut an?","Sehr. OwlCommander ist von Yazi inspiriert und liest dessen Konfiguration: <code>yazi.toml</code>, <code>keymap.toml</code> und Öffnen-mit-Regeln. <b>h j k l</b>, das <b>g</b>-Präfix, der visuelle Modus und which-key-Hinweise funktionieren neben den üblichen Windows-Kürzeln."],
   ["Was heißt hier „portabel“?","Das Zip enthält <code>OwlCommander.exe</code> und eine <code>portable.flag</code>. Alle Einstellungen und deine Sitzung liegen in einem <code>Data</code>-Ordner neben der Exe. Verschiebst du den Ordner, zieht alles mit. Löschst du ihn, bleibt nichts in AppData zurück."],
   ["Warum ist die Suche so schnell?","Auf NTFS-Laufwerken baut OwlCommander einen Namensindex aus der Master File Table, dieselbe Idee, die Everything so schnell macht. Ein kleiner Hilfsprozess liest ihn mit erhöhten Rechten, während das Hauptfenster eine normale App bleibt, damit Drag & Drop weiter funktioniert."],
-  ["Sendet es etwas über das Netzwerk?","Von sich aus prüft es nur GitHub Releases auf eine neue Version. Gibt es eine, wird die kleine Eule in der Titelleiste grün, und ein Klick aktualisiert. Entfernte Bereiche verbinden sich nur mit Servern, die du hinzufügst."],
+  ["Sendet es etwas über das Netzwerk?","Von sich aus prüft es nur diese Homepage auf eine neue Version (GitHub Releases als Fallback). Gibt es eine, wird die kleine Eule in der Titelleiste grün, und ein Klick tauscht nur die Exe aus — deine Einstellungen bleiben. Entfernte Bereiche verbinden sich nur mit Servern, die du hinzufügst."],
   ["Welche Sprachen gibt es?","Acht: English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch und Français. Umschalten live unter Einstellungen → Verhalten, ohne Neustart."]]},
  foot:["Gebaut mit Rust, GPUI und gpui-component. Inspiriert von Yazi.","Hinweise zu Drittanbietern","<sup>1</sup> Gemessen auf einem Windows-11-x64-Entwicklungsrechner mit drei NTFS-Laufwerken (C: D: E:): 2.527.453 Einträge in etwa 11 s indiziert, die Laufwerke parallel gelesen. Eine Namensabfrage über alle dauert danach 85–270 ms."],
  fab:"Download",
- tips:["Schuhu! Probier mich aus: Doppelklick auf einen Ordner.","Schuhu! Doppelklicke einen Ordner im Fenster.","Drück Strg+F im Fenster. Die Suche ist sofort da.","Rechtsklick auf eine Datei öffnet das Menü.","Datei auswählen und Leertaste für die Schnellansicht.","Probier die Sonne ☀ in der Titelleiste.","13 MB, kein Installer. Komm, nimm mich mit nach Hause! 🦉"]},
+ tips:["Schuhu! Probier mich aus: Doppelklick auf einen Ordner.","Schuhu! Doppelklicke einen Ordner im Fenster.","Drück Strg+F im Fenster. Die Suche ist sofort da.","Rechtsklick auf eine Datei öffnet das Menü.","Datei auswählen und Leertaste für die Schnellansicht.","Probier die Sonne ☀ in der Titelleiste.","22 MB, kein Installer. Komm, nimm mich mit nach Hause! 🦉"]},
 
 fr:{name:"Français",short:"FR",title:"OwlCommander — un regard perçant sur chaque fichier",
  nav:["Visite","Fonctions","Thèmes","FAQ","Télécharger"],
- pill:"Portable pour Windows · <span data-size></span> · on dézippe et c’est parti",
+ pill:"Portable pour Windows · <span data-size></span> · téléchargez et c’est parti",
  h1:["Un regard perçant sur ","chaque fichier."],
- lead:"OwlCommander est un gestionnaire de fichiers pour Windows rendu par le GPU et pensé pour le clavier. Onglets et jusqu’à six volets, recherche sur des disques entiers pendant la frappe, serveurs SFTP et fichiers ZIP qui s’ouvrent comme des dossiers, le tout dans une app qu’il suffit de dézipper et de lancer.",
- dl:"Télécharger pour Windows",dlsub:"v<span data-ver></span> · x64 · .zip portable · <span data-size></span>",tourBtn:"Faire la visite",
+ lead:"OwlCommander est un gestionnaire de fichiers pour Windows rendu par le GPU et pensé pour le clavier. Onglets et jusqu’à six volets, recherche sur des disques entiers pendant la frappe, serveurs SFTP et fichiers ZIP qui s’ouvrent comme des dossiers, le tout dans une app qu’il suffit de télécharger et de lancer.",
+ dl:"Télécharger pour Windows",dlsub:"v<span data-ver></span> · x64 · un seul .exe · <span data-size></span>",tourBtn:"Faire la visite",
  trust:["Sans installation","Sans droits administrateur","Sans compte","Conçu en Rust avec GPUI"],
  hint:"↑ Ce n’est pas une capture d’écran, c’est une réplique vivante : double-cliquez sur les dossiers, faites un clic droit sur un fichier, appuyez sur <kbd>Ctrl F</kbd>, <kbd>Ctrl P</kbd> ou <kbd>Espace</kbd>.",
- stats:[["fichiers","indexés une fois en ~11 s. Ensuite, chaque frappe les parcourt tous en moins de 0,3 s.<sup>1</sup>"],["volets","par onglet, dans la grille de votre choix"],["","zip portable. On dézippe, on lance, c’est fait."],["jeux de touches","en même temps : raccourcis Windows et touches Yazi"],["langues","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
+ stats:[["fichiers","indexés une fois en ~11 s. Ensuite, chaque frappe les parcourt tous en moins de 0,3 s.<sup>1</sup>"],["volets","par onglet, dans la grille de votre choix"],["","un seul exe. On télécharge, on lance, c’est fait."],["jeux de touches","en même temps : raccourcis Windows et touches Yazi"],["langues","English, 中文 (简/繁), 日本語, 한국어, Español, Deutsch, Français"]],
  tour:["Un vol guidé","Tout ce que fait l’Explorateur. Puis tout ce que vous auriez aimé qu’il fasse.","Continuez à faire défiler. La fenêtre de droite est la véritable interface d’OwlCommander, recréée dans votre navigateur, et elle joue chaque chapitre. Cliquez dedans quand vous voulez."],
  ch:[
   ["Onglets et volets, à votre façon","Chaque onglet a sa propre disposition, jusqu’à six volets. Un clic droit pour diviser un volet ou le fermer. Épinglez, renommez, colorez et réordonnez les onglets ; votre session revient exactement comme vous l’avez laissée.",["Diviser à droite ou en bas depuis le menu contextuel","Fermer un volet tout aussi vite","Onglets épinglés et colorés"],"Clic droit → Diviser à droite · Diviser en bas · Fermer le volet"],
@@ -2030,17 +2132,17 @@ fr:{name:"Français",short:"FR",title:"OwlCommander — un regard perçant sur c
  replay:"Revoir",pick:"Choisir un thème",light:"Clair",dark:"Sombre",
  feat:["Et le reste du nid","De petites choses qui vous épargnent cent clics par jour."],
  feats:[["Menu contextuel Windows","Le menu clic droit complet de l’Explorateur à un clic, ou personnalisez le menu de l’app élément par élément."],["Glisser-déposer avec l’Explorateur","Glissez des fichiers depuis l’Explorateur ou vers n’importe quelle app. Ctrl copie, Maj déplace, Alt crée un lien."],["La Corbeille, à l’intérieur","Parcourez, restaurez et videz la vraie Corbeille de Windows sans quitter la fenêtre."],["Renommer et créer en masse","Renommez des dizaines de fichiers avec un modèle, ou tapez une liste de chemins pour tous les créer d’un coup."],["Règles d’ouverture","Choisissez quelle app ouvre quelle extension, avec des règles à la Yazi."],["Des liens bien faits","Liens symboliques, liens symboliques relatifs et liens physiques, directement depuis la barre d’outils."],["Taille des dossiers","Voyez la taille réelle de chaque dossier, calculée en arrière-plan pendant que vous naviguez."],["Mode sélecteur","Laissez d’autres outils demander à OwlCommander de choisir un fichier, à la manière du chooser de Yazi."],["Commandes shell","Lancez une commande sur la sélection. Les commandes bloquantes tournent comme des tâches et gardent leur sortie."],["Restauration de session","Onglets, volets et chemins se rouvrent exactement là où vous les aviez laissés."],["Mise à jour automatique","Quand une nouvelle version sort, le hibou de la barre de titre devient vert. Un clic pour mettre à jour."],["Huit langues","English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch et Français, changement en direct."]],
- cta:{h2:"Donnez-lui cinq minutes.<br/>Le hibou fera le reste.",steps:[["Télécharger","Un seul .zip portable, <span data-size></span>. Sans installation, sans compte."],["Dézipper où vous voulez","Bureau, clé USB, <code>D:\\Tools</code>. Les paramètres restent dans le dossier <code>Data</code> à côté."],["Lancer OwlCommander.exe","C’est tout. Pour l’enlever, supprimez le dossier. Rien ne reste derrière."]],btn:"Télécharger OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",req:["Windows 64 bits (développé et testé sous Windows 11)","Outils de recherche (fd, rg) intégrés","Le SFTP utilise l’OpenSSH de Windows","Aperçu PDF : poppler ou mupdf en option"]},
+ cta:{h2:"Donnez-lui cinq minutes.<br/>Le hibou fera le reste.",steps:[["Télécharger","Un seul <code>OwlCommander.exe</code>, <span data-size></span>. Sans installation, sans compte."],["Posez-le où vous voulez","Bureau, clé USB, <code>D:\\Tools</code>. Les paramètres vivent dans <code>%APPDATA%</code> — ou prenez le zip ci-dessous pour un dossier <code>Data</code> à côté de l’exe."],["Lancez-le","C’est tout. Les mises à jour ne remplacent que l’exe ; vos paramètres ne sont jamais touchés."]],btn:"Télécharger OwlCommander",sub:"v<span data-ver></span> · Windows x64 · <span data-size></span>",ziplink:"Vous préférez le pack portable ? Prenez le .zip (readme + portable flag)",req:["Windows 64 bits (développé et testé sous Windows 11)","Outils de recherche (fd, rg) intégrés","Le SFTP utilise l’OpenSSH de Windows","Aperçu PDF : poppler ou mupdf en option"]},
  faq:{eyebrow:"Questions",h2:"Hou hou, qui demande ?",lead:"Des réponses courtes aux questions qu’on nous pose en premier.",qa:[
   ["Remplace-t-il l’Explorateur ?","Il travaille à ses côtés. Le menu contextuel de Windows est à un clic, le glisser-déposer fonctionne dans les deux sens avec l’Explorateur, et ce que vous supprimez va dans la vraie Corbeille, que vous pouvez parcourir et restaurer depuis OwlCommander."],
   ["J’utilise déjà Yazi. Vais-je m’y retrouver ?","Tout à fait. OwlCommander s’inspire de Yazi et lit sa configuration : <code>yazi.toml</code>, <code>keymap.toml</code> et les règles d’ouverture. <b>h j k l</b>, le préfixe <b>g</b>, le mode visuel et les indices which-key fonctionnent à côté des raccourcis Windows habituels."],
   ["Que veut dire « portable » ici ?","Le zip contient <code>OwlCommander.exe</code> et un <code>portable.flag</code>. Tous les paramètres et votre session vivent dans un dossier <code>Data</code> à côté de l’exe. Déplacez le dossier et tout suit. Supprimez-le et rien ne reste dans AppData."],
   ["Pourquoi la recherche est-elle si rapide ?","Sur les disques NTFS, OwlCommander construit un index de noms à partir de la Master File Table, la même idée qui rend Everything instantané. Un petit processus auxiliaire le lit avec des droits élevés tandis que la fenêtre principale reste une app normale, si bien que le glisser-déposer continue de fonctionner."],
-  ["Envoie-t-il quoi que ce soit sur le réseau ?","De lui-même, il vérifie seulement GitHub Releases pour trouver une nouvelle version. Quand il y en a une, le petit hibou de la barre de titre devient vert, et un clic met à jour. Les volets distants ne se connectent qu’aux serveurs que vous ajoutez."],
+  ["Envoie-t-il quoi que ce soit sur le réseau ?","De lui-même, il vérifie seulement cette page pour trouver une nouvelle version (GitHub Releases en repli). Quand il y en a une, le petit hibou de la barre de titre devient vert, et un clic ne remplace que l’exe — vos paramètres restent en place. Les volets distants ne se connectent qu’aux serveurs que vous ajoutez."],
   ["Quelles langues sont disponibles ?","Huit : English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch et Français. Changez-les en direct dans Paramètres → Comportement, sans redémarrer."]]},
  foot:["Conçu avec Rust, GPUI et gpui-component. Inspiré par Yazi.","Mentions tierces","<sup>1</sup> Mesuré sur une machine de développement Windows 11 x64 avec trois disques NTFS (C: D: E:) : 2 527 453 entrées indexées en environ 11 s en lisant les disques en parallèle. Une recherche de nom sur l’ensemble prend ensuite 85 à 270 ms."],
  fab:"Télécharger",
- tips:["Hou hou ! Essayez-moi : double-cliquez sur un dossier.","Hou hou ! Double-cliquez sur un dossier dans la fenêtre.","Appuyez sur Ctrl+F dans la fenêtre. La recherche est instantanée.","Clic droit sur un fichier pour ouvrir le menu.","Sélectionnez un fichier et appuyez sur Espace pour le Coup d’œil.","Essayez le soleil ☀ dans la barre de titre.","13 Mo, sans installation. Allez, emmenez-moi chez vous ! 🦉"]},
+ tips:["Hou hou ! Essayez-moi : double-cliquez sur un dossier.","Hou hou ! Double-cliquez sur un dossier dans la fenêtre.","Appuyez sur Ctrl+F dans la fenêtre. La recherche est instantanée.","Clic droit sur un fichier pour ouvrir le menu.","Sélectionnez un fichier et appuyez sur Espace pour le Coup d’œil.","Essayez le soleil ☀ dans la barre de titre.","22 Mo, sans installation. Allez, emmenez-moi chez vous ! 🦉"]},
 };
 const LANGS=["en","zh-CN","zh-TW","ja","ko","es","de","fr"];
 
@@ -2067,8 +2169,8 @@ const SCENES={
   preview(a){a.tab=2;a.T.ap=1;a.nav(a.A,"C:\\Users\\alex\\Pictures",{sel:"aurora-lake.jpg"});a.preview=true;a.render();a.later(1000,()=>a.move(1));a.later(1900,()=>a.act("ql"));},
   keys(a){a.later(500,()=>{a.act("wk");a.later(1500,()=>{a.ovl=null;a.act("gdl");a.later(900,()=>{a.act("palette");a.typeInto("theme",150);});});});},
   themes(a){a.ovl={k:"settings"};a.render();const seq=["forest:light","ocean:dark","pink:light"];
-    seq.forEach((t,i)=>a.later(700+i*1100,()=>{a.setTheme(t);paintOwl(t);a.say(themeName(t));}));
-    a.later(700+seq.length*1100,()=>{a.setTheme(SELECTED);USER_PICKED?paintOwl(SELECTED):unpaintOwl();a.say(themeName(SELECTED));});},
+    seq.forEach((t,i)=>a.later(700+i*1100,()=>{a.setTheme(t);OWL_PAINT=t;a.say(themeName(t));}));
+    a.later(700+seq.length*1100,()=>{a.setTheme(SELECTED);OWL_PAINT=SELECTED;a.say(themeName(SELECTED));});},
   safe(a){a.tab=1;a.T.ap=0;const p=a.A;p.sel=new Set(["build.log","eslint.config.js"]);p.cur="eslint.config.js";a.render();a.later(900,()=>a.act("delete"));a.later(2400,()=>a.doUndo());a.later(3200,()=>{p.sel=new Set(["assets"]);p.cur="assets";a.act("copy");a.T.ap=1;a.render();a.later(500,()=>{a.act("paste");a.ovl={k:"tasks"};a.render();});});},
 };
 let curScene=null,chapterIO=null;
@@ -2077,7 +2179,7 @@ function playScene(id,force){
   $$(".chapter").forEach(c=>c.classList.toggle("on",c.dataset.id===id));
   $("#tourCap").textContent=L().ch[CH_IDS.indexOf(id)][3];
   $("#tourStage").classList.toggle("picking",id==="themes");
-  tour.reset(); tour.setTheme(SELECTED); SCENES[id](tour);
+  tour.reset(); tour.setTheme(SELECTED); OWL_PAINT=SELECTED; SCENES[id](tour);
 }
 function buildChapters(){
   const chk='<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>', d=L();
@@ -2090,7 +2192,7 @@ function buildChapters(){
 function buildFeatures(){$("#featGrid").innerHTML=L().feats.map(([t,p],i)=>`<div class="feat reveal in"><div class="ic">${icp(FEAT_ICONS[i])}</div><h4>${t}</h4><p>${p}</p></div>`).join("");}
 
 /* ---- themes: picker under the tour window; window + owl follow the choice ---- */
-let SELECTED="pure:light", USER_PICKED=false;
+let SELECTED="pure:light", OWL_PAINT=SELECTED;
 function buildPicker(){
   const d=L(), [fam,mode]=SELECTED.split(":");
   $("#themePick").innerHTML=`<div class="tp-head"><b>${d.pick}</b><span class="tp-mode">${["light","dark"].map(m=>`<button data-tmode="${m}" class="${m===mode?"on":""}">${m==="light"?"☀ "+d.light:"☾ "+d.dark}</button>`).join("")}</span></div>
@@ -2100,8 +2202,8 @@ function paintOwl(id){const [,m]=id.split(":"),c=owlColors(resolveTheme(id),m),s
   st.setProperty("--owl-body",c.body);st.setProperty("--owl-wing",c.wing);st.setProperty("--owl-eye",c.eye);st.setProperty("--owl-pupil",c.pupil);st.setProperty("--owl-beak",c.beak);}
 function unpaintOwl(){const st=OWL.el.style;["--owl-body","--owl-wing","--owl-eye","--owl-pupil","--owl-beak"].forEach(k=>st.removeProperty(k));}
 function selectTheme(id,{quiet=false}={}){
-  SELECTED=id; USER_PICKED=true; try{localStorage.setItem("owlcommander.home.theme",id);}catch(e){}
-  hero.setTheme(id); tour.setTheme(id); buildPicker(); paintOwl(id);
+  SELECTED=id; OWL_PAINT=id; try{localStorage.setItem("owlcommander.home.theme",id);}catch(e){}
+  hero.setTheme(id); tour.setTheme(id); buildPicker();
   if(!quiet){
     hoot(themeName(id)+(id.endsWith("dark")?" 🌙":" ☀"));
     doMotion("hop"); setTimeout(()=>doMotion("ruffle"),620);
@@ -2151,6 +2253,7 @@ function starfield(canvas,count){
 /* boot */
 function boot(){
   $$("a[data-dl]").forEach(a=>{ a.href=DOWNLOAD.url; a.setAttribute("download",""); });
+  const zl=$("#zipLink"); if(zl&&DOWNLOAD.zipUrl){ zl.href=DOWNLOAD.zipUrl; }
   $$("[data-owl]").forEach(a=>{a.innerHTML=owlSVG()+"<span>OwlCommander</span>";a.querySelector("svg").style.cssText="width:34px";});
   $("footer .brand svg").style.setProperty("--owl-eye","#faf9f5");
   $(".nav .brand svg").style.cssText="width:34px;--owl-body:currentColor;--owl-wing:currentColor;--owl-eye:#ffc24d;--owl-pupil:#1b1530";
@@ -2184,7 +2287,7 @@ function boot(){
   $$(".reveal").forEach(el=>ro.observe(el));
 
   /* the owl */
-  OWL.el=$("#owl"); OWL.el.insertAdjacentHTML("afterbegin",owlSVG()); OWL.svg=OWL.el.querySelector("svg");
+  OWL.el=$("#owl"); OWL.el.insertAdjacentHTML("afterbegin",`<div class="owl-rot">${owlSVG()}</div>`); OWL.rotEl=OWL.el.querySelector(".owl-rot"); OWL.svg=OWL.rotEl.querySelector("svg");
   OWL.el.addEventListener("click",owlClick);
   requestAnimationFrame(owlFrame); blinkLoop(); setTimeout(idleLoop,4500);
   OWL.el.insertAdjacentHTML("beforeend",'<span class="zz">z</span><span class="zz z2">z</span>');

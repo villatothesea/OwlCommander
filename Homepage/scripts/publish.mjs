@@ -3,7 +3,8 @@
 // page works after deployment (the dev server maps /guide/ instead).
 // Excludes dev-only clutter: _reference/, _probe*.html, _scenes.html,
 // scripts/, node_modules, *.cmd launchers, _strings.txt.
-import { cpSync, mkdirSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { cpSync, copyFileSync, mkdirSync, rmSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,16 +38,78 @@ if (existsSync(guide)) {
   console.warn('warning: docs/guide not found; Support page will 404');
 }
 
-// Release zips ship inside the bundle so DOWNLOAD.url (dist/…) resolves.
+// ---------------------------------------------------------------------------
+// dl/ — bare-exe channel for the download button and the in-app updater
+// (dl/latest.json). Source of truth: the packaged portable folder in dist/
+// matching the crate version (exe + README ship together and stay in sync);
+// artifacts/release-v* serve as an exe-only fallback.
+// ---------------------------------------------------------------------------
 const dist = join(repo, 'dist');
+const cargoToml = join(repo, 'vendor', 'gpui-component', 'examples', 'dock', 'Cargo.toml');
+const crateVer = existsSync(cargoToml)
+  ? (/^\s*version\s*=\s*"([^"]+)"/m.exec(readFileSync(cargoToml, 'utf8')) || [])[1]
+  : null;
+
+const sha256 = p => createHash('sha256').update(readFileSync(p)).digest('hex');
+const candidates = [];
 if (existsSync(dist)) {
-  for (const f of readdirSync(dist)) {
-    if (f.endsWith('.zip')) {
-      mkdirSync(join(out, 'dist'), { recursive: true });
-      cpSync(join(dist, f), join(out, 'dist', f));
-      copied++;
+  for (const d of readdirSync(dist)) {
+    const m = /^OwlCommander-(.+)-portable$/.exec(d);
+    if (!m) continue;
+    const exe = join(dist, d, 'OwlCommander.exe');
+    if (existsSync(exe)) {
+      candidates.push({
+        version: m[1], exe,
+        readme: join(dist, d, 'README.txt'),
+        zip: join(dist, `OwlCommander-${m[1]}-windows-x64-portable.zip`),
+      });
     }
   }
+}
+const art = join(repo, 'artifacts');
+if (existsSync(art)) {
+  for (const d of readdirSync(art)) {
+    const m = /^release-v(.+)$/.exec(d);
+    if (!m) continue;
+    const exe = readdirSync(join(art, d)).find(f => f.endsWith('.exe'));
+    if (exe) candidates.push({ version: m[1], exe: join(art, d, exe) });
+  }
+}
+// Prefer the crate's declared version; among equals, newest exe wins.
+const rel = candidates
+  .sort((a, b) => statSync(b.exe).mtimeMs - statSync(a.exe).mtimeMs)
+  .sort((a, b) => (b.version === crateVer) - (a.version === crateVer))[0];
+
+if (rel) {
+  const dl = join(out, 'dl');
+  mkdirSync(dl, { recursive: true });
+  copyFileSync(rel.exe, join(dl, 'OwlCommander.exe'));
+  const exeHash = sha256(rel.exe);
+  writeFileSync(join(dl, 'OwlCommander.exe.sha256'), `${exeHash}  OwlCommander.exe\n`);
+  const manifest = {
+    version: rel.version,
+    exe_url: 'dl/OwlCommander.exe',
+    exe_size: statSync(join(dl, 'OwlCommander.exe')).size,
+    sha256_url: 'dl/OwlCommander.exe.sha256',
+  };
+  if (rel.readme && existsSync(rel.readme)) {
+    copyFileSync(rel.readme, join(dl, 'README.txt'));
+    manifest.readme_url = 'dl/README.txt';
+    manifest.readme_sha256 = sha256(rel.readme);
+  }
+  writeFileSync(join(dl, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  console.log(`dl/: v${rel.version} (${manifest.exe_size} bytes) from ${rel.exe}`);
+  copied += 3;
+
+  // First-install bundle: only the zip matching the shipped release —
+  // older zips may carry a stray Data/ snapshot.
+  if (rel.zip && existsSync(rel.zip)) {
+    mkdirSync(join(out, 'dist'), { recursive: true });
+    cpSync(rel.zip, join(out, 'dist', `OwlCommander-${rel.version}-windows-x64-portable.zip`));
+    copied++;
+  }
+} else {
+  console.warn('warning: no release exe found; dl/ skipped');
 }
 
 function size(dir) {
