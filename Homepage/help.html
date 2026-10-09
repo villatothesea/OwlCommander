@@ -210,7 +210,6 @@ svg.owl .wing,svg.owl .lid{display:none}
 .ow .wtab{position:relative;height:32px;min-width:112px;max-width:220px;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-radius:8px 8px 0 0;color:var(--o-muted);font-size:12.5px;cursor:default}
 .ow .wtab:hover{background:var(--o-hover);color:var(--o-text)}
 .ow .wtab.active{background:var(--o-toolbar);color:var(--o-text);box-shadow:0 0 0 1px var(--o-border) inset;clip-path:inset(-1px -1px 0 -1px)}
-.ow .wtab .tint{width:3px;height:14px;border-radius:2px;flex:0 0 3px;margin-left:-4px}
 .ow .wtab .lbl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ow .wtab .x{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;opacity:0;color:var(--o-muted)}
 .ow .wtab:hover .x,.ow .wtab.active .x{opacity:1}
@@ -1491,9 +1490,10 @@ class OwlApp{
   }
   titlebar(){
     const tabs=this.tabs.map((t,i)=>{const on=i===this.tab;
-      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}"><span class="nb" style="background:${t.tint||"var(--o-accent)"}">${i+1}</span>${ic("pin","s14")}<span class="lbl">${esc(t.title)}</span></div>`;
+      const nb=`<span class="nb" style="background:${t.tint||"var(--o-accent)"};color:${t.tint?"#fff":"var(--o-accent-fg)"}">${i<9?i+1:""}</span>`;
+      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}">${nb}${ic("pin","s14")}<span class="lbl">${esc(t.title)}</span></div>`;
       const label=this.renTab===i?`<input class="tabin" data-tabren="${i}" value="${esc(t.title)}"/>`:`<span class="lbl">${esc(t.title)}</span>`;
-      return `<div class="wtab ${on?"active":""}" data-a="tab" data-i="${i}" title="Alt+${i+1}">${t.tint?`<span class="nb" style="background:${t.tint}">${i+1}</span>`:""}${label}<span class="x" data-a="tabx" data-i="${i}">${ic("x","s12")}</span></div>`;}).join("");
+      return `<div class="wtab ${on?"active":""}" data-a="tab" data-i="${i}" title="Alt+${i+1}">${nb}${label}<span class="x" data-a="tabx" data-i="${i}">${ic("x","s12")}</span></div>`;}).join("");
     return `<div class="titlebar"><div class="wtabs">${tabs}</div><div class="tab-add" data-a="tabadd" title="New tab  Ctrl+T">${ic("plus","s14")}</div><div class="tb-drag"></div>
       <div class="tb-act"><div class="ib owlb" title="OwlCommander">${owlSVG()}</div><div class="ib" data-a="theme" title="Theme">${ic(this.theme.endsWith("dark")?"moon":"sun")}</div><div class="ib" data-a="settings" title="Settings">${ic("sliders")}</div></div>
       <div class="caps"><div>${ic("minus","s14")}</div><div>${ic("square","s12")}</div><div class="close">${ic("x","s14")}</div></div></div>`;
@@ -1964,9 +1964,10 @@ class HelpApp extends OwlApp{
   /* ---------------- titlebar: tabs, owl button, theme, settings ---------------- */
   titlebar(){
     const tabs=this.tabs.map((t,i)=>{const on=i===this.tab;
-      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" draggable="true" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}"><span class="nb" style="background:${t.tint||"var(--o-accent)"}">${i+1}</span>${ic("pin","s14")}<span class="lbl">${esc(t.title)}</span></div>`;
+      const nb=`<span class="nb" style="background:${t.tint||"var(--o-accent)"};color:${t.tint?"#fff":"var(--o-accent-fg)"}">${i<9?i+1:""}</span>`;
+      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" draggable="true" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}">${nb}${ic("pin","s14")}<span class="lbl">${esc(t.title)}</span></div>`;
       const label=this.renTab===i?`<input class="tabin" data-tabren="${i}" value="${esc(t.title)}"/>`:`<span class="lbl">${esc(t.title)}</span>`;
-      return `<div class="wtab ${on?"active":""}" draggable="true" data-a="tab" data-i="${i}" title="Alt+${i+1}">${t.tint?`<span class="nb" style="background:${t.tint}">${i+1}</span>`:""}${label}<span class="x" data-a="tabx" data-i="${i}">${ic("x","s12")}</span></div>`;}).join("");
+      return `<div class="wtab ${on?"active":""}" draggable="true" data-a="tab" data-i="${i}" title="Alt+${i+1}">${nb}${label}<span class="x" data-a="tabx" data-i="${i}">${ic("x","s12")}</span></div>`;}).join("");
     return `<div class="titlebar"><div class="wtabs">${tabs}</div><div class="tab-add" data-a="tabadd" title="New tab  Ctrl+T">${ic("plus","s14")}</div><div class="tb-drag"></div>
       <div class="tb-act"><div class="ib owlb" data-a="owlbtn" title="OwlCommander — open homepage">${owlSVG()}</div><div class="ib" data-a="theme" title="Theme">${ic(this.theme.endsWith("dark")?"moon":"sun")}</div><div class="ib" data-a="settings" title="Settings">${ic("sliders")}</div></div>
       <div class="caps"><div>${ic("minus","s14")}</div><div>${ic("square","s12")}</div><div class="close">${ic("x","s14")}</div></div></div>`;
@@ -2396,7 +2397,7 @@ const GUIDE=[
   d:"<p>Pinned tabs can't be closed by accident (and can't be renamed). They are handy for the places you always keep open. Choose <b>Unpin tab</b> from the same menu to undo it.</p>",where:"Tab menu › Pin tab"},
  {id:"tabs-tint",t:"Color a tab",at:a=>a.root.querySelector(".menu .swatch"),dim:false,prep:a=>{a.reset();a.tabs[1].tint=null;const e=a.root.querySelector('.wtab[data-i="1"]'),q=a.at(e,.5,1);a.ovl={k:"tabmenu",i:1,x:q.x,y:q.y+4};},done:a=>!!a.tabs[1].tint,hint:"Click one of the colored dots",
   b:"Tint a tab so you can spot it at a glance.",
-  d:"<p>A tinted tab also shows its <b>number</b> (the one you press with <kbd class=k>Alt</kbd>). <b>Clear tint</b> removes the color.</p>",where:"Tab menu › Tint"},
+  d:"<p>The tint repaints the tab's <b>number badge</b> — the <kbd class=k>Alt</kbd>+number shortcut that jumps to it. <b>Clear tint</b> removes the color.</p>",where:"Tab menu › Tint"},
  {id:"tabs-dup",t:"Duplicate a tab",at:MI("dup"),dim:false,prep:a=>{a.reset();const e=a.root.querySelector('.wtab[data-i="1"]'),q=a.at(e,.5,1);a.ovl={k:"tabmenu",i:1,x:q.x,y:q.y+4};},done:a=>a.tabs.length>3,hint:"Click “Duplicate tab”",
   b:"Copies the tab with the same folders and layout.",
   d:"<p>The copy opens right next to the original, with the same panes and paths, which is a quick way to branch off a task.</p>",where:"Tab menu › Duplicate tab"},
@@ -2408,7 +2409,7 @@ const GUIDE=[
   d:"<p>You can't close a <b>pinned</b> tab or the <b>last</b> tab. If a tab still has a running task, OwlCommander asks first (<b>Settings › Behavior › Confirm before closing a tab with running tasks</b>).</p>",keys:["Ctrl+W"],where:"Title bar › ×"},
  {id:"tabs-pinned",t:"Pinned tabs",at:TAB(0),prep:a=>a.reset(),
   b:"A pinned tab keeps its number badge and title, marked with a pin. It can't be closed.",
-  d:"<p>Pinned tabs sit at the left and are skipped by <b>Close tab</b>. The badge still shows the Alt+number shortcut; a tinted tab paints it with its color.</p>",where:"Title bar › pinned tab"},
+  d:"<p>Pinned tabs sit at the left and are skipped by <b>Close tab</b>. Every tab shows its <b>Alt+number</b> badge — press it to jump straight there; a tinted tab paints the badge with its color.</p>",where:"Title bar › pinned tab"},
 ]},
 
 {id:"panes",title:"Panes",steps:[
@@ -3064,17 +3065,17 @@ const G10N={
    d:"<p>고정된 탭은 실수로 닫히지 않고 이름도 바꿀 수 없습니다. 항상 열어 둘 곳에 유용합니다. 같은 메뉴에서 <b>Unpin tab</b>을 선택하면 해제됩니다.</p>"}},
  "tabs-tint":{
   "zh-CN":{t:"给标签页上色",b:"给标签页着色，一眼认出来。",hint:"点击任意一个彩色圆点",where:"标签页菜单 › Tint",
-   d:"<p>着色的标签页还会显示它的<b>编号</b>（配合 <kbd class=k>Alt</kbd> 按的那个）。<b>Clear tint</b> 去掉颜色。</p>"},
+   d:"<p>着色会重新粉刷标签页的<b>数字徽标</b>——就是 <kbd class=k>Alt</kbd>+数字 跳转时按的那个。<b>Clear tint</b> 去掉颜色。</p>"},
   "zh-TW":{t:"為索引標籤著色",b:"為標籤著色，一眼認出來。",hint:"點擊任一彩色圓點",where:"標籤功能表 › Tint",
-   d:"<p>著色的標籤還會顯示它的<b>編號</b>（配合 <kbd class=k>Alt</kbd> 按的那個）。<b>Clear tint</b> 移除顏色。</p>"},
+   d:"<p>著色會重新粉刷標籤的<b>數字徽標</b>——就是 <kbd class=k>Alt</kbd>+數字 跳轉時按的那個。<b>Clear tint</b> 移除顏色。</p>"},
   de:{t:"Einen Tab einfärben",b:"Färbe einen Tab, damit du ihn auf den ersten Blick erkennst.",hint:"Klicke einen der farbigen Punkte",where:"Tab-Menü › Tint",
-   d:"<p>Ein gefärbter Tab zeigt auch seine <b>Nummer</b> (die, die du mit <kbd class=k>Alt</kbd> drückst). <b>Clear tint</b> entfernt die Farbe.</p>"},
+   d:"<p>Die Tönung färbt das <b>Nummernbadge</b> des Tabs neu — das <kbd class=k>Alt</kbd>+Zahl-Kürzel, das zu ihm springt. <b>Clear tint</b> entfernt die Farbe.</p>"},
   fr:{t:"Colorer un onglet",b:"Teintez un onglet pour le repérer d'un coup d'œil.",hint:"Cliquez sur un des points colorés",where:"Menu d'onglet › Tint",
-   d:"<p>Un onglet teinté affiche aussi son <b>numéro</b> (celui qu'on tape avec <kbd class=k>Alt</kbd>). <b>Clear tint</b> enlève la couleur.</p>"},
+   d:"<p>La teinte repeint le <b>badge numéroté</b> de l'onglet — le raccourci <kbd class=k>Alt</kbd>+numéro qui y mène. <b>Clear tint</b> enlève la couleur.</p>"},
   ja:{t:"タブに色を付ける",b:"タブに色を付けて一目で見分けられます。",hint:"色付きの点をクリック",where:"タブメニュー › Tint",
-   d:"<p>色付きタブには<b>番号</b>（<kbd class=k>Alt</kbd> と一緒に押す番号）も表示されます。<b>Clear tint</b> で色を消せます。</p>"},
+   d:"<p>色はタブの<b>番号バッジ</b>（<kbd class=k>Alt</kbd>+数字 でジャンプするショートカット）を塗り替えます。<b>Clear tint</b> で色を消せます。</p>"},
   ko:{t:"탭 색상 지정",b:"탭에 색을 입혀 한눈에 알아볼 수 있습니다.",hint:"색상 점 중 하나 클릭",where:"탭 메뉴 › Tint",
-   d:"<p>색이 지정된 탭에는 <b>번호</b>(<kbd class=k>Alt</kbd>와 함께 누르는 번호)도 표시됩니다. <b>Clear tint</b>로 색을 지웁니다.</p>"}},
+   d:"<p>색상은 탭의 <b>번호 배지</b>(<kbd class=k>Alt</kbd>+번호로 이동하는 단축키)를 다시 칠합니다. <b>Clear tint</b>로 색을 지웁니다.</p>"}},
  "tabs-dup":{
   "zh-CN":{t:"复制标签页",b:"以相同的文件夹和布局复制这个标签页。",hint:"点击“Duplicate tab”",where:"标签页菜单 › Duplicate tab",
    d:"<p>副本就开在原标签页旁边，窗格和路径都一样——快速分岔出一个任务的好方法。</p>"},
@@ -3116,17 +3117,17 @@ const G10N={
    d:"<p><b>고정된</b> 탭이나 <b>마지막</b> 탭은 닫을 수 없습니다. 실행 중인 작업이 있는 탭은 먼저 확인합니다(<b>Settings › Behavior › Confirm before closing a tab with running tasks</b>).</p>"}},
  "tabs-pinned":{
   "zh-CN":{t:"固定的标签页",b:"固定的标签页保留数字徽标和标题，并标有图钉。它不能被关闭。",where:"标题栏 › 固定标签页",
-   d:"<p>固定的标签页排在最左，<b>Close tab</b> 会跳过它们。徽标仍然显示 Alt+数字快捷键；上色的标签页会把颜色涂在这里。</p>"},
+   d:"<p>固定的标签页排在最左，<b>Close tab</b> 会跳过它们。每个标签页都显示 <b>Alt+数字</b> 徽标——按下即可直达；上色的标签页会把颜色涂在徽标上。</p>"},
   "zh-TW":{t:"釘選的索引標籤",b:"釘選的標籤保留數字徽標和標題，並標有圖釘。它不能被關閉。",where:"標題列 › 釘選標籤",
-   d:"<p>釘選的標籤排在最左，<b>Close tab</b> 會跳過它們。徽標仍顯示 Alt+數字快速鍵；上色的標籤會把顏色塗在這裡。</p>"},
+   d:"<p>釘選的標籤排在最左，<b>Close tab</b> 會跳過它們。每個標籤都顯示 <b>Alt+數字</b> 徽標——按下即可直達；上色的標籤會把顏色塗在徽標上。</p>"},
   de:{t:"Angeheftete Tabs",b:"Ein angehefteter Tab behält Nummernbadge und Titel, markiert mit einer Nadel. Er kann nicht geschlossen werden.",where:"Titelleiste › angehefteter Tab",
-   d:"<p>Angeheftete Tabs sitzen links und werden von <b>Close tab</b> übersprungen. Das Badge zeigt weiterhin das Alt+Zahl-Kürzel; ein getönter Tab färbt es ein.</p>"},
+   d:"<p>Angeheftete Tabs sitzen links und werden von <b>Close tab</b> übersprungen. Jeder Tab zeigt sein <b>Alt+Zahl</b>-Badge — drücke es, um direkt hinzuspringen; ein getönter Tab färbt das Badge ein.</p>"},
   fr:{t:"Onglets épinglés",b:"Un onglet épinglé garde son badge numéroté et son titre, marqué d'une épingle. Il ne peut pas être fermé.",where:"Barre de titre › onglet épinglé",
-   d:"<p>Les onglets épinglés se placent à gauche et sont ignorés par <b>Close tab</b>. Le badge affiche toujours le raccourci Alt+numéro ; un onglet teinté le colore.</p>"},
+   d:"<p>Les onglets épinglés se placent à gauche et sont ignorés par <b>Close tab</b>. Chaque onglet affiche son badge <b>Alt+numéro</b> — appuyez dessus pour y aller directement ; un onglet teinté colore le badge.</p>"},
   ja:{t:"ピン留めタブ",b:"ピン留めタブは番号バッジとタイトルを保持し、ピンが付きます。閉じることはできません。",where:"タイトルバー › ピン留めタブ",
-   d:"<p>ピン留めタブは左端にあり、<b>Close tab</b> ではスキップされます。バッジには Alt+数字ショートカットが表示され、色付きタブはバッジにその色を使います。</p>"},
+   d:"<p>ピン留めタブは左端にあり、<b>Close tab</b> ではスキップされます。すべてのタブに <b>Alt+数字</b> バッジが表示され、押すとそのタブへジャンプします。色付きタブはバッジにその色を使います。</p>"},
   ko:{t:"고정된 탭",b:"고정된 탭은 핀 표시와 함께 번호 배지와 제목을 유지합니다. 닫을 수 없습니다.",where:"제목 표시줄 › 고정된 탭",
-   d:"<p>고정된 탭은 왼쪽에 위치하고 <b>Close tab</b>에서 건너뜁니다. 배지에는 Alt+숫자 단축키가 계속 표시되고, 색을 입힌 탭은 배지에 그 색을 씁니다.</p>"}},
+   d:"<p>고정된 탭은 왼쪽에 위치하고 <b>Close tab</b>에서 건너뜁니다. 모든 탭에 <b>Alt+숫자</b> 배지가 표시되며, 누르면 바로 이동합니다. 색을 입힌 탭은 배지에 그 색을 씁니다.</p>"}},
  /* ===== panes ===== */
  "panes-what":{
   "zh-CN":{t:"窗格是什么",b:"窗格就是一个文件夹视图。并排放两个，在它们之间复制或移动。",where:"中部区域",
@@ -5093,6 +5094,12 @@ document.addEventListener("click",e=>{
 });
 document.addEventListener("keydown",e=>{
   const a=document.activeElement, tag=a&&a.tagName;
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&/^[1-9]$/.test(e.key)){
+    if(tag==="INPUT"||tag==="TEXTAREA"||(a&&a.isContentEditable))return;
+    const i=+e.key-1;
+    if(APP&&APP.tabs[i]&&!APP.ovl&&APP.tab!==i){APP.tab=i;APP.render();e.preventDefault();}
+    return;
+  }
   if(tag==="INPUT"||tag==="TEXTAREA"||(a&&a.closest&&a.closest("#host"))||e.ctrlKey||e.altKey||e.metaKey) return;
   if(e.key==="ArrowRight"||e.key==="PageDown"){ e.preventDefault(); COACH.next(); }
   else if(e.key==="ArrowLeft"||e.key==="PageUp"){ e.preventDefault(); COACH.prev(); }
