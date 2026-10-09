@@ -732,7 +732,7 @@ const LK={"zh-CN":0,"zh-TW":1,de:2,fr:3,ja:4,ko:5}; /* UIL10N column per lang */
 let LANG="en";
 const T=s=>{const r=UI[s];return r?r[LANG]||s:s;};
 const gt=(s,f)=>{const L=G10N[s.id];const v=L&&L[LANG]&&L[LANG][f];if(typeof v==="function")return v();return v==null?s[f]:v;};
-const chT=c=>{const L=G10N[c.id];const v=typeof L==="string"?L:L&&L[LANG];return v==null?c.title:v;};
+const chT=c=>{const L=GCH[c.id];const v=typeof L==="string"?L:L&&L[LANG];return v==null?c.title:v;};
 const tp=(s,o)=>{let r=T(s);for(const k in o)r=r.replace("{"+k+"}",o[k]);return r;};
 const UI={
  "OwlCommander — Interactive guide":{"zh-CN":"OwlCommander — 交互式指南","zh-TW":"OwlCommander — 互動式指南",de:"OwlCommander — Interaktive Anleitung",fr:"OwlCommander — Guide interactif",ja:"OwlCommander — インタラクティブガイド",ko:"OwlCommander — 대화형 안내서"},
@@ -2867,7 +2867,9 @@ function keyTable(rows){
 
 
 /* guide translations: same language order as the app (zh-CN, zh-TW, de, fr, ja, ko) */
-const G10N={
+/* chapter titles live in their own map: chapter ids collide with step ids
+   (a "panes" step and a "panes" chapter), so they must not share G10N */
+const GCH={
  "start":{"zh-CN":"认识窗口","zh-TW":"認識視窗",de:"Das Fenster",fr:"La fenêtre",ja:"ウィンドウを見る",ko:"창 살펴보기"},
  "tabs":{"zh-CN":"标签页","zh-TW":"索引標籤",de:"Tabs",fr:"Onglets",ja:"タブ",ko:"탭"},
  "panes":{"zh-CN":"窗格","zh-TW":"窗格",de:"Bereiche",fr:"Panneaux",ja:"ペイン",ko:"창"},
@@ -2879,6 +2881,8 @@ const G10N={
  "settings":{"zh-CN":"设置逐项讲解","zh-TW":"設定逐項講解",de:"Einstellungen im Detail",fr:"Paramètres, un par un",ja:"設定を項目ごとに",ko:"설정 항목별 안내"},
  "owl":{"zh-CN":"猫头鹰伴侣","zh-TW":"貓頭鷹伴侶",de:"Der Eulen-Begleiter",fr:"Le compagnon hibou",ja:"フクロウコンパニオン",ko:"올빼미 컴패니언"},
  "keys":{"zh-CN":"键盘速查","zh-TW":"鍵盤速查",de:"Tasten-Referenz",fr:"Référence clavier",ja:"キーボードリファレンス",ko:"키보드 참조"},
+};
+const G10N={
  // @@G10N@@
  "welcome":{
   "zh-CN":{t:"欢迎",b:"这个窗口是 OwlCommander 的<b>可交互复制品</b>。里面的文件夹和文件都是虚构的，随便点。",
