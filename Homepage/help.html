@@ -215,7 +215,8 @@ svg.owl .wing,svg.owl .lid{display:none}
 .ow .wtab .x{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;opacity:0;color:var(--o-muted)}
 .ow .wtab:hover .x,.ow .wtab.active .x{opacity:1}
 .ow .wtab .x:hover{background:var(--o-press);color:var(--o-text)}
-.ow .wtab.pinned{min-width:40px;padding:0 10px}
+.ow .wtab.pinned{min-width:56px;padding:0 12px 0 8px}
+.ow .wtab.pinned .nb{margin-left:0}
 .ow .wtab.renaming .lbl{outline:2px solid var(--o-accent);outline-offset:1px;border-radius:3px;background:var(--o-bg);padding:0 4px;color:var(--o-text)}
 .ow .wtab.drag{opacity:.55;box-shadow:var(--o-shadow-2)}
 .ow .tab-add{width:28px;height:28px;margin:6px 0 0 4px;border-radius:6px;display:grid;place-items:center;color:var(--o-muted)}
@@ -440,6 +441,8 @@ svg.owl .wing,svg.owl .lid{display:none}
 .ow .radio.on{border-color:var(--o-accent)} .ow .radio.on::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--o-accent)}
 .ow .select{height:28px;border:1px solid var(--o-border-strong);border-radius:6px;background:var(--o-bg);display:flex;align-items:center;gap:6px;padding:0 6px 0 10px;font-size:12.5px;width:220px}
 .ow .select .sp{flex:1}
+.ow .select.dis{opacity:.45}
+.ow .seldrop{z-index:6}
 .ow .alert{display:flex;gap:10px;padding:10px 12px;border-radius:8px;font-size:12.5px;align-items:flex-start}
 .ow .alert.warn{background:var(--o-warn-soft);color:var(--o-text)} .ow .alert.warn svg{color:var(--o-warn)}
 .ow .alert.danger{background:var(--o-danger-soft)} .ow .alert.danger svg{color:var(--o-danger)}
@@ -789,7 +792,15 @@ const UIL10N_X={
  "already at the top folder":{"zh-CN":"已经在最顶层文件夹","zh-TW":"已經在最上層資料夾",de:"bereits im obersten Ordner",fr:"déjà dans le dossier racine",ja:"すでに最上位のフォルダーです",ko:"이미 최상위 폴더입니다"},
  "tab duplicated":{"zh-CN":"标签页已复制","zh-TW":"索引標籤已複製",de:"Tab dupliziert",fr:"Onglet dupliqué",ja:"タブを複製しました",ko:"탭이 복제됨"},
  "tab moved":{"zh-CN":"标签页已移动","zh-TW":"索引標籤已移動",de:"Tab verschoben",fr:"Onglet déplacé",ja:"タブを移動しました",ko:"탭이 이동됨"},
- "tab pinned — pinned tabs show just the pin and can't be closed":{"zh-CN":"标签页已固定——固定的标签页只显示图钉且不能关闭","zh-TW":"索引標籤已釘選——釘選的標籤只顯示圖釘且不能關閉",de:"Tab angeheftet — angeheftete Tabs zeigen nur die Nadel und können nicht geschlossen werden",fr:"Onglet épinglé — les onglets épinglés n'affichent que l'épingle et ne peuvent pas être fermés",ja:"タブをピン留めしました — ピン留めタブはピンのみ表示され、閉じられません",ko:"탭이 고정됨 — 고정된 탭은 핀만 표시되며 닫을 수 없습니다"},
+ "tab pinned — pinned tabs can't be closed":{"zh-CN":"标签页已固定——固定的标签页不能关闭","zh-TW":"索引標籤已釘選——釘選的標籤不能關閉",de:"Tab angeheftet — angeheftete Tabs können nicht geschlossen werden",fr:"Onglet épinglé — les onglets épinglés ne peuvent pas être fermés",ja:"タブをピン留めしました — ピン留めタブは閉じられません",ko:"탭이 고정됨 — 고정된 탭은 닫을 수 없습니다"},
+ "System":{"zh-CN":"系统","zh-TW":"系統",de:"System",fr:"Système",ja:"システム",ko:"시스템"},
+ "App soft-delete":{"zh-CN":"应用软删除","zh-TW":"應用程式軟刪除",de:"App-Soft-Deletes",fr:"Suppressions de l'app",ja:"アプリ内削除",ko:"앱 소프트 삭제"},
+ "Original location":{"zh-CN":"原始位置","zh-TW":"原始位置",de:"Ursprünglicher Ort",fr:"Emplacement d'origine",ja:"元の場所",ko:"원래 위치"},
+ "Deleted":{"zh-CN":"删除时间","zh-TW":"刪除時間",de:"Gelöscht",fr:"Supprimé",ja:"削除日時",ko:"삭제됨"},
+ "Filter":{"zh-CN":"筛选","zh-TW":"篩選",de:"Filtern",fr:"Filtrer",ja:"フィルター",ko:"필터"},
+ "Recycle Bin is empty":{"zh-CN":"回收站是空的","zh-TW":"資源回收筒是空的",de:"Der Papierkorb ist leer",fr:"La Corbeille est vide",ja:"ごみ箱は空です",ko:"휴지통이 비어 있습니다"},
+ "Recycle Bin emptied":{"zh-CN":"回收站已清空","zh-TW":"資源回收筒已清空",de:"Papierkorb geleert",fr:"Corbeille vidée",ja:"ごみ箱を空にしました",ko:"휴지통을 비웠습니다"},
+ "Same as CJK":{"zh-CN":"与 CJK 字体相同","zh-TW":"與 CJK 字體相同",de:"Wie CJK",fr:"Comme CJK",ja:"CJK と同じ",ko:"CJK와 동일"},
  "tab unpinned":{"zh-CN":"标签页已取消固定","zh-TW":"索引標籤已取消釘選",de:"Tab gelöst",fr:"Onglet désépinglé",ja:"タブのピン留めを解除しました",ko:"탭 고정 해제됨"},
  "preview pinned — it stays on this file while you move the selection":{"zh-CN":"预览已固定——移动选择时仍停留在此文件","zh-TW":"預覽已釘選——移動選取時仍停留在此檔案",de:"Vorschau angeheftet — sie bleibt bei dieser Datei, während du die Auswahl bewegst",fr:"Aperçu épinglé — il reste sur ce fichier pendant que vous déplacez la sélection",ja:"プレビューをピン留めしました — 選択を移動してもこのファイルに固定されます",ko:"미리보기 고정됨 — 선택을 이동해도 이 파일에 유지됩니다"},
  "preview unpinned":{"zh-CN":"预览已取消固定","zh-TW":"預覽已取消釘選",de:"Vorschau gelöst",fr:"Aperçu désépinglé",ja:"プレビューのピン留めを解除しました",ko:"미리보기 고정 해제됨"},
@@ -1214,7 +1225,7 @@ const FS0=()=>({
     D("Users",[D("alex",[
       D("Desktop",[F("todo.md",2*KB,"2026-10-06 09:12",{md:["# Today","","- [x] Water the plants","- [ ] Send the invoice","- [ ] Try the OwlCommander themes"]}),F("screenshot-2026-10-05.png",612*KB,"2026-10-05 22:01",{art:ART.shot})]),
       D("Documents",[D("Recipes",[F("midnight-ramen.md",3*KB,null,{md:["# Midnight ramen","","1. Boil water","2. Add noodles","3. Stay up late"]})]),F("lease-agreement.pdf",188*KB,"2026-08-14 10:20",{pdf:6}),F("notes.txt",4*KB,null,{md:["Call the dentist on Friday.","Book train tickets."]})]),
-      D("Downloads",[F("OwlCommander-0.1.0-windows-x64-portable.zip",8.7*MB,"2026-10-08 13:44",{zip:true,kids:[F("OwlCommander.exe",22.0*MB),F("help.html",590*KB),F("portable.flag",0),F("README.txt",9*KB,null,{md:["OwlCommander","","Unzip anywhere and run OwlCommander.exe."]})]}),F("font-pack.zip",34*MB,"2026-09-12 18:02",{zip:true,kids:[F("Inter.ttf",800*KB),F("JetBrainsMono.ttf",270*KB)]}),F("travel-itinerary.pdf",420*KB,"2026-09-30 08:12",{pdf:4})]),
+      D("Downloads",[F("OwlCommander-0.1.0-windows-x64-portable.zip",8.7*MB,"2026-10-08 13:44",{zip:true,kids:[F("OwlCommander.exe",22.0*MB),F("portable.flag",0),F("README.txt",9*KB,null,{md:["OwlCommander","","Unzip anywhere and run OwlCommander.exe."]})]}),F("font-pack.zip",34*MB,"2026-09-12 18:02",{zip:true,kids:[F("Inter.ttf",800*KB),F("JetBrainsMono.ttf",270*KB)]}),F("travel-itinerary.pdf",420*KB,"2026-09-30 08:12",{pdf:4})]),
       D("Pictures",[F("aurora-lake.jpg",3.4*MB,"2026-09-28 17:36",{art:ART.aurora}),F("night-forest.jpg",3.1*MB,"2026-09-21 23:10",{art:ART.forest}),F("owl-sketch.png",880*KB,"2026-09-12 10:02",{art:ART.sketch}),F("IMG_2041.JPG",4.2*MB,"2026-08-30 14:20",{art:ART.meadow})]),
       D("Music",[F("lofi-owl.mp3",6.2*MB,"2026-09-02 01:12",{wave:1})])])]),
     D("Windows",[D("System32",[],null,{s:6.2*GB}),D("Fonts",[],null,{s:740*MB})])]},
@@ -1234,8 +1245,9 @@ const FS0=()=>({
       D("Projects",[],"2026-09-03 19:36",{s:18*GB}),D("Stems",[],"2026-09-25 14:50",{s:9.6*GB})],"2026-09-25 18:47"),
     D("Photos",[D("2025",[],null,{s:61*GB}),D("2026",[],null,{s:38*GB})])]}},
  remote:{"nas.local":D("nas.local",[D("volume1",[D("music",[D("Albums",[],"2026-09-20 08:00",{s:38.2*GB}),D("Stems",[],"2026-09-18 22:10",{s:9.6*GB}),F("mixdown-v3.wav",412*MB,"2026-09-30 23:58",{wave:1}),F("mixdown-v2.wav",409*MB,"2026-09-28 01:12",{wave:1}),F("notes.txt",2*KB,"2026-09-28 01:20",{md:["mix notes","","- more air on the pad","- sidechain the bass"]})]),D("photos"),D("backup")])])},
- recycle:[],
+ recycle:[F("holiday-2024.zip",89*MB,"2026-10-03 15:22",{from:"C:\\Users\\alex\\Downloads"}),F("old-resume.docx",46*KB,"2026-10-06 10:11",{from:"C:\\Users\\alex\\Documents"})],
 });
+const FONTS={cjk:["Microsoft YaHei UI","Yu Gothic UI","Malgun Gothic"],latin:["Segoe UI Variable","Segoe UI","Inter"],mono:["Cascadia Mono","Consolas","JetBrains Mono"]};
 const extOf=n=>{const i=n.lastIndexOf(".");return i>0?n.slice(i+1).toLowerCase():"";};
 function fmtSize(b){
   if(b<KB) return `${b} B`; if(b<MB) return `${Math.round(b/KB)} KB`;
@@ -1408,15 +1420,17 @@ class OwlApp{
     if(this.maxH) H=Math.max(460,Math.min(H,Math.round(this.maxH()/z)));
     this.s=z;
     if(ZOOM_OK) this.scaleEl.style.zoom=z; else this.scaleEl.style.transform=`scale(${z})`;
-    Object.assign(this.root.style,{width:W+"px",height:H+"px"});
+    const fz=this.fz||1;
+    Object.assign(this.root.style,{width:Math.round(W/fz)+"px",height:Math.round(H/fz)+"px",zoom:fz!==1?String(fz):""});
     const hh=Math.round(H*z)+"px"; if(this.host.style.height!==hh) this.host.style.height=hh;
-    if(W!==this.W||H!==this.H){this.W=W;this.H=H;if(this.ready)this.render();}
+    if(W!==this._W0||H!==this._H0||fz!==this._fz0){this._W0=W;this._H0=H;this._fz0=fz;this.W=Math.round(W/fz);this.H=Math.round(H/fz);if(this.ready)this.render();}
   }
   reset(noRender){
     this.clear(); if(this.curEl) this.curEl.style.opacity=0;
     this.fs=FS0(); this.tabs=DEFAULT_TABS(); this.tab=2; this.leftOpen=true; this.side="places"; this.preview=false; this.bottom=false;
     this.showHidden=true; this.ovl=null; this.clip=null; this.tasks=[]; this.events=[]; this.msg=""; this.undo=[]; this.redo=[];
-    this.ren=null; this.renTab=null; this.toast=null; this.setTab=0; this.acTab=0;
+    this.sysTrash=[F("setup-old.exe",42*MB,"2026-09-30 12:40",{from:"C:\\Users\\alex\\Downloads"}),F("thumb-cache.db",1.2*MB,"2026-09-29 08:05",{from:"C:\\Users\\alex\\AppData\\Local\\Cache"})];
+    this.ren=null; this.renTab=null; this.toast=null; this.setTab=0; this.acTab=0; this.fz=1;
     if(!noRender) this.render();
   }
   clear(){this.timers.forEach(clearTimeout);this.timers=[];}
@@ -1477,7 +1491,7 @@ class OwlApp{
   }
   titlebar(){
     const tabs=this.tabs.map((t,i)=>{const on=i===this.tab;
-      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}">${t.tint?`<span class="tint" style="background:${t.tint}"></span>`:""}${ic("pin","s14")}</div>`;
+      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}"><span class="nb" style="background:${t.tint||"var(--o-accent)"}">${i+1}</span>${ic("pin","s14")}<span class="lbl">${esc(t.title)}</span></div>`;
       const label=this.renTab===i?`<input class="tabin" data-tabren="${i}" value="${esc(t.title)}"/>`:`<span class="lbl">${esc(t.title)}</span>`;
       return `<div class="wtab ${on?"active":""}" data-a="tab" data-i="${i}" title="Alt+${i+1}">${t.tint?`<span class="nb" style="background:${t.tint}">${i+1}</span>`:""}${label}<span class="x" data-a="tabx" data-i="${i}">${ic("x","s12")}</span></div>`;}).join("");
     return `<div class="titlebar"><div class="wtabs">${tabs}</div><div class="tab-add" data-a="tabadd" title="New tab  Ctrl+T">${ic("plus","s14")}</div><div class="tb-drag"></div>
@@ -1610,6 +1624,11 @@ class OwlApp{
           :(this.events.length?`<div class="evt-day">Today</div>`+this.events.map(e=>`<div class="evt"><span style="color:var(--o-${e.icon==="okc"?"ok":"accent"})">${ic(e.icon)}</span><span class="tx"><b>${esc(e.text)}</b></span><span class="tm">${e.time}</span></div>`).join(""):`<div class="evt-day">No history yet</div>`)}</div></div>`;}
     if(o.k==="wk") return `<div class="ovl" data-a="close"></div><div class="wk surface" style="width:${Math.min(720,W-40)}px"><div class="wk-h"><span class="kbd" style="color:var(--o-accent);font-weight:700">g</span><b>Go to…</b><span class="sp"></span><span class="muted"><span class="kbd">Esc</span> cancel</span></div><div class="wk-grid">${[["h","Home"],["c","Config"],["d","Downloads"],["D","Desktop"],["t","Temp"],["r","Recycle Bin"],["Space","Path…"],["g","Top of list"],["e","Bottom of list"]].map(([k,l])=>`<div><span class="kbd">${k}</span>${l}</div>`).join("")}</div></div>`;
     if(o.k==="help") return `<div class="scrim" data-a="close"></div><div class="dialog surface" style="width:${Math.min(800,W-40)}px;height:${Math.min(520,H-40)}px"><div class="dlg-h">${ic("kbd")}Keyboard shortcuts<span class="sp"></span><span class="xbtn" data-a="close">${ic("x","s14")}</span></div><div class="dlg-b"><table class="tbl"><tr><th>Action</th><th>Windows</th><th>Yazi</th></tr>${[["Open","Enter","l"],["Parent folder","Backspace","h"],["Down / up","↓ ↑","j k"],["Back / forward","Alt ← →","H L"],["Find files","Ctrl F","/"],["Command palette","Ctrl P",":"],["Quick look","Space","Space"],["Rename","F2","r"],["Move to Recycle Bin","Delete","d"],["Copy / paste","Ctrl C / V","y / p"],["Undo","Ctrl Z","u"],["Select all","Ctrl A","Ctrl a"],["Next pane","Tab","Tab"],["New tab","Ctrl T","t"],["Toggle hidden","Ctrl H","."],["Go to…","—","g"]].map(([a,w,y])=>`<tr><td>${a}</td><td><span class="kbd">${w}</span></td><td><span class="kbd">${y}</span></td></tr>`).join("")}</table></div></div>`;
+    if(o.k==="trash"){const w=Math.min(680,W-40),h=Math.min(440,H-40),sys=this.sysTrash||[],app=this.fs.recycle,list=o.tab?app:sys;
+      return `<div class="scrim" data-a="close"></div><div class="dialog surface" style="width:${w}px;height:${h}px"><div class="dlg-h">${ic("trash","s14")}Recycle Bin<span class="sp"></span><span class="xbtn" data-a="close">${ic("x","s14")}</span></div>
+      <div class="dlg-b" style="display:flex;flex-direction:column;gap:10px;padding-top:14px"><div style="display:flex;align-items:center;gap:10px"><span class="seg"><span class="${o.tab?"":"on"}" data-a="trtab" data-i="0">${tUI("System")||"System"} (${sys.length})</span><span class="${o.tab?"on":""}" data-a="trtab" data-i="1">${tUI("App soft-delete")||"App soft-delete"} (${app.length})</span></span><span style="flex:1"></span><input class="input sm" style="width:180px;height:28px" data-in="trash" placeholder="${esc(tUI("Filter")||"Filter")}" spellcheck="false" value="${esc(o.q||"")}"/></div>
+      <div style="flex:1;min-height:0;overflow:auto;border:1px solid var(--o-border);border-radius:6px"><table class="tbl"><tr><th style="width:26px"></th><th>Name</th><th>${tUI("Original location")||"Original location"}</th><th>${tUI("Deleted")||"Deleted"}</th><th style="text-align:right">Size</th></tr><tbody id="trb">${this.trashRows()}</tbody></table></div></div>
+      <div class="dlg-f"><span class="btn sm ghost" data-a="tre" style="color:var(--o-danger)">${tUI("Empty Recycle Bin")||"Empty Recycle Bin"}…</span><span class="sp"></span>${o.sel.size?`<span class="btn sm danger" data-a="trp">${tUI("Delete permanently")||"Delete permanently"}</span><span class="btn sm primary" data-a="trr">${tUI("Restore")||"Restore"}</span>`:`<span class="btn sm" style="opacity:.5">${tUI("Delete permanently")||"Delete permanently"}</span><span class="btn sm primary" style="opacity:.5">${tUI("Restore")||"Restore"}</span>`}</div></div>`;}
     if(o.k==="settings"){const w=Math.min(880,W-40),h=Math.min(600,H-24);
       return `<div class="scrim" data-a="close"></div><div class="fwin surface" style="width:${w}px;height:${h}px"><div class="fw-title">${ic("sliders")}Settings<span class="sp"></span><div class="input sm" style="width:220px;font-weight:400">${ic("search","s14")}<span class="ph">Search settings</span></div><span class="xbtn" data-a="close">${ic("x","s14")}</span></div>
         <div class="fw-body"><div class="set-nav">${[["Appearance","palette"],["Behavior","sliders"],["Menus","menu"],["Keys","kbd"],["Advanced","term"],["About","info"]].map(([l,i],ix)=>`<div class="ni ${this.setTab===ix?"on":""}" data-a="settab" data-i="${ix}">${ic(i)}${l}</div>`).join("")}</div><div class="set-content">${this.settingsPage()}</div></div>
@@ -1646,6 +1665,13 @@ class OwlApp{
     return `<div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 0 10px"><div style="width:64px;height:64px;border-radius:16px;background:var(--o-surface);display:grid;place-items:center;border:1px solid var(--o-border);color:var(--o-text)"><div style="width:42px">${owlSVG()}</div></div><h2 style="margin:12px 0 2px;font-size:18px">OwlCommander</h2><div class="muted mono" style="font-size:12px">${DOWNLOAD.version} · x64 · portable</div><div style="display:flex;gap:8px;margin-top:16px"><span class="btn sm primary">Check for updates</span><span class="btn sm">Third-party notices</span></div></div>`;
   }
   allFiles(){const out=[];const walk=(n,path)=>{for(const k of n.kids||[]){const p=path+"\\"+k.n;out.push({n:k,path,full:p});if(k.dir)walk(k,p);}};for(const d of Object.values(this.fs.drives))walk(d,d.n);return out;}
+  trashRows(){
+    const o=this.ovl; if(!o||o.k!=="trash") return "";
+    const list=o.tab?this.fs.recycle:(this.sysTrash||[]), q=(o.q||"").toLowerCase();
+    const rows=list.map((n,i)=>({n,i})).filter(({n})=>!q||n.n.toLowerCase().includes(q)||(n.from||"").toLowerCase().includes(q));
+    if(!rows.length) return `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">${tUI("Recycle Bin is empty")||"Recycle Bin is empty"}</td></tr>`;
+    return rows.map(({n,i})=>`<tr><td data-a="trrow" data-i="${i}" style="text-align:center"><span class="check ${o.sel.has(n)?"on":""}">${o.sel.has(n)?ic("check","s12"):""}</span></td><td data-a="trrow" data-i="${i}"><span style="display:inline-flex;align-items:center;gap:8px">${fileIcon(n)}${esc(n.n)}</span></td><td class="muted" data-a="trrow" data-i="${i}">${esc(n.from||"")}</td><td class="muted" data-a="trrow" data-i="${i}">${esc(n.when||n.m||"")}</td><td class="mono" style="text-align:right" data-a="trrow" data-i="${i}">${n.dir?"":fmtSize(treeSize(n))}</td></tr>`).join("");
+  }
   searchHits(q){
     if(!q){this.ovl.hits=null;return `<div class="cmd-g">Type to search names across C: D: E:</div>`;}
     const t0=performance.now(), ql=q.toLowerCase();
@@ -1702,7 +1728,7 @@ class OwlApp{
       case "search": this.ovl={k:"search",q:"",ix:0}; break;
       case "keymap": case "wk": this.ovl={k:"wk"}; break;
       case "copypath": this.msg="copied path: "+(p.cur&&p.cur!==".."?this.join(p.path,p.cur):p.path); break;
-      case "recycle": this.msg=`Recycle Bin · ${this.fs.recycle.length} item${this.fs.recycle.length===1?"":"s"}`; break;
+      case "recycle": this.ovl={k:"trash",tab:this.fs.recycle.length?1:0,sel:new Set(),q:""}; break;
       case "empty": this.msg=this.fs.recycle.length?"Empty Recycle Bin asks to confirm first":"Recycle Bin is already empty"; break;
       case "symlink": case "hardlink": case "relsym": this.msg=`${k==="hardlink"?"hard link":k==="relsym"?"relative symlink":"symlink"} created`; break;
       case "bulkc": case "bulkr": case "extract": this.msg={bulkc:"bulk create…",bulkr:"bulk rename…",extract:"extracting…"}[k]; break;
@@ -1750,6 +1776,7 @@ class OwlApp{
   del(){
     const p=this.A,node=this.get(p.path),names=this.selNames(); if(!names.length||!node) return;
     const removed=node.kids.filter(k=>names.includes(k.n)); node.kids=node.kids.filter(k=>!names.includes(k.n));
+    removed.forEach(x=>{x.from=p.path;x.when=new Date().toISOString().slice(0,16).replace("T"," ");});
     this.fs.recycle.push(...removed); this.undo.push({k:"del",path:p.path,nodes:removed});
     const nxt=this.items(p)[0]; p.sel=new Set(nxt?[nxt.n]:[]); p.cur=nxt?nxt.n:null;
     const label=`Moved ${removed.length} item${removed.length>1?"s":""} to Recycle Bin`;
@@ -1816,6 +1843,18 @@ class OwlApp{
         case "settab": this.setTab=+ds.i; this.render(); break;
         case "settheme": e.stopPropagation(); selectTheme(ds.k); break;
         case "undo": this.doUndo(); break;
+        case "trtab": {const o=this.ovl; if(o&&o.k==="trash"){o.tab=+ds.i;o.sel=new Set();} this.render();} break;
+        case "trrow": {const o=this.ovl; if(!o||o.k!=="trash") break; const list=o.tab?this.fs.recycle:this.sysTrash, n=list[+ds.i]; if(n){o.sel.has(n)?o.sel.delete(n):o.sel.add(n);} this.render();} break;
+        case "trr": {const o=this.ovl; if(!o||o.k!=="trash"||!o.sel.size) break; const n0=o.sel.size;
+          if(o.tab){ for(const n of o.sel){const dst=this.get(n.from)||this.get("C:\\Users\\alex"); if(dst){(dst.kids=dst.kids||[]).push(n);}} this.fs.recycle=this.fs.recycle.filter(x=>!o.sel.has(x)); }
+          else this.sysTrash=this.sysTrash.filter(x=>!o.sel.has(x));
+          o.sel=new Set(); this.msg=`restored ${n0} item${n0>1?"s":""}`; this.log(this.msg,"rotate"); this.render();} break;
+        case "trp": {const o=this.ovl; if(!o||o.k!=="trash"||!o.sel.size) break; const n0=o.sel.size;
+          if(o.tab) this.fs.recycle=this.fs.recycle.filter(x=>!o.sel.has(x)); else this.sysTrash=this.sysTrash.filter(x=>!o.sel.has(x));
+          o.sel=new Set(); this.msg=`deleted ${n0} item${n0>1?"s":""} permanently`; this.render();} break;
+        case "tre": {const o=this.ovl; if(!o||o.k!=="trash") break;
+          if(o.tab) this.fs.recycle=[]; else this.sysTrash=[];
+          o.sel=new Set(); this.msg="Recycle Bin emptied"; this.log(this.msg,"trash"); this.render();} break;
         case "toastx": this.toast=null; this.render(); break;
         case "say": this.msg=ds.m; this.render(); break;
       }
@@ -1830,6 +1869,7 @@ class OwlApp{
       const q=pos(e); this.ovl={k:"ctx",x:q.x,y:q.y}; this.render();});
     r.addEventListener("input",e=>{const k=e.target.dataset.in;
       if(k==="filter"){const p=this.T.panes[+e.target.dataset.p];p.filter=e.target.value;this.render();return;}
+      if(k==="trash"){if(this.ovl)this.ovl.q=e.target.value;const l=r.querySelector("#trb");if(l)l.innerHTML=this.trashRows();return;}
       if(!k||!this.ovl) return; this.ovl.q=e.target.value; this.ovl.ix=0; const l=r.querySelector("#spl"); if(l) l.innerHTML=k==="search"?this.searchHits(this.ovl.q):this.palHits(this.ovl.q);
       const ft=r.querySelector(".sfoot"); if(ft) ft.textContent=this.ovl.hits?`${this.ovl.hits.length} results · ${this.ovl.ms} ms`:"Type to search";});
     r.addEventListener("focusout",e=>{ if(e.target.classList&&e.target.classList.contains("tabin")&&this.renTab!=null) setTimeout(()=>{if(this.renTab!=null)this.commitTabRename(e.target.value);},0); });
@@ -1882,7 +1922,7 @@ class OwlApp{
   }
   /* =================== scripted helpers (tour) =================== */
   at(sel,fx=.5,fy=.5){const el=typeof sel==="string"?this.root.querySelector(sel):sel;if(!el)return {x:this.W/2,y:this.H/2};const r=el.getBoundingClientRect(),R=this.root.getBoundingClientRect(),k=this.W/(R.width||this.W);return {x:(r.left-R.left+r.width*fx)*k,y:(r.top-R.top+r.height*fy)*k};}
-  cursor(p,ms=650){const c=this.curEl;c.style.transition=`left ${ms}ms cubic-bezier(.3,.7,.3,1),top ${ms}ms cubic-bezier(.3,.7,.3,1),opacity .25s`;c.style.left=p.x+"px";c.style.top=p.y+"px";c.style.opacity=1;}
+  cursor(p,ms=650){const c=this.curEl,fz=this.fz||1;c.style.transition=`left ${ms}ms cubic-bezier(.3,.7,.3,1),top ${ms}ms cubic-bezier(.3,.7,.3,1),opacity .25s`;c.style.left=p.x*fz+"px";c.style.top=p.y*fz+"px";c.style.opacity=1;}
   click(right){const c=this.curEl;c.classList.remove("clk","rclk");void c.offsetWidth;c.classList.add(right?"rclk":"clk");}
   hideCursor(){this.curEl.style.opacity=0;}
   typeInto(text,ms=130,done){let i=0;const inp=()=>this.root.querySelector(".sp-in input");const step=()=>{const el=inp();if(!el||!this.ovl)return;this.ovl.q=text.slice(0,++i);el.value=this.ovl.q;el.dispatchEvent(new Event("input",{bubbles:true}));if(i<text.length)this.later(ms,step);else if(done)this.later(500,done);};this.later(ms,step);}
@@ -1896,7 +1936,7 @@ class OwlApp{
    ===================================================================== */
 class HelpApp extends OwlApp{
   static cfg0(){return {
-    lang:0,mode:0,accent:0,tabStyle:0,fontSize:13,cjk:0,latin:0,mono:0,density:1,
+    lang:0,mode:0,accent:0,tabStyle:0,fontSize:13,cjk:0,latin:0,latinCjk:0,mono:0,density:1,
     stroke:1,caps:0,folderIcons:0,badge:0,
     owl:0,owlFly:1,owlSpeak:1,owlBar:1,
     click:0,drag:0,mid:0,del:0,confirmClose:1,toast:1,priv:0,restore:1,
@@ -1906,10 +1946,13 @@ class HelpApp extends OwlApp{
     super.reset(true);
     this.pvTab=0; this.pvPin=null; this.cfg=HelpApp.cfg0(); this.pet=false; this.dragTab=null;
     this.theme="pure:light"; this.paintTheme();
-    this.setEdit=false; this.sib=null; this.root.dataset.tabs="0"; this.root.dataset.dens="1"; this.root.dataset.stroke="1";
+    this.setEdit=false; this.sib=null; this.selMenu=null; this.fz=1;
+    const st=this.root.style; st.zoom=""; st.removeProperty("--o-font"); st.removeProperty("--o-mono");
+    this.root.dataset.tabs="0"; this.root.dataset.dens="1"; this.root.dataset.stroke="1"; this.fit();
     if(!noRender) this.render();
   }
   render(){
+    if(!(this.ovl&&this.ovl.k==="settings")) this.selMenu=null;
     /* keep scroll positions of the settings page and the left panel across re-renders */
     const keep=[".set-content",".sidedock .dock-scroll"].map(q=>{const e=this.root.querySelector(q);return e?[q,e.scrollTop,this.setTab,!!this.setEdit,this.side]:null;}).filter(Boolean);
     super.render();
@@ -1921,7 +1964,7 @@ class HelpApp extends OwlApp{
   /* ---------------- titlebar: tabs, owl button, theme, settings ---------------- */
   titlebar(){
     const tabs=this.tabs.map((t,i)=>{const on=i===this.tab;
-      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" draggable="true" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}">${t.tint?`<span class="tint" style="background:${t.tint}"></span>`:""}${ic("pin","s14")}</div>`;
+      if(t.pin) return `<div class="wtab pinned ${on?"active":""}" draggable="true" data-a="tab" data-i="${i}" title="${esc(t.title)}  Alt+${i+1}"><span class="nb" style="background:${t.tint||"var(--o-accent)"}">${i+1}</span>${ic("pin","s14")}<span class="lbl">${esc(t.title)}</span></div>`;
       const label=this.renTab===i?`<input class="tabin" data-tabren="${i}" value="${esc(t.title)}"/>`:`<span class="lbl">${esc(t.title)}</span>`;
       return `<div class="wtab ${on?"active":""}" draggable="true" data-a="tab" data-i="${i}" title="Alt+${i+1}">${t.tint?`<span class="nb" style="background:${t.tint}">${i+1}</span>`:""}${label}<span class="x" data-a="tabx" data-i="${i}">${ic("x","s12")}</span></div>`;}).join("");
     return `<div class="titlebar"><div class="wtabs">${tabs}</div><div class="tab-add" data-a="tabadd" title="New tab  Ctrl+T">${ic("plus","s14")}</div><div class="tb-drag"></div>
@@ -1981,7 +2024,7 @@ class HelpApp extends OwlApp{
   tabDo(k){
     const o=this.ovl; if(!o||o.k!=="tabmenu") return; const i=o.i, t=this.tabs[i]; this.ovl=null; if(!t) return this.render();
     if(k==="rename"&&!t.pin) this.renTab=i;
-    else if(k==="pin"){ t.pin=!t.pin; this.msg=t.pin?"tab pinned — pinned tabs show just the pin and can't be closed":"tab unpinned"; }
+    else if(k==="pin"){ t.pin=!t.pin; this.msg=t.pin?"tab pinned — pinned tabs can't be closed":"tab unpinned"; }
     else if(k==="dup"){ const c=JSON.parse(JSON.stringify({title:t.title,tint:t.tint||null})); c.panes=t.panes.map(p=>pane(p.path,p.cur)); c.ap=t.ap; c.layout=t.layout; this.tabs.splice(i+1,0,c); this.tab=i+1; this.msg="tab duplicated"; }
     else if(k.startsWith("tint:")){ t.tint=k.slice(5); this.msg="tab tinted — tinted tabs show their number"; }
     else if(k==="untint") t.tint=null;
@@ -2067,12 +2110,18 @@ class HelpApp extends OwlApp{
       if(o.k==="tabmenu") return this.tabMenuHTML(o);
       if(o.k==="sib"){ const node=this.get(o.path), kids=((node&&node.kids)||[]).filter(x=>x.dir||x.zip).slice(0,12), cur=o.cur;
         return this.menuHTML2(kids.length?kids.map(k=>({i:"folder",l:esc(k.n),k:this.join(o.path,k.n),chk:k.n===cur})):[{l:"No subfolders",k:"",dis:true}],o.x,o.y,"sibgo"); }
-      if(o.k==="shell") return `<div class="shellbar surface" data-keep="1"><b>:</b><input class="pathin" style="margin:0;border-color:var(--o-border-strong);box-shadow:none" data-sh="1" placeholder="type a shell command — $@ is the selected files" spellcheck="false"/><span class="kbd">Esc</span></div>`;
+      if(o.k==="shell") return `<div class="shellbar surface" data-keep="1"><b>:</b><input class="pathin" style="margin:0;border-color:var(--o-border-strong);box-shadow:none" data-sh="1" placeholder="type a shell command — $@ is the selected files" spellcheck="false"/><span class="kbd">Esc</span><span class="xbtn" data-a="close" title="Close">${ic("x","s14")}</span></div>`;
       if(o.k==="ctx") return this.menuHTML(CTX_ITEMS(this.T.panes.length),o.x,o.y);
     }
     let h=super.overlay();
     if(o&&o.k==="palette"&&o.mode==="spot") h=h.replace('placeholder="Type a command or search..."','placeholder="Jump to…"').replace("&gt; commands","ranked by frecency").replace(">run<",">jump<");
+    if(o&&o.k==="settings"&&this.selMenu) h+=this.selMenuHTML();
     return h;
+  }
+  selMenuHTML(){
+    const o=this.selMenu, list=(this._sl||{})[o.k]||[], c=this.cfg;
+    const mh=list.length*28+8, left=Math.max(4,Math.min(o.x,this.W-250)), top=Math.max(4,Math.min(o.y,this.H-mh-8));
+    return `<div class="menu surface seldrop" style="left:${left}px;top:${top}px">${list.map((l,i)=>`<div class="mi" data-a="seldo" data-v="${i}"><span style="width:14px">${i===c[o.k]?ic("check","s12"):""}</span><span class="l">${esc(l)}</span></div>`).join("")}</div>`;
   }
   menuHTML(items,x,y,keyAttr="ctxdo"){
     return this.menuHTML2(items.map(it=>it?{i:it[0],l:it[1],sc:it[2],k:it[3],dis:it[4]==="noclip"?!this.clip:!!it[4],def:!!it[5]}:null),x,y,keyAttr);
@@ -2112,12 +2161,18 @@ class HelpApp extends OwlApp{
   /* ---------------- settings pages: the six pages of the real Settings window ---------------- */
   applyCfg(k){
     const c=this.cfg, [f]=this.theme.split(":");
-    if(k==="mode") this.setTheme(f+":"+(c.mode===1?"dark":"light"));
+    if(k==="mode") this.setTheme(f+":"+(c.mode===2?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):(c.mode===1?"dark":"light")));
     if(k==="tabStyle") this.root.dataset.tabs=String(c.tabStyle);
     if(k==="density") this.root.dataset.dens=String(c.density);
     if(k==="stroke") this.root.dataset.stroke=String(c.stroke);
     if(k==="hidden") this.showHidden=!!c.hidden;
     if(k==="owl") this.pet=!!c.owl;
+    if(k==="fontSize"){this.fz=c.fontSize/13;this.fit();}
+    if(k==="cjk"||k==="latin"||k==="mono"||k==="latinCjk"){
+      const cjk=FONTS.cjk[c.cjk],lat=c.latinCjk?cjk:FONTS.latin[c.latin];
+      this.root.style.setProperty("--o-font",`"${lat}","Segoe UI","${cjk}",system-ui,sans-serif`);
+      this.root.style.setProperty("--o-mono",`"${FONTS.mono[c.mono]}","${cjk}",monospace`);
+    }
   }
   settingsPage(){
     const t=this.setTab, c=this.cfg, [fam,mode]=this.theme.split(":");
@@ -2125,27 +2180,28 @@ class HelpApp extends OwlApp{
     const grp=(id,hd,inner)=>`<div class="set-group" data-grp="${id}"><div class="gh">${hd}</div>${inner}</div>`;
     const seg=(key,opts)=>`<span class="seg">${opts.map((o,i)=>`<span class="${c[key]===i?"on":""}" data-a="cfg" data-k="${key}" data-v="${i}">${o}</span>`).join("")}</span>`;
     const sw=key=>`<span class="switch ${c[key]?"on":""}" data-a="cfg" data-k="${key}"></span>`;
-    const sel=(key,list,w)=>`<span class="select" ${w?`style="width:${w}px"`:""} data-a="cfgsel" data-k="${key}" data-n="${list.length}">${esc(list[c[key]])}<span class="sp"></span>${ic("chd","s12")}</span>`;
+    const sel=(key,list,w,dis)=>{(this._sl=this._sl||{})[key]=list;return `<span class="select${dis?" dis":""}" ${w?`style="width:${w}px"`:""} data-a="cfgsel" data-k="${key}" data-n="${list.length}">${esc(list[c[key]])}<span class="sp"></span>${ic("chd","s12")}</span>`;};
     const head=(h,d)=>`<h2 class="set-page-h">${h}</h2><p class="set-page-d">${d}</p>`;
     const ghost=(l,id)=>`<span class="btn sm ghost" data-a="say" data-m="${l}: not simulated here" ${id?`data-id="${id}"`:""}>${l}</span>`;
     if(t===0){
       if(this.setEdit) return this.themeEditor();
       const card=f=>{const v=resolveTheme(f.id+":"+mode);return `<div class="theme-card ${f.id===fam?"on":""}" data-a="settheme" data-k="${f.id}:${mode}"><div class="tpv" style="background:${v.bg}"><div class="a" style="background:${v.chrome}"></div><div class="b"><div class="s" style="background:${v.surface}"></div><div class="m">${[70,50,85,40].map((w,i)=>`<i style="width:${w}%;background:${i===1?v.accent:v["border-strong"]}"></i>`).join("")}</div></div></div><div class="tn"><span>${f.name}</span><span class="dots">${["light","dark"].map(m=>{const x=resolveTheme(f.id+":"+m);return `<i class="${f.id===fam&&m===mode?"on":""}" data-a="settheme" data-k="${f.id}:${m}" title="${m}" style="background:${m==="light"?x.bg:x.accent}"></i>`;}).join("")}<a data-a="setedit" data-k="${f.id}:${mode}">Edit</a></span></div></div>`;};
       const langs=["English","简体中文","繁體中文","Deutsch","Français","日本語","한국어"], accents=["Theme default","#2f6bff","#e04680","#0e9f8c","#f26b0f"];
+      c.lang=Math.max(0,LANGS.indexOf(LANG));
       return head("Appearance","Theme, fonts and density. Changes apply immediately.")+
         grp("theme",`Theme<span style="flex:1"></span>${ghost("Import","import")}${ghost("New from current","newcur")}`,`<div class="thgrid" data-row="themes">${FAMILIES.map(card).join("")}</div>`)+
         grp("mode","Mode",row("language","Language","Interface language",sel("lang",langs,150))+
           row("colormode","Color mode","Each theme has a light and a dark variant",seg("mode",["Light","Dark","Follow Windows"]))+
           row("accent","Accent","Seed color of the active variant",`<span style="display:flex;gap:8px;align-items:center">${["#2f6bff","#e04680","#0e9f8c","#f26b0f"].map((x,i)=>`<span class="swatch" data-a="cfg" data-k="accent" data-v="${i+1}" style="background:${x};${c.accent===i+1?"outline:2px solid var(--o-accent);outline-offset:2px":""}"></span>`).join("")}</span>`)+
-          row("tabstyle","Workspace tab style","",seg("tabStyle",["Browser","Segmented","Underline"])))+
+          row("tabstyle","Workspace tab style","",seg("tabStyle",["Tab","Segmented","Underline"])))+
         grp("owl","Owl companion",row("owl-show","Show the owl","The owl announces finished tasks, errors and updates in a speech bubble instead of notification cards.",sw("owl"))+
           row("owl-fly","Fly to where things happen","Lands next to the folder, drive or button the message is about.",sw("owlFly"))+
           row("owl-speak","Speak notifications","Operation results and updates appear in the owl's bubble instead of notification cards.",sw("owlSpeak"))+
           row("owl-bar","Bubble countdown","Show the thin draining bar under the owl's bubble.",sw("owlBar")))+
         grp("fonts","Fonts & size",row("fontsize","Interface size","Minimum 12 px, maximum 22 px",`<span class="stepper"><span data-a="step" data-d="-1">${ic("minus","s12")}</span><b>${c.fontSize} px</b><span data-a="step" data-d="1">${ic("plus","s12")}</span></span>`)+
-          row("cjk","CJK font","Used for Chinese, Japanese and Korean glyphs",sel("cjk",["Microsoft YaHei UI","Yu Gothic UI","Malgun Gothic"],190))+
-          row("latin","Latin font","",sel("latin",["Segoe UI Variable","Segoe UI","Inter"],190))+
-          row("mono","Monospace font","Sizes, dates, paths and code previews",sel("mono",["Cascadia Mono","Consolas","JetBrains Mono"],190))+
+          row("cjk","CJK font","Used for Chinese, Japanese and Korean glyphs",sel("cjk",FONTS.cjk,190))+
+          row("latin","Latin font","",`<span style="display:flex;gap:8px;align-items:center"><span class="check ${c.latinCjk?"on":""}" data-a="cfg" data-k="latinCjk">${c.latinCjk?ic("check","s12"):""}</span><span class="muted" style="font-size:11.5px">Same as CJK</span>${sel("latin",FONTS.latin,190,c.latinCjk)}</span>`)+
+          row("mono","Monospace font","Sizes, dates, paths and code previews",sel("mono",FONTS.mono,190))+
           row("density","List density","Row height 22 / 26 / 32 px",seg("density",["Compact","Default","Comfortable"])));
     }
     if(t===1) return head("Behavior","How clicks, drags, deletes and startup behave.")+
@@ -2200,7 +2256,9 @@ class HelpApp extends OwlApp{
     super.bind();
     const r=this.root, pos=e=>{const b=r.getBoundingClientRect(),k=this.W/(b.width||this.W);return {x:(e.clientX-b.left)*k,y:(e.clientY-b.top)*k};};
     r.addEventListener("click",e=>{
-      const t=e.target.closest("[data-a]"); if(!t) return; const a=t.dataset.a, ds=t.dataset;
+      const t=e.target.closest("[data-a]");
+      if(this.selMenu&&this.ovl&&this.ovl.k==="settings"&&(!t||t.dataset.a!=="seldo"&&t.dataset.a!=="cfgsel")){this.selMenu=null;this.render();return;}
+      if(!t) return; const a=t.dataset.a, ds=t.dataset;
       switch(a){
         case "pvtab": this.pvTab=+ds.i; this.render(); break;
         case "pvpin": {const p=this.A,path=p.cur&&p.cur!==".."?this.join(p.path,p.cur):p.path; this.pvPin=this.pvPin?null:path; this.msg=this.pvPin?"preview pinned — it stays on this file while you move the selection":"preview unpinned"; this.render();} break;
@@ -2210,8 +2268,12 @@ class HelpApp extends OwlApp{
         case "pathedit": {const p=this.T.panes[+ds.p]; this.T.ap=+ds.p; p.pathEdit=true; this.render(); const i=r.querySelector(".pathin"); if(i){i.focus();i.select();}} break;
         case "texp": {e.stopPropagation(); const p=this.T.panes[+ds.p]; p.exp=p.exp||new Set(); p.exp.has(ds.n)?p.exp.delete(ds.n):p.exp.add(ds.n); this.render();} break;
         case "cfg": {const k=ds.k; this.cfg[k]=ds.v!==undefined?+ds.v:(this.cfg[k]?0:1); this.applyCfg(k); if(k==="keysProfile") this.msg="Key profile applies after restart"; this.render();} break;
-        case "cfgsel": {const k=ds.k; this.cfg[k]=(this.cfg[k]+1)%(+ds.n); this.render();} break;
-        case "step": this.cfg.fontSize=clamp(this.cfg.fontSize+(+ds.d),12,22); this.render(); break;
+        case "cfgsel": {if(t.classList.contains("dis")) break; const k=ds.k, l=(this._sl||{})[k]; if(!l) break;
+          if(this.selMenu&&this.selMenu.k===k){this.selMenu=null;this.render();break;}
+          const q=this.at(t,0,1); this.selMenu={k,x:q.x,y:q.y+4}; this.render();} break;
+        case "seldo": {const o=this.selMenu; this.selMenu=null; if(!o) break; const v=+ds.v; this.cfg[o.k]=v;
+          if(o.k==="lang") applyLang(LANGS[v]); else {this.applyCfg(o.k); this.render();}} break;
+        case "step": this.cfg.fontSize=clamp(this.cfg.fontSize+(+ds.d),12,22); this.applyCfg("fontSize"); this.render(); break;
         case "menuon": {const i=+ds.i; this.menuOn[i]=this.menuOn[i]?0:1; this.render();} break;
         case "setedit": e.stopPropagation(); selectTheme(ds.k); this.setEdit=true; this.render(); break;
         case "setback": this.setEdit=false; this.render(); break;
@@ -2239,6 +2301,7 @@ class HelpApp extends OwlApp{
     /* text fields of our own: keep their keys away from the file-list shortcuts */
     r.addEventListener("keydown",e=>{
       const el=e.target; if(!el.dataset) return;
+      if(e.key==="Escape"&&this.selMenu){this.selMenu=null;this.render();e.preventDefault();e.stopPropagation();return;}
       if(el.tagName!=="INPUT"&&!this.ovl){
         const kl=e.key.toLowerCase(), ctrl=e.ctrlKey||e.metaKey;
         if(ctrl&&e.shiftKey&&kl==="o"){ e.preventDefault(); e.stopPropagation(); return this.act("spotter"); }
@@ -2329,7 +2392,7 @@ const GUIDE=[
   b:"Right-click a tab for everything you can do to it.",
   d:"<p>The menu has <b>Rename tab</b>, <b>Pin tab</b> (or <b>Unpin tab</b>), <b>Duplicate tab</b>, <b>Tint</b> with <b>Clear tint</b>, <b>Close tab</b> and <b>Close other tabs</b>. The next steps try a few.</p>",where:"Title bar › a tab (right-click)"},
  {id:"tabs-pin",t:"Pin a tab",at:MI("pin"),dim:false,prep:a=>{a.reset();const e=a.root.querySelector('.wtab[data-i="1"]'),q=a.at(e,.5,1);a.ovl={k:"tabmenu",i:1,x:q.x,y:q.y+4};},done:a=>a.tabs[1]&&a.tabs[1].pin,hint:"Click “Pin tab”",
-  b:"A pinned tab shrinks to just its pin and stays put.",
+  b:"A pinned tab gets a pin marker, keeps its title, and can't be closed.",
   d:"<p>Pinned tabs can't be closed by accident (and can't be renamed). They are handy for the places you always keep open. Choose <b>Unpin tab</b> from the same menu to undo it.</p>",where:"Tab menu › Pin tab"},
  {id:"tabs-tint",t:"Color a tab",at:a=>a.root.querySelector(".menu .swatch"),dim:false,prep:a=>{a.reset();a.tabs[1].tint=null;const e=a.root.querySelector('.wtab[data-i="1"]'),q=a.at(e,.5,1);a.ovl={k:"tabmenu",i:1,x:q.x,y:q.y+4};},done:a=>!!a.tabs[1].tint,hint:"Click one of the colored dots",
   b:"Tint a tab so you can spot it at a glance.",
@@ -2344,8 +2407,8 @@ const GUIDE=[
   b:"Click the <b>×</b> on a tab (it appears on hover for tabs you're not on).",
   d:"<p>You can't close a <b>pinned</b> tab or the <b>last</b> tab. If a tab still has a running task, OwlCommander asks first (<b>Settings › Behavior › Confirm before closing a tab with running tasks</b>).</p>",keys:["Ctrl+W"],where:"Title bar › ×"},
  {id:"tabs-pinned",t:"Pinned tabs",at:TAB(0),prep:a=>a.reset(),
-  b:"This pinned tab shows only its pin. Its color strip (if any) marks it.",
-  d:"<p>Pinned tabs sit at the left, show only an icon, and are skipped by <b>Close tab</b>. Unpinned tabs show their title and a ×.</p>",where:"Title bar › pinned tab"},
+  b:"A pinned tab keeps its number badge and title, marked with a pin. It can't be closed.",
+  d:"<p>Pinned tabs sit at the left and are skipped by <b>Close tab</b>. The badge still shows the Alt+number shortcut; a tinted tab paints it with its color.</p>",where:"Title bar › pinned tab"},
 ]},
 
 {id:"panes",title:"Panes",steps:[
@@ -2426,7 +2489,7 @@ const GUIDE=[
   d:"<p>The <b>globe</b> button on the toolbar opens the connection dialog (host, port, user, key or password). Remote folders list, preview and copy just like local ones.</p>",where:"Places › Remote"},
  {id:"left-other",t:"Recycle Bin and saved searches",at:NAV("Recycle Bin"),prep:a=>a.reset(),
   b:"<b>Other</b> holds the Recycle Bin and your saved searches.",
-  d:"<p>The Recycle Bin opens like a folder: you can browse it, restore items, or <b>Empty Recycle Bin</b> from the <b>Organize</b> menu.</p>",where:"Places › Other"},
+  d:"<p>The Recycle Bin opens as its own window with <b>System</b> and <b>App soft-delete</b> tabs: tick items to restore them or delete them permanently. <b>Empty Recycle Bin</b> is in the <b>Organize</b> menu.</p>",where:"Places › Other"},
  {id:"left-tree",t:"The Tree tab",at:Q(".sidedock .dock-scroll"),prep:a=>{a.reset();a.side="tree";a._p0=a.A.path;},done:a=>a.A.path!==a._p0,hint:"Click any folder in the tree",
   b:"A tree of every drive. It follows the folder you're in and opens it as you go.",
   d:"<p>Click the small arrows to expand a branch; click a name to open it in the active pane. A folder with no subfolders has no arrow.</p>",where:"Left panel › Tree"},
@@ -2658,7 +2721,7 @@ const GUIDE=[
   b:"The seed color of the current variant: focus rings, selection, progress bars.",
   d:"<p>Change it and everything that is highlighted follows. Contrast is checked so text on the accent stays readable.</p>",where:"Settings › Appearance › Mode"},
  {id:"a-tabs",t:"Mode › Workspace tab style",at:SR("tabstyle"),dim:false,prep:a=>openSettings(a,0),done:a=>a.cfg.tabStyle!==0,hint:"Click Segmented or Underline",
-  b:"How the tabs at the top look: <b>Browser</b>, <b>Segmented</b> or <b>Underline</b>.",
+  b:"How the tabs at the top look: <b>Tab</b>, <b>Segmented</b> or <b>Underline</b>.",
   d:"<p>Close Settings to see the tabs change.</p>",where:"Settings › Appearance › Mode"},
  {id:"a-owl",t:"Owl companion › Show the owl",at:SR("owl-show"),dim:false,prep:a=>openSettings(a,0),done:a=>a.cfg.owl===1,hint:"Switch it on",
   b:"An optional owl that announces results in a speech bubble instead of notification cards. Off by default.",
@@ -2680,7 +2743,7 @@ const GUIDE=[
   d:"<p>Only fonts that really contain those characters are offered.</p>",where:"Settings › Appearance › Fonts & size"},
  {id:"a-latin",t:"Fonts & size › Latin font",at:SR("latin"),dim:false,prep:a=>openSettings(a,0),
   b:"The font for letters and numbers in everything except code and paths.",
-  d:"<p>Mixed text uses this font for Latin letters and the CJK font for the rest.</p>",where:"Settings › Appearance › Fonts & size"},
+  d:"<p>Mixed text uses this font for Latin letters and the CJK font for the rest. Tick <b>Same as CJK</b> to use one font for everything.</p>",where:"Settings › Appearance › Fonts & size"},
  {id:"a-mono",t:"Fonts & size › Monospace font",at:SR("mono"),dim:false,prep:a=>openSettings(a,0),
   b:"Used for sizes, dates, paths and code previews.",
   d:"<p>A fixed-width font keeps columns of numbers aligned.</p>",where:"Settings › Appearance › Fonts & size"},
@@ -2987,17 +3050,17 @@ const G10N={
   ko:{t:"탭 메뉴",b:"탭을 마우스 오른쪽 버튼으로 클릭하면 가능한 모든 작업이 보입니다.",hint:"“Projects” 탭을 마우스 오른쪽 버튼으로 클릭",where:"제목 표시줄 › 탭(오른쪽 클릭)",
    d:"<p>메뉴에는 <b>Rename tab</b>, <b>Pin tab</b>(또는 <b>Unpin tab</b>), <b>Duplicate tab</b>, <b>Tint</b>와 <b>Clear tint</b>, <b>Close tab</b>, <b>Close other tabs</b>가 있습니다. 다음 단계에서 몇 가지를 시험합니다.</p>"}},
  "tabs-pin":{
-  "zh-CN":{t:"固定标签页",b:"固定的标签页缩成只有图钉，不会乱动。",hint:"点击“Pin tab”",where:"标签页菜单 › Pin tab",
+  "zh-CN":{t:"固定标签页",b:"固定的标签页会带上图钉标记、保留标题，并且不能被关闭。",hint:"点击“Pin tab”",where:"标签页菜单 › Pin tab",
    d:"<p>固定的标签页不会被误关（也不能重命名）。适合常开的位置。在同一菜单选 <b>Unpin tab</b> 可取消。</p>"},
-  "zh-TW":{t:"釘選索引標籤",b:"釘選的標籤縮成只剩圖釘，不會亂動。",hint:"點擊「Pin tab」",where:"標籤功能表 › Pin tab",
+  "zh-TW":{t:"釘選索引標籤",b:"釘選的標籤會帶上圖釘標記、保留標題，並且不能被關閉。",hint:"點擊「Pin tab」",where:"標籤功能表 › Pin tab",
    d:"<p>釘選的標籤不會被誤關（也不能重新命名）。適合常開的位置。在同一功能表選 <b>Unpin tab</b> 可取消。</p>"},
-  de:{t:"Einen Tab anheften",b:"Ein angehefteter Tab schrumpft auf seine Nadel und bleibt an Ort und Stelle.",hint:"Klicke „Pin tab“",where:"Tab-Menü › Pin tab",
+  de:{t:"Einen Tab anheften",b:"Ein angehefteter Tab bekommt eine Nadel, behält seinen Titel und kann nicht geschlossen werden.",hint:"Klicke „Pin tab“",where:"Tab-Menü › Pin tab",
    d:"<p>Angeheftete Tabs lassen sich nicht versehentlich schließen (und nicht umbenennen). Praktisch für Orte, die immer offen bleiben. Mit <b>Unpin tab</b> im selben Menü lässt es sich rückgängig machen.</p>"},
-  fr:{t:"Épingler un onglet",b:"Un onglet épinglé se réduit à son épingle et reste en place.",hint:"Cliquez sur « Pin tab »",where:"Menu d'onglet › Pin tab",
+  fr:{t:"Épingler un onglet",b:"Un onglet épinglé reçoit une épingle, garde son titre et ne peut pas être fermé.",hint:"Cliquez sur « Pin tab »",where:"Menu d'onglet › Pin tab",
    d:"<p>Les onglets épinglés ne peuvent pas être fermés par accident (ni renommés). Pratique pour les endroits toujours ouverts. Choisissez <b>Unpin tab</b> dans le même menu pour annuler.</p>"},
-  ja:{t:"タブをピン留め",b:"ピン留めしたタブはピンだけに縮み、その場に留まります。",hint:"「Pin tab」をクリック",where:"タブメニュー › Pin tab",
+  ja:{t:"タブをピン留め",b:"ピン留めしたタブにはピンが付き、タイトルを保持し、閉じられなくなります。",hint:"「Pin tab」をクリック",where:"タブメニュー › Pin tab",
    d:"<p>ピン留めタブは誤って閉じられず、名前も変更できません。常に開いておきたい場所に便利です。同じメニューの <b>Unpin tab</b> で解除できます。</p>"},
-  ko:{t:"탭 고정",b:"고정된 탭은 핀만 남기고 제자리를 유지합니다.",hint:"“Pin tab” 클릭",where:"탭 메뉴 › Pin tab",
+  ko:{t:"탭 고정",b:"고정된 탭에는 핀 표시가 붙고 제목을 유지하며 닫을 수 없습니다.",hint:"“Pin tab” 클릭",where:"탭 메뉴 › Pin tab",
    d:"<p>고정된 탭은 실수로 닫히지 않고 이름도 바꿀 수 없습니다. 항상 열어 둘 곳에 유용합니다. 같은 메뉴에서 <b>Unpin tab</b>을 선택하면 해제됩니다.</p>"}},
  "tabs-tint":{
   "zh-CN":{t:"给标签页上色",b:"给标签页着色，一眼认出来。",hint:"点击任意一个彩色圆点",where:"标签页菜单 › Tint",
@@ -3052,18 +3115,18 @@ const G10N={
   ko:{t:"탭 닫기",b:"탭의 <b>×</b>를 클릭합니다(현재 탭이 아닌 경우 마우스를 올려야 표시됨).",hint:"현재 탭의 × 클릭",where:"제목 표시줄 › ×",
    d:"<p><b>고정된</b> 탭이나 <b>마지막</b> 탭은 닫을 수 없습니다. 실행 중인 작업이 있는 탭은 먼저 확인합니다(<b>Settings › Behavior › Confirm before closing a tab with running tasks</b>).</p>"}},
  "tabs-pinned":{
-  "zh-CN":{t:"固定的标签页",b:"这个固定的标签页只显示图钉。它的颜色条（如果有）是它的标记。",where:"标题栏 › 固定标签页",
-   d:"<p>固定的标签页排在最左，只显示图标，<b>Close tab</b> 会跳过它们。未固定的标签页显示标题和 ×。</p>"},
-  "zh-TW":{t:"釘選的索引標籤",b:"這個釘選的標籤只顯示圖釘。它的顏色條（如果有的話）是它的標記。",where:"標題列 › 釘選標籤",
-   d:"<p>釘選的標籤排在最左，只顯示圖示，<b>Close tab</b> 會跳過它們。未釘選的標籤顯示標題和 ×。</p>"},
-  de:{t:"Angeheftete Tabs",b:"Dieser angeheftete Tab zeigt nur seine Nadel. Sein Farbstreifen (falls vorhanden) markiert ihn.",where:"Titelleiste › angehefteter Tab",
-   d:"<p>Angeheftete Tabs sitzen links, zeigen nur ein Symbol und werden von <b>Close tab</b> übersprungen. Nicht angeheftete Tabs zeigen Titel und ×.</p>"},
-  fr:{t:"Onglets épinglés",b:"Cet onglet épinglé n'affiche que son épingle. Sa bande de couleur (le cas échéant) le signale.",where:"Barre de titre › onglet épinglé",
-   d:"<p>Les onglets épinglés se placent à gauche, n'affichent qu'une icône et sont ignorés par <b>Close tab</b>. Les autres affichent leur titre et un ×.</p>"},
-  ja:{t:"ピン留めタブ",b:"このピン留めタブはピンのみを表示します。色ストライプ（あれば）が印です。",where:"タイトルバー › ピン留めタブ",
-   d:"<p>ピン留めタブは左端にあり、アイコンのみを表示し、<b>Close tab</b> ではスキップされます。通常のタブはタイトルと × を表示します。</p>"},
-  ko:{t:"고정된 탭",b:"고정된 탭은 핀만 보여줍니다. 색상 줄(있으면)이 표시입니다.",where:"제목 표시줄 › 고정된 탭",
-   d:"<p>고정된 탭은 왼쪽에 위치하고 아이콘만 보이며 <b>Close tab</b>에서 건너뜁니다. 고정되지 않은 탭은 제목과 ×를 보여줍니다.</p>"}},
+  "zh-CN":{t:"固定的标签页",b:"固定的标签页保留数字徽标和标题，并标有图钉。它不能被关闭。",where:"标题栏 › 固定标签页",
+   d:"<p>固定的标签页排在最左，<b>Close tab</b> 会跳过它们。徽标仍然显示 Alt+数字快捷键；上色的标签页会把颜色涂在这里。</p>"},
+  "zh-TW":{t:"釘選的索引標籤",b:"釘選的標籤保留數字徽標和標題，並標有圖釘。它不能被關閉。",where:"標題列 › 釘選標籤",
+   d:"<p>釘選的標籤排在最左，<b>Close tab</b> 會跳過它們。徽標仍顯示 Alt+數字快速鍵；上色的標籤會把顏色塗在這裡。</p>"},
+  de:{t:"Angeheftete Tabs",b:"Ein angehefteter Tab behält Nummernbadge und Titel, markiert mit einer Nadel. Er kann nicht geschlossen werden.",where:"Titelleiste › angehefteter Tab",
+   d:"<p>Angeheftete Tabs sitzen links und werden von <b>Close tab</b> übersprungen. Das Badge zeigt weiterhin das Alt+Zahl-Kürzel; ein getönter Tab färbt es ein.</p>"},
+  fr:{t:"Onglets épinglés",b:"Un onglet épinglé garde son badge numéroté et son titre, marqué d'une épingle. Il ne peut pas être fermé.",where:"Barre de titre › onglet épinglé",
+   d:"<p>Les onglets épinglés se placent à gauche et sont ignorés par <b>Close tab</b>. Le badge affiche toujours le raccourci Alt+numéro ; un onglet teinté le colore.</p>"},
+  ja:{t:"ピン留めタブ",b:"ピン留めタブは番号バッジとタイトルを保持し、ピンが付きます。閉じることはできません。",where:"タイトルバー › ピン留めタブ",
+   d:"<p>ピン留めタブは左端にあり、<b>Close tab</b> ではスキップされます。バッジには Alt+数字ショートカットが表示され、色付きタブはバッジにその色を使います。</p>"},
+  ko:{t:"고정된 탭",b:"고정된 탭은 핀 표시와 함께 번호 배지와 제목을 유지합니다. 닫을 수 없습니다.",where:"제목 표시줄 › 고정된 탭",
+   d:"<p>고정된 탭은 왼쪽에 위치하고 <b>Close tab</b>에서 건너뜁니다. 배지에는 Alt+숫자 단축키가 계속 표시되고, 색을 입힌 탭은 배지에 그 색을 씁니다.</p>"}},
  /* ===== panes ===== */
  "panes-what":{
   "zh-CN":{t:"窗格是什么",b:"窗格就是一个文件夹视图。并排放两个，在它们之间复制或移动。",where:"中部区域",
@@ -3380,17 +3443,17 @@ const G10N={
    d:"<p>도구 모음의 <b>지구</b> 버튼이 연결 대화 상자(호스트, 포트, 사용자, 키 또는 비밀번호)를 엽니다. 원격 폴더도 로컬처럼 목록 보기, 미리 보기, 복사가 됩니다.</p>"}},
  "left-other":{
   "zh-CN":{t:"回收站和保存的搜索",b:"<b>Other</b> 里放着回收站和你保存的搜索。",where:"Places › Other",
-   d:"<p>回收站像文件夹一样打开：可以浏览、还原条目，或从 <b>Organize</b> 菜单 <b>Empty Recycle Bin</b>。</p>"},
+   d:"<p>回收站以独立窗口打开，含 <b>System</b> 和 <b>App soft-delete</b> 两个页签：勾选条目可以还原或永久删除。<b>Empty Recycle Bin</b> 在 <b>Organize</b> 菜单里。</p>"},
   "zh-TW":{t:"資源回收筒和儲存的搜尋",b:"<b>Other</b> 裡放著資源回收筒和你儲存的搜尋。",where:"Places › Other",
-   d:"<p>資源回收筒像資料夾一樣開啟：可以瀏覽、還原項目，或從 <b>Organize</b> 功能表 <b>Empty Recycle Bin</b>。</p>"},
+   d:"<p>資源回收筒以獨立視窗開啟，含 <b>System</b> 和 <b>App soft-delete</b> 兩個頁籤：勾選項目可以還原或永久刪除。<b>Empty Recycle Bin</b> 在 <b>Organize</b> 功能表裡。</p>"},
   de:{t:"Papierkorb und gespeicherte Suchen",b:"<b>Other</b> enthält den Papierkorb und deine gespeicherten Suchen.",where:"Places › Other",
-   d:"<p>Der Papierkorb öffnet sich wie ein Ordner: Du kannst ihn durchsuchen, Einträge wiederherstellen oder ihn über das <b>Organize</b>-Menü mit <b>Empty Recycle Bin</b> leeren.</p>"},
+   d:"<p>Der Papierkorb öffnet sich als eigenes Fenster mit den Tabs <b>System</b> und <b>App soft-delete</b>: markierte Einträge kannst du wiederherstellen oder endgültig löschen. <b>Empty Recycle Bin</b> liegt im <b>Organize</b>-Menü.</p>"},
   fr:{t:"Corbeille et recherches enregistrées",b:"<b>Other</b> contient la Corbeille et vos recherches enregistrées.",where:"Places › Other",
-   d:"<p>La Corbeille s'ouvre comme un dossier : on peut la parcourir, restaurer des éléments ou la <b>Empty Recycle Bin</b> depuis le menu <b>Organize</b>.</p>"},
+   d:"<p>La Corbeille s'ouvre dans sa propre fenêtre avec les onglets <b>System</b> et <b>App soft-delete</b> : cochez des éléments pour les restaurer ou les supprimer définitivement. <b>Empty Recycle Bin</b> est dans le menu <b>Organize</b>.</p>"},
   ja:{t:"ごみ箱と保存した検索",b:"<b>Other</b> にはごみ箱と保存した検索が入っています。",where:"Places › Other",
-   d:"<p>ごみ箱はフォルダーのように開きます。中を見て、項目を復元したり、<b>Organize</b> メニューから <b>Empty Recycle Bin</b> できます。</p>"},
+   d:"<p>ごみ箱は <b>System</b> と <b>App soft-delete</b> のタブを持つ専用ウィンドウで開きます。項目にチェックを入れて復元するか完全に削除できます。<b>Empty Recycle Bin</b> は <b>Organize</b> メニューにあります。</p>"},
   ko:{t:"휴지통과 저장된 검색",b:"<b>Other</b>에는 휴지통과 저장된 검색이 있습니다.",where:"Places › Other",
-   d:"<p>휴지통은 폴더처럼 열립니다. 둘러보고, 항목을 복원하거나 <b>Organize</b> 메뉴에서 <b>Empty Recycle Bin</b>으로 비울 수 있습니다.</p>"}},
+   d:"<p>휴지통은 <b>System</b>과 <b>App soft-delete</b> 탭이 있는 별도 창으로 열립니다. 항목을 체크해 복원하거나 영구 삭제할 수 있습니다. <b>Empty Recycle Bin</b>은 <b>Organize</b> 메뉴에 있습니다.</p>"}},
  "left-tree":{
   "zh-CN":{t:"Tree 标签页",b:"所有驱动器的树。它跟随你所在的文件夹，边点边展开。",hint:"点击树中任意文件夹",where:"左侧面板 › Tree",
    d:"<p>点小箭头展开分支；点名字在活动窗格中打开它。没有子文件夹的项没有箭头。</p>"},
@@ -4320,17 +4383,17 @@ const G10N={
   ko:{t:"Mode › 강조색",b:"현재 변형의 시드 색상: 포커스 링, 선택, 진행률 막대.",where:"설정 › Appearance › Mode",
    d:"<p>바꾸면 강조 표시되는 모든 것이 따라갑니다. 강조색 위의 텍스트가 읽히도록 대비가 검사됩니다.</p>"}},
  "a-tabs":{
-  "zh-CN":{t:"Mode › 标签页样式",b:"顶部标签页的样子：<b>Browser</b>、<b>Segmented</b> 或 <b>Underline</b>。",hint:"点击 Segmented 或 Underline",where:"设置 › Appearance › Mode",
+  "zh-CN":{t:"Mode › 标签页样式",b:"顶部标签页的样子：<b>Tab</b>、<b>Segmented</b> 或 <b>Underline</b>。",hint:"点击 Segmented 或 Underline",where:"设置 › Appearance › Mode",
    d:"<p>关掉设置窗口看看标签页的变化。</p>"},
-  "zh-TW":{t:"Mode › 標籤樣式",b:"頂部標籤的樣子：<b>Browser</b>、<b>Segmented</b> 或 <b>Underline</b>。",hint:"點擊 Segmented 或 Underline",where:"設定 › Appearance › Mode",
+  "zh-TW":{t:"Mode › 標籤樣式",b:"頂部標籤的樣子：<b>Tab</b>、<b>Segmented</b> 或 <b>Underline</b>。",hint:"點擊 Segmented 或 Underline",where:"設定 › Appearance › Mode",
    d:"<p>關掉設定視窗看看標籤的變化。</p>"},
-  de:{t:"Mode › Tab-Stil",b:"Wie die Tabs oben aussehen: <b>Browser</b>, <b>Segmented</b> oder <b>Underline</b>.",hint:"Klicke Segmented oder Underline",where:"Einstellungen › Appearance › Mode",
+  de:{t:"Mode › Tab-Stil",b:"Wie die Tabs oben aussehen: <b>Tab</b>, <b>Segmented</b> oder <b>Underline</b>.",hint:"Klicke Segmented oder Underline",where:"Einstellungen › Appearance › Mode",
    d:"<p>Schließe die Einstellungen, um die Tab-Änderung zu sehen.</p>"},
-  fr:{t:"Mode › Style d'onglets",b:"L'aspect des onglets en haut : <b>Browser</b>, <b>Segmented</b> ou <b>Underline</b>.",hint:"Cliquez sur Segmented ou Underline",where:"Paramètres › Appearance › Mode",
+  fr:{t:"Mode › Style d'onglets",b:"L'aspect des onglets en haut : <b>Tab</b>, <b>Segmented</b> ou <b>Underline</b>.",hint:"Cliquez sur Segmented ou Underline",where:"Paramètres › Appearance › Mode",
    d:"<p>Fermez les Paramètres pour voir les onglets changer.</p>"},
-  ja:{t:"Mode › タブスタイル",b:"上部のタブの見た目：<b>Browser</b>、<b>Segmented</b>、<b>Underline</b>。",hint:"Segmented か Underline をクリック",where:"設定 › Appearance › Mode",
+  ja:{t:"Mode › タブスタイル",b:"上部のタブの見た目：<b>Tab</b>、<b>Segmented</b>、<b>Underline</b>。",hint:"Segmented か Underline をクリック",where:"設定 › Appearance › Mode",
    d:"<p>設定を閉じるとタブの変化が見られます。</p>"},
-  ko:{t:"Mode › 탭 스타일",b:"상단 탭의 모양: <b>Browser</b>, <b>Segmented</b>, <b>Underline</b>.",hint:"Segmented 또는 Underline 클릭",where:"설정 › Appearance › Mode",
+  ko:{t:"Mode › 탭 스타일",b:"상단 탭의 모양: <b>Tab</b>, <b>Segmented</b>, <b>Underline</b>.",hint:"Segmented 또는 Underline 클릭",where:"설정 › Appearance › Mode",
    d:"<p>설정을 닫으면 탭 변화를 볼 수 있습니다.</p>"}},
  "a-owl":{
   "zh-CN":{t:"猫头鹰伴侣 › 显示猫头鹰",b:"一只可选的猫头鹰，用气泡而不是通知卡片来播报结果。默认关闭。",hint:"打开开关",where:"设置 › Appearance › Owl companion",
@@ -4412,17 +4475,17 @@ const G10N={
    d:"<p>해당 문자를 실제로 포함하는 글꼴만 제공됩니다.</p>"}},
  "a-latin":{
   "zh-CN":{t:"字体与大小 › 拉丁字体",b:"除代码和路径外所有字母数字用的字体。",where:"设置 › Appearance › Fonts & size",
-   d:"<p>混合文字中，拉丁字母用这种字体，其余用 CJK 字体。</p>"},
+   d:"<p>混合文字中，拉丁字母用这种字体，其余用 CJK 字体。勾选<b>与 CJK 字体相同</b>可全部用一种字体。</p>"},
   "zh-TW":{t:"字體與大小 › 拉丁字體",b:"除程式碼和路徑外所有字母數字用的字體。",where:"設定 › Appearance › Fonts & size",
-   d:"<p>混合文字中，拉丁字母用這種字體，其餘用 CJK 字體。</p>"},
+   d:"<p>混合文字中，拉丁字母用這種字體，其餘用 CJK 字體。勾選<b>與 CJK 字體相同</b>可全部用一種字體。</p>"},
   de:{t:"Schriften & Größe › Lateinische Schrift",b:"Die Schrift für Buchstaben und Ziffern in allem außer Code und Pfaden.",where:"Einstellungen › Appearance › Fonts & size",
-   d:"<p>Gemischter Text nutzt diese Schrift für lateinische Buchstaben und die CJK-Schrift für den Rest.</p>"},
+   d:"<p>Gemischter Text nutzt diese Schrift für lateinische Buchstaben und die CJK-Schrift für den Rest. <b>Wie CJK</b> nutzt eine Schrift für alles.</p>"},
   fr:{t:"Polices et taille › Police latine",b:"La police des lettres et chiffres dans tout sauf le code et les chemins.",where:"Paramètres › Appearance › Fonts & size",
-   d:"<p>Le texte mixte utilise cette police pour les lettres latines et la police CJK pour le reste.</p>"},
+   d:"<p>Le texte mixte utilise cette police pour les lettres latines et la police CJK pour le reste. Cochez <b>Comme CJK</b> pour une seule police partout.</p>"},
   ja:{t:"フォントとサイズ › 欧文フォント",b:"コードとパス以外のすべての文字と数字に使うフォント。",where:"設定 › Appearance › Fonts & size",
-   d:"<p>混在するテキストでは、欧文はこのフォント、それ以外は CJK フォントが使われます。</p>"},
+   d:"<p>混在するテキストでは、欧文はこのフォント、それ以外は CJK フォントが使われます。<b>CJK と同じ</b>にすると全体を 1 つのフォントに統一できます。</p>"},
   ko:{t:"글꼴 및 크기 › 라틴 글꼴",b:"코드와 경로를 제외한 모든 글자와 숫자에 쓰이는 글꼴입니다.",where:"설정 › Appearance › Fonts & size",
-   d:"<p>혼합 텍스트는 라틴 문자에 이 글꼴을, 나머지는 CJK 글꼴을 사용합니다.</p>"}},
+   d:"<p>혼합 텍스트는 라틴 문자에 이 글꼴을, 나머지는 CJK 글꼴을 사용합니다. <b>CJK와 동일</b>을 체크하면 전체에 한 글꼴만 사용합니다.</p>"}},
  "a-mono":{
   "zh-CN":{t:"字体与大小 › 等宽字体",b:"用于大小、日期、路径和代码预览。",where:"设置 › Appearance › Fonts & size",
    d:"<p>等宽字体让数字列对齐。</p>"},
