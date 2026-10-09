@@ -83,8 +83,10 @@ flies to a perch next to it first. Key constraints from the design:
   would not fit, with the tail anchored from the same side. The clock stops
   while the pointer is over it; Esc dismisses it.
 - Angry exit: the 16th quick click stomps and says "That's it. I'm out!",
-  then flies out 700 ms later; the "The owl flew off" card is shown once the
-  owl has left, and undelivered messages become toast cards at once.
+  then flies out 700 ms later with the line trailing it, and the line goes
+  when the owl is out of the window. There is no "owl flew off" card (the
+  Settings switch keeps its "turn it back on" note); undelivered messages
+  become toast cards at once.
 - Mood streak is session-local and never persisted; `owl_huffed` is
   persisted and shows a note under the Settings switch until re-enabled.
 - Out of scope for v1 (recorded, not silently dropped): floating ♪/!
@@ -122,8 +124,8 @@ flies to a perch next to it first. Key constraints from the design:
     update button) and on the Drives header; an error stayed at home with
     half-closed eyes and a "+1" chip; the 17-click sequence went calm →
     "Hoo… easy." → "Stop it!" (red eyes) → "That's it. I'm out!" → out of the
-    right edge → "The owl flew off" card, with `owl_companion=false` and
-    `owl_huffed=true` persisted.
+    right edge with the line trailing it and no card afterwards, with
+    `owl_companion=false` and `owl_huffed=true` persisted.
   - Resize: with the owl landed on the left pane's path bar, the window was
     resized 1456×908 → 1100×700 → 1500×950; the owl stayed seated just past
     the `C:` crumb, bubble attached, each time.
