@@ -6,18 +6,17 @@ OwlCommander @VERSION@ - Windows x64 portable
 Contents
   OwlCommander.exe   main program (Geist Mono embedded)
   user guide         https://owlcommander.pages.dev/help
-  portable.flag      empty marker file; keeps settings inside this folder
+
+Single file, always portable
+  The exe is fully self-contained: on first run it creates a Data\ folder
+  beside itself and keeps every setting, session and cache there.
+  Nothing is written to %APPDATA% or the registry — delete the folder
+  and nothing is left behind. A config folder from an older
+  %APPDATA% install is moved into Data\ automatically on first run.
 
 Search
   fd / rg are embedded in the exe; on first search they extract to
-  %APPDATA%\OwlCommander\runtime\search-tools\ (no manual tools\ needed).
-
-Config (portable.flag included, data stays inside the install folder)
-  Data\app-settings.json, Data\session.json etc.
-  Delete the whole folder to wipe config; do not delete only the exe.
-
-Running an exe without portable.flag still uses
-  %APPDATA%\OwlCommander\ (deleting only the exe leaves that folder behind).
+  Data\runtime\search-tools\ (no manual tools\ needed).
 
 Update check
   Settings -> About -> Check for updates
@@ -31,19 +30,18 @@ OwlCommander @VERSION@ - Windows x64 便携版
 
 内容
   OwlCommander.exe   主程序（内嵌 Geist Mono 字体）
-  使用指南             https://owlcommander.pages.dev/help
-  portable.flag      空标记文件：让设置保存在本文件夹内
+  使用指南           https://owlcommander.pages.dev/help
+
+单文件，始终便携
+  exe 完全自包含：首次运行会在自身旁边创建 Data\ 文件夹，
+  所有设置、会话和缓存都保存在其中。
+  不会向 %APPDATA% 或注册表写入任何内容——
+  删除该文件夹即彻底卸载。旧版保存在 %APPDATA% 的配置
+  会在首次运行时自动迁移到 Data\。
 
 搜索
   fd / rg 已内嵌在 exe 中；首次搜索时会解压到
-  %APPDATA%\OwlCommander\runtime\search-tools\（无需手动准备 tools\）。
-
-配置（附带 portable.flag，数据保存在安装文件夹内）
-  Data\app-settings.json、Data\session.json 等。
-  删除整个文件夹即可清除配置；不要只删除 exe。
-
-不带 portable.flag 运行的 exe 仍会使用
-  %APPDATA%\OwlCommander\（只删除 exe 会留下该文件夹）。
+  Data\runtime\search-tools\（无需手动准备 tools\）。
 
 检查更新
   设置 -> 关于 -> 检查更新
@@ -57,19 +55,18 @@ OwlCommander @VERSION@ - Windows x64 免安裝版
 
 內容
   OwlCommander.exe   主程式（內建 Geist Mono 字型）
-  使用指南             https://owlcommander.pages.dev/help
-  portable.flag      空標記檔案：讓設定儲存在本資料夾內
+  使用指南           https://owlcommander.pages.dev/help
+
+單一檔案，永遠免安裝
+  exe 完全自給自足：首次執行時會在自身旁邊建立 Data\ 資料夾，
+  所有設定、工作階段與快取都保存在其中。
+  不會寫入 %APPDATA% 或登錄檔——
+  刪除該資料夾即完全移除。舊版放在 %APPDATA% 的設定
+  會在首次執行時自動搬移到 Data\。
 
 搜尋
   fd / rg 已內嵌在 exe 中；首次搜尋時會解壓縮到
-  %APPDATA%\OwlCommander\runtime\search-tools\（不需手動準備 tools\）。
-
-設定（附帶 portable.flag，資料儲存在安裝資料夾內）
-  Data\app-settings.json、Data\session.json 等。
-  刪除整個資料夾即可清除設定；請勿只刪除 exe。
-
-不帶 portable.flag 執行的 exe 仍會使用
-  %APPDATA%\OwlCommander\（只刪除 exe 會留下該資料夾）。
+  Data\runtime\search-tools\（不需手動準備 tools\）。
 
 檢查更新
   設定 -> 關於 -> 檢查更新
@@ -84,19 +81,18 @@ OwlCommander @VERSION@ - Windows x64 portabel
 Inhalt
   OwlCommander.exe   Hauptprogramm (Geist Mono eingebettet)
   Benutzerhandbuch   https://owlcommander.pages.dev/help
-  portable.flag      leere Markierungsdatei: Einstellungen bleiben in diesem Ordner
+
+Eine Datei, immer portabel
+  Die exe ist vollständig eigenständig: beim ersten Start legt sie einen
+  Data\-Ordner neben sich an und hält alle Einstellungen, Sitzungen und
+  Caches dort. Nichts wird nach %APPDATA% oder in die Registry
+  geschrieben — den Ordner zu löschen entfernt alles. Eine ältere
+  Konfiguration aus %APPDATA% wird beim ersten Start automatisch
+  nach Data\ verschoben.
 
 Suche
   fd / rg sind in der exe eingebettet; bei der ersten Suche werden sie nach
-  %APPDATA%\OwlCommander\runtime\search-tools\ entpackt (kein manuelles
-  tools\ nötig).
-
-Konfiguration (portable.flag enthalten, Daten bleiben im Installationsordner)
-  Data\app-settings.json, Data\session.json usw.
-  Zum Entfernen der Konfiguration den gesamten Ordner löschen - nicht nur die exe.
-
-Ohne portable.flag nutzt die exe weiterhin
-  %APPDATA%\OwlCommander\ (nur die exe zu löschen lässt diesen Ordner zurück).
+  Data\runtime\search-tools\ entpackt (kein manuelles tools\ nötig).
 
 Update-Suche
   Einstellungen -> Info -> Nach Updates suchen
@@ -113,20 +109,17 @@ OwlCommander @VERSION@ - Windows x64 portable
 Contenu
   OwlCommander.exe   programme principal (Geist Mono intégré)
   guide utilisateur  https://owlcommander.pages.dev/help
-  portable.flag      fichier marqueur vide : les réglages restent dans ce dossier
+
+Un seul fichier, toujours portable
+  L'exe est entièrement autonome : au premier lancement il crée un dossier
+  Data\ à côté de lui et y conserve tous les réglages, sessions et caches.
+  Rien n'est écrit dans %APPDATA% ni dans le registre — supprimez le
+  dossier et il ne reste rien. Une configuration héritée de %APPDATA%
+  est automatiquement déplacée dans Data\ au premier lancement.
 
 Recherche
   fd / rg sont intégrés à l'exe ; à la première recherche ils s'extraient dans
-  %APPDATA%\OwlCommander\runtime\search-tools\ (pas besoin de tools\ manuel).
-
-Configuration (portable.flag inclus, les données restent dans le dossier
-  d'installation)
-  Data\app-settings.json, Data\session.json, etc.
-  Supprimez tout le dossier pour effacer la configuration ; ne supprimez pas
-  seulement l'exe.
-
-Sans portable.flag, l'exe utilise toujours
-  %APPDATA%\OwlCommander\ (supprimer seulement l'exe laisse ce dossier derrière).
+  Data\runtime\search-tools\ (pas besoin de tools\ manuel).
 
 Recherche de mises à jour
   Paramètres -> À propos -> Rechercher des mises à jour
@@ -141,21 +134,19 @@ OwlCommander @VERSION@ - Windows x64 ポータブル
 
 内容
   OwlCommander.exe   メインプログラム（Geist Mono 内蔵）
-  ユーザーガイド         https://owlcommander.pages.dev/help
-  portable.flag      空のマーカーファイル：設定をこのフォルダー内に保持します
+  ユーザーガイド     https://owlcommander.pages.dev/help
+
+単一ファイル、常にポータブル
+  exe は完全に自己完結しています：初回起動時に自分の隣に Data\
+  フォルダーを作り、設定・セッション・キャッシュをすべてそこに
+  保存します。%APPDATA% やレジストリには何も書き込みません——
+  フォルダーを消せば何も残りません。以前 %APPDATA% にあった
+  設定は初回起動時に自動で Data\ へ移動されます。
 
 検索
   fd / rg は exe に内蔵されており、初回の検索時に
-  %APPDATA%\OwlCommander\runtime\search-tools\ へ展開されます
+  Data\runtime\search-tools\ へ展開されます
   （tools\ を手動で用意する必要はありません）。
-
-設定（portable.flag 同梱。データはインストールフォルダー内に保持）
-  Data\app-settings.json、Data\session.json など。
-  設定を消すにはフォルダーごと削除してください。exe だけを削除しないこと。
-
-portable.flag が無い状態で exe を実行すると
-  %APPDATA%\OwlCommander\ を使い続けます
-  （exe だけを削除するとそのフォルダーが残ります）。
 
 更新の確認
   設定 -> バージョン情報 -> 更新を確認
@@ -171,21 +162,19 @@ OwlCommander @VERSION@ - Windows x64 포터블
 
 구성
   OwlCommander.exe   메인 프로그램(Geist Mono 내장)
-  사용 설명서          https://owlcommander.pages.dev/help
-  portable.flag      빈 표시 파일: 설정을 이 폴더 안에 보관합니다
+  사용 설명서        https://owlcommander.pages.dev/help
+
+단일 파일, 항상 포터블
+  exe는 완전히 자립형입니다: 첫 실행 시 자신 옆에 Data\ 폴더를 만들고
+  모든 설정, 세션, 캐시를 그곳에 보관합니다.
+  %APPDATA%나 레지스트리에는 아무것도 쓰지 않습니다——
+  폴더를 삭제하면 아무것도 남지 않습니다. 이전에 %APPDATA%에 있던
+  설정은 첫 실행 시 자동으로 Data\로 옮겨집니다.
 
 검색
   fd / rg가 exe에 내장되어 있으며, 첫 검색 시
-  %APPDATA%\OwlCommander\runtime\search-tools\에 자동으로 풀립니다
+  Data\runtime\search-tools\에 자동으로 풀립니다
   (tools\를 수동으로 준비할 필요가 없습니다).
-
-설정(portable.flag 포함 - 데이터는 설치 폴더 안에 유지됨)
-  Data\app-settings.json, Data\session.json 등.
-  설정을 지우려면 폴더 전체를 삭제하세요. exe만 삭제하지 마세요.
-
-portable.flag 없이 exe를 실행하면 계속
-  %APPDATA%\OwlCommander\를 사용합니다
-  (exe만 삭제하면 해당 폴더가 남습니다).
 
 업데이트 확인
   설정 -> 정보 -> 업데이트 확인

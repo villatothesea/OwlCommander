@@ -28,7 +28,8 @@ $zip = Join-Path $dist "OwlCommander-$dispVersion-windows-x64-portable.zip"
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 Copy-Item -LiteralPath $exeSrc -Destination (Join-Path $stage "OwlCommander.exe")
-New-Item -ItemType File -Path (Join-Path $stage "portable.flag") -Force | Out-Null
+# No portable.flag — the exe is always self-contained: state lives in
+# <exe>/Data, so a bare exe dropped anywhere just works.
 
 # Multilingual README, one section per UI language in Lang::ALL order.
 $readmeTemplate = Join-Path $PSScriptRoot "portable-README.txt"
