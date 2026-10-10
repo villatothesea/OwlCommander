@@ -1072,7 +1072,6 @@ function buildLangMenu(){
   $("#langBtn .cur").textContent=L().short;
 }
 function applyLang(code,{save=true}={}){
-  if(hero)hero.render();if(tour)tour.render();
   LANG=I18N[code]?code:"en"; const d=L();
   document.documentElement.lang=LANG; document.title=d.title;
   $$("[data-i]").forEach(el=>{if(el.closest(".ow"))return; const v=getPath(d,el.dataset.i); if(v!=null) el.innerHTML=v;});
@@ -1080,6 +1079,7 @@ function applyLang(code,{save=true}={}){
   $$("[data-size]").forEach(e=>e.textContent=DOWNLOAD.size);
   buildChapters(); buildFeatures(); buildPicker(); buildLangMenu();
   if(curScene) $("#tourCap").textContent=d.ch[CH_IDS.indexOf(curScene)][3];
+  if(hero)hero.render();if(tour)tour.render();
   if(save) try{localStorage.setItem("owlcommander.home.lang",LANG);}catch(e){}
 }
 
