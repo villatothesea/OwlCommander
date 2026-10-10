@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- OwlCommander favicon: opaque cream tile so the mark stays visible on dark browser chrome -->
-  <rect width="512" height="512" rx="112" fill="#faf9f5"/>
-  <g transform="translate(64 64) scale(0.75)"><g transform="translate(0,512) scale(0.1,-0.1)" fill="#141413" stroke="none">
+  <!-- OwlCommander official owl logo. fill=currentColor → light theme dark mark / dark theme light mark -->
+  <g transform="translate(0,512) scale(0.1,-0.1)" fill="currentColor" stroke="none">
     <path d="M894 4775 c-52 -36 -58 -219 -11 -353 l25 -72 -41 2 c-42 3 -42 3
 -45 -35 -6 -72 47 -185 126 -269 l35 -37 -29 -38 c-15 -21 -32 -39 -36 -41 -4
 -2 -8 -10 -8 -17 0 -8 -7 -18 -15 -22 -42 -24 -178 -308 -223 -468 -57 -200
@@ -40,5 +39,5 @@ l-39 -7 16 39 c57 132 58 339 3 389 -26 23 -73 12 -134 -31 -161 -113 -221
 149 65 149 170 0 69 -26 113 -83 138 -49 23 -99 25 -142 6z"/>
     <path d="M3380 3358 c-54 -28 -80 -74 -80 -141 0 -209 298 -226 318 -18 13
 136 -115 221 -238 159z"/>
-  </g></g>
+  </g>
 </svg>
