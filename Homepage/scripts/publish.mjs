@@ -20,7 +20,15 @@ const INCLUDE = [
   'css', 'js', 'i18n', 'assets', 'favicon.ico',
 ];
 
-rmSync(out, { recursive: true, force: true });
+// A preview server may hold _site as its cwd — fall back to emptying
+// the directory instead of removing it when rm hits EPERM/EBUSY.
+try {
+  rmSync(out, { recursive: true, force: true });
+} catch {
+  if (existsSync(out)) {
+    for (const e of readdirSync(out)) rmSync(join(out, e), { recursive: true, force: true });
+  }
+}
 mkdirSync(out, { recursive: true });
 
 let copied = 0;
