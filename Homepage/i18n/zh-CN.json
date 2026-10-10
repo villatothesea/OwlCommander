@@ -366,5 +366,9 @@
   "Tabs close immediately; status chatter no longer becomes toasts.": "页签立即关闭；状态消息不再变成 toast。",
   "Icon and thumbnail caches are bounded; the indexer exits when idle.": "图标和缩略图缓存有上限；索引器空闲时退出。",
   "Fixed a crash on Settings → Keys plus a visual polish pass over fonts, breadcrumbs and dock spacing.": "修复「设置 → 快捷键」页的崩溃，并整体打磨字体、面包屑和停靠栏间距。",
-  "Version display switches to the two-digit patch convention (0.1.01).": "版本号显示切换为两位补丁号约定（0.1.01）。"
+  "Version display switches to the two-digit patch convention (0.1.01).": "版本号显示切换为两位补丁号约定（0.1.01）。",
+  "Tour": "导览",
+  "Themes": "主题",
+  "FAQ": "常见问题",
+  "Download": "下载"
 }

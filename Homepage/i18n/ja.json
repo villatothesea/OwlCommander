@@ -366,5 +366,9 @@
   "Tabs close immediately; status chatter no longer becomes toasts.": "タブは即座に閉じ、ステータス通知がトーストになりません。",
   "Icon and thumbnail caches are bounded; the indexer exits when idle.": "アイコン/サムネイルキャッシュに上限を設け、インデクサーはアイドル時に終了します。",
   "Fixed a crash on Settings → Keys plus a visual polish pass over fonts, breadcrumbs and dock spacing.": "設定 → キー ページのクラッシュを修正し、フォント・パンくず・ドック間隔を全体的に磨きました。",
-  "Version display switches to the two-digit patch convention (0.1.01).": "バージョン表記を 2 桁パッチ番号の規約（0.1.01）に切り替えました。"
+  "Version display switches to the two-digit patch convention (0.1.01).": "バージョン表記を 2 桁パッチ番号の規約（0.1.01）に切り替えました。",
+  "Tour": "ツアー",
+  "Themes": "テーマ",
+  "FAQ": "よくある質問",
+  "Download": "ダウンロード"
 }

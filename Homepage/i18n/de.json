@@ -366,5 +366,9 @@
   "Tabs close immediately; status chatter no longer becomes toasts.": "Tabs schließen sofort; Statusmeldungen werden nicht mehr zu Toasts.",
   "Icon and thumbnail caches are bounded; the indexer exits when idle.": "Icon- und Thumbnail-Caches sind begrenzt; der Indexer beendet sich im Leerlauf.",
   "Fixed a crash on Settings → Keys plus a visual polish pass over fonts, breadcrumbs and dock spacing.": "Absturz auf Einstellungen → Tasten behoben, plus eine visuelle Politur für Schriften, Breadcrumbs und Dock-Abstände.",
-  "Version display switches to the two-digit patch convention (0.1.01).": "Versionsanzeige wechselt zur zweistelligen Patch-Konvention (0.1.01)."
+  "Version display switches to the two-digit patch convention (0.1.01).": "Versionsanzeige wechselt zur zweistelligen Patch-Konvention (0.1.01).",
+  "Tour": "Tour",
+  "Themes": "Designs",
+  "FAQ": "FAQ",
+  "Download": "Download"
 }

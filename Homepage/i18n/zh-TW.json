@@ -366,5 +366,9 @@
   "Tabs close immediately; status chatter no longer becomes toasts.": "頁籤立即關閉；狀態訊息不再變成 toast。",
   "Icon and thumbnail caches are bounded; the indexer exits when idle.": "圖示和縮圖快取有上限；索引器閒置時退出。",
   "Fixed a crash on Settings → Keys plus a visual polish pass over fonts, breadcrumbs and dock spacing.": "修復「設定 → 快速鍵」頁的當機，並整體打磨字型、麵包屑和停駐列間距。",
-  "Version display switches to the two-digit patch convention (0.1.01).": "版本號顯示切換為兩位修補號約定（0.1.01）。"
+  "Version display switches to the two-digit patch convention (0.1.01).": "版本號顯示切換為兩位修補號約定（0.1.01）。",
+  "Tour": "導覽",
+  "Themes": "主題",
+  "FAQ": "常見問題",
+  "Download": "下載"
 }

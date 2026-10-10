@@ -366,5 +366,9 @@
   "Tabs close immediately; status chatter no longer becomes toasts.": "탭이 즉시 닫히고 상태 메시지가 더 이상 토스트가 되지 않습니다.",
   "Icon and thumbnail caches are bounded; the indexer exits when idle.": "아이콘/썸네일 캐시에 상한을 두고 인덱서가 유휴 시 종료됩니다.",
   "Fixed a crash on Settings → Keys plus a visual polish pass over fonts, breadcrumbs and dock spacing.": "설정 → 키 페이지의 충돌을 수정하고 글꼴·이동 경로·도크 간격을 전반적으로 다듬었습니다.",
-  "Version display switches to the two-digit patch convention (0.1.01).": "버전 표시가 두 자리 패치 규약(0.1.01)으로 변경되었습니다."
+  "Version display switches to the two-digit patch convention (0.1.01).": "버전 표시가 두 자리 패치 규약(0.1.01)으로 변경되었습니다.",
+  "Tour": "둘러보기",
+  "Themes": "테마",
+  "FAQ": "자주 묻는 질문",
+  "Download": "다운로드"
 }

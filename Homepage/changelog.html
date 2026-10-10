@@ -13,27 +13,15 @@
 </head>
 <body>
 
-<header class="topbar">
-  <div class="container topbar-inner">
-    <a class="brand" href="index.html">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <span class="brand-name">OwlCommander<small>Windows file commander</small></span>
-    </a>
-    <nav class="nav" aria-label="main nav">
-      <a href="index.html">Home</a>
-      <a href="features.html">Features</a>
-      <a href="interface.html">Interface tour</a>
-      <a href="architecture.html">Architecture</a>
-      <a href="support.html">Support</a>
-      <a href="download.html">Build &amp; download</a>
-    </nav>
-    <div class="topbar-actions">
-      <button class="mode-toggle" type="button" data-mode-toggle aria-label="toggle light/dark mode">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g data-icon="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g><g data-icon="moon"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></g></svg>
-      </button>
-      <a class="btn btn-primary" href="download.html">Get OwlCommander</a>
-    </div>
+<header>
+<nav class="hnav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="index.html" data-owl="nav" data-no-i18n></a>
+    <div class="links"><a href="index.html#tour">Tour</a><a href="index.html#features">Features</a><a href="index.html#ch-themes">Themes</a><a href="index.html#faq">FAQ</a></div>
+    <div class="lang" id="lang"><button class="lang-btn" id="langBtn" aria-haspopup="listbox" aria-expanded="false" title="Language"><svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="cur">EN</span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="lang-menu" id="langMenu" role="listbox"></div></div>
+    <a class="btn btn-amber nav-dl" href="dl/OwlCommander.exe" download><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>Download</span></a>
   </div>
+</nav>
 </header>
 
 <main>
@@ -183,11 +171,34 @@
 
 <script src="js/geo.js"></script>
 <script src="js/i18n-data.js"></script>
+<script src="js/owlbrand.js"></script>
 <script src="js/i18n.js" defer></script>
 <script src="js/icons.js" defer></script>
 <script src="js/site.js" defer></script>
 <script>
 const REDUCED=matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* homepage nav: language menu wired to the dictionary i18n, solid on scroll */
+const LANG_SHORT={"en":"EN","zh-CN":"简","zh-TW":"繁","ja":"日","ko":"한","de":"DE","fr":"FR"};
+document.addEventListener("DOMContentLoaded",()=>{
+  const lang=document.getElementById("lang"),btn=document.getElementById("langBtn"),menu=document.getElementById("langMenu");
+  const buildLangMenu=()=>{
+    const cur=window.owlI18n.savedLang();
+    menu.innerHTML=window.owlI18n.LANGS.map(([c,name])=>`<button role="option" data-lang="${c}" lang="${c}" class="${c===cur?"on":""}" aria-selected="${c===cur}"><span>${name}</span><small>${LANG_SHORT[c]||c}</small></button>`).join("");
+    btn.querySelector(".cur").textContent=LANG_SHORT[cur]||"EN";
+  };
+  const setOpen=o=>{lang.classList.toggle("open",o);btn.setAttribute("aria-expanded",o);};
+  btn.addEventListener("click",e=>{e.stopPropagation();setOpen(!lang.classList.contains("open"));});
+  menu.addEventListener("click",e=>{const b=e.target.closest("[data-lang]");if(!b)return;
+    try{localStorage.setItem("owl-lang",b.dataset.lang);}catch(err){}
+    window.owlI18n.apply(b.dataset.lang);setOpen(false);});
+  document.addEventListener("click",e=>{if(!lang.contains(e.target))setOpen(false);});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape")setOpen(false);});
+  document.addEventListener("owl:langchange",buildLangMenu);
+  buildLangMenu();
+  const nav=document.getElementById("nav");
+  const onScroll=()=>nav.classList.toggle("solid",scrollY>40);
+  addEventListener("scroll",onScroll,{passive:true});onScroll();
+});
 function starfield(canvas,count){
   const ctx=canvas.getContext("2d"); let stars=[],W=0,H=0,shoot=null;
   const size=()=>{const r=canvas.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;canvas.width=W*d;canvas.height=H*d;ctx.setTransform(d,0,0,d,0,0);

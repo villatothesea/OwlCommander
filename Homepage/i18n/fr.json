@@ -366,5 +366,9 @@
   "Tabs close immediately; status chatter no longer becomes toasts.": "Les onglets se ferment immédiatement ; le bavardage de statut ne devient plus des toasts.",
   "Icon and thumbnail caches are bounded; the indexer exits when idle.": "Les caches d'icônes et de vignettes sont bornés ; l'indexeur se ferme au repos.",
   "Fixed a crash on Settings → Keys plus a visual polish pass over fonts, breadcrumbs and dock spacing.": "Correction d'un plantage sur Réglages → Touches et passe de polissage visuel sur les polices, fils d'Ariane et espacements du dock.",
-  "Version display switches to the two-digit patch convention (0.1.01).": "L'affichage de la version passe à la convention de patch à deux chiffres (0.1.01)."
+  "Version display switches to the two-digit patch convention (0.1.01).": "L'affichage de la version passe à la convention de patch à deux chiffres (0.1.01).",
+  "Tour": "Visite",
+  "Themes": "Thèmes",
+  "FAQ": "FAQ",
+  "Download": "Télécharger"
 }
