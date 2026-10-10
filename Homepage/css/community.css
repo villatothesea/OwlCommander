@@ -15,6 +15,39 @@
 .star-sect .section-label { color: #e4a11b; }
 .star-sect .star-intro { margin: -8px 0 24px; color: #b9b4a8; }
 
+/* ---------- changelog timeline ---------- */
+.cl-wrap { max-width: 780px; }
+.tl { list-style: none; margin: 0; padding: 0 0 0 26px; position: relative; }
+.tl::before {
+  content: ""; position: absolute; left: 7px; top: 14px; bottom: 14px; width: 2px;
+  background: linear-gradient(180deg, rgba(228,161,27,.75), rgba(228,161,27,.15));
+  border-radius: 2px;
+}
+.tl-item { position: relative; padding-bottom: 26px; }
+.tl-item:last-child { padding-bottom: 0; }
+.tl-item::before {
+  content: ""; position: absolute; left: -26px; top: 22px; width: 12px; height: 12px;
+  margin-left: 2px; border-radius: 50%;
+  background: #e4a11b; box-shadow: 0 0 0 4px rgba(228,161,27,.22);
+}
+.tl-card {
+  background: rgba(20, 22, 42, .72); backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 248, 231, .14); border-radius: var(--radius-lg);
+  padding: 20px 24px 16px;
+}
+.tl-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.tl-ver { font-size: 1.25rem; font-weight: 700; color: #f4f1ea; letter-spacing: .02em; }
+.tl-tag {
+  font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+  color: #0b1128; background: #e4a11b; border-radius: 999px; padding: 2px 10px;
+}
+.tl-date { margin-left: auto; color: #8f8ba4; font-size: .85rem; }
+.tl-list { margin: 12px 0 4px; padding-left: 18px; color: #c9c4b8; font-size: .94rem; line-height: 1.65; }
+.tl-list li { margin-bottom: 5px; }
+.tl-list li::marker { color: #e4a11b; }
+.tl-list code { color: #ffd27a; }
+.tl-list b { color: #ece8df; }
+
 /* ---------- feedback form ---------- */
 .fb-form { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 28px; }
 .fb-row { margin-bottom: 18px; }

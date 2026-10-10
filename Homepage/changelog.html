@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Release notes · OwlCommander</title>
+<meta name="description" content="OwlCommander release notes — what changed in each public build." />
+<link rel="icon" href="assets/images/owlcommander-mark.svg" />
+<link rel="stylesheet" href="css/tokens.css" />
+<link rel="stylesheet" href="css/site.css" />
+<link rel="stylesheet" href="css/community.css" />
+<script src="js/init.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a class="brand" href="index.html">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">OwlCommander<small>Windows file commander</small></span>
+    </a>
+    <nav class="nav" aria-label="main nav">
+      <a href="index.html">Home</a>
+      <a href="features.html">Features</a>
+      <a href="interface.html">Interface tour</a>
+      <a href="architecture.html">Architecture</a>
+      <a href="support.html">Support</a>
+      <a href="download.html">Build &amp; download</a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="mode-toggle" type="button" data-mode-toggle aria-label="toggle light/dark mode">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g data-icon="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g><g data-icon="moon"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></g></svg>
+      </button>
+      <a class="btn btn-primary" href="download.html">Get OwlCommander</a>
+    </div>
+  </div>
+</header>
+
+<main>
+<section class="star-sect">
+  <canvas id="stars"></canvas>
+  <div class="container cl-wrap">
+    <div class="section-head" data-reveal>
+      <div>
+        <p class="section-label">Changelog</p>
+        <h2>Release notes</h2>
+      </div>
+    </div>
+    <p class="star-intro">What changed in each public build — newest first.</p>
+
+    <ol class="tl">
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.08</span><span class="tl-tag">latest</span><time class="tl-date">2026-10-09</time></div>
+          <ul class="tl-list">
+            <li>Quick Look becomes a real floating window — draggable, resizable, and rendering actual file content.</li>
+            <li>Every overlay dialog can now be dragged by its header.</li>
+            <li><code>!</code> shell commands run in an elevated console; a failure shows the output tail instead of silence.</li>
+            <li>Right-clicking blank pane space offers terminal entries, including PowerShell.</li>
+            <li>Files open via <code>ShellExecuteW</code> off the UI thread — the window stays responsive.</li>
+            <li>Fixed a crash and titlebar/dock chrome glitches; removed the duplicated bottom-dock close button; About page padding aligned.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.07</span><time class="tl-date">2026-10-09</time></div>
+          <ul class="tl-list">
+            <li>SFTP dialog inputs and the Browse button get visible frames; action buttons get real chrome.</li>
+            <li>Update downloads are staged beside the exe.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.06</span><time class="tl-date">2026-10-09</time></div>
+          <ul class="tl-list">
+            <li>Auto-update falls back to copying when the staged download sits on a different volume than the exe.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.05</span><time class="tl-date">2026-10-09</time></div>
+          <ul class="tl-list">
+            <li>Fallback disk walk is parallelized at every depth — faster indexing on non-MFT volumes.</li>
+            <li>Interactive shells open in a real console window.</li>
+            <li>Organize menu gains <b>Invert selection</b>; the run-command dialog uses a real input.</li>
+            <li>Theme family becomes the single theme source; the classic workspace-tab style is dropped.</li>
+            <li>Drive icons move into the menu icon slot; pane focus returns after an inline rename; empty-pane folder creation is deferred correctly.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.04</span><time class="tl-date">2026-10-09</time></div>
+          <ul class="tl-list">
+            <li>The <code>Ctrl+F</code> search popup can be scoped to a drive or a folder.</li>
+            <li>Toolbar tooltips are localized; list columns are aligned.</li>
+            <li>Input selection is tinted with the accent color; the browser-style workspace tab is dropped.</li>
+            <li>Files open via <code>ShellExecuteW</code>; the file clipboard is hardened.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.03</span><time class="tl-date">2026-10-09</time></div>
+          <ul class="tl-list">
+            <li>Font pickers stabilized; real CJK glyph-coverage detection.</li>
+            <li>Pane-selection events are emitted; the disk panel reveals correctly.</li>
+            <li>Empty Recycle Bin goes through the Shell API; the search cap is shared fairly.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.02</span><time class="tl-date">2026-10-09</time></div>
+          <ul class="tl-list">
+            <li>Pinned tabs keep their badge, pin icon and label instead of collapsing to a 40px icon.</li>
+            <li>Owl notification relay and the bubble countdown become opt-in settings.</li>
+            <li>Auto-update reworked: re-checks every 10 minutes while idle, downloads in the background, applies on restart.</li>
+            <li>The titlebar owl opens the homepage when no update is pending; OSS license table alignment fixes.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.01</span><time class="tl-date">2026-10-09</time></div>
+          <ul class="tl-list">
+            <li>The owl companion arrives — speech bubbles, perches and moods, off by default.</li>
+            <li>Fresh installs default to English, a single tab and no shortcuts.</li>
+            <li>Archive operations, the remote dialog, drag affordances and an i18n fill pass.</li>
+            <li>Tabs close immediately; status chatter no longer becomes toasts.</li>
+            <li>Icon and thumbnail caches are bounded; the indexer exits when idle.</li>
+            <li>Fixed a crash on Settings → Keys plus a visual polish pass over fonts, breadcrumbs and dock spacing.</li>
+            <li>Version display switches to the two-digit patch convention (0.1.01).</li>
+          </ul>
+        </div>
+      </li>
+    </ol>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <p>OwlCommander — a GPUI-native Windows file manager. Inspired by yazi, not a TUI ported to GUI.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Product</h4>
+        <a href="features.html">Feature overview</a>
+        <a href="interface.html">Interface tour</a>
+        <a href="download.html">Build &amp; download</a>
+        <a href="changelog.html">Release notes</a>
+      </div>
+      <div class="footer-col">
+        <h4>Engineering</h4>
+        <a href="architecture.html">Final architecture</a>
+        <a href="architecture.html#decisions">Decision records</a>
+        <a href="architecture.html#gates">Verification gates</a>
+      </div>
+      <div class="footer-col">
+        <h4>Help</h4>
+        <a href="support.html">User guide</a>
+        <a href="help.html">Interactive guide</a>
+        <a href="support.html?page=shortcuts">Keyboard shortcuts</a>
+        <a href="features.html#roadmap">Development status</a>
+      </div>
+      <div class="footer-col">
+        <h4>Community</h4>
+        <a href="feedback.html">Send feedback</a>
+      </div>
+    </div>
+    <div class="footer-base">
+      <span>© <span data-year>2026</span> OwlCommander · interface mocks are browser-rendered, not native pixels</span>
+      <span>Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only</span>
+    </div>
+  </div>
+</footer>
+
+<script src="js/geo.js"></script>
+<script src="js/i18n-data.js"></script>
+<script src="js/i18n.js" defer></script>
+<script src="js/icons.js" defer></script>
+<script src="js/site.js" defer></script>
+<script>
+const REDUCED=matchMedia("(prefers-reduced-motion: reduce)").matches;
+function starfield(canvas,count){
+  const ctx=canvas.getContext("2d"); let stars=[],W=0,H=0,shoot=null;
+  const size=()=>{const r=canvas.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;canvas.width=W*d;canvas.height=H*d;ctx.setTransform(d,0,0,d,0,0);
+    stars=Array.from({length:count},()=>({x:Math.random()*W,y:Math.random()*H*.85,r:Math.random()*1.3+.2,p:Math.random()*6.28,s:.5+Math.random()*1.5}));};
+  size(); addEventListener("resize",size);
+  let vis=true; new IntersectionObserver(e=>vis=e[0].isIntersecting).observe(canvas);
+  let last=0;
+  const draw=t=>{requestAnimationFrame(draw); if(!vis||document.hidden||t-last<33) return; last=t; ctx.clearRect(0,0,W,H);
+    for(const s of stars){const a=REDUCED?.7:.35+.65*Math.abs(Math.sin(t/1000*s.s+s.p));ctx.globalAlpha=a;ctx.fillStyle="#fff8e7";ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.283);ctx.fill();}
+    if(!REDUCED){ if(!shoot&&Math.random()<.004) shoot={x:Math.random()*W*.7+W*.2,y:Math.random()*H*.3,t:0};
+      if(shoot){shoot.t+=1;const L=shoot.t*9;ctx.globalAlpha=Math.max(0,1-shoot.t/45);const g=ctx.createLinearGradient(shoot.x,shoot.y,shoot.x-L,shoot.y+L*.45);g.addColorStop(0,"#fff");g.addColorStop(1,"transparent");ctx.strokeStyle=g;ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(shoot.x+shoot.t*4,shoot.y-shoot.t*1.8);ctx.lineTo(shoot.x+shoot.t*4-80,shoot.y-shoot.t*1.8+36);ctx.stroke();if(shoot.t>45)shoot=null;}}
+    ctx.globalAlpha=1;};
+  requestAnimationFrame(draw);
+}
+starfield(document.getElementById("stars"),170);
+</script>
+</body>
+</html>
