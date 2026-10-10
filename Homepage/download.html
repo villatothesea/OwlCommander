@@ -75,24 +75,22 @@ cargo +1.98.0 build --locked --offline `
 <section style="padding-top:0">
   <div class="container">
     <div class="section-head" data-reveal>
-      <div><p class="section-label">Data layout</p><h2>Portable by default: data travels with the folder.</h2></div>
-      <p>When portable.flag exists in the directory, config and workspace state live under Data/ next to the program; otherwise %APPDATA%\OwlCommander\ is used.</p>
+      <div><p class="section-label">Data layout</p><h2>Always portable: data travels with the folder.</h2></div>
+      <p>On first run the exe creates a Data/ folder beside itself and keeps every setting, session and cache there — nothing is written to %APPDATA%. A config folder left behind by an older version under %APPDATA%\OwlCommander\ is moved into Data/ automatically.</p>
     </div>
     <div class="u-grid2" data-reveal style="gap:20px">
       <pre class="code-block">OwlCommander-0.1.0-portable\
   OwlCommander.exe      main program (Geist Mono embedded)
-  portable.flag         portable-mode marker
   install.json          install info
   Data\
     app-settings.json   appearance / menus / places tree / fonts
     session.json        tabs, pane layouts and per-pane paths
-
-%APPDATA%\OwlCommander\runtime\search-tools\
-  fd / rg                extracted on first search</pre>
+    runtime\search-tools\
+      fd / rg            extracted on first search</pre>
       <div>
         <div class="callout"><b>Search tools:</b> fd / rg are embedded in the exe and extracted to the runtime directory on first search — no manual tools\ needed.</div>
         <div class="callout" style="margin-top:14px;border-color:var(--accent);background:var(--accent-soft)"><b>Update check:</b> Settings → About → Check for updates. For the local mock, run scripts\serve-update-mock.ps1 first, then set OWL_UPDATE_API_URL.</div>
-        <div class="callout" style="margin-top:14px;border-color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--paper))"><b>Cleanup:</b> delete the entire portable folder to wipe config; do not delete only the exe.</div>
+        <div class="callout" style="margin-top:14px;border-color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--paper))"><b>Cleanup:</b> delete the whole folder to wipe config; do not delete only the exe.</div>
       </div>
     </div>
   </div>

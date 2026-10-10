@@ -424,7 +424,7 @@ const ART={aurora:"linear-gradient(170deg,#0b1d3a 0%,#1c4e6b 35%,#4fd1a5 60%,#0b
 const FS0=()=>({
  drives:{
   "C:":{n:"C:",dir:true,label:"System",used:212.4,total:476.9,kids:[
-    D("Program Files",[D("OwlCommander",[F("OwlCommander.exe",21.8*MB,"2026-09-26 21:27"),F("portable.flag",0,"2026-09-26 20:07"),D("Data",[F("app-settings.json",23*KB),F("session.json",474)])]),D("Mozilla Firefox",[],null,{s:240*MB}),D("Windows Terminal",[],null,{s:52*MB})]),
+    D("Program Files",[D("OwlCommander",[F("OwlCommander.exe",21.8*MB,"2026-09-26 21:27"),D("Data",[F("app-settings.json",23*KB),F("session.json",474)])]),D("Mozilla Firefox",[],null,{s:240*MB}),D("Windows Terminal",[],null,{s:52*MB})]),
     D("Users",[D("alex",[
       D("Desktop",[F("todo.md",2*KB,"2026-10-06 09:12",{md:["# Today","","- [x] Water the plants","- [ ] Send the invoice","- [ ] Try the OwlCommander themes"]}),F("screenshot-2026-10-05.png",612*KB,"2026-10-05 22:01",{art:ART.shot})]),
       D("Documents",[D("Recipes",[F("midnight-ramen.md",3*KB,null,{md:["# Midnight ramen","","1. Boil water","2. Add noodles","3. Stay up late"]})]),F("lease-agreement.pdf",188*KB,"2026-08-14 10:20",{pdf:6}),F("notes.txt",4*KB,null,{md:["Call the dentist on Friday.","Book train tickets."]})]),
@@ -822,7 +822,7 @@ class OwlApp{
     if(o.k==="settings"){const w=Math.min(880,W-40),h=Math.min(600,H-24);
       return `<div class="scrim" data-a="close"></div><div class="fwin surface" style="width:${w}px;height:${h}px"><div class="fw-title">${ic("sliders")}Settings<span class="sp"></span><div class="input sm" style="width:220px;font-weight:400">${ic("search","s14")}<span class="ph">Search settings</span></div><span class="xbtn" data-a="close">${ic("x","s14")}</span></div>
         <div class="fw-body"><div class="set-nav">${[["Appearance","palette"],["Behavior","sliders"],["Menus","menu"],["Keys","kbd"],["Advanced","term"],["About","info"]].map(([l,i],ix)=>`<div class="ni ${this.setTab===ix?"on":""}" data-a="settab" data-i="${ix}">${ic(i)}${l}</div>`).join("")}</div><div class="set-content">${this.settingsPage()}</div></div>
-        <div class="fw-foot"><span class="muted" style="font-size:12px">${ic("check","s12")} Saved to <span class="mono">%APPDATA%\\OwlCommander\\app-settings.json</span></span><span class="sp"></span><span class="btn sm">Reset this page</span><span class="btn sm primary" data-a="close">Done</span></div></div>`;}
+        <div class="fw-foot"><span class="muted" style="font-size:12px">${ic("check","s12")} Saved to <span class="mono">Data\\app-settings.json</span></span><span class="sp"></span><span class="btn sm">Reset this page</span><span class="btn sm primary" data-a="close">Done</span></div></div>`;}
     return "";
   }
   toastHTML(){
