@@ -1,0 +1,8 @@
+name = "owlcommander"
+pages_build_output_dir = "_site"
+compatibility_date = "2025-06-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "owlcommander-feedback"
+database_id = "cdf2e66b-ff7a-48cc-a67b-6fe21ab71916"

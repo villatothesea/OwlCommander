@@ -16,6 +16,7 @@ const out = join(home, '_site');
 const INCLUDE = [
   'index.html', 'features.html', 'interface.html',
   'architecture.html', 'download.html', 'support.html', 'help.html',
+  'feedback.html',
   'css', 'js', 'i18n', 'assets', 'favicon.ico',
 ];
 
@@ -147,4 +148,4 @@ function size(dir) {
 }
 
 console.log(`built _site/ (${copied} entries, ${(size(out) / 1024).toFixed(0)} KiB)`);
-console.log('deploy: npx wrangler pages deploy _site --project-name owlcommander --branch master');
+console.log('deploy: npx wrangler pages deploy --branch master  (output dir + bindings come from wrangler.toml)');

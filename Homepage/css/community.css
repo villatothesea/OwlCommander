@@ -1,0 +1,48 @@
+/* Shared styles for feedback.html and donate.html */
+
+.narrow { max-width: 720px; }
+
+/* ---------- starry section (same sky as the homepage hero) ---------- */
+.star-sect {
+  position: relative; overflow: hidden;
+  background: radial-gradient(1200px 600px at 75% -10%, #2a2366 0%, transparent 60%),
+              linear-gradient(180deg, #05070f 0%, #0b1128 45%, #181340 100%);
+  color: #f4f1ea; padding: 72px 0 84px; min-height: 62vh;
+}
+.star-sect canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.star-sect .container { position: relative; z-index: 2; }
+.star-sect .section-head h2 { color: #f4f1ea; }
+.star-sect .section-label { color: #e4a11b; }
+.star-sect .star-intro { margin: -8px 0 24px; color: #b9b4a8; }
+
+/* ---------- feedback form ---------- */
+.fb-form { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 28px; }
+.fb-row { margin-bottom: 18px; }
+.fb-row label { display: block; font: 11px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-bottom: 7px; }
+.fb-row input, .fb-row textarea {
+  width: 100%; box-sizing: border-box; font: 14px/1.5 var(--sans); color: var(--ink);
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 10px 12px; outline: none; transition: border-color .15s;
+}
+.fb-row input:focus, .fb-row textarea:focus { border-color: var(--accent); }
+.fb-row textarea { min-height: 150px; resize: vertical; }
+.fb-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.fb-actions { display: flex; align-items: center; gap: 16px; }
+.fb-note { font-size: 12.5px; color: var(--faint); }
+.fb-ok { color: var(--ok); font-size: 14px; }
+.fb-err { color: var(--danger); font-size: 14px; }
+
+/* ---------- donate ---------- */
+.don-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 28px; }
+.don-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 24px; display: flex; flex-direction: column; gap: 10px; }
+.don-card h3 { font: 600 17px/1.3 var(--display); margin: 0; display: flex; align-items: center; gap: 10px; }
+.don-card h3 svg { width: 20px; height: 20px; flex: 0 0 20px; stroke: var(--brand); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.don-card p { margin: 0; font-size: 13.5px; color: var(--muted); flex: 1; }
+.don-qr { width: 180px; height: 180px; border: 1px solid var(--line); border-radius: var(--radius-lg); display: grid; place-items: center; background: var(--surface-2); overflow: hidden; margin: 4px auto 0; }
+.don-qr img { width: 100%; height: 100%; object-fit: contain; }
+.don-qr .qr-miss { font: 11px/1.6 var(--mono); color: var(--faint); text-align: center; padding: 12px; word-break: break-all; }
+.don-sect { margin-top: 44px; }
+.don-sect > h3 { font: 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--brand); display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+.don-sect > h3::before { content: ""; width: 22px; height: 1px; background: currentColor; }
+.don-link { font: 600 13.5px/1 var(--sans); color: var(--accent); text-decoration: none; display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; }
+.don-link:hover { text-decoration: underline; }

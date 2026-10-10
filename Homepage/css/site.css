@@ -202,7 +202,7 @@ kbd {
 
 /* ---------- Footer ---------- */
 .site-footer { background: var(--night); color: var(--night-ink); padding: 64px 0 34px; margin-top: 0; }
-.footer-grid { display: grid; grid-template-columns: 1.4fr repeat(3, 1fr); gap: 40px; }
+.footer-grid { display: grid; grid-template-columns: 1.4fr repeat(4, 1fr); gap: 40px; }
 .footer-brand .brand-mark { color: var(--night-ink); margin-bottom: 16px; }
 .footer-brand p { color: var(--night-muted); font-size: 13px; max-width: 300px; }
 .footer-col h4 { font: 10px/1 var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--night-muted); margin: 0 0 16px; }
