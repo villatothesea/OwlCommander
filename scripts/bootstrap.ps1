@@ -20,7 +20,7 @@ function Invoke-Cargo([string[]]$arguments) {
 }
 
 Assert-Lock "$root/vendor/yazi" "a228e69df26b9b9a68de6805099c471af5a86719"
-Assert-Lock "$root/vendor/gpui-component" "329b1e272fd70ed2ce479ceb9c422b0059bd9d82"
+Assert-Lock "$root/vendor/gpui-component" "b3e10c3b1234e2f405871ae51e1af16cf10a3cc7"
 Assert-Lock "$root/vendor/zed" "68ec865bfd13752328b781c376429e6c4ef29fa5"
 
 if ($VerifyOnly) {
