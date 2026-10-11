@@ -36,13 +36,13 @@ opener rules, flat list, fs watch, zip browse/extract/pack, SFTP.
 
 ### P1 — TC's daily drivers, ordered
 
-1. **Directory synchronization** — ✅ shipped (`yazi_sync.rs`,
-   decision 0042). Compare engine classifies left-only/right-only/
-   newer/conflict/equal with optional byte compare; dialog offers
-   both-ways and one-way modes, recursion + show-equal toggles, per-row
-   exclusion; execution via `FileOp::CopyList` on the existing
-   dispatcher. Remaining gaps vs TC: no delete/mirror mode (deliberate,
-   copy-only), no empty-dir pruning, no per-row direction override.
+1. **Directory synchronization** — ✅ shipped at full parity
+   (`yazi_sync.rs`, decision 0042). Six-way classification incl.
+   byte-compare; Both/L→R/R→L + Asymmetric mirror (right-only → app
+   trash, undoable); recursive/content/ignore-date/empty-dirs flags;
+   six display filters; per-row direction overrides and exclusions;
+   sortable columns. Execution via `CopyList`/`TrashBatch` on the
+   dispatcher. Remaining delta vs TC: named saved settings.
 2. **File content compare** — pick two files (or same-name pair across
    panes), text diff + binary diff view.
 3. **Op pause/resume + queue** — extends existing task infra; queue
