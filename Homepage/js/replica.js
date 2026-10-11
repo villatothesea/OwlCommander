@@ -1106,7 +1106,7 @@ class OwlApp{
     v=(v||"").trim(); if(it&&v&&v!==r.n&&!node.kids.some(k=>k.n===v)){it.n=v;p.sel=new Set([v]);p.cur=v;this.msg=`renamed to ${v}`;this.log(`Renamed to ${v}`,"pencil");}
     this.render();
   }
-  commitTabRename(v){const i=this.renTab;this.renTab=null;const T=this.tabs[i];if(T&&(v||"").trim()){T.title=v.trim();T.named=true;}this.render();}
+  commitTabRename(v){const i=this.renTab;this.renTab=null;const T=this.tabs[i],t=(v||"").trim();if(T&&t&&t!==T.title){T.title=t;T.named=true;}this.render();}
   clickRow(pi,name,e){
     const T=this.T; T.ap=pi; const p=T.panes[pi];
     if(name===".."){p.sel=new Set([".."]);p.cur="..";return this.render();}
@@ -1158,6 +1158,10 @@ class OwlApp{
       if(!t) return; const a=t.dataset.a, ds=t.dataset;
       if(this.ren&&!e.target.closest(".row input")) return this.commitRename(r.querySelector(".row input")?.value);
       if(this.renTab!=null&&!e.target.closest(".tabin")) return this.commitTabRename(r.querySelector(".tabin")?.value);
+      /* clicks inside a live rename input must not fall through to the
+         row/tab actions — those re-render and would reset the caret */
+      if(a==="tab"&&this.renTab===+ds.i) return;
+      if(a==="row"&&this.ren&&this.ren.p===+ds.p&&this.ren.n===ds.n) return;
       switch(a){
         case "ssrun": {const s=this.savedSearches[+ds.i]; if(s){this.ovl={k:"search",q:s.q,mode:s.mode,scope:{...s.scope},kind:0,sort:0,ix:0,hits:null,needScan:true,gen:0};this.render();}} break;
         case "ssdel": e.stopPropagation(); this.savedSearches.splice(+ds.i,1); this.render(); break;
@@ -1649,6 +1653,10 @@ class HelpApp extends OwlApp{
     r.addEventListener("click",e=>{
       if(e.detail!==2) return;
       const tb=e.target.closest("[data-a=tab]"), row=e.target.closest("[data-a=row]"); if(!tb&&!row) return;
+      /* swallow this stale click: it belongs to the pre-render DOM, and the
+         bubble-phase click handler would otherwise treat it as a fresh
+         click — instantly committing a tab rename it just opened */
+      e.stopPropagation();
       this._dblAt=performance.now();
       if(tb){ const i=+tb.dataset.i; if(this.tabs[i]&&!this.tabs[i].pin){ this.renTab=i; this.render(); const inp=r.querySelector(".tabin"); if(inp){inp.focus();inp.select();} } return; }
       const p=this.T.panes[+row.dataset.p]; if(!p) return; if(row.dataset.n==="..") this.act("up"); else this.open(p,row.dataset.n);
