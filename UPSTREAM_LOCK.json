@@ -46,7 +46,7 @@
     "gpui": "package gpui-pre, versions 0.3.5 (published gpui-kit 0.6.1, checksum 2a9ca98fdcad06276de623c2f48ebd710f1e7724eebef2f2673c583e85dc8335) + 0.3.6 (vendor/gpui-component workspace =0.3.6 pin)"
   },
   "integrity": {
-    "cargo_lock_sha256": "4fe9008cb85b601cf18c19927f76eaa8b0381acbebb42f7fc97fc26d77628e0d",
+    "cargo_lock_sha256": "071fbe0948ff00993c811abe3018481ccc10cda2390a839dc69dad5c910e80b9",
     "cargo_vendor_manifest_sha256": "d8fade4c664597cdec9b3f176d7e615981a83e346ccbe70f6f2a9657e4671e79"
   }
 }
