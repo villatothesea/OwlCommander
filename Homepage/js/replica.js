@@ -178,6 +178,19 @@ const UIL10N_X={
  "Windows shortcuts always work. Turn on the Yazi profile to add Vim-style bindings on top.":{"zh-CN":"Windows 快捷键始终可用。启用 Yazi 配置可叠加 Vim 风格按键。","zh-TW":"Windows 快速鍵永遠可用。啟用 Yazi 設定檔可疊加 Vim 風格按鍵。",de:"Windows-Kürzel funktionieren immer. Das Yazi-Profil legt Vim-artige Tasten darüber.",fr:"Les raccourcis Windows fonctionnent toujours. Le profil Yazi ajoute des raccourcis de style Vim par-dessus.",ja:"Windows のショートカットは常に有効です。Yazi プロファイルを有効にすると Vim 風のキーが追加されます。",ko:"Windows 단축키는 항상 작동합니다. Yazi 프로필을 켜면 Vim 스타일 키가 추가됩니다."},
  "Name search":{"zh-CN":"按名称搜索","zh-TW":"按名稱搜尋",de:"Namessuche",fr:"Recherche par nom",ja:"名前検索",ko:"이름 검색"},
  "Content search":{"zh-CN":"按内容搜索","zh-TW":"按內容搜尋",de:"Inhaltssuche",fr:"Recherche de contenu",ja:"内容検索",ko:"내용 검색"},
+ "Search file names…":{"zh-CN":"搜索文件名…","zh-TW":"搜尋檔名…",de:"Dateinamen suchen…",fr:"Rechercher des noms de fichiers…",ja:"ファイル名を検索…",ko:"파일 이름 검색…"},
+ "Search file contents…":{"zh-CN":"搜索文件内容…","zh-TW":"搜尋檔案內容…",de:"Dateiinhalte suchen…",fr:"Rechercher dans le contenu…",ja:"ファイル内容を検索…",ko:"파일 내용 검색…"},
+ "No results":{"zh-CN":"没有结果","zh-TW":"沒有結果",de:"Keine Ergebnisse",fr:"Aucun résultat",ja:"結果なし",ko:"결과 없음"},
+ "Searching…":{"zh-CN":"搜索中…","zh-TW":"搜尋中…",de:"Suche läuft…",fr:"Recherche…",ja:"検索中…",ko:"검색 중…"},
+ "Choose search folder":{"zh-CN":"选择搜索文件夹","zh-TW":"選擇搜尋資料夾",de:"Suchordner wählen",fr:"Choisir le dossier de recherche",ja:"検索フォルダーを選択",ko:"검색 폴더 선택"},
+ "Reveal":{"zh-CN":"定位到所在文件夹","zh-TW":"定位至所在資料夾",de:"Im Ordner anzeigen",fr:"Révéler dans le dossier",ja:"フォルダーに表示",ko:"폴더에서 표시"},
+ "Open in pane":{"zh-CN":"在另一面板打开","zh-TW":"在另一窗格開啟",de:"Im anderen Bereich öffnen",fr:"Ouvrir dans l'autre panneau",ja:"もう片方のペインで開く",ko:"다른 창에서 열기"},
+ "Copy match":{"zh-CN":"复制匹配行","zh-TW":"複製符合行",de:"Trefferzeile kopieren",fr:"Copier la ligne trouvée",ja:"一致した行をコピー",ko:"일치한 줄 복사"},
+ "open as pane":{"zh-CN":"面板打开","zh-TW":"窗格開啟",de:"im Bereich öffnen",fr:"ouvrir dans le panneau",ja:"ペインで開く",ko:"창에서 열기"},
+ "Files":{"zh-CN":"文件","zh-TW":"檔案",de:"Dateien",fr:"Fichiers",ja:"ファイル",ko:"파일"},
+ "reveal":{"zh-CN":"定位","zh-TW":"定位",de:"anzeigen",fr:"révéler",ja:"表示",ko:"표시"},
+ "open":{"zh-CN":"打开","zh-TW":"開啟",de:"öffnen",fr:"ouvrir",ja:"開く",ko:"열기"},
+ "needs a second pane — split the window first":{"zh-CN":"需要第二个面板——先拆分窗口","zh-TW":"需要第二個窗格——請先分割視窗",de:"braucht einen zweiten Bereich — erst das Fenster teilen",fr:"il faut un second panneau — divisez d'abord la fenêtre",ja:"もう一つのペインが必要です — まずウィンドウを分割してください",ko:"두 번째 창이 필요합니다 — 먼저 창을 나누세요"},
  "PDF preview":{"zh-CN":"PDF 预览","zh-TW":"PDF 預覽",de:"PDF-Vorschau",fr:"Aperçu PDF",ja:"PDF プレビュー",ko:"PDF 미리보기"},
  "Video thumbnails":{"zh-CN":"视频缩略图","zh-TW":"影片縮圖",de:"Video-Miniaturen",fr:"Miniatures vidéo",ja:"動画サムネイル",ko:"동영상 미리보기"},
  "OpenSSH ssh / sftp":{"zh-CN":"OpenSSH ssh / sftp","zh-TW":"OpenSSH ssh / sftp",de:"OpenSSH ssh / sftp",fr:"OpenSSH ssh / sftp",ja:"OpenSSH ssh / sftp",ko:"OpenSSH ssh / sftp"},
@@ -427,8 +440,8 @@ const FS0=()=>({
     D("Program Files",[D("OwlCommander",[F("OwlCommander.exe",21.8*MB,"2026-09-26 21:27"),D("Data",[F("app-settings.json",23*KB),F("session.json",474)])]),D("Mozilla Firefox",[],null,{s:240*MB}),D("Windows Terminal",[],null,{s:52*MB})]),
     D("Users",[D("alex",[
       D("Desktop",[F("todo.md",2*KB,"2026-10-06 09:12",{md:["# Today","","- [x] Water the plants","- [ ] Send the invoice","- [ ] Try the OwlCommander themes"]}),F("screenshot-2026-10-05.png",612*KB,"2026-10-05 22:01",{art:ART.shot})]),
-      D("Documents",[D("Recipes",[F("midnight-ramen.md",3*KB,null,{md:["# Midnight ramen","","1. Boil water","2. Add noodles","3. Stay up late"]})]),F("lease-agreement.pdf",188*KB,"2026-08-14 10:20",{pdf:6}),F("notes.txt",4*KB,null,{md:["Call the dentist on Friday.","Book train tickets."]})]),
-      D("Downloads",[F("OwlCommander-0.1.0-windows-x64-portable.zip",8.7*MB,"2026-10-08 13:44",{zip:true,kids:[F("OwlCommander.exe",22.0*MB),F("portable.flag",0),F("README.txt",9*KB,null,{md:["OwlCommander","","Unzip anywhere and run OwlCommander.exe."]})]}),F("font-pack.zip",34*MB,"2026-09-12 18:02",{zip:true,kids:[F("Inter.ttf",800*KB),F("JetBrainsMono.ttf",270*KB)]}),F("travel-itinerary.pdf",420*KB,"2026-09-30 08:12",{pdf:4})]),
+      D("Documents",[D("Recipes",[F("midnight-ramen.md",3*KB,null,{md:["# Midnight ramen","","1. Boil water","2. Add noodles","3. Stay up late"]})]),F("lease-agreement.pdf",188*KB,"2026-08-14 10:20",{pdf:6,ct:["Residential Lease Agreement","Article 1 — Premises: the apartment at 42 Cedar Street","Article 4 — Rent: monthly rent due on the first day","Article 9 — One parking space is included","Signed by both parties in August"]}),F("meeting-notes.docx",56*KB,"2026-10-01 15:40",{ct:["Weekly sync notes","Action item: book the venue for the launch event","Budget review moved to Friday","Office rent invoice approved"]}),F("notes.txt",4*KB,null,{md:["Call the dentist on Friday.","Book train tickets."]})]),
+      D("Downloads",[F("OwlCommander-0.1.0-windows-x64-portable.zip",8.7*MB,"2026-10-08 13:44",{zip:true,kids:[F("OwlCommander.exe",22.0*MB),F("portable.flag",0),F("README.txt",9*KB,null,{md:["OwlCommander","","Unzip anywhere and run OwlCommander.exe."]})]}),F("font-pack.zip",34*MB,"2026-09-12 18:02",{zip:true,kids:[F("Inter.ttf",800*KB),F("JetBrainsMono.ttf",270*KB)]}),F("travel-itinerary.pdf",420*KB,"2026-09-30 08:12",{pdf:4,ct:["Travel itinerary — Kyoto","Day 1: arrival, hotel check-in","Day 2: Fushimi Inari shrine","Day 3: day trip to Nara"]})]),
       D("Pictures",[F("aurora-lake.jpg",3.4*MB,"2026-09-28 17:36",{art:ART.aurora}),F("night-forest.jpg",3.1*MB,"2026-09-21 23:10",{art:ART.forest}),F("owl-sketch.png",880*KB,"2026-09-12 10:02",{art:ART.sketch}),F("IMG_2041.JPG",4.2*MB,"2026-08-30 14:20",{art:ART.meadow})]),
       D("Music",[F("lofi-owl.mp3",6.2*MB,"2026-09-02 01:12",{wave:1})])])]),
     D("Windows",[D("System32",[],null,{s:6.2*GB}),D("Fonts",[],null,{s:740*MB})])]},
@@ -620,6 +633,13 @@ class OwlApp{
     this.showHidden=true; this.ovl=null; this.clip=null; this.tasks=[]; this.events=[]; this.msg=""; this.undo=[]; this.redo=[];
     this.sysTrash=[F("setup-old.exe",42*MB,"2026-09-30 12:40",{from:"C:\\Users\\alex\\Downloads"}),F("thumb-cache.db",1.2*MB,"2026-09-29 08:05",{from:"C:\\Users\\alex\\AppData\\Local\\Cache"})];
     this.ren=null; this.renTab=null; this.toast=null; this.setTab=0; this.acTab=0; this.fz=1;
+    this.lastSearch=null; this._ss=null;
+    /* seeded so the sidebar shows the feature before the visitor searches;
+       entries are query+mode+scope only — never result snapshots */
+    this.savedSearches=[
+      {q:"rent ext:pdf",mode:1,scope:{k:"all"}},
+      {q:"ideas",mode:0,scope:{k:"folder",v:"D:\\Projects\\owl-notes"}},
+    ];
     if(!noRender) this.render();
   }
   clear(){this.timers.forEach(clearTimeout);this.timers=[];}
@@ -665,7 +685,23 @@ class OwlApp{
   say(m){this.msg=m;this.render();}
 
   /* =================== render =================== */
+  saveSearch(o){
+    const e={q:o.q.trim(),mode:o.mode||0,scope:{...(o.scope||{k:"all"})}};
+    const key=s=>`${s.q}|${s.mode}|${s.scope.k}:${s.scope.v||""}`;
+    this.savedSearches=this.savedSearches.filter(s=>key(s)!==key(e));
+    this.savedSearches.unshift(e); if(this.savedSearches.length>8) this.savedSearches.length=8;
+  }
+  /* a closed/replaced search popup keeps its session (lastSearch) and files
+     a lightweight history entry — query + mode + scope, no result snapshot */
+  recordSearch(){
+    const was=this._ss; this._ss=(this.ovl&&this.ovl.k==="search")?this.ovl:null;
+    if(was&&was!==this._ss){
+      this.lastSearch={q:was.q||"",mode:was.mode||0,scope:was.scope||{k:"all"},kind:was.kind||0,sort:was.sort||0};
+      if((was.q||"").trim()) this.saveSearch(was);
+    }
+  }
   render(){
+    this.recordSearch();
     const r=this.root, keepIn=r.querySelector(".sp-in input"), q=keepIn?keepIn.value:null;
     const keepF=r.querySelector("input[data-in=filter]"), fFocus=keepF&&document.activeElement===keepF;
     r.innerHTML=this.titlebar()+this.toolbar()+
@@ -710,7 +746,7 @@ class OwlApp{
         +H("Locations")+[["desk","Desktop","C:\\Users\\alex\\Desktop"],["home","Home","C:\\Users\\alex"],["down","Downloads","C:\\Users\\alex\\Downloads"],["doc","Documents","C:\\Users\\alex\\Documents"],["image","Pictures","C:\\Users\\alex\\Pictures"],["music","Music","C:\\Users\\alex\\Music"]].map(([i,l,p])=>NI(ic(i,"s14"),l,p)).join("")
         +H("Drives")+Object.values(this.fs.drives).map(d=>{const u=d.used/d.total;return `<div class="drive" data-a="place" data-path="${d.n}">${ic("hdd","s14")}<div class="t"><div class="n">${d.n} ${d.label} <small>${d.used.toFixed(1)}/${d.total.toFixed(1)} GB</small></div><div class="meter ${u>.85?"hot":""}"><i style="width:${(u*100).toFixed(1)}%"></i></div></div></div>`;}).join("")
         +H("Remote",1)+NI(ic("server","s14"),"nas.local","sftp://nas.local/volume1/music",'<span class="cnt">sftp</span>')
-        +H("Other")+`<div class="nav-item" data-a="tb" data-k="recycle">${ic("trash","s14")}Recycle Bin<span class="cnt">${this.fs.recycle.length||""}</span></div><div class="nav-item" data-a="tb" data-k="search">${ic("search","s14")}Saved searches</div>`;
+        +H("Other")+`<div class="nav-item" data-a="tb" data-k="recycle">${ic("trash","s14")}Recycle Bin<span class="cnt">${this.fs.recycle.length||""}</span></div><div class="nav-item" data-a="tb" data-k="search">${ic("search","s14")}Saved searches</div>`+this.savedList();
     } else if(this.side==="tree"){
       const remote=cur.startsWith("sftp://"), sg=this.segs(cur);
       const walk=(node,path,d)=>{let out="";for(const k of (node.kids||[]).filter(x=>x.dir||x.zip)){const p=this.join(path,k.n),open=!remote&&(cur===p||cur.startsWith(p+"\\"));
@@ -721,6 +757,12 @@ class OwlApp{
       body=H("Quick Launch",1)+[["#2f80ed","VS Code"],["#1f1f1f","Terminal"],["#0ea5e9","Notepad"],["#f59e0b","Paint"]].map(([c,n])=>`<div class="nav-item" data-a="say" data-m="launched ${n}"><svg class="fic" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="13" height="13" rx="3.5" fill="${c}"/></svg>${n}</div>`).join("");
     }
     return `<div class="sidedock"><div class="dock-tabs">${[["places","Places"],["tree","Tree"],["apps","Apps"]].map(([k,l])=>`<span class="dtab ${this.side===k?"on":""}" data-a="side" data-k="${k}">${l}</span>`).join("")}<span class="sp"></span><span class="ibs" data-a="left" title="Hide side dock">${ic("panelL","s14")}</span></div><div class="dock-scroll">${body}</div></div>`;
+  }
+  savedList(){
+    return (this.savedSearches||[]).slice(0,8).map((s,i)=>{
+      const tag=s.scope.k==="all"?"all":s.scope.k==="drive"?s.scope.v:this.segs(s.scope.v).pop();
+      return `<div class="ss-item" data-a="ssrun" data-i="${i}" title="${esc(s.q)} · ${esc(tag)}">${ic(s.mode?"doc":"search","s14")}<span class="ss-q">${esc(s.q)}</span><span class="ss-tag">${esc(tag)}</span><span class="ss-x" data-a="ssdel" data-i="${i}">${ic("x","s12")}</span></div>`;
+    }).join("");
   }
   panes(){
     const T=this.T, n=T.panes.length, L=T.layout||"row", A="abcd";
@@ -803,7 +845,19 @@ class OwlApp{
     const W=this.W,H=this.H;
     if(o.k==="ctx") return this.menuHTML(CTX_ITEMS(this.T.panes.length),o.x,o.y);
     if(o.k==="menu") return this.menuHTML(MENUS[o.m],o.x,o.y);
-    if(o.k==="search") return `<div class="ovl" data-a="close"></div><div class="cmd wide surface"><div class="cmd-in sp-in">${ic("search")}<span class="scope">${ic("hdd","s12")}All drives · MFT index</span><input placeholder="Search file names…" data-in="search" spellcheck="false"/><span class="kbd">Esc</span></div><div class="cmd-list" id="spl">${this.searchHits(o.q||"")}</div><div class="cmd-foot"><span class="sfoot">${o.ms!=null&&o.hits?`${o.hits.length} results · ${o.ms} ms`:"Type to search"}</span><span class="sp"></span><span><span class="kbd">↑↓</span> select</span><span><span class="kbd">Enter</span> reveal</span></div></div>`;
+    if(o.k==="search"){
+      const sc=o.scope||{k:"all"}, folder=this.A.path;
+      const chip=(k,v,label,on,cls="",tip="")=>`<span class="ss-chip ${on?"on":""} ${cls}" data-a="ssscope" data-k="${k}"${v!=null?` data-v="${esc(v)}"`:""}${tip?` title="${esc(tip)}"`:""}>${label}</span>`;
+      const scopeRow=`<div class="ss-row">${chip("all",null,tUI("All")||"All",sc.k==="all")}${Object.keys(this.fs.drives).map(d=>chip("drive",d,ic("hdd","s12")+d,sc.k==="drive"&&sc.v===d)).join("")}${chip("folder",sc.k==="folder"?sc.v:folder,ic("folder","s12")+`<span class="ss-p">${esc(sc.k==="folder"?sc.v:folder)}</span>`,sc.k==="folder","ss-path",sc.k==="folder"?sc.v:folder)}<span class="ss-chip ss-pick" data-a="sspick" title="${esc(tUI("Choose search folder")||"Choose search folder")}">…</span></div>`;
+      const mc=(v,l)=>`<span class="ss-chip ${o.mode===v?"on":""}" data-a="ssmode" data-v="${v}">${tUI(l)||l}</span>`;
+      const modeRow=`<div class="ss-row" style="padding-top:0">${mc(0,"Name search")}${mc(1,"Content search")}${o.mode===0?
+        `<span class="ss-gap"></span>${[["All",0],["Folders",1],["Files",2]].map(([l,v])=>`<span class="ss-chip ${o.kind===v?"on":""}" data-a="sskind" data-v="${v}">${tUI(l)||l}</span>`).join("")}<span style="flex:1"></span>${[["Modified",1],["Size",2]].map(([l,v])=>`<span class="ss-chip ${o.sort===v?"on":""}" data-a="sssort" data-v="${v}">${tUI(l)||l}</span>`).join("")}`:
+        `<span class="ss-hint">a b = AND · ext:pdf · name:x · re:regex</span>`}</div>`;
+      const pick=o.pick?`<div class="menu surface sspickm">${[folder,"C:\\Users\\alex","C:\\Users\\alex\\Documents","C:\\Users\\alex\\Downloads","D:\\Projects","D:\\Notes","E:\\Music"].filter((v,i,a)=>a.indexOf(v)===i).map(d=>`<div class="mi" data-a="ssdir" data-v="${esc(d)}">${ic("folder","s14")}<span class="l">${esc(d)}</span></div>`).join("")}</div>`:"";
+      const ctxM=o.ctx?`<div class="menu surface ssctxm" style="left:${o.ctx.x}px;top:${o.ctx.y}px">${[["ext","Open","shopen"],["chr","Reveal","shrev"],["paneR","Open in pane","shpane"],["copy","Copy full path","shpath"],["doc","Copy match","shmatch",o.mode!==1]].map(([icn,l,k,dis])=>`<div class="mi ${dis?"dis":""}" data-a="ssctx" data-k="${k}">${ic(icn,"s14")}<span class="l">${tUI(l)||l}</span></div>`).join("")}</div>`:"";
+      const ph=o.mode?tUI("Search file contents…")||"Search file contents…":tUI("Search file names…")||"Search file names…";
+      return `<div class="ovl" data-a="close"></div><div class="cmd wide surface">${scopeRow}<div class="cmd-in sp-in">${ic("search")}<input placeholder="${esc(ph)}" data-in="search" spellcheck="false"/><span class="kbd">Esc</span></div>${modeRow}<div class="cmd-list" id="spl">${this.searchHits(o.q||"")}</div><div class="cmd-foot"><span class="sfoot">${this.searchFoot()}</span><span class="sp"></span><span><span class="kbd">Enter</span> ${tUI("reveal")||"reveal"}</span><span><span class="kbd">Ctrl Enter</span> ${tUI("open as pane")||"open as pane"}</span><span><span class="kbd">Alt Enter</span> ${tUI("open")||"open"}</span></div>${pick}${ctxM}</div>`;
+    }
     if(o.k==="palette") return `<div class="ovl" data-a="close"></div><div class="cmd surface"><div class="cmd-in sp-in">${ic("search")}<input placeholder="Type a command or search..." data-in="palette" spellcheck="false"/><span class="kbd">Esc</span></div><div class="cmd-list" id="spl">${this.palHits(o.q||"")}</div><div class="cmd-foot"><span><span class="kbd">↑↓</span> navigate</span><span><span class="kbd">Enter</span> run</span><span class="sp"></span><span>&gt; commands</span></div></div>`;
     if(o.k==="ql"){const n=this.get(o.path),name=o.path.split(/[\\/]/).pop(),w=Math.min(760,W-40),h=Math.min(540,H-40);
       return `<div class="scrim" data-a="close"></div><div class="dialog surface" style="width:${w}px;height:${h}px"><div class="dlg-h" style="height:44px;flex-basis:44px;font-size:13px">${fileIcon(n)}${esc(name)}<span class="sub">quick look</span><span class="sp"></span><span class="xbtn" data-a="close">${ic("x","s14")}</span></div><div class="ql-img">${n&&n.art?`<div style="width:${Math.min(520,w-120)}px;height:${Math.min(340,h-150)}px;border-radius:6px;background:${n.art};box-shadow:var(--o-shadow-2)"></div>`:`<div style="width:${Math.min(560,w-80)}px;align-self:center">${this.previewBody(o.path)}</div>`}</div><div class="cmd-foot"><span>${n?(n.dir?"Folder":fmtSize(n.s||0)):""} · ${n?n.m:""}</span><span class="sp"></span><span><span class="kbd">Space</span> close</span></div></div>`;}
@@ -862,14 +916,82 @@ class OwlApp{
     if(!rows.length) return `<tr><td colspan="5" class="muted" style="text-align:center;padding:18px">${tUI("Recycle Bin is empty")||"Recycle Bin is empty"}</td></tr>`;
     return rows.map(({n,i})=>`<tr><td data-a="trrow" data-i="${i}" style="text-align:center"><span class="check ${o.sel.has(n)?"on":""}">${o.sel.has(n)?ic("check","s12"):""}</span></td><td data-a="trrow" data-i="${i}"><span style="display:inline-flex;align-items:center;gap:8px">${fileIcon(n)}${esc(n.n)}</span></td><td class="muted" data-a="trrow" data-i="${i}">${esc(n.from||"")}</td><td class="muted" data-a="trrow" data-i="${i}">${esc(n.when||n.m||"")}</td><td class="mono" style="text-align:right" data-a="trrow" data-i="${i}">${n.dir?"":fmtSize(treeSize(n))}</td></tr>`).join("");
   }
+  parseSq(q){
+    const p={terms:[],exts:[],names:[],rx:null};
+    let rest=q.trim();
+    const m=rest.match(/(?:^|\s)re:(.+)$/i);
+    if(m){rest=rest.slice(0,m.index);try{p.rx=new RegExp(m[1],"i");}catch(e){p.rx=null;}}
+    for(const tk of rest.split(/\s+/).filter(Boolean)){
+      if(/^ext:/i.test(tk)) p.exts.push(tk.slice(4).toLowerCase().replace(/^\./,""));
+      else if(/^name:/i.test(tk)) p.names.push(tk.slice(5).toLowerCase());
+      else p.terms.push(tk.toLowerCase());
+    }
+    return p;
+  }
+  searchCompute(){
+    const o=this.ovl, pq=o.pq=this.parseSq(o.q), sc=o.scope||{k:"all"};
+    let files=this.allFiles();
+    if(sc.k==="drive") files=files.filter(f=>f.full===sc.v||f.full.startsWith(sc.v+"\\"));
+    else if(sc.k==="folder") files=files.filter(f=>f.path===sc.v||f.path.startsWith(sc.v+"\\"));
+    const out=[];
+    for(const f of files){
+      const nl=f.n.n.toLowerCase();
+      if(pq.exts.length&&!pq.exts.includes(extOf(f.n.n))) continue;
+      if(pq.names.length&&!pq.names.every(x=>nl.includes(x))) continue;
+      if(o.mode===0){
+        if(o.kind===1&&!f.n.dir&&!f.n.zip) continue;
+        if(o.kind===2&&(f.n.dir||f.n.zip)) continue;
+        if(!pq.terms.length&&!pq.names.length&&!pq.exts.length&&!pq.rx) continue;
+        if(pq.terms.length&&!pq.terms.every(t=>nl.includes(t))) continue;
+        if(pq.rx&&!pq.rx.test(f.n.n)) continue;
+        out.push({n:f.n,path:f.path});
+      } else {
+        if(f.n.dir||f.n.zip) continue;
+        const lines=f.n.ct||f.n.md; if(!lines) continue;
+        if(!pq.terms.length&&!pq.rx){out.push({n:f.n,path:f.path});continue;}
+        const text=lines.join("\n").toLowerCase();
+        if(pq.terms.length&&!pq.terms.every(t=>text.includes(t))) continue;
+        let li=0,ctx="";
+        lines.forEach((l,i)=>{if(li)return;const hit=pq.rx?pq.rx.test(l):pq.terms.some(t=>l.toLowerCase().includes(t));if(hit){li=i+1;ctx=l.trim();}});
+        if(pq.rx&&!li) continue;
+        if(!li){li=Math.max(1,lines.findIndex(l=>l.trim())+1);ctx=(lines[li-1]||"").trim();}
+        out.push({n:f.n,path:f.path,line:li,ctx});
+      }
+    }
+    if(o.mode===0&&o.sort===1) out.sort((a,b)=>b.n.m.localeCompare(a.n.m));
+    if(o.mode===0&&o.sort===2) out.sort((a,b)=>(b.n.s||0)-(a.n.s||0));
+    return out.slice(0,50);
+  }
   searchHits(q){
-    if(!q){this.ovl.hits=null;return `<div class="cmd-g">Type to search names across C: D: E:</div>`;}
-    const t0=performance.now(), ql=q.toLowerCase();
-    const hits=this.allFiles().filter(f=>f.n.n.toLowerCase().includes(ql)).sort((a,b)=>a.n.n.toLowerCase().indexOf(ql)-b.n.n.toLowerCase().indexOf(ql)).slice(0,8);
-    this.ovl.ms=Math.max(1,Math.round(performance.now()-t0)); this.ovl.hits=hits; this.ovl.ix=Math.min(this.ovl.ix||0,Math.max(0,hits.length-1));
-    if(!hits.length) return `<div class="cmd-g">No matches for “${esc(q)}”</div>`;
-    const re=new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"ig");
-    return hits.map((h,i)=>`<div class="ci two hit ${i===this.ovl.ix?"hl":""}" data-a="hit" data-i="${i}"><span class="ico">${fileIcon(h.n)}</span><span class="tx"><b>${esc(h.n.n).replace(re,m=>`<em>${m}</em>`)}</b><span>${esc(h.path)}</span></span><span class="sz">${h.n.dir?"folder":fmtSize(h.n.s||0)}</span></div>`).join("");
+    const o=this.ovl;
+    if(!q||!q.trim()){o.hits=null;o.scanning=false;return `<div class="cmd-g">${tUI("Type to search")||"Type to search"} · name: · ext: · re:</div>`;}
+    if(o.needScan){
+      o.needScan=false;
+      if(o.mode===1){ /* a content scan takes a beat — the spinner + deferred fill demo streaming */
+        o.scanning=true;o.hits=null;const g=o.gen=(o.gen||0)+1;
+        this.later(300,()=>{if(this.ovl===o&&o.gen===g){o.scanning=false;o.hits=this.searchCompute();this.searchRefresh();}});
+      } else {o.scanning=false;o.hits=this.searchCompute();}
+    }
+    if(o.hits) o.ix=Math.min(o.ix||0,Math.max(0,o.hits.length-1));
+    return this.searchRows();
+  }
+  searchRows(){
+    const o=this.ovl, hits=o.hits||[];
+    let h=o.scanning?`<div class="cmd-g"><span class="spin"></span> ${tUI("Searching…")||"Searching…"}</div>`:"";
+    if(!hits.length) return h+(o.scanning?"":`<div class="cmd-g">${tUI("No results")||"No results"}</div>`);
+    const pq=o.pq||this.parseSq(o.q||""), term=pq.terms[0]||pq.names[0];
+    const hl=n=>{if(!term)return esc(n);const i=n.toLowerCase().indexOf(term);return i<0?esc(n):esc(n.slice(0,i))+"<em>"+esc(n.slice(i,i+term.length))+"</em>"+esc(n.slice(i+term.length));};
+    return h+hits.map((f,i)=>`<div class="ci two hit ${i===o.ix?"hl":""}" data-a="hit" data-i="${i}" title="${esc(f.path)}\\${esc(f.n.n)}"><span class="ss-num">${i+1}</span><span class="ico">${fileIcon(f.n)}</span><span class="tx"><b>${hl(f.n.n)}</b><span>${o.mode===1&&f.line?`L${f.line} · ${esc(f.ctx)}`:esc(f.path)}</span></span><span class="sz">${f.n.dir?"":fmtSize(f.n.s||0)}</span></div>`).join("");
+  }
+  searchRefresh(){
+    if(!this.ovl||this.ovl.k!=="search") return;
+    const l=this.root.querySelector("#spl"); if(l) l.innerHTML=this.searchRows();
+    const f=this.root.querySelector(".sfoot"); if(f) f.innerHTML=this.searchFoot();
+  }
+  searchFoot(){
+    const o=this.ovl; if(!o||!o.q||!o.q.trim()) return tUI("Type to search")||"Type to search";
+    const n=o.hits?o.hits.length:0;
+    return `${n} of ${n}${o.scanning?"…":""} · ${o.mode?"content":"index"}`;
   }
   palCmds(){return [...PAL,...FAMILIES.map(f=>["Theme: "+f.name,"th:"+f.id,""]),["Settings","settings","Ctrl+,"],["Keyboard help","help","F1"]];}
   palHits(q){
@@ -915,7 +1037,8 @@ class OwlApp{
       case "scan": {const s=fmtSize(treeSize(this.get(p.path)));this.msg=`disk usage · ${this.segs(p.path).pop()} · ${s}`;} break;
       case "shell": this.msg="shell: type a command, $@ = selection"; break;
       case "palette": this.ovl={k:"palette",q:"",ix:0}; break;
-      case "search": this.ovl={k:"search",q:"",ix:0}; break;
+      case "search": {if(this.ovl&&this.ovl.k==="search") break; this.recordSearch(); const L=this.lastSearch||{};
+        this.ovl={k:"search",q:L.q||"",mode:L.mode||0,scope:L.scope?{...L.scope}:{k:"all"},kind:L.kind||0,sort:L.sort||0,ix:0,hits:null,needScan:true,gen:0};} break;
       case "keymap": case "wk": this.ovl={k:"wk"}; break;
       case "copypath": this.msg="copied path: "+(p.cur&&p.cur!==".."?this.join(p.path,p.cur):p.path); break;
       case "recycle": this.ovl={k:"trash",tab:this.fs.recycle.length?1:0,sel:new Set(),q:""}; break;
@@ -999,8 +1122,26 @@ class OwlApp{
   enter(){const p=this.A; if(!p.cur) return; if(p.cur==="..") return this.act("up"); this.open(p,p.cur);}
   runHit(i){
     const o=this.ovl; if(!o||!o.hits||!o.hits[i]) return;
-    if(o.k==="search"){const h=o.hits[i];this.ovl=null;this.nav(this.A,h.path,{sel:h.n.n});this.msg=`revealed ${h.n.n}`;this.render();}
+    if(o.k==="search") this.searchAct("shrev",i);
     else {const c=o.hits[i];this.ovl=null;this.act(c[1]);}
+  }
+  searchAct(what,i){
+    const o=this.ovl; if(!o||o.k!=="search") return;
+    const h=(o.hits||[])[i!=null?i:(o.ix||0)]; if(!h){this.render();return;}
+    if(what==="shopen"){
+      this.ovl=null;
+      if(h.n.dir||h.n.zip){this.nav(this.A,this.join(h.path,h.n.n));this.msg="";}
+      else this.ovl={k:"ql",path:this.join(h.path,h.n.n)};
+      return this.render();
+    }
+    if(what==="shpane"){
+      const other=this.T.panes.find(x=>x!==this.A);
+      if(!other){this.msg=tUI("needs a second pane — split the window first")||"needs a second pane — split the window first";return this.render();}
+      this.ovl=null; this.nav(other,h.path,{sel:h.n.n}); this.msg="opened in the other pane"; return this.render();
+    }
+    if(what==="shpath"){o.ctx=null;this.msg="copied: "+this.join(h.path,h.n.n);return this.render();}
+    if(what==="shmatch"){o.ctx=null;this.msg="copied: "+(h.ctx||h.n.n);return this.render();}
+    this.ovl=null; this.nav(this.A,h.path,{sel:h.n.n}); this.msg=`revealed ${h.n.n}`; this.render();
   }
   /* =================== events =================== */
   bind(){
@@ -1008,10 +1149,27 @@ class OwlApp{
     const below=el=>{const q=this.at(el,0,1);return {x:q.x,y:q.y+4};};
     r.addEventListener("mousedown",e=>{ if(!e.target.closest("input")) r.focus({preventScroll:true}); });
     r.addEventListener("click",e=>{
-      const t=e.target.closest("[data-a]"); if(!t) return; const a=t.dataset.a, ds=t.dataset;
+      const t=e.target.closest("[data-a]");
+      /* a search popup's pick/context mini-menu dismisses on any other click */
+      if(this.ovl&&this.ovl.k==="search"&&(this.ovl.pick||this.ovl.ctx)&&(!t||!["sspick","ssdir","ssctx"].includes(t.dataset.a))){
+        this.ovl.pick=false;this.ovl.ctx=null;
+        if(!t){this.render();return;}
+      }
+      if(!t) return; const a=t.dataset.a, ds=t.dataset;
       if(this.ren&&!e.target.closest(".row input")) return this.commitRename(r.querySelector(".row input")?.value);
       if(this.renTab!=null&&!e.target.closest(".tabin")) return this.commitTabRename(r.querySelector(".tabin")?.value);
       switch(a){
+        case "ssrun": {const s=this.savedSearches[+ds.i]; if(s){this.ovl={k:"search",q:s.q,mode:s.mode,scope:{...s.scope},kind:0,sort:0,ix:0,hits:null,needScan:true,gen:0};this.render();}} break;
+        case "ssdel": e.stopPropagation(); this.savedSearches.splice(+ds.i,1); this.render(); break;
+        case "ssscope": {const o=this.ovl; if(!o) break; const k=ds.k;
+          o.scope=k==="drive"?{k:"drive",v:ds.v}:k==="folder"?{k:"folder",v:ds.v||this.A.path}:{k:"all"};
+          o.ix=0;o.needScan=true;o.pq=null;o.pick=false;o.ctx=null; this.render();} break;
+        case "sspick": {const o=this.ovl; if(o){o.pick=!o.pick;o.ctx=null;this.render();}} break;
+        case "ssdir": {const o=this.ovl; if(o){o.scope={k:"folder",v:ds.v};o.pick=false;o.ix=0;o.needScan=true;o.pq=null;this.render();}} break;
+        case "ssmode": {const o=this.ovl; if(o){o.mode=+ds.v;o.ix=0;o.hits=null;o.needScan=true;o.pq=null;o.scanning=false;o.gen=(o.gen||0)+1;this.render();}} break;
+        case "sskind": {const o=this.ovl; if(o){o.kind=+ds.v;o.ix=0;o.needScan=true;this.render();}} break;
+        case "sssort": {const o=this.ovl; if(o){const v=+ds.v;o.sort=o.sort===v?0:v;o.needScan=true;this.render();}} break;
+        case "ssctx": {const o=this.ovl; if(!o||t.classList.contains("dis")) break; const i=o.ctx?o.ctx.i:(o.ix||0); this.searchAct(ds.k,i);} break;
         case "tab": this.tab=+ds.i; this.ovl=null; this.render(); break;
         case "tabx": e.stopPropagation(); if(this.tabs.length>1&&!this.tabs[+ds.i].pin){this.tabs.splice(+ds.i,1);if(this.tab>=+ds.i)this.tab=Math.max(0,this.tab-1);this.render();} break;
         case "tabadd": this.act("tabnew"); break;
@@ -1053,15 +1211,27 @@ class OwlApp{
       const tb=e.target.closest("[data-a=tab]"); if(tb){const i=+tb.dataset.i; if(!this.tabs[i].pin){this.renTab=i;this.render();} return;}
       const t=e.target.closest("[data-a=row]"); if(!t) return; const p=this.T.panes[+t.dataset.p]; if(t.dataset.n==="..") this.act("up"); else this.open(p,t.dataset.n);
     });
-    r.addEventListener("contextmenu",e=>{e.preventDefault(); if(e.target.closest(".layer")) return;
+    r.addEventListener("contextmenu",e=>{e.preventDefault();
+      if(e.target.closest(".layer")){
+        /* right-click a search result → its own action menu, search stays open */
+        const hit=e.target.closest(".hit"), o=this.ovl;
+        if(hit&&o&&o.k==="search"&&o.hits){
+          const cmd=r.querySelector(".cmd"); if(!cmd) return;
+          const cb=cmd.getBoundingClientRect(), rb=r.getBoundingClientRect(), k=this.W/(rb.width||this.W);
+          o.ctx={i:+hit.dataset.i,x:(e.clientX-cb.left)*k,y:(e.clientY-cb.top)*k}; o.pick=false; o.ix=+hit.dataset.i; this.render();
+        }
+        return;
+      }
       const pn=e.target.closest("[data-a=pane]"); if(!pn) return; this.T.ap=+pn.dataset.p;
       const t=e.target.closest("[data-a=row]"); if(t&&t.dataset.n!==".."){const p=this.T.panes[+t.dataset.p];if(!p.sel.has(t.dataset.n)){p.sel=new Set([t.dataset.n]);p.cur=t.dataset.n;}}
       const q=pos(e); this.ovl={k:"ctx",x:q.x,y:q.y}; this.render();});
     r.addEventListener("input",e=>{const k=e.target.dataset.in;
       if(k==="filter"){const p=this.T.panes[+e.target.dataset.p];p.filter=e.target.value;this.render();return;}
       if(k==="trash"){if(this.ovl)this.ovl.q=e.target.value;const l=r.querySelector("#trb");if(l)l.innerHTML=this.trashRows();return;}
-      if(!k||!this.ovl) return; this.ovl.q=e.target.value; this.ovl.ix=0; const l=r.querySelector("#spl"); if(l) l.innerHTML=k==="search"?this.searchHits(this.ovl.q):this.palHits(this.ovl.q);
-      const ft=r.querySelector(".sfoot"); if(ft) ft.textContent=this.ovl.hits?`${this.ovl.hits.length} results · ${this.ovl.ms} ms`:"Type to search";});
+      if(!k||!this.ovl) return; this.ovl.q=e.target.value; this.ovl.ix=0;
+      if(k==="search"){this.ovl.needScan=true;this.ovl.pq=null;}
+      const l=r.querySelector("#spl"); if(l) l.innerHTML=k==="search"?this.searchHits(this.ovl.q):this.palHits(this.ovl.q);
+      const ft=r.querySelector(".sfoot"); if(ft&&k==="search") ft.innerHTML=this.searchFoot();});
     r.addEventListener("focusout",e=>{ if(e.target.classList&&e.target.classList.contains("tabin")&&this.renTab!=null) setTimeout(()=>{if(this.renTab!=null)this.commitTabRename(e.target.value);},0); });
     r.addEventListener("keydown",e=>{
       const key=e.key, ctrl=e.ctrlKey||e.metaKey;
@@ -1072,7 +1242,11 @@ class OwlApp{
       if(o&&(o.k==="search"||o.k==="palette")){
         if(key==="Escape"){this.ovl=null;this.render();}
         else if(key==="ArrowDown"||key==="ArrowUp"){o.ix=clamp((o.ix||0)+(key==="ArrowDown"?1:-1),0,Math.max(0,(o.hits||[]).length-1)); r.querySelectorAll("#spl .hit").forEach((x,i)=>x.classList.toggle("hl",i===o.ix));}
-        else if(key==="Enter") this.runHit(o.ix||0);
+        else if(key==="Enter"){
+          if(o.k==="search"&&ctrl) this.searchAct("shpane",o.ix||0);
+          else if(o.k==="search"&&e.altKey) this.searchAct("shopen",o.ix||0);
+          else this.runHit(o.ix||0);
+        }
         else return;
         e.preventDefault(); return;
       }
