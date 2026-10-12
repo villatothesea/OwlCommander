@@ -76,7 +76,6 @@ if (existsSync(dist)) {
       candidates.push({
         version: m[1], exe,
         readme: join(dist, d, 'README.txt'),
-        zip: join(dist, `OwlCommander-${m[1]}-windows-x64-portable.zip`),
       });
     }
   }
@@ -122,22 +121,14 @@ if (rel) {
   console.log(`dl/: v${relVer} (${manifest.exe_size} bytes) from ${rel.exe}`);
   copied += 3;
 
-  // First-install bundle: only the zip matching the shipped release —
-  // older zips may carry a stray Data/ snapshot.
-  if (rel.zip && existsSync(rel.zip)) {
-    mkdirSync(join(out, 'dist'), { recursive: true });
-    cpSync(rel.zip, join(out, 'dist', `OwlCommander-${relVer}-windows-x64-portable.zip`));
-    copied++;
-  }
-
-  // Keep the landing page's DOWNLOAD block in sync with the release so the
-  // button label and zip link never drift from what is actually shipped.
+  // Keep the landing page's DOWNLOAD block in sync with the shipped
+  // release — the exe is the only artifact (the zip bundle was dropped).
   const idx = join(out, 'index.html');
   if (existsSync(idx)) {
     let html = readFileSync(idx, 'utf8');
     html = html.replace(
-      /const DOWNLOAD=\{version:"[^"]*",size:"[^"]*",url:"dl\/OwlCommander\.exe",zipUrl:"[^"]*"\}/,
-      `const DOWNLOAD={version:"${relVer}",size:"${(manifest.exe_size / 1048576).toFixed(0)} MB",url:"dl/OwlCommander.exe",zipUrl:"dist/OwlCommander-${relVer}-windows-x64-portable.zip"}`,
+      /const DOWNLOAD=\{version:"[^"]*",size:"[^"]*",url:"dl\/OwlCommander\.exe"\}/,
+      `const DOWNLOAD={version:"${relVer}",size:"${(manifest.exe_size / 1048576).toFixed(0)} MB",url:"dl/OwlCommander.exe"}`,
     );
     writeFileSync(idx, html);
   }
