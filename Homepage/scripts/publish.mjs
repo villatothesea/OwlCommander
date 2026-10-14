@@ -146,13 +146,14 @@ if (rel) {
   }
 
   // Keep the landing page's DOWNLOAD block in sync with the shipped
-  // release — the exe is the only artifact (the zip bundle was dropped).
+  // release (exe + portable zip + mirrored tools).
   const idx = join(out, 'index.html');
   if (existsSync(idx)) {
     let html = readFileSync(idx, 'utf8');
+    const zsize = manifest.zip_size ? `${(manifest.zip_size / 1048576).toFixed(0)} MB` : '13 MB';
     html = html.replace(
-      /const DOWNLOAD=\{version:"[^"]*",size:"[^"]*",url:"dl\/OwlCommander\.exe"\}/,
-      `const DOWNLOAD={version:"${relVer}",size:"${(manifest.exe_size / 1048576).toFixed(0)} MB",url:"dl/OwlCommander.exe"}`,
+      /const DOWNLOAD=\{[^}]*\}/,
+      `const DOWNLOAD={version:"${relVer}",size:"${(manifest.exe_size / 1048576).toFixed(0)} MB",url:"dl/OwlCommander.exe",zip:"dl/OwlCommander-portable.zip",zsize:"${zsize}",tailcat:"dl/tools/tailcat.exe"}`,
     );
     writeFileSync(idx, html);
   }
