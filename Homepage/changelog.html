@@ -39,7 +39,19 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.1.16</span><span class="tl-tag">latest</span><time class="tl-date">2026-10-13</time></div>
+          <div class="tl-head"><span class="tl-ver">0.1.17</span><span class="tl-tag">latest</span><time class="tl-date">2026-10-14</time></div>
+          <ul class="tl-list">
+            <li>Peer-to-peer transfer between two OwlCommander machines: share a folder, send the address, and the other side browses and copies files in a normal pane — WireGuard-encrypted, no accounts, no background services. Powered by the bundled tailcat component (built into the portable zip; the bare exe downloads it on first use).</li>
+            <li>Windows Explorer interop done right: files copied in Explorer paste into local and remote panes (folders included), and dragging files in from Explorer works on the file list and onto folder rows.</li>
+            <li>Remote upload now handles whole directories, and SFTP-only servers (like a tailcat share) list, mkdir, rename and delete without a shell.</li>
+            <li>Sidebar polish: deeper group tint as an inset band, ringed colour dots on groups, cleaner nested-row alignment.</li>
+            <li>The Remote window's peer page is redesigned — share and connect cards with status badges and a copyable address pill.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.16</span><time class="tl-date">2026-10-13</time></div>
           <ul class="tl-list">
             <li>The Ctrl+F search popup becomes a real window — draggable, resizable on all eight edges and corners, sized like the rest of the app.</li>
             <li>Advanced Search is always visible and now builds queries for you: pick a plain-language rule or scene (contains / doesn't contain / line start / date / email...) and type the words — no regex required.</li>
