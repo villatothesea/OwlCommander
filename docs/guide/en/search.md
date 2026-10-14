@@ -20,13 +20,13 @@ across all indexed volumes.
 ## When the index is unavailable
 
 If the helper is still building, you declined the UAC prompt, or a volume is
-not NTFS, search falls back to a directory walk (and the embedded `fd`/`rg`
-tools) automatically — slower, but no setup needed. The status line shows
+not NTFS, search falls back to the built-in directory walk automatically —
+slower, but still no external tools and no setup needed. The status line shows
 which backend answered (`index` vs fallback).
 
 ## Content search
 
-The same popup supports searching inside file contents (ripgrep backend)
+The same popup supports searching inside file contents (built-in engine)
 for the current folder scope — toggle the mode/scope in the popup controls.
 
 ## Limits
