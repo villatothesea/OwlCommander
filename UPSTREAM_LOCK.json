@@ -43,10 +43,11 @@
   "resolved_gui_stack": {
     "gpui_kit": "0.6.1, source=vendor/gpui-component/crates/kit",
     "gpui_component": "0.6.1, source=vendor/gpui-component/crates/component",
-    "gpui": "package gpui-pre, versions 0.3.5 (published gpui-kit 0.6.1, checksum 2a9ca98fdcad06276de623c2f48ebd710f1e7724eebef2f2673c583e85dc8335) + 0.3.6 (vendor/gpui-component workspace =0.3.6 pin)"
+    "gpui": "package gpui-pre, versions 0.3.5 (published gpui-kit 0.6.1, checksum 2a9ca98fdcad06276de623c2f48ebd710f1e7724eebef2f2673c583e85dc8335) + 0.3.6 (vendor/gpui-component workspace =0.3.6 pin)",
+    "gpui_windows": "package gpui-pre-windows, versions 0.3.5 (root workspace, unpatched) + 0.3.6 (vendor/gpui-component workspace; patched path copy at vendor/gpui-component/vendor-patches/gpui-pre-windows — virtual-file IDropTarget, decision 0056)"
   },
   "integrity": {
-    "cargo_lock_sha256": "9fd50bb65a62e7842e887c34d1591bcfbb03cfa47b24b2dd61fbadf1f431abb6",
-    "cargo_vendor_manifest_sha256": "d8fade4c664597cdec9b3f176d7e615981a83e346ccbe70f6f2a9657e4671e79"
+    "cargo_lock_sha256": "d769bf08273d7678cacf8115843c21832f24064ba652cc3d1f0b7087cbde4e72",
+    "cargo_vendor_manifest_sha256": "a8a87cb9ea8a20d106c761a289df72cac7e5324dad3aa015cc185b4ac48e1f1a"
   }
 }

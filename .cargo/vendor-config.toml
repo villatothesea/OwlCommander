@@ -1,5 +1,20 @@
 [source.crates-io]
 replace-with = "vendored-sources"
 
+[source."git+https://github.com/awslabs/llrt?rev=7b95c82a9b15e7ddfb2778eca4b5a63111e74f51"]
+git = "https://github.com/awslabs/llrt"
+rev = "7b95c82a9b15e7ddfb2778eca4b5a63111e74f51"
+replace-with = "vendored-sources"
+
+[source."git+https://github.com/longbridge/quickjs-jit?rev=605da483611a3548edb8c33fdff602e3f5f42076"]
+git = "https://github.com/longbridge/quickjs-jit"
+rev = "605da483611a3548edb8c33fdff602e3f5f42076"
+replace-with = "vendored-sources"
+
+[source."git+https://github.com/longbridge/quickjs-jit?rev=82d3808f3aa7d1c4ad2f360f5b3bd5979501d599"]
+git = "https://github.com/longbridge/quickjs-jit"
+rev = "82d3808f3aa7d1c4ad2f360f5b3bd5979501d599"
+replace-with = "vendored-sources"
+
 [source.vendored-sources]
-directory = "D:/MyWords/VibeCoding/OwlCommander/.cargo/vendor"
+directory = ".cargo/vendor"
