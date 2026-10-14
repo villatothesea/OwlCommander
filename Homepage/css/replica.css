@@ -514,3 +514,59 @@ svg.owl .beak{fill:var(--owl-beak,#f2a33a)}
 @keyframes mclk{0%{opacity:.95;transform:scale(.3)}100%{opacity:0;transform:scale(1.5)}}
 
 
+
+/* ---- sidebar colour groups, Quick Launch, search builder, bulk rename (home + guide) ---- */
+.ow .grp{margin:2px 0 6px}
+.ow .grp-h{height:28px;display:flex;align-items:center;gap:6px;margin:0 6px;padding:0 8px 0 0;border-radius:6px;background:color-mix(in srgb,var(--gc) 14%,transparent);font-size:12.5px;font-weight:600;color:color-mix(in srgb,var(--gc) 70%,var(--o-text));cursor:default;overflow:hidden}
+.ow .grp-h:hover{background:color-mix(in srgb,var(--gc) 22%,transparent)}
+.ow .grp-h .gbar{width:3px;align-self:stretch;background:var(--gc);margin-right:3px;flex:0 0 3px}
+.ow .grp-h .cnt{margin-left:auto;font-size:11px;color:var(--o-faint);font-weight:500}
+.ow .grp-h .gdot{width:10px;height:10px;border-radius:50%;background:var(--gc);box-shadow:0 0 0 2px var(--o-chrome),0 0 0 3px var(--o-border-strong);margin-left:4px;flex:0 0 10px}
+.ow .grp .gi{padding-left:20px}
+.ow .grp .gi .gchip{width:6px;height:6px;border-radius:2px;background:var(--gc);flex:0 0 6px;margin-right:-2px}
+.ow .gmark{display:inline-block;width:6px;height:6px;border-radius:2px;margin-right:6px;flex:0 0 6px;align-self:center}
+.ow .gtintm{width:200px;padding:8px}
+.ow .gtintm .swgrid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;padding:6px 6px 10px}
+.ow .gtintm .sw{width:22px;height:22px;border-radius:50%;box-shadow:0 0 0 1px var(--o-border-strong);cursor:default}
+.ow .gtintm .sw.on{box-shadow:0 0 0 2px var(--o-bg),0 0 0 4px var(--o-accent)}
+.ow .nav-item.app .cnt{font-family:var(--o-mono);font-size:10.5px}
+.ow .apps-hint{margin:10px 14px;font-size:11.5px;color:var(--o-faint);line-height:1.45}
+.ow .ss-adv{margin:0 10px 8px;padding:8px 10px;border:1px solid var(--o-border);border-radius:8px;background:var(--o-surface);display:flex;flex-direction:column;gap:7px}
+.ow .ss-advh{display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--o-muted);font-weight:600}
+.ow .ss-advh .ss-hint{font-weight:400;color:var(--o-faint)}
+.ow .ss-conds{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:22px}
+.ow .ss-cond{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 4px 0 9px;border-radius:6px;background:var(--o-accent-soft);color:var(--o-accent);font-size:11.5px;font-weight:600}
+.ow .ss-cond i{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:4px;font-style:normal}
+.ow .ss-cond i:hover{background:var(--o-hover)}
+.ow .ss-lab{font-size:11.5px;color:var(--o-muted);min-width:56px}
+.ow .bk-f{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center}
+.ow .bk-f .input{display:flex;height:28px;align-items:center;border:1px solid var(--o-border-strong);border-radius:6px;background:var(--o-bg);padding:0 8px}
+.ow .bk-f input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--o-text);font:12.5px var(--o-mono)}
+.ow .tbl.bk td{height:28px}
+
+/* ---- long paths never bleed into the neighbouring pane or the preview dock ---- */
+.ow .pane{overflow:hidden}
+.ow .pathbar{overflow:hidden}
+.ow .pathbar .crumb{flex:0 1 auto;min-width:0;overflow:hidden}
+.ow .pathbar .crumb.last{flex:0 1 auto}
+.ow .pathbar .csep,.ow .pathbar .pacts{flex:0 0 auto}
+.ow .pathbar .ell{display:none}
+@container (max-width:470px){
+  .ow .pathbar .mid{display:none}
+  .ow .pathbar .ell{display:flex}
+}
+
+/* ---- content search: the match shown with its surrounding lines ---- */
+.ow .ci.ctx{height:auto;min-height:44px;align-items:flex-start;padding-top:9px;padding-bottom:9px}
+.ow .ci.ctx .ss-num,.ow .ci.ctx .ico,.ow .ci.ctx .sz{margin-top:2px}
+.ow .ci.ctx .tx b{font-weight:600}
+.ow .ci.ctx .tx small{font:11px var(--o-mono);color:var(--o-faint);margin:1px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ow .xc{display:flex;flex-direction:column;border-left:2px solid var(--o-border-strong);border-radius:0 6px 6px 0;background:var(--o-surface);padding:3px 0}
+.ow .xl{display:flex;gap:10px;font:11.5px/1.55 var(--o-mono);color:var(--o-muted);padding:0 10px;white-space:nowrap;overflow:hidden}
+.ow .xl i{flex:0 0 20px;text-align:right;font-style:normal;color:var(--o-faint)}
+.ow .xl span{overflow:hidden;text-overflow:ellipsis;font:inherit;color:inherit}
+.ow .xl.m{background:var(--o-accent-soft);color:var(--o-text)}
+.ow .xl.m i{color:var(--o-accent);font-weight:700}
+.ow .xl em{font-style:normal;font-weight:700;background:var(--o-accent);color:var(--o-accent-fg);border-radius:3px;padding:0 2px}
+.ow .ss-note{display:flex;gap:6px;align-items:flex-start;padding:0 12px 8px;font-size:11.5px;line-height:1.4;color:var(--o-muted)}
+.ow .ss-note svg{margin-top:1px;color:var(--o-faint)}

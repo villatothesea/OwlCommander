@@ -676,6 +676,32 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 .ow .mlab{padding:6px 10px 3px;font-size:11px;color:var(--o-faint);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
 .ow .tabin{width:96px;height:22px;border-radius:5px;border:1px solid var(--o-accent);background:var(--o-bg);color:var(--o-text);font:12.5px var(--o-font);padding:0 6px;outline:none}
 
+
+/* ---- trial layout: the whole page fits one screen; guide strip at the bottom ---- */
+html,body{height:100%;overflow:hidden}
+.app{grid-template-columns:288px minmax(0,1fr)}
+.main{display:flex;flex-direction:column;overflow:hidden;padding:12px 20px 12px;gap:10px;scroll-behavior:auto}
+.stagewrap{flex:1;min-height:0;display:flex;flex-direction:column;padding:0;max-width:none;margin:0;width:100%}
+.crumbline{margin:0 0 8px;flex:0 0 auto}
+.stage{flex:1;min-height:0;position:relative;overflow:hidden}
+.hint-foot{display:none}
+.howto{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 18px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 14px}
+.ht-row{display:flex;align-items:center;gap:4px 16px;overflow:hidden;min-height:26px;white-space:nowrap}
+.ht-h{flex:0 0 78px;font:700 10.5px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--ink3)}
+.ht-i{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink2)}
+.ht-i b{font-weight:650;color:var(--ink)}
+.ht-i.on{color:var(--amber2);font-weight:650}
+.ht-i.on kbd{background:var(--amber-soft);border-color:var(--ring-hi);color:var(--amber2)}
+.ht-step{gap:10px}.ht-step .ht-t{flex:0 0 auto;font-size:13px}.ht-step .ht-b{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--ink2);font-size:12.5px}
+.ht-i.try{padding:1px 9px;border-radius:12px;background:var(--try-bg);color:var(--try-fg);font-weight:650}
+.howto kbd{font:600 11.5px var(--mono);background:var(--kbd);border:1px solid var(--kbd-bd);border-bottom-width:2px;border-radius:5px;padding:0 6px;color:var(--ink)}
+.ht-nav{grid-row:1/4;grid-column:2;display:flex;gap:8px;align-items:center}
+.details{position:fixed;right:24px;bottom:118px;width:min(760px,calc(100vw - 360px));max-height:calc(100vh - 190px);overflow:auto;padding:0;z-index:30;display:none;border-radius:14px;filter:drop-shadow(0 24px 40px rgba(30,24,10,.35))}
+.details.open{display:block}
+.dcard{position:relative}
+.dcard .xd{position:absolute;right:12px;top:10px;width:28px;height:28px;border:0;border-radius:8px;background:none;font-size:18px;color:var(--ink3)}
+.dcard .xd:hover{background:var(--hov);color:var(--ink)}
+@media (max-width:1100px){.howto{grid-template-columns:1fr}.ht-nav{grid-row:auto;grid-column:auto}}
 </style>
 </head>
 <body>
@@ -707,6 +733,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
       <div class="stage"><div class="mock-host" id="host"></div><div class="coach" id="coach"></div></div>
       <div class="hint-foot" id="hintFoot">This is a working copy of the OwlCommander window. Its folders and files are made up, so click, drag, rename and delete anything. The bubbles point at where to click, but you do the clicking.</div>
     </div>
+    <div class="howto" id="howto"></div>
     <div class="details" id="details"></div>
   </main>
 </div>
@@ -810,7 +837,7 @@ function applyLang(code){
   $("#q").placeholder=T("Search the guide…");
   $("#hintFoot").textContent=T("This is a working copy of the OwlCommander window. Its folders and files are made up, so click, drag, rename and delete anything. The bubbles point at where to click, but you do the clicking.");
   buildLangMenu();
-  if(APP){APP.render();COACH._key=null;COACH.drawToc();COACH.drawDetails();COACH.draw();}
+  if(APP){APP.render();COACH._key=null;COACH.drawToc();COACH.drawDetails();COACH.drawHowto();COACH.draw();}
 }
 /* A plain owl mark (the real owl is animated in the product; a static one is enough here). */
 function owlSVG(cls=""){
@@ -989,7 +1016,7 @@ const GUIDE=[
  {id:"left-what",t:"What it's for",at:Q(".sidedock"),prep:a=>a.reset(),
   b:"A sidebar of places. Click one and the active pane goes there.",
   d:"<p>The side dock has three tabs: <b>Places</b> (favorites, locations, drives), <b>Tree</b> (a folder tree that follows the active pane) and <b>Apps</b> (Quick Launch).</p>",where:"Left panel"},
- {id:"left-tabs",t:"Places, Tree, Apps",at:Q(".sidedock .dock-tabs"),prep:a=>a.reset(),done:a=>a.side==="tree",hint:"Click “Tree”",
+ {id:"left-tabs",t:"Places, File, Apps",at:Q(".sidedock .dock-tabs"),prep:a=>a.reset(),done:a=>a.side==="files",hint:"Click “File”",
   b:"Switch tabs at the top of the panel.",
   d:"<p>Your choice is remembered. A narrow window turns the panel into a slim icon rail.</p>",where:"Left panel › tabs"},
  {id:"left-pinned",t:"Pinned folders",at:SEC("Pinned"),prep:a=>a.reset(),
@@ -1010,9 +1037,9 @@ const GUIDE=[
  {id:"left-other",t:"Recycle Bin and saved searches",at:NAV("Recycle Bin"),prep:a=>a.reset(),
   b:"<b>Other</b> holds the Recycle Bin and your saved searches.",
   d:"<p>The Recycle Bin opens as its own window with <b>System</b> and <b>App soft-delete</b> tabs: tick items to restore them or delete them permanently. <b>Empty Recycle Bin</b> is in the <b>Organize</b> menu.</p>",where:"Places › Other"},
- {id:"left-tree",t:"The Tree tab",at:Q(".sidedock .dock-scroll"),prep:a=>{a.reset();a.side="tree";a._p0=a.A.path;},done:a=>a.A.path!==a._p0,hint:"Click any folder in the tree",
-  b:"A tree of every drive. It follows the folder you're in and opens it as you go.",
-  d:"<p>Click the small arrows to expand a branch; click a name to open it in the active pane. A folder with no subfolders has no arrow.</p>",where:"Left panel › Tree"},
+ {id:"left-tree",t:"The File tab",at:Q(".sidedock .dock-scroll"),prep:a=>{a.reset();a.side="files";},done:a=>a.ovl&&a.ovl.k==="ql",hint:"Click a file",
+  b:"Shortcuts to files you reopen often, grouped and tinted like pinned folders.",
+  d:"<p>Add a file with <b>Send to File</b> in its right-click menu. Groups work exactly like the ones under Places: tint, rename, reorder by dragging.</p>",where:"Left panel › File"},
  {id:"left-apps",t:"Quick Launch (Apps)",at:Q(".sidedock .dock-scroll"),prep:a=>{a.reset();a.side="apps";},
   b:"Programs you launch often. Click one to start it.",
   d:"<p>Add a program from the file list with <b>Send to Apps</b> in the right-click menu. <b>Reset to default</b> restores the original list.</p>",where:"Left panel › Apps"},
@@ -1070,10 +1097,10 @@ const GUIDE=[
  {id:"files-rename",t:"Rename",at:TB("rename"),prep:a=>{a.reset();selectRow(a,0,"build.log");},done:a=>!!a.ren,hint:"Click Rename",
   b:"Rename edits the name in place. <kbd>Enter</kbd> confirms, <kbd>Esc</kbd> cancels.",
   d:"<p>Only the name part is selected, so typing keeps the extension. For many files at once use <b>Organize › Bulk rename</b>.</p>",keys:["F2"],where:"Toolbar › Rename"},
- {id:"files-delete",t:"Delete to the Recycle Bin",at:TB("delete"),prep:a=>{a.reset();selectRow(a,0,"build.log");},done:a=>a.fs.recycle.length>0,hint:"Click Recycle",
+ {id:"files-delete",t:"Delete to the Recycle Bin",at:TB("delete"),prep:a=>{a.reset();selectRow(a,0,"build.log");a._r0=a.fs.recycle.length;},done:a=>a.fs.recycle.length>a._r0,hint:"Click Recycle",
   b:"<b>Recycle</b> sends the selection to the Recycle Bin, so nothing is lost for good.",
   d:"<p><kbd class=k>Shift</kbd>+<kbd class=k>Delete</kbd> deletes permanently and always asks first. Choose whether plain Delete recycles or asks in <b>Settings › Behavior › Safety</b>.</p>",keys:["Delete","Shift+Delete"],where:"Toolbar › Recycle"},
- {id:"files-undo",t:"Undo",at:TB("undo"),prep:a=>{a.reset();selectRow(a,0,"build.log");if(!a.fs.recycle.length)a.act("delete");},done:a=>a.fs.recycle.length===0,hint:"Click Undo",
+ {id:"files-undo",t:"Undo",at:TB("undo"),prep:a=>{a.reset();selectRow(a,0,"build.log");a.act("delete");a._r0=a.fs.recycle.length;},done:a=>a.fs.recycle.length<a._r0,hint:"Click Undo",
   b:"Changed your mind? <b>Undo</b> brings the file back. <b>Redo</b> does it again.",
   d:"<p>(For this step the demo recycled <code>build.log</code> for you, so there is something to undo.) Undo covers renames, moves and deletes. The notification that appears after a delete has an <b>Undo</b> button too.</p>",keys:["Ctrl+Z","Ctrl+Y"],where:"Toolbar › Undo"},
  {id:"files-newfolder",t:"New folder",at:Q(".toolbar .tsplit .m"),prep:a=>a.reset(),done:a=>!!a.ren,hint:"Click the New folder button",
@@ -1888,18 +1915,12 @@ const G10N={
   ko:{t:"용도",b:"위치 사이드바입니다. 하나를 클릭하면 활성 창이 그곳으로 이동합니다.",where:"왼쪽 패널",
    d:"<p>사이드 도크에는 세 개의 탭이 있습니다: <b>Places</b>(즐겨찾기, 위치, 드라이브), <b>Tree</b>(활성 창을 따라가는 폴더 트리), <b>Apps</b>(빠른 실행).</p>"}},
  "left-tabs":{
-  "zh-CN":{t:"Places、Tree、Apps",b:"在面板顶部切换标签页。",hint:"点击“Tree”",where:"左侧面板 › 标签页",
-   d:"<p>你的选择会被记住。窗口变窄时面板会变成一条细的图标栏。</p>"},
-  "zh-TW":{t:"Places、Tree、Apps",b:"在面板頂部切換分頁。",hint:"點擊「Tree」",where:"左側面板 › 分頁",
-   d:"<p>你的選擇會被記住。視窗變窄時面板會變成一條細的圖示欄。</p>"},
-  de:{t:"Places, Tree, Apps",b:"Wechsle die Tabs oben in der Leiste.",hint:"Klicke „Tree“",where:"Linke Leiste › Tabs",
-   d:"<p>Deine Wahl wird gespeichert. Bei schmalem Fenster wird die Leiste zu einer schmalen Symbolleiste.</p>"},
-  fr:{t:"Places, Tree, Apps",b:"Changez d'onglet en haut du panneau.",hint:"Cliquez sur « Tree »",where:"Panneau gauche › onglets",
-   d:"<p>Votre choix est mémorisé. Une fenêtre étroite transforme le panneau en une fine barre d'icônes.</p>"},
-  ja:{t:"Places、Tree、Apps",b:"パネル上部のタブを切り替えます。",hint:"「Tree」をクリック",where:"左パネル › タブ",
-   d:"<p>選択は記憶されます。ウィンドウが狭いとパネルは細いアイコンバーになります。</p>"},
-  ko:{t:"Places, Tree, Apps",b:"패널 상단에서 탭을 전환합니다.",hint:"“Tree” 클릭",where:"왼쪽 패널 › 탭",
-   d:"<p>선택이 기억됩니다. 창이 좁아지면 패널이 얇은 아이콘 레일이 됩니다.</p>"}},
+  "zh-CN":{t:"Places、File、Apps",b:"在面板顶部切换标签页。",hint:"点击“File”",where:"左侧面板 › 标签页",d:"<p>你的选择会被记住。窗口变窄时面板会变成一条细的图标栏。</p>"},
+  "zh-TW":{t:"Places、File、Apps",b:"在面板頂部切換分頁。",hint:"點擊「File」",where:"左側面板 › 分頁",d:"<p>你的選擇會被記住。視窗變窄時面板會變成一條細的圖示欄。</p>"},
+  de:{t:"Places, File, Apps",b:"Wechsle die Tabs oben in der Leiste.",hint:"Klicke „File“",where:"Linke Leiste › Tabs",d:"<p>Deine Wahl wird gespeichert. Bei schmalem Fenster wird die Leiste zu einer schmalen Symbolleiste.</p>"},
+  fr:{t:"Places, File, Apps",b:"Changez d'onglet en haut du panneau.",hint:"Cliquez sur « File »",where:"Panneau gauche › onglets",d:"<p>Votre choix est mémorisé. Une fenêtre étroite transforme le panneau en une fine barre d'icônes.</p>"},
+  ja:{t:"Places、File、Apps",b:"パネル上部のタブを切り替えます。",hint:"「File」をクリック",where:"左パネル › タブ",d:"<p>選択は記憶されます。ウィンドウが狭いとパネルは細いアイコンバーになります。</p>"},
+  ko:{t:"Places, File, Apps",b:"패널 상단에서 탭을 전환합니다.",hint:"“File” 클릭",where:"왼쪽 패널 › 탭",d:"<p>선택이 기억됩니다. 창이 좁아지면 패널이 얇은 아이콘 레일이 됩니다.</p>"}},
  "left-pinned":{
   "zh-CN":{t:"固定的文件夹",b:"你收藏的文件夹。把文件夹拖到这里即可固定。",where:"Places › Pinned",
    d:"<p>可以把固定的文件夹整理进<b>分组</b>。右键点击固定的文件夹可 <b>Rename</b>、<b>Ungroup</b>、<b>Remove from</b> 分组或移到 <b>Top level</b>。空列表会显示“No pinned folders yet.”</p><p>在文件列表里，右键菜单的 <b>Send to Places</b> 也能固定文件夹。</p>"},
@@ -1979,18 +2000,12 @@ const G10N={
   ko:{t:"휴지통과 저장된 검색",b:"<b>Other</b>에는 휴지통과 저장된 검색이 있습니다.",where:"Places › Other",
    d:"<p>휴지통은 <b>System</b>과 <b>App soft-delete</b> 탭이 있는 별도 창으로 열립니다. 항목을 체크해 복원하거나 영구 삭제할 수 있습니다. <b>Empty Recycle Bin</b>은 <b>Organize</b> 메뉴에 있습니다.</p>"}},
  "left-tree":{
-  "zh-CN":{t:"Tree 标签页",b:"所有驱动器的树。它跟随你所在的文件夹，边点边展开。",hint:"点击树中任意文件夹",where:"左侧面板 › Tree",
-   d:"<p>点小箭头展开分支；点名字在活动窗格中打开它。没有子文件夹的项没有箭头。</p>"},
-  "zh-TW":{t:"Tree 分頁",b:"所有磁碟機的樹。它跟隨你所在的資料夾，邊點邊展開。",hint:"點擊樹中任意資料夾",where:"左側面板 › Tree",
-   d:"<p>點小箭頭展開分支；點名字在使用中窗格中開啟它。沒有子資料夾的項沒有箭頭。</p>"},
-  de:{t:"Der Tree-Tab",b:"Ein Baum aller Laufwerke. Er folgt dem Ordner, in dem du bist, und klappt ihn auf, während du gehst.",hint:"Klicke einen Ordner im Baum",where:"Linke Leiste › Tree",
-   d:"<p>Klicke die kleinen Pfeile, um einen Zweig aufzuklappen; klicke einen Namen, um ihn im aktiven Bereich zu öffnen. Ein Ordner ohne Unterordner hat keinen Pfeil.</p>"},
-  fr:{t:"L'onglet Tree",b:"Une arborescence de tous les lecteurs. Elle suit le dossier courant et s'ouvre au fil du parcours.",hint:"Cliquez sur un dossier dans l'arborescence",where:"Panneau gauche › Tree",
-   d:"<p>Cliquez sur les petites flèches pour déplier une branche ; cliquez sur un nom pour l'ouvrir dans le panneau actif. Un dossier sans sous-dossiers n'a pas de flèche.</p>"},
-  ja:{t:"Tree タブ",b:"すべてのドライブのツリー。今いるフォルダーを追い、進むにつれて展開します。",hint:"ツリー内の任意のフォルダーをクリック",where:"左パネル › Tree",
-   d:"<p>小さな矢印で枝を展開し、名前をクリックするとアクティブなペインで開きます。サブフォルダーのないフォルダーには矢印がありません。</p>"},
-  ko:{t:"Tree 탭",b:"모든 드라이브의 트리입니다. 현재 폴더를 따라가며 이동하는 대로 펼칩니다.",hint:"트리의 아무 폴더나 클릭",where:"왼쪽 패널 › Tree",
-   d:"<p>작은 화살표로 가지를 펼치고, 이름을 클릭하면 활성 창에서 열립니다. 하위 폴더가 없으면 화살표가 없습니다.</p>"}},
+  "zh-CN":{t:"File 标签页",b:"常重新打开的文件的快捷方式，像固定的文件夹一样分组并着色。",hint:"点击一个文件",where:"左侧面板 › File",d:"<p>在文件的右键菜单里选 <b>Send to File</b> 即可添加。分组和 Places 下的完全一样：着色、重命名、拖动排序。</p>"},
+  "zh-TW":{t:"File 分頁",b:"常重新開啟的檔案的捷徑，像釘選的資料夾一樣分組並上色。",hint:"點擊一個檔案",where:"左側面板 › File",d:"<p>在檔案的右鍵功能表選 <b>Send to File</b> 即可加入。群組和 Places 下的完全一樣：上色、重新命名、拖曳排序。</p>"},
+  de:{t:"Der File-Tab",b:"Verknüpfungen zu Dateien, die du oft wieder öffnest – gruppiert und eingefärbt wie angeheftete Ordner.",hint:"Klicke eine Datei",where:"Linke Leiste › File",d:"<p>Füge eine Datei über <b>Send to File</b> in ihrem Kontextmenü hinzu. Gruppen funktionieren genau wie unter Places: einfärben, umbenennen, per Ziehen sortieren.</p>"},
+  fr:{t:"L'onglet File",b:"Des raccourcis vers les fichiers que vous rouvrez souvent, groupés et teintés comme les dossiers épinglés.",hint:"Cliquez sur un fichier",where:"Panneau gauche › File",d:"<p>Ajoutez un fichier avec <b>Send to File</b> dans son menu contextuel. Les groupes fonctionnent comme sous Places : teinte, renommage, réordonnancement par glisser.</p>"},
+  ja:{t:"File タブ",b:"よく開き直すファイルへのショートカット。固定フォルダーと同じようにグループ化して色を付けられます。",hint:"ファイルをクリック",where:"左パネル › File",d:"<p>ファイルの右クリックメニューの <b>Send to File</b> で追加します。グループは Places と同じく、色付け・名前変更・ドラッグで並べ替えができます。</p>"},
+  ko:{t:"File 탭",b:"자주 다시 여는 파일의 바로가기입니다. 고정 폴더처럼 그룹으로 묶고 색을 입힙니다.",hint:"파일을 클릭",where:"왼쪽 패널 › File",d:"<p>파일의 오른쪽 클릭 메뉴에서 <b>Send to File</b>로 추가합니다. 그룹은 Places와 똑같이 색 입히기, 이름 변경, 끌어서 정렬이 됩니다.</p>"}},
  "left-apps":{
   "zh-CN":{t:"快速启动（Apps）",b:"你经常启动的程序。点击即启动。",where:"左侧面板 › Apps",
    d:"<p>在文件列表中通过右键菜单的 <b>Send to Apps</b> 添加程序。<b>Reset to default</b> 恢复原始列表。</p>"},
@@ -3393,6 +3408,71 @@ const G10N={
  // @@/G10N@@
 };
 
+/* ===== additions: the guide re-examined against the current app (colour groups, Quick Launch,
+   five search modes, bulk rename, servers & archives, one-screen trial layout) ===== */
+(function(){
+  const TR={"steps": {"left-colorgroup": {"zh-CN": ["颜色分组", "固定的文件夹放在<b>颜色分组</b>里，每个分组有自己的色调。", ""], "zh-TW": ["顏色群組", "釘選的資料夾放在<b>顏色群組</b>裡，每個群組有自己的色調。", ""], "de": ["Farbgruppen", "Angeheftete Ordner liegen in <b>Farbgruppen</b>. Jede Gruppe hat ihren eigenen Farbton.", ""], "fr": ["Groupes de couleur", "Les dossiers épinglés vivent dans des <b>groupes de couleur</b>. Chaque groupe a sa teinte.", ""], "ja": ["色分けグループ", "固定フォルダーは<b>色分けグループ</b>に入ります。グループごとに色調があります。", ""], "ko": ["색상 그룹", "고정한 폴더는 <b>색상 그룹</b>에 들어갑니다. 그룹마다 고유한 색조가 있습니다.", ""]}, "left-tint": {"zh-CN": ["给分组着色", "点击分组的<b>圆点</b>（或右键分组），选一个色调。", "点击“Work”的圆点，然后选一个颜色"], "zh-TW": ["為群組上色", "按一下群組的<b>圓點</b>（或右鍵群組），選一個色調。", "按一下“Work”的圓點，然後選一個顏色"], "de": ["Gruppe einfärben", "Klicke auf den <b>Punkt</b> einer Gruppe (oder rechtsklicke sie) und wähle einen Farbton.", "Klicke auf den Punkt von „Work“ und wähle eine Farbe"], "fr": ["Teinter un groupe", "Cliquez sur la <b>pastille</b> d'un groupe (ou clic droit) et choisissez une teinte.", "Cliquez sur la pastille de « Work », puis choisissez une couleur"], "ja": ["グループに色を付ける", "グループの<b>ドット</b>をクリック（または右クリック）して色調を選びます。", "「Work」のドットをクリックして色を選ぶ"], "ko": ["그룹에 색 입히기", "그룹의 <b>점</b>을 클릭(또는 오른쪽 클릭)하고 색조를 고르세요.", "“Work”의 점을 클릭한 뒤 색을 고르세요"]}, "left-marks": {"zh-CN": ["固定的文件夹带着颜色", "不管在哪里浏览，固定的文件夹都会显示分组颜色，常用位置一眼可见。", ""], "zh-TW": ["釘選的資料夾帶著顏色", "不管在哪裡瀏覽，釘選的資料夾都會顯示群組顏色，常用位置一眼可見。", ""], "de": ["Angeheftete Ordner tragen die Farbe", "Wo auch immer du stöberst: ein angehefteter Ordner zeigt seine Gruppenfarbe – Favoriten fallen sofort auf.", ""], "fr": ["Les dossiers épinglés portent la couleur", "Où que vous naviguiez, un dossier épinglé affiche la couleur de son groupe : vos favoris se repèrent aussitôt.", ""], "ja": ["固定フォルダーに色が付く", "どこを閲覧していても、固定フォルダーにはグループの色が付き、お気に入りがすぐ分かります。", ""], "ko": ["고정 폴더에 색이 표시됩니다", "어디를 탐색하든 고정한 폴더에는 그룹 색이 표시되어 즐겨찾기가 한눈에 보입니다.", ""]}, "left-openwith": {"zh-CN": ["用快速启动打开", "选中文件后，点击一个应用即可用它打开该文件。", "点击“VS Code”"], "zh-TW": ["用快速啟動開啟", "選取檔案後，按一下應用程式即可用它開啟該檔案。", "按一下“VS Code”"], "de": ["Mit Schnellstart öffnen", "Datei auswählen, dann auf eine App klicken: Die Datei öffnet sich damit.", "Klicke auf „VS Code“"], "fr": ["Ouvrir avec Lancement rapide", "Fichier sélectionné, cliquez sur une application pour l'ouvrir avec elle.", "Cliquez sur « VS Code »"], "ja": ["クイック起動で開く", "ファイルを選択してアプリをクリックすると、そのアプリで開きます。", "「VS Code」をクリック"], "ko": ["빠른 실행으로 열기", "파일을 선택한 뒤 앱을 클릭하면 그 앱으로 열립니다.", "“VS Code”를 클릭하세요"]}, "find-scope": {"zh-CN": ["选择搜索范围", "用顶部的标签选择搜索范围：所有磁盘、某个磁盘，或某个文件夹。", ""], "zh-TW": ["選擇搜尋範圍", "用頂部的標籤選擇搜尋範圍：所有磁碟、某個磁碟，或某個資料夾。", ""], "de": ["Suchbereich wählen", "Mit den Chips oben suchst du auf allen Laufwerken, einem Laufwerk oder in einem Ordner.", ""], "fr": ["Choisir où chercher", "Les puces du haut limitent la recherche à tous les disques, un disque ou un dossier.", ""], "ja": ["検索場所を選ぶ", "上のチップで、すべてのドライブ・1つのドライブ・1つのフォルダーから選べます。", ""], "ko": ["검색 위치 선택", "위쪽 칩으로 모든 드라이브, 한 드라이브, 한 폴더 중에서 고릅니다.", ""]}, "find-content": {"zh-CN": ["在文件内部搜索", "<b>内容搜索</b>会在文本、Office 和 PDF 文件里查找。", "点击“Content search”"], "zh-TW": ["在檔案內部搜尋", "<b>內容搜尋</b>會在文字、Office 與 PDF 檔案裡尋找。", "按一下“Content search”"], "de": ["In Dateien suchen", "Die <b>Inhaltssuche</b> durchsucht Text-, Office- und PDF-Dateien.", "Klicke auf „Content search“"], "fr": ["Chercher dans les fichiers", "La <b>recherche de contenu</b> fouille les fichiers texte, Office et PDF.", "Cliquez sur « Content search »"], "ja": ["ファイルの中を検索", "<b>内容検索</b>はテキスト・Office・PDF の中身を検索します。", "「Content search」をクリック"], "ko": ["파일 안에서 검색", "<b>내용 검색</b>은 텍스트, Office, PDF 파일 안을 찾습니다.", "“Content search”를 클릭하세요"]}, "find-dupes": {"zh-CN": ["查找重复文件", "<b>重复文件</b>会把名称和大小相同的文件归为一组。", "点击“Duplicates”"], "zh-TW": ["尋找重複檔案", "<b>重複檔案</b>會把名稱與大小相同的檔案歸為一組。", "按一下“Duplicates”"], "de": ["Duplikate finden", "<b>Duplikate</b> gruppiert Dateien mit gleichem Namen und gleicher Größe.", "Klicke auf „Duplicates“"], "fr": ["Trouver les doublons", "<b>Doublons</b> regroupe les fichiers de même nom et de même taille.", "Cliquez sur « Duplicates »"], "ja": ["重複ファイルを探す", "<b>重複</b>は、名前とサイズが同じファイルをグループにまとめます。", "「Duplicates」をクリック"], "ko": ["중복 파일 찾기", "<b>중복</b>은 이름과 크기가 같은 파일을 묶어 보여 줍니다.", "“Duplicates”를 클릭하세요"]}, "find-adv": {"zh-CN": ["高级搜索", "用标签拼出查询：条件可以按<b>全部</b>（且）或<b>任一</b>（或）组合。", "点击“Advanced search”"], "zh-TW": ["進階搜尋", "用標籤組出查詢：條件可依<b>全部</b>（且）或<b>任一</b>（或）組合。", "按一下“Advanced search”"], "de": ["Erweiterte Suche", "Baue die Abfrage aus Chips: Bedingungen gelten als <b>alle</b> (UND) oder <b>eine</b> (ODER).", "Klicke auf „Advanced search“"], "fr": ["Recherche avancée", "Composez la requête avec des puces : conditions en <b>toutes</b> (ET) ou <b>au moins une</b> (OU).", "Cliquez sur « Advanced search »"], "ja": ["詳細検索", "チップでクエリを組み立てます。条件は<b>すべて</b>（AND）か<b>いずれか</b>（OR）で結合します。", "「Advanced search」をクリック"], "ko": ["고급 검색", "칩으로 쿼리를 만듭니다. 조건은 <b>모두</b>(AND) 또는 <b>하나라도</b>(OR)로 결합합니다.", "“Advanced search”를 클릭하세요"]}, "find-pat": {"zh-CN": ["添加模式", "选一个现成的模式（如日期、网址），或输入词语后按 <kbd>Enter</kbd>。", "点击一个模式，例如“date”"], "zh-TW": ["加入樣式", "選一個現成的樣式（如日期、網址），或輸入詞語後按 <kbd>Enter</kbd>。", "按一下一個樣式，例如“date”"], "de": ["Muster hinzufügen", "Wähle ein fertiges Muster wie Datum oder Weblink, oder tippe ein Wort und drücke <kbd>Enter</kbd>.", "Klicke auf ein Muster, z. B. „date“"], "fr": ["Ajouter un motif", "Choisissez un motif prêt (date, lien web…) ou tapez un mot puis <kbd>Entrée</kbd>.", "Cliquez sur un motif, par ex. « date »"], "ja": ["パターンを追加", "日付や Web リンクなどの既成パターンを選ぶか、語を入力して <kbd>Enter</kbd> を押します。", "パターン（例：「date」）をクリック"], "ko": ["패턴 추가", "날짜, 웹 링크 같은 기본 패턴을 고르거나 단어를 입력하고 <kbd>Enter</kbd>를 누르세요.", "패턴(예: “date”)을 클릭하세요"]}, "power-bulk": {"zh-CN": ["批量重命名", "选中多个文件，然后在“整理”菜单里选择<b>批量重命名</b>。", "点击“Bulk rename”"], "zh-TW": ["批次重新命名", "選取多個檔案，然後在“整理”功能表選擇<b>批次重新命名</b>。", "按一下“Bulk rename”"], "de": ["Mehrfach-Umbenennen", "Mehrere Dateien auswählen, dann im Menü „Organize“ <b>Bulk rename</b> wählen.", "Klicke auf „Bulk rename“"], "fr": ["Renommage en lot", "Sélectionnez plusieurs fichiers puis choisissez <b>Bulk rename</b> dans le menu « Organize ».", "Cliquez sur « Bulk rename »"], "ja": ["一括リネーム", "複数のファイルを選択し、「Organize」メニューから<b>Bulk rename</b>を選びます。", "「Bulk rename」をクリック"], "ko": ["일괄 이름 변경", "파일을 여러 개 선택한 뒤 “Organize” 메뉴에서 <b>Bulk rename</b>을 고르세요.", "“Bulk rename”을 클릭하세요"]}, "power-live": {"zh-CN": ["实时预览", "输入要查找和替换成的内容，新名称会随输入实时更新。<b>#</b> 表示自动编号。", "点击“Rename 3 items”"], "zh-TW": ["即時預覽", "輸入要尋找與取代的內容，新名稱會隨輸入即時更新。<b>#</b> 代表自動編號。", "按一下“Rename 3 items”"], "de": ["Live-Vorschau", "Tippe, was gesucht und womit ersetzt wird: Die neuen Namen aktualisieren sich beim Tippen. <b>#</b> fügt einen Zähler ein.", "Klicke auf „Rename 3 items“"], "fr": ["Aperçu en direct", "Saisissez le texte à chercher et son remplacement : les nouveaux noms se mettent à jour en tapant. <b>#</b> ajoute un compteur.", "Cliquez sur « Rename 3 items »"], "ja": ["ライブプレビュー", "検索語と置換後の文字列を入力すると、新しい名前が入力に合わせて更新されます。<b>#</b> は連番です。", "「Rename 3 items」をクリック"], "ko": ["실시간 미리보기", "찾을 내용과 바꿀 내용을 입력하면 새 이름이 입력에 맞춰 바뀝니다. <b>#</b>은 번호 매기기입니다.", "“Rename 3 items”를 클릭하세요"]}, "power-palette": {"zh-CN": ["更多工具，一搜即达", "校验和、拆分与合并、比较、同步：在命令面板里输入名称即可。", ""], "zh-TW": ["更多工具，一搜即達", "檢查碼、分割與合併、比較、同步：在命令面板輸入名稱即可。", ""], "de": ["Mehr Werkzeuge, eine Suche entfernt", "Prüfsummen, Teilen und Zusammenfügen, Vergleichen, Synchronisieren: Namen in die Befehlspalette tippen.", ""], "fr": ["Plus d'outils, à une recherche", "Sommes de contrôle, découpe et fusion, comparaison, synchronisation : tapez le nom dans la palette.", ""], "ja": ["さらに多くのツールを一検索で", "チェックサム・分割と結合・比較・同期：コマンドパレットに名前を入力するだけです。", ""], "ko": ["더 많은 도구를 한 번의 검색으로", "체크섬, 분할과 결합, 비교, 동기화: 명령 팔레트에 이름을 입력하세요.", ""]}, "remote-server": {"zh-CN": ["打开服务器", "SFTP、FTP/FTPS、WebDAV 和 SMB 服务器都像本地文件夹一样打开。", "点击“nas.local”"], "zh-TW": ["開啟伺服器", "SFTP、FTP/FTPS、WebDAV 與 SMB 伺服器都像本機資料夾一樣開啟。", "按一下“nas.local”"], "de": ["Einen Server öffnen", "SFTP-, FTP/FTPS-, WebDAV- und SMB-Server öffnen sich wie lokale Ordner.", "Klicke auf „nas.local“"], "fr": ["Ouvrir un serveur", "Les serveurs SFTP, FTP/FTPS, WebDAV et SMB s'ouvrent comme des dossiers locaux.", "Cliquez sur « nas.local »"], "ja": ["サーバーを開く", "SFTP・FTP/FTPS・WebDAV・SMB のサーバーがローカルフォルダーのように開きます。", "「nas.local」をクリック"], "ko": ["서버 열기", "SFTP, FTP/FTPS, WebDAV, SMB 서버가 로컬 폴더처럼 열립니다.", "“nas.local”을 클릭하세요"]}, "remote-addr": {"zh-CN": ["或者直接输入地址", "在任意路径栏输入 <code>sftp://host</code>、<code>ftp://</code>、<code>webdav://</code> 或 <code>smb://</code>。", "点击路径栏的空白处"], "zh-TW": ["或直接輸入位址", "在任何路徑列輸入 <code>sftp://host</code>、<code>ftp://</code>、<code>webdav://</code> 或 <code>smb://</code>。", "按一下路徑列的空白處"], "de": ["Oder die Adresse eintippen", "Gib <code>sftp://host</code>, <code>ftp://</code>, <code>webdav://</code> oder <code>smb://</code> in eine Pfadleiste ein.", "Klicke auf den leeren Teil der Pfadleiste"], "fr": ["Ou saisissez l'adresse", "Tapez <code>sftp://host</code>, <code>ftp://</code>, <code>webdav://</code> ou <code>smb://</code> dans n'importe quelle barre de chemin.", "Cliquez sur la partie vide de la barre de chemin"], "ja": ["アドレスを入力して開く", "任意のパスバーに <code>sftp://host</code>、<code>ftp://</code>、<code>webdav://</code>、<code>smb://</code> を入力します。", "パスバーの空いている部分をクリック"], "ko": ["주소를 직접 입력", "아무 경로 표시줄에 <code>sftp://host</code>, <code>ftp://</code>, <code>webdav://</code>, <code>smb://</code>를 입력하세요.", "경로 표시줄의 빈 곳을 클릭하세요"]}, "remote-zip": {"zh-CN": ["zip 也是文件夹", "双击压缩包即可浏览，条目无需解压就能预览。", "双击这个 .zip"], "zh-TW": ["zip 也是資料夾", "按兩下壓縮檔即可瀏覽，項目無需解壓就能預覽。", "按兩下這個 .zip"], "de": ["Zip-Dateien sind Ordner", "Archiv doppelklicken und durchstöbern; Einträge lassen sich ohne Entpacken ansehen.", "Doppelklicke auf die .zip"], "fr": ["Les zip sont des dossiers", "Double-cliquez sur une archive pour la parcourir ; les entrées se prévisualisent sans extraction.", "Double-cliquez sur le .zip"], "ja": ["zip もフォルダー", "アーカイブをダブルクリックして閲覧します。展開せずにプレビューできます。", "この .zip をダブルクリック"], "ko": ["zip도 폴더입니다", "압축 파일을 더블클릭해 탐색하세요. 풀지 않고도 항목을 미리 볼 수 있습니다.", "이 .zip을 더블클릭하세요"]}, "remote-pack": {"zh-CN": ["原地打包", "右键 → <b>压缩</b>，无需离开当前文件夹就能把所选项目打成 zip 或 tar。", ""], "zh-TW": ["原地打包", "右鍵 → <b>壓縮</b>，無需離開目前資料夾就能把所選項目打成 zip 或 tar。", ""], "de": ["Vor Ort packen", "Rechtsklick → <b>Compress</b> packt die Auswahl als Zip oder tar, ohne den Ordner zu verlassen.", ""], "fr": ["Archiver sur place", "Clic droit → <b>Compress</b> archive la sélection en zip ou tar sans quitter le dossier.", ""], "ja": ["その場で圧縮", "右クリック → <b>Compress</b> で、フォルダーを離れずに選択項目を zip や tar にまとめます。", ""], "ko": ["그 자리에서 압축", "오른쪽 클릭 → <b>Compress</b>로 폴더를 떠나지 않고 선택 항목을 zip이나 tar로 묶습니다.", ""]}}, "gch": {"power": {"zh-CN": "自带工具", "zh-TW": "內建工具", "de": "Power-Werkzeuge", "fr": "Outils puissants", "ja": "パワーツール", "ko": "파워 도구"}, "remote": {"zh-CN": "服务器与压缩包", "zh-TW": "伺服器與壓縮檔", "de": "Server und Archive", "fr": "Serveurs et archives", "ja": "サーバーとアーカイブ", "ko": "서버와 압축 파일"}}, "ui": {"Mouse": {"zh-CN": "鼠标", "zh-TW": "滑鼠", "de": "Maus", "fr": "Souris", "ja": "マウス", "ko": "마우스"}, "Click": {"zh-CN": "单击", "zh-TW": "按一下", "de": "Klick", "fr": "Clic", "ja": "クリック", "ko": "클릭"}, "select": {"zh-CN": "选中", "zh-TW": "選取", "de": "auswählen", "fr": "sélectionner", "ja": "選択", "ko": "선택"}, "Double-click": {"zh-CN": "双击", "zh-TW": "按兩下", "de": "Doppelklick", "fr": "Double-clic", "ja": "ダブルクリック", "ko": "더블클릭"}, "open": {"zh-CN": "打开", "zh-TW": "開啟", "de": "öffnen", "fr": "ouvrir", "ja": "開く", "ko": "열기"}, "Right-click": {"zh-CN": "右键", "zh-TW": "右鍵", "de": "Rechtsklick", "fr": "Clic droit", "ja": "右クリック", "ko": "오른쪽 클릭"}, "menu": {"zh-CN": "菜单", "zh-TW": "功能表", "de": "Menü", "fr": "menu", "ja": "メニュー", "ko": "메뉴"}, "Drag": {"zh-CN": "拖动", "zh-TW": "拖曳", "de": "Ziehen", "fr": "Glisser", "ja": "ドラッグ", "ko": "끌기"}, "copy / move": {"zh-CN": "复制 / 移动", "zh-TW": "複製 / 移動", "de": "kopieren / verschieben", "fr": "copier / déplacer", "ja": "コピー / 移動", "ko": "복사 / 이동"}, "Middle-click": {"zh-CN": "中键", "zh-TW": "中鍵", "de": "Mittelklick", "fr": "Clic molette", "ja": "中クリック", "ko": "가운데 클릭"}, "new tab": {"zh-CN": "新标签页", "zh-TW": "新分頁", "de": "neuer Tab", "fr": "nouvel onglet", "ja": "新しいタブ", "ko": "새 탭"}, "commands": {"zh-CN": "命令", "zh-TW": "命令", "de": "Befehle", "fr": "commandes", "ja": "コマンド", "ko": "명령"}, "search": {"zh-CN": "搜索", "zh-TW": "搜尋", "de": "Suche", "fr": "recherche", "ja": "検索", "ko": "검색"}, "quick jump": {"zh-CN": "快速跳转", "zh-TW": "快速跳轉", "de": "Schnellsprung", "fr": "saut rapide", "ja": "クイックジャンプ", "ko": "빠른 이동"}, "new / close tab": {"zh-CN": "新建 / 关闭标签页", "zh-TW": "新增 / 關閉分頁", "de": "Tab neu / schließen", "fr": "onglet nouveau / fermer", "ja": "タブ新規 / 閉じる", "ko": "탭 새로 / 닫기"}, "go to tab": {"zh-CN": "切换标签页", "zh-TW": "切換分頁", "de": "zum Tab", "fr": "aller à l'onglet", "ja": "タブへ移動", "ko": "탭 이동"}, "rename": {"zh-CN": "重命名", "zh-TW": "重新命名", "de": "umbenennen", "fr": "renommer", "ja": "名前変更", "ko": "이름 변경"}, "recycle": {"zh-CN": "回收", "zh-TW": "回收", "de": "in Papierkorb", "fr": "corbeille", "ja": "ごみ箱へ", "ko": "휴지통"}, "undo": {"zh-CN": "撤销", "zh-TW": "復原", "de": "rückgängig", "fr": "annuler", "ja": "元に戻す", "ko": "실행 취소"}, "help": {"zh-CN": "帮助", "zh-TW": "說明", "de": "Hilfe", "fr": "aide", "ja": "ヘルプ", "ko": "도움말"}, "Details": {"zh-CN": "详情", "zh-TW": "詳細資料", "de": "Details", "fr": "Détails", "ja": "詳細", "ko": "상세"}, "Next": {"zh-CN": "下一步", "zh-TW": "下一步", "de": "Weiter", "fr": "Suivant", "ja": "次へ", "ko": "다음"}}};
+  const stepT=(id,en,extra)=>{ G10N[id]=G10N[id]||{}; for(const l in TR.steps[id]){const [t,b,h]=TR.steps[id][l]; G10N[id][l]={t,b,d:"",hint:h||undefined}; } };
+  const addAfter=(chId,afterId,steps)=>{const c=GUIDE.find(x=>x.id===chId); if(!c)return; const i=c.steps.findIndex(s=>s.id===afterId); c.steps.splice(i<0?c.steps.length:i+1,0,...steps); steps.forEach(s=>stepT(s.id));};
+  const SEARCH=a=>{a.act("search");};
+  const MODE=v=>a=>[...a.root.querySelectorAll(".cmd [data-a=ssmode]")].find(e=>e.dataset.v===String(v))||null;
+  const S=(o)=>({d:"",...o});
+
+  addAfter("left","left-apps",[
+    S({id:"left-colorgroup",t:"Color groups",at:Q(".sidedock .grp-h"),prep:a=>a.reset(),
+       b:"Pinned folders live in <b>color groups</b>. Each group has its own tint.",where:"Places › Pinned"}),
+    S({id:"left-tint",t:"Tint a group",at:Q('.sidedock .gdot[data-g="g1"]'),prep:a=>{a.reset();a._c0=a.groups[0].color;},done:a=>a.groups[0].color!==a._c0,hint:"Click the dot of “Work”, then pick a color",
+       b:"Click a group's <b>dot</b> (or right-click the group) and pick a tint.",where:"Places › Pinned › group dot"}),
+    S({id:"left-marks",t:"Pinned folders wear the color",at:a=>a.root.querySelector(".gmark"),prep:a=>{a.reset();a.nav(a.A,"D:");a.T.ap=0;},
+       b:"Anywhere you browse, a pinned folder shows its group color, so favorites stand out.",where:"Pane › file list"}),
+    S({id:"left-openwith",t:"Open with Quick Launch",at:Q('.sidedock .nav-item.app[data-i="0"]'),prep:a=>{a.reset();a.side="apps";selectRow(a,0,"CHANGELOG.md");},done:a=>/with VS Code/.test(a.msg||""),hint:"Click “VS Code”",
+       b:"With a file selected, click an app to open the file with it.",where:"Left panel › Apps"}),
+  ]);
+
+  addAfter("find","find-search",[
+    S({id:"find-scope",t:"Pick where to search",at:a=>a.root.querySelector(".cmd .ss-row"),dim:false,prep:a=>{a.reset();SEARCH(a);},
+       b:"Search every drive, one drive, or one folder with the chips on top.",where:"Search popup › Search in"}),
+    S({id:"find-content",t:"Search inside files",at:MODE(1),dim:false,prep:a=>{a.reset();SEARCH(a);},done:a=>a.ovl&&a.ovl.k==="search"&&a.ovl.mode===1,hint:"Click “Content search”",
+       b:"<b>Content search</b> looks inside text, Office and PDF files.",where:"Search popup › mode"}),
+    S({id:"find-dupes",t:"Find duplicates",at:MODE(2),dim:false,prep:a=>{a.reset();SEARCH(a);},done:a=>a.ovl&&a.ovl.k==="search"&&a.ovl.mode===2,hint:"Click “Duplicates”",
+       b:"<b>Duplicates</b> groups files that share a name and a size.",where:"Search popup › mode"}),
+    S({id:"find-adv",t:"Advanced search",at:a=>a.root.querySelector(".cmd [data-a=ssadv]"),dim:false,prep:a=>{a.reset();SEARCH(a);},done:a=>a.ovl&&a.ovl.k==="search"&&!!a.ovl.adv,hint:"Click “Advanced search”",
+       b:"Build a query from chips: conditions combine as <b>all</b> (AND) or <b>any</b> (OR).",where:"Search popup › Advanced search"}),
+    S({id:"find-pat",t:"Add a pattern",at:a=>a.root.querySelector(".cmd .ss-adv"),dim:false,prep:a=>{a.reset();SEARCH(a);const o=a.ovl;o.mode=1;o.adv=true;o.op=0;o.conds=[];},
+       done:a=>a.ovl&&a.ovl.k==="search"&&a.ovl.conds&&a.ovl.conds.length>0,hint:"Click a pattern, e.g. “date”",
+       b:"Pick a ready-made pattern such as a date or a web link, or type a word and press <kbd>Enter</kbd>.",where:"Search popup › Advanced search"}),
+  ]);
+
+  const PICS=a=>{a.reset();a.T.ap=0;a.nav(a.A,"C:\\Users\\alex\\Pictures");const p=a.A;p.sel=new Set(["IMG_4021.jpg","IMG_4022.jpg","IMG_4023.jpg"]);p.cur="IMG_4023.jpg";};
+  const NEWCH=[
+    {id:"remote",title:"Servers & archives",steps:[
+      S({id:"remote-server",t:"Open a server",at:NAV("nas.local"),prep:a=>a.reset(),done:a=>a.A.path.startsWith("sftp://"),hint:"Click “nas.local”",
+         b:"SFTP, FTP/FTPS, WebDAV and SMB servers open like local folders.",where:"Places › Remote"}),
+      S({id:"remote-addr",t:"Or type the address",at:Q(`${PANE(0)} [data-a="pathedit"]`),prep:a=>a.reset(),done:a=>a.T.panes[0].pathEdit,hint:"Click the empty part of the path bar",
+         b:"Type <code>sftp://host</code>, <code>ftp://</code>, <code>webdav://</code> or <code>smb://</code> in any path bar.",where:"Pane › path bar"}),
+      S({id:"remote-zip",t:"Zip files are folders",at:ROW(1,"Night Owl Synths.zip"),prep:a=>{a.reset();a.T.ap=1;},done:a=>a.A.path.endsWith("Night Owl Synths.zip"),hint:"Double-click the .zip",
+         b:"Double-click an archive to browse it. Entries preview without extracting.",where:"Pane › file list"}),
+      S({id:"remote-pack",t:"Pack in place",at:MI("compress"),dim:false,prep:a=>{a.reset();a.T.ap=0;selectRow(a,0,"CHANGELOG.md");const q=a.at(`${PANE(0)} .rows`,.45,.5);a.ovl={k:"ctx",x:q.x,y:q.y};},
+         b:"Right-click → <b>Compress</b> packs the selection into a zip or tar without leaving the folder.",where:"Pane › right-click"}),
+    ]},
+    {id:"power",title:"Power tools",steps:[
+      S({id:"power-bulk",t:"Bulk rename",at:MI("bulkr"),dim:false,prep:a=>{PICS(a);openMenu(a,"organize",'[data-k="m:organize"]');},done:a=>a.ovl&&a.ovl.k==="bulkr",hint:"Click “Bulk rename”",
+         b:"Select several files, then choose <b>Bulk rename</b> from the Organize menu.",where:"Toolbar › Organize"}),
+      S({id:"power-live",t:"Live preview",at:a=>a.root.querySelector(".dialog .tbl.bk"),dim:false,prep:a=>{PICS(a);a.ovl={k:"bulkr",names:["IMG_4021.jpg","IMG_4022.jpg","IMG_4023.jpg"],find:"IMG_",rep:"trip-#_"};},
+         done:a=>/renamed 3/.test(a.msg||""),hint:"Click “Rename 3 items”",
+         b:"Type what to find and what to replace it with: the new names update as you type. <b>#</b> adds a counter.",where:"Bulk rename dialog"}),
+      S({id:"power-palette",t:"More tools, one search away",at:Q(".cmd"),dim:false,prep:a=>{a.reset();a.ovl={k:"palette",q:"s",ix:0};},
+         b:"Checksums, split and combine, compare, synchronize: type the name in the palette.",keys:["Ctrl+P"],where:"Command palette"}),
+    ]},
+  ];
+  const fi=GUIDE.findIndex(c=>c.id==="files");
+  GUIDE.splice(fi+1,0,...NEWCH);
+  NEWCH.forEach(c=>c.steps.forEach(s=>stepT(s.id)));
+  Object.assign(GCH,TR.gch);
+  for(const k in TR.ui){ if(!(k in UI)) UI[k]=TR.ui[k]; }
+})();
+
+UI["This step"]={"zh-CN":"当前步骤","zh-TW":"目前步驟",de:"Dieser Schritt",fr:"Cette étape",ja:"このステップ",ko:"이 단계"};
 const STEPS=GUIDE.flatMap((c,ci)=>c.steps.map((s,si)=>({...s,ch:c,ci,si})));
 const store={
   get(k,d){try{const v=localStorage.getItem("owlHelp."+k);return v==null?d:JSON.parse(v);}catch(_){return d;}},
@@ -3441,7 +3521,7 @@ const COACH={
     this.entering=false;
     this.armed();
     store.set("cur",s.id); history.replaceState(null,"","#"+s.id);
-    this.drawToc(); this.drawDetails(); this.draw();
+    this.drawToc(); this.drawDetails(); this.drawHowto(); this.draw();
     if(!replay) this.reveal();
   },
   next(){ if(this.i<STEPS.length-1) this.go(this.i+1); },
@@ -3471,10 +3551,7 @@ const COACH={
   mark(id){ if(this.done.has(id)) this.done.delete(id); else this.done.add(id); store.set("done",[...this.done]); this.drawToc(); this.updateProgress(); },
 
   /* ---- bring the stage into view when a step begins ---- */
-  reveal(){
-    const main=$("#main"), st=$(".stage"); if(!main||!st) return;
-    const r=st.getBoundingClientRect(), m=main.getBoundingClientRect();
-    if(r.top<m.top+4 || r.bottom>m.bottom-4) main.scrollTo({top:main.scrollTop+(r.top-m.top)-48,behavior:REDUCED?"auto":"smooth"});
+  reveal(){ /* one screen: nothing to scroll */
   },
 
   /* ---- drawing ---- */
@@ -3591,11 +3668,28 @@ const COACH={
     $("#progBar").style.width=(n/STEPS.length*100)+"%";
   },
 
-  /* ---- the explanation under the window ---- */
+  /* ---- bottom strip: how to operate, mouse and keyboard, on one screen ---- */
+  drawHowto(){
+    const s=this.step(), el=$("#howto"); if(!el||!s) return;
+    const kb=(k,l)=>`<span class="ht-i"><kbd>${esc(k)}</kbd>${esc(T(l))}</span>`;
+    const ms=(b,l)=>`<span class="ht-i"><b>${esc(T(b))}</b>${esc(T(l))}</span>`;
+    const own=(s.keys||[]), used=new Set(own);
+    const hint=s.done?gt(s,"hint"):"";
+    const GK=[["Ctrl+P","commands"],["Ctrl+F","search"],["Ctrl+Shift+O","quick jump"],["Ctrl+T / W","new / close tab"],["Alt+1…9","go to tab"],["F2","rename"],["Delete","recycle"],["Ctrl+Z","undo"]];
+    const prev=STEPS[this.i-1], nxt=STEPS[this.i+1];
+    const plain=h=>String(h||"").replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim();
+    el.innerHTML=
+      `<div class="ht-row ht-step"><span class="ht-h">${esc(T("This step"))}</span><b class="ht-t">${esc(gt(s,"t"))}</b><span class="ht-b">${esc(plain(gt(s,"b")))}</span>${hint?`<span class="ht-i try">▶ ${esc(hint)}</span>`:""}</div>
+       <div class="ht-row"><span class="ht-h">${esc(T("Mouse"))}</span>${[["Click","select"],["Double-click","open"],["Right-click","menu"],["Drag","copy / move"],["Middle-click","new tab"]].map(([b,l])=>ms(b,l)).join("")}</div>
+       <div class="ht-row"><span class="ht-h">${esc(T("Keyboard"))}</span>${own.map(k=>`<span class="ht-i on"><kbd>${esc(k)}</kbd></span>`).join("")}${GK.filter(([k])=>!used.has(k)).map(([k,l])=>kb(k,l)).join("")}</div>
+       <div class="ht-nav"><button class="btn2" data-c="prev" ${prev?"":"disabled"}>‹</button><button class="btn2" data-c="details">${esc(T("Details"))}</button><button class="btn2 pri" data-c="next" ${nxt?"":"disabled"}>${esc(T("Next"))} ›</button></div>`;
+  },
+
+  /* ---- the explanation (opens as a drawer) ---- */
   drawDetails(){
     const s=this.step(), prev=STEPS[this.i-1], nxt=STEPS[this.i+1];
     const keys=(s.keys||[]).map(k=>`<span><kbd class="k">${esc(k)}</kbd></span>`).join("");
-    $("#details").innerHTML=`<div class="dcard"><div><div class="eyebrow">${esc(chT(s.ch))} · ${tp("step {a} of {b}",{a:s.si+1,b:s.ch.steps.length})}</div><h2>${esc(gt(s,"t"))}</h2><div class="body">${gt(s,"d")||""}</div></div>
+    $("#details").innerHTML=`<div class="dcard"><button class="xd" data-c="closedetails" title="${T("Close")}">×</button><div><div class="eyebrow">${esc(chT(s.ch))} · ${tp("step {a} of {b}",{a:s.si+1,b:s.ch.steps.length})}</div><h2>${esc(gt(s,"t"))}</h2><div class="body">${gt(s,"d")||""}</div></div>
       <div class="side"><h4>${T("Where")}</h4><div class="where">${esc(gt(s,"where")||"")||"—"}</div>${keys?`<h4>${T("Keyboard")}</h4><div class="keys">${keys}</div>`:""}
         <h4>${T("Progress")}</h4><div class="where">${this.done.has(s.id)?T("Done"):s.done?T("Waiting for you to try it"):T("Read-through step")} · <a href="#" data-c="mark" style="font-size:12.5px">${this.done.has(s.id)?T("mark as not done"):T("mark as done")}</a></div></div>
       <div class="nav"><button class="btn2" data-c="prev" ${prev?"":"disabled"}>‹ ${prev?esc(gt(prev,"t")):T("Back")}</button><button class="btn2" data-c="again">${T("Show me again")}</button><span style="flex:1"></span><button class="btn2 pri" data-c="next" ${nxt?"":"disabled"}>${nxt?esc(gt(nxt,"t")):T("The end")} ›</button></div></div>`;
@@ -3611,6 +3705,8 @@ document.addEventListener("click",e=>{
   else if(c==="next") COACH.next();
   else if(c==="prev") COACH.prev();
   else if(c==="again") COACH.again();
+  else if(c==="details"){ $("#details").classList.toggle("open"); }
+  else if(c==="closedetails"){ $("#details").classList.remove("open"); }
   else if(c==="hide"){ COACH.hidden=true; COACH.draw(); }
   else if(c==="show"){ COACH.hidden=false; COACH.draw(); }
   else if(c==="mark"){ e.preventDefault(); COACH.mark(COACH.step().id); COACH.drawDetails(); COACH.draw(); }
@@ -3645,7 +3741,7 @@ document.addEventListener("click",e=>{if(!e.target.closest(".lang"))$("#lang").c
   applyLang(detectLang());
   $("#brandOwl").innerHTML=owlSVG("mark");
   const host=$("#host");
-  APP=new HelpApp(host,{minW:1180,ratio:.56,maxH:()=>Math.max(520,innerHeight-56-84)});
+  APP=new HelpApp(host,{minW:1180,ratio:3,maxH:()=>Math.max(300,$(".stage").clientHeight)});
   let siteTheme=null;
   try{const s=localStorage.getItem("owlcommander.home.theme");if(s&&famById(s.split(":")[0])&&/:(light|dark)$/.test(s))siteTheme=s;}catch(_){}
   if(siteTheme&&siteTheme!==APP.theme)APP.setTheme(siteTheme);
