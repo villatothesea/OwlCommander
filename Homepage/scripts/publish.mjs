@@ -133,6 +133,18 @@ if (rel) {
   console.log(`dl/: v${relVer} (${manifest.exe_size} bytes) from ${rel.exe}`);
   copied += 3;
 
+  // dl/tools/ — CDN fallback mirror for runtime components the bare exe
+  // downloads on demand (yazi_tailcat::TAILCAT_CDN_URL points here).
+  const tools = join(dist, 'tools');
+  if (existsSync(tools)) {
+    const dlTools = join(dl, 'tools');
+    mkdirSync(dlTools, { recursive: true });
+    for (const f of readdirSync(tools)) {
+      copyFileSync(join(tools, f), join(dlTools, f));
+      console.log(`dl/tools/${f} (${statSync(join(dlTools, f)).size} bytes)`);
+    }
+  }
+
   // Keep the landing page's DOWNLOAD block in sync with the shipped
   // release — the exe is the only artifact (the zip bundle was dropped).
   const idx = join(out, 'index.html');
