@@ -117,6 +117,18 @@ if (rel) {
     manifest.readme_url = 'dl/README.txt';
     manifest.readme_sha256 = sha256(rel.readme);
   }
+  // Portable zip (dist/OwlCommander-<ver>-windows-x64-portable.zip) ships
+  // alongside the bare exe under a stable name — full bundle for users who
+  // want the tools/ directory contents (e.g. tailcat) preinstalled.
+  const zipSrc = join(dist, `OwlCommander-${rel.version}-windows-x64-portable.zip`);
+  if (existsSync(zipSrc)) {
+    const zipOut = 'OwlCommander-portable.zip';
+    copyFileSync(zipSrc, join(dl, zipOut));
+    writeFileSync(join(dl, `${zipOut}.sha256`), `${sha256(zipSrc)}  ${zipOut}\n`);
+    manifest.zip_url = `dl/${zipOut}`;
+    manifest.zip_size = statSync(join(dl, zipOut)).size;
+    manifest.zip_sha256_url = `dl/${zipOut}.sha256`;
+  }
   writeFileSync(join(dl, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
   console.log(`dl/: v${relVer} (${manifest.exe_size} bytes) from ${rel.exe}`);
   copied += 3;
