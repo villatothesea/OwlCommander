@@ -19,11 +19,12 @@
     <a class="brand" href="index.html" data-owl="nav" data-no-i18n></a>
     <div class="links"><a href="index.html#tour">Tour</a><a href="index.html#features">Features</a><a href="index.html#ch-themes">Themes</a><a href="index.html#faq">FAQ</a><a href="feedback.html">Feedback</a></div>
     <div class="lang" id="lang"><button class="lang-btn" id="langBtn" aria-haspopup="listbox" aria-expanded="false" title="Language"><svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="cur">EN</span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="lang-menu" id="langMenu" role="listbox"></div></div>
-    <a class="btn btn-amber nav-dl" href="dl/OwlCommander.exe" download><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>Download</span></a>
+    <a class="btn btn-amber nav-dl" href="dl/OwlCommander-setup.exe" download><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>Download</span></a>
   </div>
 </nav>
 </header>
 
+<div class="page-scroll" id="pageScroll">
 <main>
 <section class="star-sect">
   <canvas id="stars"></canvas>
@@ -39,7 +40,29 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.1.17</span><span class="tl-tag">latest</span><time class="tl-date">2026-10-14</time></div>
+          <div class="tl-head"><span class="tl-ver">0.2.00</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-03</time></div>
+          <ul class="tl-list">
+            <li>Rebuilt on NSH + native Rust bridge: cleaner window chrome, faster startup, and a live interactive WebAssembly tour in the browser.</li>
+            <li>Adopted the 34-color theme palette system, streamlined left-dock sidebar cards, and drag-to-reorder workspace tabs.</li>
+            <li>Inline F2/context-menu rename directly inside file rows, native Windows Shell context menu integration, and sharper preview panels.</li>
+            <li>Separated Windows Setup installer (<code>OwlCommander-setup.exe</code>) and green portable archive (<code>OwlCommander-portable.zip</code>) with automated update manifest (<code>dl/latest.json</code>).</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.18</span><time class="tl-date">2026-11-03</time></div>
+          <ul class="tl-list">
+            <li>Panes can be rearranged by dragging a pane's path bar onto another pane — drop on an outer edge to split left/right/above/below, drop in the middle to swap, with a live preview of the resulting layout while you drag.</li>
+            <li>Rubber-band selection: drag on empty space in list, tree and grid views to select everything the rectangle touches, with edge auto-scroll and Ctrl to add to the selection.</li>
+            <li>Breadcrumb path copying works again with three or more panes open — the crumb width no longer assumes exactly two panes.</li>
+            <li>Launching programs is faster and no longer freezes the window: every launch path goes through ShellExecuteW on a background thread instead of a cmd detour on the UI thread, and opener rules with quoted program paths work.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.1.17</span><time class="tl-date">2026-10-14</time></div>
           <ul class="tl-list">
             <li>Peer-to-peer transfer between two OwlCommander machines: share a folder, send the address, and the other side browses and copies files in a normal pane — WireGuard-encrypted, no accounts, no background services. Powered by the bundled tailcat component (built into the portable zip; the bare exe downloads it on first use).</li>
             <li>Windows Explorer interop done right: files copied in Explorer paste into local and remote panes (folders included), and dragging files in from Explorer works on the file list and onto folder rows.</li>
@@ -185,11 +208,12 @@
       </div>
     </div>
     <div class="footer-base">
-      <span>© <span data-year>2026</span> OwlCommander · interface mocks are browser-rendered, not native pixels</span>
+      <span>© <span data-year>2026</span> OwlCommander · live browser preview powered by NSH WebAssembly</span>
       <span>Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only</span>
     </div>
   </div>
 </footer>
+</div>
 
 <script src="js/geo.js"></script>
 <script src="js/i18n-data.js"></script>
@@ -217,8 +241,9 @@ document.addEventListener("DOMContentLoaded",()=>{
   document.addEventListener("keydown",e=>{if(e.key==="Escape")setOpen(false);});
   document.addEventListener("owl:langchange",buildLangMenu);
   buildLangMenu();
-  const nav=document.getElementById("nav");
-  const onScroll=()=>nav.classList.toggle("solid",scrollY>40);
+  const nav=document.getElementById("nav"), sc=document.getElementById("pageScroll");
+  const onScroll=()=>nav.classList.toggle("solid",(sc?sc.scrollTop:scrollY)>40);
+  if(sc) sc.addEventListener("scroll",onScroll,{passive:true});
   addEventListener("scroll",onScroll,{passive:true});onScroll();
 });
 function starfield(canvas,count){

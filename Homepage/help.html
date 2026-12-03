@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OwlCommander — Interactive guide</title>
-<link rel="stylesheet" href="css/replica.css">
+<link rel="icon" href="assets/images/favicon.ico" />
 <style>
 /* =====================================================================
    PAGE
@@ -69,7 +69,7 @@ a{color:var(--amber2)}
 .crumbline{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink3);margin:0 0 10px}
 .crumbline b{color:var(--ink);font-weight:650}
 .crumbline .sp{flex:1}
-.stage{position:relative;border-radius:12px;box-shadow:0 30px 70px -28px rgba(30,24,10,.38),0 0 0 1px rgba(30,24,10,.1);background:var(--stage)}
+.stage{position:relative;border-radius:12px;background:transparent}
 .mock-host{position:relative;width:100%;border-radius:12px;overflow:hidden}
 .details{max-width:1500px;margin:0 auto;padding:18px 24px 60px}
 .dcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 22px 16px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:6px 28px}
@@ -93,528 +93,35 @@ a{color:var(--amber2)}
 .hint-foot{font-size:12.5px;color:var(--ink3);margin-top:12px;max-width:1500px}
 @media (max-width:1100px){.app{grid-template-columns:1fr}.toc{display:none}.dcard{grid-template-columns:1fr}.dcard .side{border:0;padding:0}}
 
-/* =====================================================================
-   COACH: spotlight ring, pointer and speech bubble. They live above the
-   replica and never take pointer events themselves (except the bubble),
-   so the replica stays fully usable.
-   ===================================================================== */
-.coach{position:absolute;inset:0;pointer-events:none;z-index:60;overflow:hidden;border-radius:12px}
-.coach .ring{position:absolute;border-radius:9px;border:2px solid var(--ring);box-shadow:0 0 0 9999px rgba(18,14,32,.38);transition:left .45s cubic-bezier(.3,.7,.3,1),top .45s cubic-bezier(.3,.7,.3,1),width .45s cubic-bezier(.3,.7,.3,1),height .45s cubic-bezier(.3,.7,.3,1),opacity .2s}
-.coach.nodim .ring{box-shadow:0 0 0 3px var(--ring-soft)}
-.coach .ring::after{content:"";position:absolute;inset:-7px;border-radius:13px;border:2px solid var(--ring-hi);animation:ringpulse 1.7s ease-out infinite}
-@keyframes ringpulse{0%{opacity:.9;transform:scale(.96)}100%{opacity:0;transform:scale(1.12)}}
-.coach .ptr{position:absolute;left:0;top:0;width:28px;height:28px;opacity:0;transition:left .8s cubic-bezier(.3,.7,.3,1),top .8s cubic-bezier(.3,.7,.3,1),opacity .25s;filter:drop-shadow(0 3px 4px rgba(0,0,0,.4))}
-.coach .ptr svg{width:26px;height:26px;display:block;animation:ptrbob 1.5s ease-in-out infinite}
-@keyframes ptrbob{0%,100%{transform:translate(0,0)}50%{transform:translate(-3px,-4px)}}
-.coach .ptr.tap::before{content:"";position:absolute;left:-14px;top:-14px;width:32px;height:32px;border-radius:50%;border:2.5px solid var(--ring);opacity:0;animation:ptrtap 1.9s ease-out infinite .8s}
-@keyframes ptrtap{0%{transform:scale(.3);opacity:0}15%{opacity:.95}70%,100%{transform:scale(1.5);opacity:0}}
-.coach .bub{position:absolute;pointer-events:auto;width:352px;max-width:calc(100% - 20px);background:var(--card);color:var(--ink);border-radius:14px;padding:13px 15px 11px;box-shadow:0 22px 50px -12px rgba(0,0,0,.55),0 0 0 1px rgba(0,0,0,.07);font:13.5px/1.5 var(--text);transition:left .45s cubic-bezier(.3,.7,.3,1),top .45s cubic-bezier(.3,.7,.3,1),opacity .2s;animation:bubin .3s ease}
-@keyframes bubin{from{opacity:0;transform:translateY(6px) scale(.97)}}
-.coach .bub .arrow{position:absolute;width:14px;height:14px;background:var(--card);transform:rotate(45deg);box-shadow:-1px -1px 0 rgba(0,0,0,.07)}
-.coach .bub .top{display:flex;align-items:center;gap:8px;margin-bottom:4px}
-.coach .bub .badge{font:700 10.5px var(--mono);color:var(--amber2);background:var(--amber-soft);border-radius:6px;padding:2px 7px}
-.coach .bub .ttl{font-weight:700;font-size:14.5px;flex:1;min-width:0}
-.coach .bub .x{border:0;background:none;width:22px;height:22px;border-radius:6px;color:var(--ink3);font-size:16px;line-height:1}
-.coach .bub .x:hover{background:var(--hov);color:var(--ink)}
-.coach .bub p{margin:0 0 9px;color:var(--ink2)}
-.coach .bub p b{color:var(--ink)}
-.coach .bub kbd{font:600 11.5px var(--mono);background:var(--kbd);border:1px solid var(--kbd-bd);border-bottom-width:2px;border-radius:5px;padding:0 5px}
-.coach .bub .try{display:flex;align-items:center;gap:8px;margin:0 0 9px;padding:7px 9px;border-radius:9px;background:var(--try-bg);color:var(--try-fg);font-size:12.5px;font-weight:600}
-.coach .bub .try::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ring);box-shadow:0 0 0 0 var(--ring-glow);animation:tryp 1.4s infinite}
-@keyframes tryp{70%{box-shadow:0 0 0 8px var(--ring-fade)}100%{box-shadow:0 0 0 0 var(--ring-fade)}}
-.coach .bub .try.ok{background:var(--ok-soft);color:var(--ok-ink)}
-.coach .bub .try.ok::before{content:"✓";width:auto;height:auto;background:none;box-shadow:none;animation:none;font-weight:800}
-.coach .bub .try.lost{background:var(--danger-soft);color:var(--danger-ink)}
-.coach .bub .try.lost::before{background:var(--danger);animation:none}
-.coach .bub .row{display:flex;align-items:center;gap:6px}
-.coach .bub .row .sp{flex:1}
-.coach .bub .b{height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--kbd-bd);background:var(--field);font-weight:650;font-size:12.5px}
-.coach .bub .b:hover{border-color:var(--strong)}
-.coach .bub .b.pri{background:linear-gradient(180deg,var(--pri-hi),var(--amber));border-color:var(--pri-bd);color:var(--pri-fg)}
-.coach .bub .b.pri.pulse{animation:bpulse 1.2s ease-in-out 2}
-@keyframes bpulse{50%{box-shadow:0 0 0 5px var(--ring-soft)}}
-.coach .bub .b[disabled]{opacity:.4;cursor:default}
-.coach .bub .dots{display:flex;gap:3px;margin-right:4px}
-.coach .bub .dots i{width:5px;height:5px;border-radius:50%;background:var(--track)}
-.coach .bub .dots i.on{background:var(--amber)}
-.coach .bub .dots i.done{background:var(--ok)}
-
-/* =====================================================================
-   REPLICA ADDITIONS (things the current app has that the homepage mock lacked)
-   ===================================================================== */
-.ow .pv-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--o-border);flex:0 0 auto}
-.ow .pvt{padding:7px 10px 6px;font-size:12px;color:var(--o-muted);cursor:default;border-bottom:2px solid transparent;margin-bottom:-1px}
-.ow .pvt:hover{color:var(--o-text)}
-.ow .pvt.on{color:var(--o-text);border-bottom-color:var(--o-accent);font-weight:600}
-.ow .pv-h .ibs.on{color:var(--o-accent)}
-.ow .dk-row{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:2px 8px;align-items:center;padding:5px 12px;font-size:12px}
-.ow .dk-row .bar{grid-column:1/-1;height:5px;border-radius:3px;background:var(--o-border);overflow:hidden}
-.ow .dk-row .bar i{display:block;height:100%;background:var(--o-accent);border-radius:3px}
-.ow .dk-row .v{text-align:right;font:11.5px var(--mono,monospace);color:var(--o-muted)}
-.ow .pvlist{padding:6px 6px}
-.ow .pvlist .it{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:5px;font-size:12.5px}
-.ow .pvlist .it.cur{background:var(--o-sel)}
-.ow .pathin{flex:1;min-width:0;height:26px;margin:0 6px;border-radius:6px;border:1px solid var(--o-accent);background:var(--o-bg);color:var(--o-text);padding:0 8px;font:12.5px var(--mono,monospace);outline:none;box-shadow:0 0 0 3px var(--o-accent-soft)}
-.ow .csep{cursor:default;border-radius:4px}
-.ow .csep:hover{background:var(--o-hover)}
-.ow [data-a=pathedit]{cursor:text}
-.ow .wtab[draggable=true]{cursor:default}
-.ow .wtab.dropb{box-shadow:inset 3px 0 0 var(--o-accent)}
-.ow[data-tabs="1"] .wtab{border-radius:999px;margin:4px 2px;height:26px}
-.ow[data-tabs="2"] .wtab{border-radius:0}
-.ow[data-tabs="2"] .wtab.active{box-shadow:inset 0 -2px 0 var(--o-accent)}
-.ow[data-dens="0"] .row{height:22px}
-.ow[data-dens="2"] .row{height:32px}
-.ow[data-stroke="0"] svg.i{stroke-width:1.4}
-.ow[data-stroke="2"] svg.i{stroke-width:2.3}
-.ow .set-row .lab span a{color:var(--o-accent)}
-.ow .seg>span[data-a],.ow .switch[data-a]{cursor:default}
-.ow .swatch{width:18px;height:18px;border-radius:50%;box-shadow:0 0 0 1px var(--o-border-strong);display:inline-block}
-.ow .shellbar{position:absolute;left:12px;right:12px;bottom:36px;height:38px;border-radius:9px;display:flex;align-items:center;gap:8px;padding:0 12px;font:12.5px var(--mono,monospace)}
-.ow .shellbar b{color:var(--o-accent)}
-.ow .shellbar .kbd{margin-left:auto}
-.ow .pet{position:absolute;right:92px;bottom:2px;width:38px;z-index:5;color:var(--o-text);pointer-events:none}
-.ow .pet svg{width:100%;height:auto}
-.ow .petb{position:absolute;right:60px;bottom:38px;max-width:260px;padding:8px 12px;border-radius:10px;font-size:12.5px;font-weight:600;z-index:6;pointer-events:none}
-.ow .tbowl .upd{background:var(--o-ok)}
-.ow .guidehint{position:absolute;left:12px;bottom:36px;font-size:12px;padding:6px 10px;border-radius:8px;background:var(--o-raised);color:var(--o-muted);z-index:4}
 svg.owl{overflow:visible}
 svg.owl .body{fill:var(--owl-body,#1b1a17)}
 svg.owl .eye{fill:var(--owl-eye,#fff)}
 svg.owl .pupils{fill:var(--owl-pupil,#1b1a17)}
 svg.owl .beak{fill:var(--owl-beak,#f2a33a)}
 svg.owl .wing,svg.owl .lid{display:none}
+.hd select.thsel{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);font:600 12.5px var(--text);cursor:pointer;outline:none}
+.hd select.thsel:hover{border-color:var(--strong)}
+.mock-wrap{position:relative;width:100%;height:100%;max-width:1680px;margin:0 auto;border-radius:10px}
+.mock-host{width:100%;height:100%;border-radius:10px;overflow:hidden}
+.mock-host .demo-viewport{box-shadow:0 24px 60px -20px rgba(15,16,20,.45),0 0 0 1px rgba(20,20,19,.12)}
+
 /* =====================================================================
-   THE APP REPLICA — component CSS ported from docs/mocks/owlcommander-redesign.html
-   (the spec the app implements 1:1), scoped to .ow, theme tokens as --o-*.
-   Values come from the same token engine the app uses (owl_theme.rs ⇄ FAMILIES).
+   COACH: Spotlight cutout ring & animated pointer cursor over live NSH canvas.
+   Strictly pointer-events:none so users can click directly into OwlCommander anytime.
    ===================================================================== */
-.mock-scale{transform-origin:0 0;position:absolute;left:0;top:0}
-.mock-host{contain:layout paint}
-.ow{--o-font:"Segoe UI Variable Text","Segoe UI",system-ui,"Microsoft YaHei UI",sans-serif;--o-mono:"Cascadia Mono","Cascadia Code",Consolas,"Microsoft YaHei UI",monospace;--o-icon-stroke:1.75;--o-icon-cap:round;--o-icon-join:round;
-  position:relative;display:flex;flex-direction:column;overflow:hidden;background:var(--o-bg);color:var(--o-text);font:13px/1.35 var(--o-font);border-radius:9px;outline:none;user-select:none;-webkit-user-select:none;cursor:default}
-.ow{font:13px/1.35 var(--o-font);color:var(--o-text)}
-.ow svg.i{width:16px;height:16px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:var(--o-icon-stroke);stroke-linecap:var(--o-icon-cap);stroke-linejoin:var(--o-icon-join)}
-.ow svg.i.s14{width:14px;height:14px}
-.ow svg.i.s12{width:12px;height:12px}
-.ow svg.i.s20{width:20px;height:20px}
-.ow svg.fic{width:16px;height:16px;flex:0 0 16px}
-.ow button{font:inherit;color:inherit}
-.ow .muted{color:var(--o-muted)} .ow .faint{color:var(--o-faint)} .ow .mono{font-family:var(--o-mono)}
-
-/* --- window --- */
-
-/* --- titlebar 40 --- */
-.ow .titlebar{height:40px;flex:0 0 40px;display:flex;align-items:stretch;background:var(--o-chrome);user-select:none}
-.ow .tb-brand{width:44px;display:grid;place-items:center;color:var(--o-text)}
-.ow .wtabs{display:flex;align-items:flex-end;gap:2px;min-width:0;padding-top:8px}
-.ow .wtab{position:relative;height:32px;min-width:112px;max-width:220px;display:flex;align-items:center;gap:8px;padding:0 6px 0 12px;border-radius:8px 8px 0 0;color:var(--o-muted);font-size:12.5px;cursor:default}
-.ow .wtab:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .wtab.active{background:var(--o-toolbar);color:var(--o-text);box-shadow:0 0 0 1px var(--o-border) inset;clip-path:inset(-1px -1px 0 -1px)}
-.ow .wtab .lbl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .wtab .x{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;opacity:0;color:var(--o-muted)}
-.ow .wtab:hover .x,.ow .wtab.active .x{opacity:1}
-.ow .wtab .x:hover{background:var(--o-press);color:var(--o-text)}
-.ow .wtab.pinned{min-width:56px;padding:0 12px 0 8px}
-.ow .wtab.pinned .nb{margin-left:0}
-.ow .wtab.renaming .lbl{outline:2px solid var(--o-accent);outline-offset:1px;border-radius:3px;background:var(--o-bg);padding:0 4px;color:var(--o-text)}
-.ow .wtab.drag{opacity:.55;box-shadow:var(--o-shadow-2)}
-.ow .tab-add{width:28px;height:28px;margin:6px 0 0 4px;border-radius:6px;display:grid;place-items:center;color:var(--o-muted)}
-.ow .tab-add:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .tb-drag{flex:1}
-.ow .tb-act{display:flex;align-items:center;gap:2px;padding:0 4px}
-.ow .tb-act .ib{width:32px;height:32px;border-radius:6px;display:grid;place-items:center;color:var(--o-muted);position:relative}
-.ow .tb-act .ib:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .upd{display:flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:12px;background:var(--o-ok-soft);color:var(--o-ok);font-size:11.5px;font-weight:600}
-.ow .upd .bar{width:72px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--o-ok) 25%,transparent);overflow:hidden}
-.ow .upd .bar i{display:block;height:100%;width:62%;background:var(--o-ok)}
-.ow .caps{display:flex}
-.ow .caps div{width:46px;height:40px;display:grid;place-items:center;color:var(--o-text)}
-.ow .caps div:hover{background:var(--o-hover)}
-.ow .caps div.close:hover{background:var(--o-close-hover);color:#fff}
-
-/* --- toolbar 40 --- */
-.ow .toolbar{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:4px;padding:0 8px;background:var(--o-toolbar);border-bottom:1px solid var(--o-border)}
-.ow .tgroup{display:flex;align-items:center;gap:2px}
-.ow .tbtn{width:32px;height:32px;border-radius:6px;display:grid;place-items:center;color:var(--o-text);position:relative;cursor:default}
-.ow .tbtn:hover{background:var(--o-hover)} .ow .tbtn:active{background:var(--o-press)}
-.ow .tbtn.dis{color:var(--o-faint)}
-.ow .tbtn.on{background:var(--o-accent-soft);color:var(--o-accent)}
-.ow .tsplit{height:32px;display:flex;align-items:center;border-radius:6px;cursor:default}
-.ow .tsplit:hover{background:var(--o-hover)}
-.ow .tsplit .m{width:32px;height:32px;display:grid;place-items:center}
-.ow .tsplit .c{width:14px;height:32px;display:grid;place-items:center;color:var(--o-muted);border-left:1px solid transparent}
-.ow .tsplit:hover .c{border-left-color:var(--o-border)}
-.ow .tlabel{height:32px;display:flex;align-items:center;gap:6px;padding:0 10px;border-radius:6px;cursor:default;font-size:12.5px}
-.ow .tlabel:hover{background:var(--o-hover)}
-.ow .tdiv{width:1px;height:20px;background:var(--o-border);margin:0 6px}
-.ow .tsearch{width:280px;height:28px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border:1px solid var(--o-border);border-radius:6px;background:var(--o-bg);color:var(--o-faint);font-size:12.5px}
-.ow .tsearch .k{margin-left:auto}
-.ow .kbd{display:inline-flex;align-items:center;justify-content:center;height:20px;min-width:20px;padding:0 5px;border:1px solid var(--o-border);border-bottom-width:2px;border-radius:4px;font:11px var(--o-mono);color:var(--o-muted);background:var(--o-bg);white-space:nowrap}
-
-/* --- body --- */
-.ow .wbody{flex:1;display:flex;min-height:0}
-.ow .vsplit{width:1px;flex:0 0 1px;background:var(--o-border);position:relative;cursor:col-resize}
-.ow .vsplit::after{content:"";position:absolute;inset:0 -4px}
-.ow .vsplit:hover{background:var(--o-accent)}
-.ow .hsplit{height:1px;flex:0 0 1px;background:var(--o-border);position:relative;cursor:row-resize}
-.ow .hsplit::after{content:"";position:absolute;inset:-4px 0}
-
-/* --- side dock 232 --- */
-.ow .sidedock{width:232px;flex:0 0 232px;background:var(--o-surface);display:flex;flex-direction:column;min-height:0}
-.ow .dock-tabs{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--o-border)}
-.ow .dtab{height:26px;padding:0 10px;border-radius:6px;display:flex;align-items:center;font-size:12px;color:var(--o-muted);cursor:default}
-.ow .dtab:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .dtab.on{background:var(--o-bg);color:var(--o-text);box-shadow:var(--o-shadow-1)}
-.ow .dock-tabs .sp{flex:1}
-.ow .ibs{width:24px;height:24px;border-radius:5px;display:grid;place-items:center;color:var(--o-muted);cursor:default}
-.ow .ibs:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .dock-scroll{flex:1;overflow:auto;padding:4px 0 8px}
-.ow .sec-h{height:28px;display:flex;align-items:center;gap:4px;padding:0 8px 0 10px;font-size:11px;font-weight:600;color:var(--o-faint);text-transform:uppercase;letter-spacing:.05em}
-.ow .sec-h .sp{flex:1}
-.ow .sec-h .ibs{opacity:0}
-.ow .sec-h:hover .ibs{opacity:1}
-.ow .nav-item{height:28px;display:flex;align-items:center;gap:8px;margin:0 6px;padding:0 8px;border-radius:6px;cursor:default;font-size:12.5px;white-space:nowrap}
-.ow .nav-item:hover{background:var(--o-hover)}
-.ow .nav-item.on{background:var(--o-sel);}
-.ow .nav-item .cnt{margin-left:auto;font-size:11px;color:var(--o-faint)}
-.ow .nav-item.add{color:var(--o-faint)}
-.ow .drive{height:40px;display:flex;align-items:center;gap:8px;margin:0 6px;padding:0 8px;border-radius:6px;cursor:default}
-.ow .drive:hover{background:var(--o-hover)}
-.ow .drive .t{flex:1;min-width:0}
-.ow .drive .n{font-size:12.5px;display:flex;justify-content:space-between;gap:8px}
-.ow .drive .n small{font:11px var(--o-mono);color:var(--o-muted)}
-.ow .meter{height:4px;border-radius:2px;background:var(--o-border);overflow:hidden;margin-top:4px}
-.ow .meter i{display:block;height:100%;background:var(--o-text);opacity:.7;border-radius:2px}
-.ow .meter.hot i{background:var(--o-danger);opacity:1}
-.ow .rail{width:48px;flex:0 0 48px;background:var(--o-surface);display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0}
-.ow .rail .tbtn{width:36px;height:36px}
-
-/* --- center / panes --- */
-.ow .center{flex:1;min-width:0;display:flex;flex-direction:column}
-.ow .panes{flex:1;display:flex;min-height:0}
-.ow .pane{flex:1;min-width:280px;display:flex;flex-direction:column;background:var(--o-bg);position:relative;container-type:inline-size}
-/* columns drop by priority as a pane narrows: Type < 520, Modified < 380 */
-@container (max-width:520px){
-  .ow .colhead,.ow .row{grid-template-columns:minmax(120px,1fr) 76px 128px}
-  .ow .colhead>div:nth-child(4),.ow .row>.c-type{display:none}
-}
-@container (max-width:380px){
-  .ow .colhead,.ow .row{grid-template-columns:minmax(120px,1fr) 76px}
-  .ow .colhead>div:nth-child(3),.ow .row>.c-date{display:none}
-}
-.ow .pathbar{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:2px;padding:0 6px;border-bottom:1px solid var(--o-border);position:relative}
-.ow .pane.active .pathbar::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--o-accent)}
-.ow .crumb{height:24px;padding:0 6px;border-radius:4px;display:flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap;cursor:default}
-.ow .crumb:hover{background:var(--o-hover)}
-.ow .crumb.last{font-weight:600}
-.ow .csep{width:16px;height:24px;display:grid;place-items:center;color:var(--o-faint);border-radius:4px}
-.ow .csep:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .pathbar .sp{flex:1;align-self:stretch}
-.ow .pathbar.edit .pinput{flex:1;height:26px;border:1px solid var(--o-accent);border-radius:5px;box-shadow:0 0 0 3px var(--o-accent-soft);display:flex;align-items:center;padding:0 8px;font:12.5px var(--o-mono);background:var(--o-bg)}
-.ow .pacts{display:flex;gap:2px}
-.ow .filterbar{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid var(--o-border);background:var(--o-surface);font-size:12px}
-.ow .filterbar .fin{flex:1;height:24px;border:1px solid var(--o-border);border-radius:5px;background:var(--o-bg);display:flex;align-items:center;padding:0 8px;gap:6px}
-.ow .chip{height:22px;display:inline-flex;align-items:center;gap:4px;padding:0 8px;border-radius:11px;border:1px solid var(--o-border);font-size:11.5px;color:var(--o-muted);background:var(--o-bg);white-space:nowrap}
-.ow .chip.on{border-color:var(--o-accent);color:var(--o-accent);background:var(--o-accent-soft)}
-.ow .colhead{height:28px;flex:0 0 28px;display:grid;grid-template-columns:minmax(160px,1fr) 84px 136px 72px;align-items:center;padding:0 8px;border-bottom:1px solid var(--o-border);font-size:11.5px;color:var(--o-muted);user-select:none}
-.ow .colhead>div{display:flex;align-items:center;gap:4px;height:100%;padding:0 6px;position:relative}
-.ow .colhead>div:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .colhead>div+div::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:1px;background:var(--o-border)}
-.ow .colhead .r{justify-content:flex-end}
-.ow .list{flex:1;overflow:auto;padding:2px 0}
-.ow .row{height:26px;display:grid;grid-template-columns:minmax(160px,1fr) 84px 136px 72px;align-items:center;padding:0 8px;margin:0 4px;border-radius:5px;cursor:default;position:relative}
-.ow .row>span{padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .row .c-name{display:flex;align-items:center;gap:8px}
-.ow .row .c-name .nm{overflow:hidden;text-overflow:ellipsis}
-.ow .row .c-size,.ow .row .c-date{text-align:right;font:12px var(--o-mono);color:var(--o-muted);font-variant-numeric:tabular-nums}
-.ow .row .c-type{text-align:right;font-size:11.5px;color:var(--o-faint)}
-.ow .row:hover{background:var(--o-hover)}
-.ow .row.sel{background:var(--o-sel)}
-.ow .pane:not(.active) .row.sel{background:var(--o-sel-inactive)}
-.ow .row.focus{box-shadow:inset 0 0 0 1px var(--o-accent)}
-.ow .row.hid .nm,.ow .row.hid svg{opacity:.55}
-.ow .row.cut .nm{opacity:.5;font-style:italic}
-.ow .row.drop{background:var(--o-accent-soft);box-shadow:inset 0 0 0 1.5px var(--o-accent)}
-.ow .row.up .nm{color:var(--o-muted)}
-.ow .row .mark{position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--o-accent)}
-.ow .row .fm{color:var(--o-accent);font-weight:600}
-.ow .dens-compact .row{height:22px}
-.ow .dens-comfy .row{height:32px}
-.ow .pane-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--o-muted);font-size:12.5px}
-.ow .pane-empty .ico{width:48px;height:48px;border-radius:12px;background:var(--o-surface);display:grid;place-items:center;color:var(--o-faint)}
-.ow .skel{height:10px;border-radius:5px;background:linear-gradient(90deg,var(--o-hover),var(--o-press),var(--o-hover));background-size:200% 100%;animation:o-sk 1.4s infinite}
-@keyframes o-sk{to{background-position:-200% 0}}
-.ow .gridview{display:grid;align-content:start;grid-template-columns:repeat(auto-fill,112px);gap:8px;padding:12px}
-.ow .tile{width:112px;height:128px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 6px;cursor:default}
-.ow .tile:hover{background:var(--o-hover)} .ow .tile.sel{background:var(--o-sel)}
-.ow .tile .th{width:96px;height:80px;border-radius:6px;display:grid;place-items:center;background:var(--o-surface);overflow:hidden}
-.ow .tile .th svg.fic{width:48px;height:48px}
-.ow .tile .tn{font-size:12px;text-align:center;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ow .band{position:absolute;border:1px solid var(--o-accent);background:var(--o-accent-soft);border-radius:2px;pointer-events:none}
-.ow .dragghost{position:absolute;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;background:var(--o-raised);box-shadow:var(--o-shadow-2);font-size:12px;border:1px solid var(--o-border)}
-.ow .dragghost .b{background:var(--o-accent);color:var(--o-accent-fg);border-radius:9px;height:18px;min-width:18px;padding:0 5px;font-size:11px;font-weight:700;display:grid;place-items:center}
-
-/* --- preview dock 320 --- */
-.ow .preview{width:320px;flex:0 0 320px;background:var(--o-surface);display:flex;flex-direction:column;min-height:0}
-.ow .pv-h{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:6px;padding:0 6px 0 12px;border-bottom:1px solid var(--o-border);font-size:12.5px}
-.ow .pv-h .t{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ow .pv-body{flex:1;overflow:auto;padding:12px}
-.ow .pv-frame{border:1px solid var(--o-border);border-radius:8px;background:var(--o-bg);overflow:hidden}
-.ow .pv-code{font:11.5px/18px var(--o-mono);padding:8px 0;white-space:pre;color:var(--o-text);overflow:hidden}
-.ow .pv-code .ln{display:inline-block;width:32px;text-align:right;padding-right:10px;color:var(--o-faint)}
-.ow .pv-code .h{color:var(--o-accent);font-weight:600}
-.ow .pv-meta{display:grid;grid-template-columns:96px 1fr;gap:0 8px;font-size:12px;padding:12px 2px 0}
-.ow .pv-meta div{height:22px;display:flex;align-items:center;overflow:hidden;white-space:nowrap}
-.ow .pv-meta .k{color:var(--o-muted)}
-.ow .pv-meta .v{font-family:var(--o-mono);font-size:11.5px}
-.ow .pv-actions{display:flex;gap:6px;padding:12px 0 0}
-
-/* --- bottom dock 220 --- */
-.ow .bottomdock{height:220px;flex:0 0 220px;background:var(--o-surface);display:flex;flex-direction:column;min-height:0}
-.ow .bd-tabs{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--o-border)}
-.ow .bd-tabs .sp{flex:1}
-.ow .bd-tab{height:24px;padding:0 10px;border-radius:5px;font-size:12px;color:var(--o-muted);display:flex;align-items:center;gap:6px;cursor:default}
-.ow .bd-tab.on{background:var(--o-bg);color:var(--o-text);box-shadow:var(--o-shadow-1)}
-.ow .bd-tab .b{font-size:10.5px;background:var(--o-accent);color:var(--o-accent-fg);border-radius:8px;padding:0 5px;line-height:16px}
-.ow .bd-body{flex:1;overflow:auto}
-.ow .taskrow{height:52px;display:grid;grid-template-columns:28px 1fr 160px 80px 64px;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--o-border);font-size:12px}
-.ow .taskrow .p{height:4px;border-radius:2px;background:var(--o-border);overflow:hidden}
-.ow .taskrow .p i{display:block;height:100%;background:var(--o-accent)}
-.ow .taskrow .ttl{font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .taskrow .sub{color:var(--o-muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-/* --- status bar 28 --- */
-.ow .statusbar{height:28px;flex:0 0 28px;display:flex;align-items:center;gap:4px;padding:0 4px;white-space:nowrap;overflow:hidden;background:var(--o-chrome);border-top:1px solid var(--o-border);font-size:11.5px;color:var(--o-muted)}
-.ow .sb-btn{height:22px;min-width:22px;padding:0 6px;border-radius:4px;display:flex;align-items:center;gap:6px;cursor:default;color:var(--o-muted);white-space:nowrap}
-.ow .sb-btn:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .sb-btn.on{color:var(--o-accent)}
-.ow .sb-sep{width:1px;height:14px;background:var(--o-border);margin:0 4px}
-.ow .sb-sp{flex:1}
-.ow .sb-msg{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ow .sb-num{font-family:var(--o-mono);color:var(--o-text)}
-.ow .badge{min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--o-accent);color:var(--o-accent-fg);font:700 10px/16px var(--o-font);text-align:center}
-.ow .spin{width:12px;height:12px;border:2px solid color-mix(in srgb,var(--o-accent) 30%,transparent);border-top-color:var(--o-accent);border-radius:50%;animation:o-rot 1s linear infinite}
-@keyframes o-rot{to{transform:rotate(360deg)}}
-
-/* chooser banner */
-.ow .chooser{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px;background:var(--o-warn-soft);border-bottom:1px solid color-mix(in srgb,var(--o-warn) 40%,transparent);font-size:12.5px}
-.ow .chooser .sp{flex:1}
-
-/* ============================================================
-   OVERLAYS
-   ============================================================ */
-.ow .layer{position:absolute;inset:0;z-index:100;pointer-events:none}
-.ow .layer>*{pointer-events:auto}
-.ow .scrim{position:absolute;inset:0;background:var(--o-scrim)}
-.ow .surface{background:var(--o-raised);border:1px solid var(--o-border);box-shadow:var(--o-shadow-3);color:var(--o-text)}
-.ow .dialog{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;border-radius:10px;overflow:hidden;max-height:calc(100% - 48px)}
-.ow .dlg-h{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 10px 0 20px;font-size:14px;font-weight:600}
-.ow .dlg-h .sp{flex:1}
-.ow .dlg-h .sub{font-weight:400;font-size:12px;color:var(--o-muted)}
-.ow .dlg-b{flex:1;min-height:0;overflow:auto;padding:0 20px 16px}
-.ow .dlg-f{height:56px;flex:0 0 56px;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 16px;border-top:1px solid var(--o-border);background:color-mix(in srgb,var(--o-surface) 60%,var(--o-raised))}
-.ow .dlg-f .sp{flex:1}
-.ow .dlg-f .note{font-size:11.5px}
-.ow .xbtn{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--o-muted);cursor:default}
-.ow .xbtn:hover{background:var(--o-hover);color:var(--o-text)}
-.ow .btn{height:32px;min-width:88px;padding:0 14px;border-radius:6px;border:1px solid var(--o-border-strong);background:var(--o-bg);display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:13px;cursor:default;white-space:nowrap}
-.ow .btn:hover{background:var(--o-hover)}
-.ow .btn.primary{background:var(--o-accent);border-color:var(--o-accent);color:var(--o-accent-fg);font-weight:600}
-.ow .btn.danger{background:var(--o-danger);border-color:var(--o-danger);color:#fff;font-weight:600}
-.ow .btn.ghost{border-color:transparent;background:transparent;min-width:0}
-.ow .btn.sm{height:26px;min-width:0;padding:0 10px;font-size:12px}
-.ow .input{height:32px;border:1px solid var(--o-border-strong);border-radius:6px;background:var(--o-bg);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:13px;color:var(--o-text);min-width:0}
-.ow .input.focus{border-color:var(--o-accent);box-shadow:0 0 0 3px var(--o-accent-soft)}
-.ow .input .ph{color:var(--o-faint)}
-.ow .input.sm{height:28px;font-size:12.5px}
-.ow .textarea{border:1px solid var(--o-border-strong);border-radius:6px;background:var(--o-bg);padding:8px 10px;font:12.5px/20px var(--o-mono);white-space:pre;overflow:auto}
-.ow .switch{display:inline-block;vertical-align:middle;width:32px;height:18px;border-radius:9px;background:var(--o-border-strong);position:relative;flex:0 0 32px}
-.ow .switch::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .12s}
-.ow .switch.on{background:var(--o-accent)} .ow .switch.on::after{left:16px}
-.ow .seg{display:inline-flex;height:28px;padding:2px;border-radius:7px;background:var(--o-chrome);gap:2px}
-.ow .seg span{height:24px;padding:0 12px;border-radius:5px;display:flex;align-items:center;font-size:12px;color:var(--o-muted);cursor:default;white-space:nowrap}
-.ow .seg span.on{background:var(--o-bg);color:var(--o-text);box-shadow:var(--o-shadow-1);font-weight:600}
-.ow .check{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--o-border-strong);display:inline-grid;place-items:center;flex:0 0 16px;vertical-align:middle}
-.ow .check.on{background:var(--o-accent);border-color:var(--o-accent);color:var(--o-accent-fg)}
-.ow .radio{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--o-border-strong);flex:0 0 16px;display:inline-block;position:relative;vertical-align:middle}
-.ow .radio.on{border-color:var(--o-accent)} .ow .radio.on::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--o-accent)}
-.ow .select{height:28px;border:1px solid var(--o-border-strong);border-radius:6px;background:var(--o-bg);display:flex;align-items:center;gap:6px;padding:0 6px 0 10px;font-size:12.5px;width:220px}
-.ow .select .sp{flex:1}
-.ow .select.dis{opacity:.45}
-.ow .seldrop{z-index:6}
-.ow .alert{display:flex;gap:10px;padding:10px 12px;border-radius:8px;font-size:12.5px;align-items:flex-start}
-.ow .alert.warn{background:var(--o-warn-soft);color:var(--o-text)} .ow .alert.warn svg{color:var(--o-warn)}
-.ow .alert.danger{background:var(--o-danger-soft)} .ow .alert.danger svg{color:var(--o-danger)}
-.ow .alert.info{background:var(--o-accent-soft)} .ow .alert.info svg{color:var(--o-accent)}
-.ow .tbl{width:100%;border-collapse:collapse;font-size:12.5px}
-.ow .tbl th{height:28px;text-align:left;font-weight:500;font-size:11.5px;color:var(--o-muted);padding:0 8px;border-bottom:1px solid var(--o-border);position:sticky;top:0;background:var(--o-raised)}
-.ow .tbl td{height:32px;padding:0 8px;border-bottom:1px solid var(--o-border);white-space:nowrap}
-.ow .tbl tr:hover td{background:var(--o-hover)}
-.ow .tbl .mono{font-size:12px}
-.ow .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:0 0 8px}
-.ow .dot.ok{background:var(--o-ok)} .ow .dot.warn{background:var(--o-warn)} .ow .dot.err{background:var(--o-danger)}
-
-/* floating window (settings / remote) */
-.ow .fwin{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;border-radius:10px;overflow:hidden}
-.ow .fw-title{height:40px;flex:0 0 40px;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-bottom:1px solid var(--o-border);background:var(--o-surface);font-size:13px;font-weight:600;cursor:move}
-.ow .fw-title .sp{flex:1}
-.ow .fw-body{flex:1;display:flex;min-height:0}
-.ow .fw-foot{height:52px;flex:0 0 52px;display:flex;align-items:center;gap:8px;padding:0 16px;border-top:1px solid var(--o-border);background:var(--o-surface)}
-.ow .fw-foot .sp{flex:1}
-.ow .set-nav{width:200px;flex:0 0 200px;border-right:1px solid var(--o-border);padding:8px;display:flex;flex-direction:column;gap:2px;background:var(--o-surface)}
-.ow .set-nav .ni{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:6px;font-size:13px;cursor:pointer;color:var(--o-text)}
-.ow .set-nav .ni:hover{background:var(--o-hover)}
-.ow .set-nav .ni.on{background:var(--o-sel);font-weight:600}
-.ow .set-nav .ni svg{color:var(--o-muted)}
-.ow .set-nav .g{font-size:11px;color:var(--o-faint);padding:12px 10px 4px;text-transform:uppercase;letter-spacing:.05em}
-.ow .set-content{flex:1;overflow:auto;padding:20px 24px 24px;min-width:0}
-.ow .set-page-h{margin:0 0 4px;font-size:16px;font-weight:600}
-.ow .set-page-d{margin:0 0 16px;color:var(--o-muted);font-size:12.5px}
-.ow .set-group{border:1px solid var(--o-border);border-radius:8px;margin:0 0 16px;background:var(--o-bg)}
-.ow .set-group>.gh{height:36px;display:flex;align-items:center;padding:0 14px;font-size:12px;font-weight:600;color:var(--o-muted);border-bottom:1px solid var(--o-border)}
-.ow .set-row{min-height:48px;display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--o-border)}
-.ow .set-row:last-child{border-bottom:0}
-.ow .set-row .lab{flex:1;min-width:0}
-.ow .set-row .lab b{display:block;font-weight:500;font-size:13px}
-.ow .set-row .lab span{display:block;color:var(--o-muted);font-size:11.5px}
-.ow .stepper{display:flex;align-items:center;height:28px;border:1px solid var(--o-border-strong);border-radius:6px;overflow:hidden}
-.ow .stepper span{width:28px;height:100%;display:grid;place-items:center;color:var(--o-muted)}
-.ow .stepper b{min-width:48px;text-align:center;font:500 12.5px var(--o-mono);border-left:1px solid var(--o-border);border-right:1px solid var(--o-border);line-height:26px}
-.ow .thgrid{display:grid;grid-template-columns:repeat(auto-fill,148px);gap:12px;padding:14px}
-.ow .theme-card{width:148px;cursor:pointer}
-.ow .theme-card .tpv{height:92px;border-radius:8px;border:1px solid var(--o-border-strong);overflow:hidden;display:flex;flex-direction:column}
-.ow .theme-card.on .tpv{outline:2px solid var(--o-accent);outline-offset:2px}
-.ow .theme-card .tn{display:flex;justify-content:space-between;font-size:12px;padding:6px 2px 0}
-.ow .theme-card .tn a{font-size:11.5px}
-.ow .tpv .a{height:14px} .ow .tpv .b{flex:1;display:flex} .ow .tpv .s{width:30%} .ow .tpv .m{flex:1;padding:6px;display:flex;flex-direction:column;gap:5px}
-.ow .tpv .m i{height:5px;border-radius:3px;display:block}
-.ow .accents{display:flex;gap:8px}
-.ow .accents i{width:20px;height:20px;border-radius:50%;display:block;cursor:pointer}
-.ow .accents i.on{box-shadow:0 0 0 2px var(--o-raised),0 0 0 4px var(--o-text)}
-
-/* popover / menus */
-.ow .menu{position:absolute;min-width:220px;max-width:320px;padding:4px;border-radius:8px;font-size:12.5px;z-index:5}
-.ow .mi{height:28px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:5px;cursor:default;white-space:nowrap}
-.ow .mi:hover,.ow .mi.hl{background:var(--o-accent);color:var(--o-accent-fg)}
-.ow .mi:hover .sc,.ow .mi.hl .sc,.ow .mi:hover svg,.ow .mi.hl svg{color:var(--o-accent-fg)}
-.ow .mi svg{color:var(--o-muted)}
-.ow .mi .l{flex:1}
-.ow .mi .sc{font:11px var(--o-mono);color:var(--o-faint)}
-.ow .mi.def .l{font-weight:700}
-.ow .mi.dis{color:var(--o-faint)} .ow .mi.dis:hover{background:transparent;color:var(--o-faint)}
-.ow .mi.dis:hover svg{color:var(--o-faint)}
-.ow .mi.danger{color:var(--o-danger)} .ow .mi.danger svg{color:var(--o-danger)}
-.ow .mi.danger:hover{background:var(--o-danger);color:#fff}
-.ow .msep{height:1px;background:var(--o-border);margin:4px 6px}
-.ow .mhead{height:24px;display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--o-faint);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-.ow .tint-grid{display:grid;grid-template-columns:repeat(8,16px);gap:4px;padding:6px 10px 8px}
-.ow .tint-grid i{width:16px;height:16px;border-radius:4px;display:block;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15);cursor:pointer}
-.ow .tint-grid i.on{box-shadow:0 0 0 2px var(--o-raised),0 0 0 3.5px var(--o-text)}
-.ow .tooltip{position:absolute;height:24px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:5px;background:var(--o-tooltip-bg);color:var(--o-tooltip-fg);font-size:12px;white-space:nowrap;box-shadow:var(--o-shadow-2);z-index:6}
-.ow .tooltip .kbd{background:transparent;color:color-mix(in srgb,var(--o-tooltip-fg) 70%,var(--o-tooltip-bg));border-color:color-mix(in srgb,var(--o-tooltip-fg) 30%,var(--o-tooltip-bg))}
-
-/* activity center + toasts */
-.ow .activity{position:absolute;right:8px;bottom:36px;width:380px;max-height:480px;border-radius:10px;display:flex;flex-direction:column;overflow:hidden}
-.ow .ac-h{height:44px;flex:0 0 44px;display:flex;align-items:center;gap:6px;padding:0 8px 0 14px;border-bottom:1px solid var(--o-border)}
-.ow .ac-h .t{font-weight:600;font-size:13px}
-.ow .ac-h .sp{flex:1}
-.ow .ac-tabs{height:36px;flex:0 0 36px;display:flex;gap:4px;align-items:center;padding:0 10px;border-bottom:1px solid var(--o-border)}
-.ow .ac-body{flex:1;overflow:auto;padding:8px}
-.ow .tcard{border:1px solid var(--o-border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--o-bg);display:flex;flex-direction:column;gap:6px}
-.ow .tcard .r1{display:flex;align-items:center;gap:8px;font-size:12.5px}
-.ow .tcard .r1 .t{flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .tcard .p{height:4px;border-radius:2px;background:var(--o-border);overflow:hidden}
-.ow .tcard .p i{display:block;height:100%;background:var(--o-accent)}
-.ow .tcard.err .p i{background:var(--o-danger)}
-.ow .tcard .r3{display:flex;justify-content:space-between;font-size:11.5px;color:var(--o-muted)}
-.ow .tcard pre{margin:0;padding:6px 8px;border-radius:5px;background:var(--o-surface);font:11px/16px var(--o-mono);color:var(--o-muted);max-height:64px;overflow:hidden}
-.ow .evt{height:44px;display:flex;align-items:center;gap:10px;padding:0 6px;border-radius:6px;font-size:12.5px}
-.ow .evt:hover{background:var(--o-hover)}
-.ow .evt .tx{flex:1;min-width:0}
-.ow .evt .tx b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .evt .tx span{display:block;font-size:11px;color:var(--o-muted)}
-.ow .evt .tm{font:11px var(--o-mono);color:var(--o-faint)}
-.ow .evt-day{font-size:11px;color:var(--o-faint);padding:8px 6px 4px;text-transform:uppercase;letter-spacing:.05em}
-.ow .toasts{position:absolute;right:16px;bottom:44px;display:flex;flex-direction:column;gap:8px;width:360px;align-items:stretch}
-.ow .toast{min-height:56px;display:flex;gap:10px;padding:12px 8px 12px 14px;border-radius:10px;font-size:12.5px;position:relative;overflow:hidden}
-.ow .toast .tx{flex:1;min-width:0}
-.ow .toast .tx b{display:block;font-weight:600;font-size:13px}
-.ow .toast .tx span{color:var(--o-muted)}
-.ow .toast .acts{display:flex;gap:6px;margin-top:8px}
-.ow .toast .life{position:absolute;left:0;bottom:0;height:2px;background:var(--o-accent);width:60%}
-.ow .toast.ok>svg{color:var(--o-ok)} .ow .toast.err>svg{color:var(--o-danger)} .ow .toast.info>svg{color:var(--o-accent)} .ow .toast.warn>svg{color:var(--o-warn)}
-
-/* command palette family */
-.ow .cmd{position:absolute;left:50%;top:72px;transform:translateX(-50%);width:640px;border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
-.ow .cmd-in{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--o-border);font-size:14px}
-.ow .cmd-in .q{flex:1}
-.ow .cmd-in .caret{display:inline-block;width:1px;height:16px;background:var(--o-accent);vertical-align:middle;animation:o-blink 1s steps(1) infinite}
-@keyframes o-blink{50%{opacity:0}}
-.ow .scope{height:24px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:5px;background:var(--o-accent-soft);color:var(--o-accent);font-size:12px;font-weight:600;white-space:nowrap}
-.ow .cmd-list{max-height:360px;overflow:auto;padding:4px}
-.ow .cmd-g{height:24px;display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--o-faint);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-.ow .ci{height:36px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:6px;font-size:13px;cursor:default}
-.ow .ci.two{height:44px}
-.ow .ci .tx{flex:1;min-width:0;display:flex;flex-direction:column}
-.ow .ci .tx b{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .ci .tx span{font-size:11.5px;color:var(--o-muted);font-family:var(--o-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ow .ci .tx b em{font-style:normal;color:var(--o-accent);font-weight:700}
-.ow .ci.hl{background:var(--o-sel)}
-.ow .ci .ico{width:28px;height:28px;border-radius:6px;background:var(--o-surface);display:grid;place-items:center;color:var(--o-muted);flex:0 0 28px}
-.ow .cmd-foot{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:14px;white-space:nowrap;overflow:hidden;padding:0 12px;border-top:1px solid var(--o-border);font-size:11.5px;color:var(--o-muted);background:var(--o-surface)}
-.ow .cmd-foot .sp{flex:1}
-.ow .cmd-foot span{display:flex;align-items:center;gap:4px}
-.ow .cmd-foot .kbd{height:18px;min-width:18px;font-size:10.5px}
-.ow .wk{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);width:720px;border-radius:12px;overflow:hidden}
-.ow .wk-h{height:36px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--o-border);font-size:12.5px}
-.ow .wk-h .sp{flex:1}
-.ow .wk-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px 16px;padding:10px 14px 12px}
-.ow .wk-grid div{height:28px;display:flex;align-items:center;gap:10px;font-size:12.5px}
-.ow .wk-grid .kbd{min-width:24px;height:22px;color:var(--o-accent);font-weight:700}
-
-/* quick look */
-.ow .ql-img{flex:1;display:grid;place-items:center;background:
-  repeating-conic-gradient(var(--o-surface) 0 25%,var(--o-bg) 0 50%) 0 0/16px 16px;min-height:0}
-.ow .fake-img{width:420px;height:280px;border-radius:6px;background:linear-gradient(160deg,#ffcf8a 0%,#ff8d6b 35%,#6c5ce7 70%,#2d3436 100%);box-shadow:var(--o-shadow-2);position:relative;overflow:hidden}
-.ow .fake-img::after{content:"";position:absolute;left:-10%;right:-10%;bottom:-30%;height:60%;background:#1e272e;border-radius:50% 50% 0 0}
-.ow .diffnew{color:var(--o-ok);font-weight:600}
-.ow .diffold{color:var(--o-danger);text-decoration:line-through;opacity:.7}
-/* ---- replica-specific glue (behaviour the static design doesn't cover) ---- */
-.ow .wtabs{padding-left:8px}
-.ow .wtab .nb{width:15px;height:15px;flex:0 0 15px;display:grid;place-items:center;margin-left:-4px;color:#fff;font:700 10px/1 var(--o-font)}
-.ow .wtab .tabin{width:130px;height:22px;border:1px solid var(--o-accent);border-radius:4px;background:var(--o-bg);color:var(--o-text);font:inherit;padding:0 6px;outline:none}
-.ow .tb-act .owlb svg.owl{width:21px;height:auto;--owl-body:currentColor;--owl-wing:currentColor;--owl-eye:var(--o-chrome);--owl-pupil:currentColor;--owl-beak:var(--o-chrome)}
-.ow .panes{display:grid;gap:1px;background:var(--o-border)}
-.ow .pane{min-width:0;min-height:0}
-.ow .colhead .cc{margin-left:auto;padding-left:6px;color:var(--o-faint);display:flex}
-.ow .row input{width:100%;height:22px;border:1px solid var(--o-accent);background:var(--o-bg);color:var(--o-text);font:inherit;padding:0 6px;border-radius:4px;outline:none}
-.ow .row .nm em,.ow .tile em{font-style:normal;background:color-mix(in srgb,var(--o-warn) 35%,transparent);border-radius:2px}
-.ow .ztag{font-size:10.5px;padding:1px 6px;border-radius:4px;background:var(--o-accent-soft);color:var(--o-accent);margin-left:2px}
-.ow .layer>.ovl{position:absolute;inset:0}
-.ow .cmd .cmd-in input,.ow .filterbar input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--o-text);font:14px var(--o-font)}
-.ow .filterbar input{font-size:12.5px}
-.ow .cmd{width:600px} .ow .cmd.wide{width:680px}
-.ow .tsearch{white-space:nowrap;overflow:hidden;flex:0 1 280px;min-width:150px}
-.ow .tsearch .tx{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.ow .tsearch .k{flex:0 0 auto}
-.ow .cmd .kbd{margin-left:auto}
-.ow .ci .sz{font:11.5px var(--o-mono);color:var(--o-muted)}
-.ow .pv-frame .art{height:170px}
-.ow .pv-frame .wave{display:flex;align-items:center;gap:2px;height:80px;padding:0 8px}
-.ow .pv-frame .wave i{flex:1;background:var(--o-accent);border-radius:1px;opacity:.75}
-.ow .pv-frame .pdfp{display:flex;gap:6px;padding:10px}
-.ow .pv-frame .pdfp div{flex:1;height:96px;border:1px solid var(--o-border);border-radius:3px;padding:7px;display:flex;flex-direction:column;gap:5px;background:var(--o-bg)}
-.ow .pv-frame .pdfp i{display:block;height:3px;border-radius:2px;background:var(--o-faint);opacity:.55}
-.ow .pv-frame .flist{padding:6px}
-.ow .pv-frame .flist div{height:24px;display:flex;align-items:center;gap:8px;font-size:12.5px;padding:0 6px}
-.ow .tile .th .art{width:96px;height:80px}
-.ow .bottomdock .empty{padding:24px;text-align:center;color:var(--o-muted);font-size:12.5px}
-.ow .thgrid .theme-card .dots{display:flex;gap:6px;align-items:center}
-.ow .thgrid .theme-card .dots i{width:11px;height:11px;border-radius:50%;cursor:pointer;box-shadow:0 0 0 1px var(--o-border-strong)}
-.ow .thgrid .theme-card .dots i.on{box-shadow:0 0 0 2px var(--o-raised),0 0 0 3.5px var(--o-accent)}
-.ow .set-content a{color:var(--o-accent)}
-.ow .toast .xbtn{margin-left:auto}
+.coach{position:absolute;inset:0;pointer-events:none;z-index:60;overflow:hidden;border-radius:10px}
+.coach.nodim{display:none!important}
+.coach .ring{position:absolute;left:12px;top:12px;width:0;height:0;opacity:0;border-radius:8px;border:2px solid var(--ring);box-shadow:0 0 0 9999px rgba(15,18,28,.42),0 0 0 3px var(--ring-soft);transition:left .42s cubic-bezier(.3,.7,.3,1),top .42s cubic-bezier(.3,.7,.3,1),width .42s cubic-bezier(.3,.7,.3,1),height .42s cubic-bezier(.3,.7,.3,1),opacity .22s}
+.coach.overview .ring{opacity:0!important;box-shadow:none!important;animation:none!important}
+.coach.nodim .ring,.coach.nodim .ptr{display:none!important;opacity:0!important;box-shadow:none!important;animation:none!important}
+.coach .ring::after{display:none;animation:none!important}
+.coach .ptr{position:absolute;left:0;top:0;width:28px;height:28px;opacity:0;transition:left .52s cubic-bezier(.22,.8,.22,1),top .52s cubic-bezier(.22,.8,.22,1),opacity .22s,transform .15s ease;filter:drop-shadow(0 3px 6px rgba(0,0,0,.45))}
+.coach .ptr svg{width:26px;height:26px;display:block;transition:transform .16s ease}
+.coach .ptr.clicking svg{transform:scale(.84) translate(-1px,-1px)}
+.coach .ptr.dragging svg{transform:rotate(-8deg) scale(.92)}
+.coach .ptr::after{content:"";position:absolute;left:-14px;top:-14px;width:32px;height:32px;border-radius:50%;border:2.5px solid var(--ring);opacity:0;pointer-events:none}
+.coach .ptr.ripple::after{animation:ptrtap .58s cubic-bezier(.2,.7,.3,1) forwards}
+@keyframes ptrtap{0%{transform:scale(.28);opacity:.98}75%{transform:scale(1.55);opacity:.38}100%{transform:scale(1.8);opacity:0}}
 
 /* ---- language switcher ---- */
 code{font-family:var(--mono);font-size:.92em}
@@ -657,36 +164,16 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
 .tp i{width:16px;height:16px;border-radius:50%;flex:0 0 16px}
 @media (max-width:980px){.tour-stage{height:auto}}
 
-/* ---- the replica's demo cursor ---- */
-.mcur{position:absolute;left:0;top:0;width:22px;height:22px;pointer-events:none;opacity:0;z-index:40;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
-.mcur svg{width:22px;height:22px;display:block}
-.mcur::after{content:"";position:absolute;left:-12px;top:-12px;width:28px;height:28px;border-radius:50%;border:2px solid #3b82f6;opacity:0;transform:scale(.3)}
-.mcur.clk::after{animation:mclk .5s ease-out}
-.mcur.rclk::after{border-color:#f59e0b;animation:mclk .5s ease-out}
-@keyframes mclk{0%{opacity:.95;transform:scale(.3)}100%{opacity:0;transform:scale(1.5)}}
-
-.coach .bub{animation:none;width:372px}
-.coach .bub .b{white-space:nowrap}
-.coach .bub .dots{margin:2px 0 8px}
-.coach .bub .dots i{width:6px;height:6px}
-.coach .bub .pbar{display:block;width:100%;height:4px;border-radius:2px;background:var(--track);overflow:hidden}
-.coach .bub .pbar i{display:block;width:auto;height:100%;border-radius:0;background:var(--amber)}
-.coach .bub.pop{animation:bubin .28s ease}
-.coach.off .ring,.coach.off .ptr,.coach.off .bub{display:none}
-.ow .mlab{padding:6px 10px 3px;font-size:11px;color:var(--o-faint);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-.ow .tabin{width:96px;height:22px;border-radius:5px;border:1px solid var(--o-accent);background:var(--o-bg);color:var(--o-text);font:12.5px var(--o-font);padding:0 6px;outline:none}
-
-
 /* ---- trial layout: the whole page fits one screen; guide strip at the bottom ---- */
 html,body{height:100%;overflow:hidden}
 .app{grid-template-columns:288px minmax(0,1fr)}
 .main{display:flex;flex-direction:column;overflow:hidden;padding:12px 20px 12px;gap:10px;scroll-behavior:auto}
 .stagewrap{flex:1;min-height:0;display:flex;flex-direction:column;padding:0;max-width:none;margin:0;width:100%}
 .crumbline{margin:0 0 8px;flex:0 0 auto}
-.stage{flex:1;min-height:0;position:relative;overflow:hidden}
+.stage{flex:1;min-height:0;position:relative;overflow:hidden;display:flex;align-items:stretch;justify-content:center;padding:2px 0}
 .hint-foot{display:none}
 .howto{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 18px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 14px}
-.ht-row{display:flex;align-items:center;gap:4px 16px;overflow:hidden;min-height:26px;white-space:nowrap}
+.ht-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:24px}
 .ht-h{flex:0 0 78px;font:700 10.5px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--ink3)}
 .ht-i{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink2)}
 .ht-i b{font-weight:650;color:var(--ink)}
@@ -696,7 +183,7 @@ html,body{height:100%;overflow:hidden}
 .ht-i.try{padding:1px 9px;border-radius:12px;background:var(--try-bg);color:var(--try-fg);font-weight:650}
 .howto kbd{font:600 11.5px var(--mono);background:var(--kbd);border:1px solid var(--kbd-bd);border-bottom-width:2px;border-radius:5px;padding:0 6px;color:var(--ink)}
 .ht-nav{grid-row:1/4;grid-column:2;display:flex;gap:8px;align-items:center}
-.details{position:fixed;right:24px;bottom:118px;width:min(760px,calc(100vw - 360px));max-height:calc(100vh - 190px);overflow:auto;padding:0;z-index:30;display:none;border-radius:14px;filter:drop-shadow(0 24px 40px rgba(30,24,10,.35))}
+.details{position:fixed;right:24px;bottom:118px;width:min(760px,calc(100vw - 360px));max-height:calc(100vh - 190px);overflow:auto;padding:0;z-index:95;display:none;border-radius:14px;background:var(--card);filter:drop-shadow(0 24px 40px rgba(30,24,10,.35))}
 .details.open{display:block}
 .dcard{position:relative}
 .dcard .xd{position:absolute;right:12px;top:10px;width:28px;height:28px;border:0;border-radius:8px;background:none;font-size:18px;color:var(--ink3)}
@@ -719,7 +206,8 @@ html,body{height:100%;overflow:hidden}
     <div class="sp"></div>
     <div class="prog"><span id="progTxt">0 / 0 steps</span><span class="bar"><b id="progBar"></b></span></div>
     <button class="tog on" id="togDim" title="Dim everything except the spot being explained"><i></i><span>Spotlight</span></button>
-    <button class="tog on" id="togAuto" title="Move on automatically when you finish a step"><i></i><span>Auto-advance</span></button>
+    <select class="thsel" id="selTheme" title="Theme family"></select>
+    <button class="btn" id="btnMode" title="Toggle Light / Dark">☾ Dark</button>
     <button class="btn" id="btnReset" title="Restore the demo window and its virtual files">Reset demo</button>
     <div class="lang" id="lang"><button class="lang-btn" id="langBtn" aria-haspopup="listbox" aria-expanded="false" title="Language"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10z"/></svg><span class="cur">EN</span><svg class="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><div class="lang-menu" id="langMenu" role="listbox"></div></div>
   </header>
@@ -730,8 +218,8 @@ html,body{height:100%;overflow:hidden}
   <main class="main" id="main">
     <div class="stagewrap">
       <div class="crumbline" id="crumbline"></div>
-      <div class="stage"><div class="mock-host" id="host"></div><div class="coach" id="coach"></div></div>
-      <div class="hint-foot" id="hintFoot">This is a working copy of the OwlCommander window. Its folders and files are made up, so click, drag, rename and delete anything. The bubbles point at where to click, but you do the clicking.</div>
+      <div class="stage"><div class="mock-wrap"><div class="mock-host" id="host"></div><div class="coach" id="coach"></div></div></div>
+      <div class="hint-foot" id="hintFoot">This is the real OwlCommander UI running live in WebAssembly. Pick any chapter on the left to jump straight there, or click directly inside the window to explore.</div>
     </div>
     <div class="howto" id="howto"></div>
     <div class="details" id="details"></div>
@@ -739,7 +227,7 @@ html,body{height:100%;overflow:hidden}
 </div>
 
 <script src="js/geo.js"></script>
-<script src="js/replica.js"></script>
+<script src="js/demo-host.js"></script>
 <script>
 "use strict";
 
@@ -748,11 +236,11 @@ let APP=null;                       /* the replica, set at boot */
 function selectTheme(id){ if(APP) APP.setTheme(id); }
 
 /* =====================================================================
-   I18N — the same seven languages the app ships, in the app's order
-   (owl_lang.rs: En, ZhCn, ZhTw, De, Fr, Ja, Ko). Guide text lives in
-   G10N below; the replica's own labels translate through UIL10N, which
-   is generated from owl_lang.rs by scripts/help-l10n.mjs.
+   I18N — the same seven languages the app ships (en, zh-CN, zh-TW, de,
+   fr, ja, ko), synced directly with the live NSH WebAssembly app inside #host.
    ===================================================================== */
+const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+const alpha=(h,a)=>{const [r,g,b]=hex2rgb(String(h||"#000000"));return `rgba(${r},${g},${b},${a})`;};
 const LANGS=["en","zh-CN","zh-TW","de","fr","ja","ko"];
 const LNAME={en:["English","EN"],"zh-CN":["简体中文","简"],"zh-TW":["繁體中文","繁"],de:["Deutsch","DE"],fr:["Français","FR"],ja:["日本語","JA"],ko:["한국어","KO"]};
 
@@ -771,13 +259,13 @@ const UI={
  "Reset demo":{"zh-CN":"重置演示","zh-TW":"重設示範",de:"Demo zurücksetzen",fr:"Réinitialiser la démo",ja:"デモをリセット",ko:"데모 초기화"},
  "Restore the demo window and its virtual files":{"zh-CN":"恢复演示窗口和虚拟文件","zh-TW":"還原示範視窗與虛擬檔案",de:"Demofenster und virtuelle Dateien wiederherstellen",fr:"Restaurer la fenêtre de démo et ses fichiers virtuels",ja:"デモウィンドウと仮想ファイルを復元",ko:"데모 창과 가상 파일 복원"},
  "Search the guide…":{"zh-CN":"搜索指南…","zh-TW":"搜尋指南…",de:"Anleitung durchsuchen…",fr:"Rechercher dans le guide…",ja:"ガイドを検索…",ko:"안내서 검색…"},
- "This is a working copy of the OwlCommander window. Its folders and files are made up, so click, drag, rename and delete anything. The bubbles point at where to click, but you do the clicking.":
-  {"zh-CN":"这是一个可实际操作的 OwlCommander 窗口副本。里面的文件夹和文件都是虚构的，可以随意点击、拖放、重命名和删除。气泡负责指出该点哪里，真正的操作由你完成。",
-   "zh-TW":"這是一個可實際操作的 OwlCommander 視窗副本。裡面的資料夾和檔案都是虛構的，可以隨意點擊、拖曳、重新命名和刪除。氣泡負責指出該點哪裡，真正的操作由你完成。",
-   de:"Dies ist eine funktionsfähige Kopie des OwlCommander-Fensters. Ordner und Dateien sind erfunden — klicke, ziehe, benenne um und lösche nach Belieben. Die Blasen zeigen, wohin du klicken sollst, aber das Klicken übernimmst du.",
-   fr:"Ceci est une copie fonctionnelle de la fenêtre d'OwlCommander. Les dossiers et fichiers sont fictifs : cliquez, glissez, renommez et supprimez librement. Les bulles indiquent où cliquer, mais c'est vous qui cliquez.",
-   ja:"これは実際に操作できる OwlCommander ウィンドウのレプリカです。フォルダーやファイルはすべて架空のものなので、自由にクリック・ドラッグ・名前変更・削除してかまいません。吹き出しはクリックすべき場所を示すだけで、実際の操作はあなたが行います。",
-   ko:"이것은 실제로 동작하는 OwlCommander 창의 복제본입니다. 폴더와 파일은 모두 가상이므로 마음껏 클릭하고, 끌고, 이름을 바꾸고, 삭제해도 됩니다. 말풍선은 클릭할 위치만 알려주고 실제 클릭은 직접 하면 됩니다."},
+ "This is the real OwlCommander UI running live in WebAssembly. Pick any chapter on the left to jump straight there, or click directly inside the window to explore.":
+  {"zh-CN":"上方是编译为 NSH WebAssembly 实时运行的真实 OwlCommander 界面。左侧选择章节即可直达演示界面，也可直接在窗口内自由点击探索。",
+   "zh-TW":"上方是編譯為 NSH WebAssembly 即時執行的真實 OwlCommander 介面。左側選擇章節即可直達示範畫面，也可直接在視窗內自由點擊探索。",
+   de:"Oben läuft die echte OwlCommander-Oberfläche live als NSH WebAssembly. Wähle links ein Kapitel oder klicke direkt ins Fenster, um alles frei zu erkunden.",
+   fr:"Ci-dessus tourne la véritable interface d'OwlCommander en NSH WebAssembly. Choisissez un chapitre à gauche ou cliquez directement dans la fenêtre pour explorer.",
+   ja:"上では NSH WebAssembly でリアルタイムに動作する本物の OwlCommander が表示されています。左の章から目的の画面へ移動したり、ウィンドウ内を直接クリックして試せます。",
+   ko:"위 화면은 NSH WebAssembly로 실시간 실행되는 실제 OwlCommander 앱입니다. 왼쪽에서 챕터를 고르거나 창 안을 직접 클릭해 자유롭게 살펴보세요."},
  "steps":{"zh-CN":"步骤","zh-TW":"步驟",de:"Schritte",fr:"étapes",ja:"ステップ",ko:"단계"},
  "step {a} of {b}":{"zh-CN":"第 {a} 步，共 {b} 步","zh-TW":"第 {a} 步，共 {b} 步",de:"Schritt {a} von {b}",fr:"étape {a} sur {b}",ja:"ステップ {a} / {b}",ko:"단계 {a} / {b}"},
  "Where":{"zh-CN":"位置","zh-TW":"位置",de:"Position",fr:"Emplacement",ja:"場所",ko:"위치"},
@@ -830,14 +318,13 @@ function applyLang(code){
   try{localStorage.setItem("owlcommander.home.lang",code);}catch(_){}
   document.title=T("OwlCommander — Interactive guide");
   $("#brandSub").textContent=T("Interactive guide");
-  const tl=(id,lab,tip)=>{const b=$(id);b.querySelector("span").textContent=T(lab);b.title=T(tip);};
-  tl("#togDim","Spotlight","Dim everything except the spot being explained");
-  tl("#togAuto","Auto-advance","Move on automatically when you finish a step");
+  const td=$("#togDim"); if(td){ td.querySelector("span").textContent=T("Spotlight"); td.title=T("Dim everything except the spot being explained"); }
   const r=$("#btnReset");r.textContent=T("Reset demo");r.title=T("Restore the demo window and its virtual files");
   $("#q").placeholder=T("Search the guide…");
-  $("#hintFoot").textContent=T("This is a working copy of the OwlCommander window. Its folders and files are made up, so click, drag, rename and delete anything. The bubbles point at where to click, but you do the clicking.");
+  $("#hintFoot").textContent=T("This is the real OwlCommander UI running live in WebAssembly. Pick any chapter on the left to jump straight there, or click directly inside the window to explore.");
   buildLangMenu();
-  if(APP){APP.render();COACH._key=null;COACH.drawToc();COACH.drawDetails();COACH.drawHowto();COACH.draw();}
+  if(APP){APP.setLang(code);}
+  if(typeof COACH!=="undefined"){COACH._key=null;COACH.drawToc();COACH.drawDetails();COACH.drawHowto();COACH.syncCrumb();}
 }
 /* A plain owl mark (the real owl is animated in the product; a static one is enough here). */
 function owlSVG(cls=""){
@@ -845,21 +332,37 @@ function owlSVG(cls=""){
 }
 
 
-/* the guide page chrome follows whatever theme the replica window wears */
+/* the guide page chrome follows whatever theme the real NSH window wears */
 function paintPage(v,mode){
   const L=mode==="light", st=document.documentElement.style, set=(k,x)=>st.setProperty(k,x);
-  set("--paper",v.page);set("--card",v["page-card"]);set("--field",L?v.bg:v.raised);
-  set("--ink",v.text);set("--ink2",v.muted);set("--ink3",v.faint);
-  set("--line",v.border);set("--edge",L?mix(v["page-card"],v.text,.06):alpha(v.text,.08));set("--track",v.press);set("--strong",v["border-strong"]);
-  set("--kbd",L?mix(v["page-card"],v.text,.05):v.raised);set("--kbd-bd",v.border);set("--hov",v.hover);
-  set("--amber",v.accent);set("--amber2",L?mix(v.accent,"#000000",.22):v.accent);set("--amber-soft",v["accent-soft"]);
-  set("--pri-hi",L?mix(v.accent,"#ffffff",.28):mix(v.accent,"#ffffff",.12));set("--pri-bd",L?mix(v.accent,"#000000",.25):v["border-strong"]);set("--pri-fg",v["accent-fg"]);
-  set("--ok",v.ok);set("--ok-ink",L?mix(v.ok,"#000000",.3):v.ok);set("--ok-soft",v["ok-soft"]);
-  set("--danger",v.danger);set("--danger-ink",L?mix(v.danger,"#000000",.35):v.danger);set("--danger-soft",v["danger-soft"]);
-  set("--warn",v.warn);set("--try-bg",v["accent-soft"]);set("--try-fg",L?mix(v.accent,"#000000",.45):v.accent);
+  const page=v.page||(L?mix(v.surface,v.chrome,.45):v.chrome);
+  const card=v["page-card"]||(L?v.bg:mix(v.bg,v.surface,.5));
+  const raised=v.raised||(L?v.bg:mix(v.surface,v.text,.06));
+  const border=v.border||(L?mix(v.bg,v.text,.12):mix(v.bg,v.text,.16));
+  const borderStrong=v["border-strong"]||mix(v.bg,v.text,L?.2:.24);
+  const muted=v.muted||mix(v.bg,v.text,.65);
+  const faint=v.faint||mix(v.bg,v.text,.45);
+  const track=v.press||mix(v.bg,v.text,L?.1:.14);
+  const hover=v.hover||mix(v.bg,v.text,L?.05:.08);
+  const accentSoft=v["accent-soft"]||alpha(v.accent,L?.12:.2);
+  const accentFg=v["accent-fg"]||(L?"#ffffff":"#0f1014");
+  const ok="#1f9d55", danger="#e5484d";
+  set("--paper",page);set("--card",card);set("--field",L?v.bg:raised);
+  set("--ink",v.text);set("--ink2",muted);set("--ink3",faint);
+  set("--line",border);set("--edge",L?mix(card,v.text,.06):alpha(v.text,.08));set("--track",track);set("--strong",borderStrong);
+  set("--kbd",L?mix(card,v.text,.05):raised);set("--kbd-bd",border);set("--hov",hover);
+  set("--amber",v.accent);set("--amber2",L?mix(v.accent,"#000000",.22):v.accent);set("--amber-soft",accentSoft);
+  set("--pri-hi",L?mix(v.accent,"#ffffff",.28):mix(v.accent,"#ffffff",.12));set("--pri-bd",L?mix(v.accent,"#000000",.25):borderStrong);set("--pri-fg",accentFg);
+  set("--ok",ok);set("--ok-ink",L?mix(ok,"#000000",.3):ok);set("--ok-soft",alpha(ok,.15));
+  set("--danger",danger);set("--danger-ink",L?mix(danger,"#000000",.35):danger);set("--danger-soft",alpha(danger,.15));
+  set("--try-bg",accentSoft);set("--try-fg",L?mix(v.accent,"#000000",.45):v.accent);
   set("--mark",L?"#ffe08a":alpha(v.accent,.32));
-  set("--stage",L?mix(v.page,v.text,.13):v.chrome);
-  set("--ring",L?mix(v.accent,"#ffffff",.1):mix(v.accent,"#ffffff",.18));set("--ring-hi",alpha(v.accent,.65));set("--ring-soft",alpha(v.accent,.3));set("--ring-glow",alpha(v.accent,.7));set("--ring-fade",alpha(v.accent,0));
+  set("--stage",L?mix(page,v.text,.13):v.chrome);
+  set("--ring",L?mix(v.accent,"#ff9a1f",.45):mix(v.accent,"#ffffff",.18));
+  set("--ring-hi",alpha(v.accent,.65));
+  set("--ring-soft",alpha(v.accent,.28));
+  set("--ring-glow",alpha(v.accent,.7));
+  set("--ring-fade",alpha(v.accent,0));
   const c=owlColors(v,mode);
   set("--owl-body",c.body);set("--owl-wing",c.wing);set("--owl-eye",c.eye);set("--owl-pupil",c.pupil);set("--owl-beak",c.beak);
 }
@@ -873,31 +376,18 @@ function paintPage(v,mode){
    The coach only POINTS. A step with `done` waits for you to do the action
    in the replica and then ticks itself off.
    ===================================================================== */
-const Q=(sel)=>a=>a.root.querySelector(sel);
-const QA=(sel,i)=>a=>a.root.querySelectorAll(sel)[i]||null;
-const TB=k=>Q(`.toolbar [data-k="${k}"]`);
-const MI=k=>Q(`.menu .mi[data-k="${k}"]`);
-const TAB=i=>Q(`.titlebar .wtab[data-i="${i}"]`);
-/* finders match the ORIGINAL english label (kept in data-en when localized) */
-const enOf=el=>{if(!el)return "";const s=el.dataset&&el.dataset.en; if(s!=null)return s;const d=el.querySelector&&el.querySelector("[data-en]");return (d?d.dataset.en:el.textContent)||"";};
-const SEC=txt=>a=>[...a.root.querySelectorAll(".sidedock .sec-h")].find(e=>enOf(e).trim().startsWith(txt))||null;
-const NAV=txt=>a=>[...a.root.querySelectorAll(".sidedock .nav-item, .sidedock .drive")].find(e=>enOf(e).trim().startsWith(txt))||null;
-const PANE=i=>`.pane[data-p="${i}"]`;
-const ROW=(i,name)=>a=>[...a.root.querySelectorAll(`${PANE(i)} .row`)].find(e=>e.dataset.n===name)||null;
-const SB=k=>Q(`.statusbar [data-a="${k}"]`);
-const SR=id=>Q(`.fwin [data-row="${id}"]`);
-const SG=id=>Q(`.fwin [data-grp="${id}"]`);
-/* helpers that dress the scene (they never click for you) */
-const openMenu=(a,m,sel)=>{const e=a.root.querySelector(sel); const q=e?a.at(e,0,1):{x:400,y:80}; a.ovl={k:"menu",m,x:q.x,y:q.y+4};};
-const openSettings=(a,tab,edit)=>{if(!(a.ovl&&a.ovl.k==="settings"))a.reset();a.ovl={k:"settings"};a.setTab=tab;a.setEdit=!!edit;};
-const selectRow=(a,pi,name)=>{a.T.ap=pi;const p=a.T.panes[pi];p.sel=new Set([name]);p.cur=name;p.anchor=name;};
+/* Safe finder stubs (GUIDE data stays readable while DemoFrameHost drives the real NSH WebAssembly app) */
+const Q=()=>()=>null, QA=()=>()=>null, TB=()=>()=>null, MI=()=>()=>null, TAB=()=>()=>null;
+const SEC=()=>()=>null, NAV=()=>()=>null, PANE=i=>`pane-${i+1}`, ROW=()=>()=>null, SB=()=>()=>null, SR=()=>()=>null, SG=()=>()=>null;
+const openMenu=()=>{}, openSettings=()=>{}, selectRow=()=>{};
+const SEARCH=()=>{}, PICS=()=>{}, MODE=()=>()=>null;
 
 const GUIDE=[
 
 {id:"start",title:"Meet the window",steps:[
- {id:"welcome",t:"Welcome",at:a=>a.root,center:true,
-  b:"This window is a <b>working copy</b> of OwlCommander. Its folders and files are made up, so try anything.",
-  d:"<p>Pick a topic on the left, or press <kbd class=k>→</kbd> for the next step. A <b>bubble</b> points at the part of the window being explained. It never clicks for you: when a step says <b>Try it</b>, you do the click and the step ticks itself off.</p><p><b>Spotlight</b> dims everything but the spot being explained, and <b>Auto-advance</b> moves on once you've done a step. Both are in the header. <b>Reset demo</b> brings back the original folders.</p>"},
+ {id:"welcome",t:"Welcome",at:Q(".root"),center:true,
+  b:"This window runs the real <b>OwlCommander UI in NSH WebAssembly</b> with sample drives and files — click and explore freely.",
+  d:"<p>Pick a chapter on the left, or press <kbd class=k>→</kbd> for the next step. Each step configures the live OwlCommander workspace above (tabs, split panes, Quick Look, preview, search, tools, or settings).</p><p>Use the theme selector and Light/Dark switch in the header to test all <b>18 theme families</b> across the real UI, or click <b>Reset demo</b> anytime to restore the sample folders.</p>"},
  {id:"titlebar",t:"The title bar",at:Q(".titlebar"),
   b:"Tabs live here, on the left. On the right: the owl button, a light/dark switch and Settings.",
   d:"<p>Each <b>tab</b> is a separate workspace with its own folders and pane layout. The <b>+</b> opens a new one. The three buttons on the right are the owl, the theme switch and the Settings button, followed by the usual window buttons.</p>",where:"Title bar"},
@@ -1264,8 +754,8 @@ const GUIDE=[
  {id:"a-mode",t:"Mode › Color mode",at:SR("colormode"),dim:false,prep:a=>openSettings(a,0),done:a=>a.theme.endsWith("dark"),hint:"Click Dark",
   b:"<b>Light</b>, <b>Dark</b>, or <b>Follow Windows</b>.",
   d:"<p>Every theme has both variants. “Follow Windows” switches automatically with the system setting. The sun/moon button on the title bar flips this quickly.</p>",where:"Settings › Appearance › Mode"},
- {id:"a-accent",t:"Mode › Accent",at:SR("accent"),dim:false,prep:a=>openSettings(a,0),
-  b:"The seed color of the current variant: focus rings, selection, progress bars.",
+ {id:"a-accent",t:"Palette, surface tone & corner style",at:SR("accent"),dim:false,prep:a=>openSettings(a,0),
+  b:"Pick <b>Square (0 px default)</b> or <b>Rounded</b> corners, <b>4 surface tones</b> and <b>7 × 60-shade accent palettes</b> (plus custom HSV/Hex).",
   d:"<p>Change it and everything that is highlighted follows. Contrast is checked so text on the accent stays readable.</p>",where:"Settings › Appearance › Mode"},
  {id:"a-tabs",t:"Mode › Workspace tab style",at:SR("tabstyle"),dim:false,prep:a=>openSettings(a,0),done:a=>a.cfg.tabStyle!==0,hint:"Click Segmented or Underline",
   b:"How the tabs at the top look: <b>Tab</b>, <b>Segmented</b> or <b>Underline</b>.",
@@ -1333,8 +823,8 @@ const GUIDE=[
   d:"<p>The columns are <b>Item</b>, <b>Category</b> and <b>Shows for</b> (files, folders, archives, blank area…). A live <b>preview</b> of the menu sits beside the table, and you can add or delete separators between items. Changes apply immediately.</p>",where:"Settings › Menus"},
 
  /* ---- Keys ---- */
- {id:"k-profile",t:"Key profile",at:SR("keys-profile"),dim:false,prep:a=>openSettings(a,3),done:a=>a.cfg.keysProfile===0,hint:"Click “Windows”",
-  b:"<b>Windows</b> shortcuts always work. <b>Windows + Yazi</b> (the default) adds single-key, Vim-style commands on top.",
+ {id:"k-profile",t:"Key profile",at:SR("keys-profile"),dim:false,prep:a=>openSettings(a,3),
+  b:"Switch between <b>Windows</b>, <b>Yazi</b> and <b>Total Commander</b> keymap presets.",
   d:"<p>The segmented control next to the search box picks the profile. Choosing one shows “Key profile applies after restart”. With the Yazi profile you also get <kbd class=k>j</kbd> <kbd class=k>k</kbd> to move, <kbd class=k>h</kbd> <kbd class=k>l</kbd> to go up/in, and <kbd class=k>y</kbd> <kbd class=k>x</kbd> <kbd class=k>p</kbd> for copy/cut/paste.</p>",where:"Settings › Keys"},
  {id:"k-table",t:"Bindings",at:SR("bindings"),dim:false,prep:a=>openSettings(a,3),
   b:"Every action with its Windows key and its Yazi key. The search box filters the list.",
@@ -1431,18 +921,18 @@ const GCH={
 const G10N={
  // @@G10N@@
  "welcome":{
-  "zh-CN":{t:"欢迎",b:"这个窗口是 OwlCommander 的<b>可交互复制品</b>。里面的文件夹和文件都是虚构的，随便点。",
-   d:"<p>在左侧挑一个章节，或按 <kbd class=k>→</kbd> 进入下一步。<b>气泡</b>会指向正在讲解的部分。它不会替你点击：当步骤写着 <b>Try it</b> 时，需要你自己动手，完成后步骤会自动打勾。</p><p><b>Spotlight</b> 会把讲解对象以外的地方压暗，<b>Auto-advance</b> 在你完成一步后自动进入下一步，两者都在页头。<b>Reset demo</b> 可恢复最初的文件夹。</p>"},
-  "zh-TW":{t:"歡迎",b:"這個視窗是 OwlCommander 的<b>可互動複製品</b>。裡面的資料夾和檔案都是虛構的，隨便點。",
-   d:"<p>在左側挑一個章節，或按 <kbd class=k>→</kbd> 進入下一步。<b>氣泡</b>會指向正在講解的部分。它不會替你點擊：當步驟寫著 <b>Try it</b> 時，需要你自己動手，完成後步驟會自動打勾。</p><p><b>Spotlight</b> 會把講解對象以外的地方壓暗，<b>Auto-advance</b> 在你完成一步後自動進入下一步，兩者都在頁首。<b>Reset demo</b> 可恢復最初的資料夾。</p>"},
-  de:{t:"Willkommen",b:"Dieses Fenster ist eine <b>funktionierende Kopie</b> von OwlCommander. Ordner und Dateien sind erfunden — probiere einfach alles aus.",
-   d:"<p>Wähle links ein Thema oder drücke <kbd class=k>→</kbd> für den nächsten Schritt. Eine <b>Sprechblase</b> zeigt auf den gerade erklärten Teil. Sie klickt nicht für dich: Wenn ein Schritt <b>Try it</b> sagt, klickst du selbst, und der Schritt hakt sich ab.</p><p><b>Spotlight</b> dunkelt alles außer dem Erklärten ab, <b>Auto-advance</b> geht weiter, sobald du einen Schritt geschafft hast — beides im Kopfbereich. <b>Reset demo</b> stellt die ursprünglichen Ordner wieder her.</p>"},
-  fr:{t:"Bienvenue",b:"Cette fenêtre est une <b>copie fonctionnelle</b> d'OwlCommander. Les dossiers et fichiers sont fictifs : essayez tout.",
-   d:"<p>Choisissez un sujet à gauche, ou appuyez sur <kbd class=k>→</kbd> pour l'étape suivante. Une <b>bulle</b> pointe la partie expliquée. Elle ne clique jamais à votre place : quand une étape indique <b>Try it</b>, c'est vous qui cliquez et l'étape se coche toute seule.</p><p><b>Spotlight</b> assombrit tout sauf l'élément expliqué, et <b>Auto-advance</b> avance une fois l'étape faite — les deux sont dans l'en-tête. <b>Reset demo</b> restaure les dossiers d'origine.</p>"},
-  ja:{t:"ようこそ",b:"このウィンドウは OwlCommander の<b>動作する複製</b>です。フォルダーやファイルは作り物なので、自由に試してください。",
-   d:"<p>左側でトピックを選ぶか、<kbd class=k>→</kbd> で次のステップへ。<b>バブル</b>が説明中の部分を指します。クリックはしてくれません。<b>Try it</b> と書かれたステップでは自分でクリックし、完了すると自動でチェックが付きます。</p><p><b>Spotlight</b> は説明対象以外を暗くし、<b>Auto-advance</b> は完了後に次へ進みます。どちらもヘッダーにあります。<b>Reset demo</b> で最初のフォルダーに戻せます。</p>"},
-  ko:{t:"환영합니다",b:"이 창은 OwlCommander의 <b>동작하는 복제품</b>입니다. 폴더와 파일은 가짜이니 마음껏 시험해 보세요.",
-   d:"<p>왼쪽에서 주제를 고르거나 <kbd class=k>→</kbd>를 눌러 다음 단계로 가세요. <b>말풍선</b>이 설명 중인 부분을 가리킵니다. 대신 클릭해 주지는 않습니다. <b>Try it</b>이라고 적힌 단계는 직접 클릭해야 완료로 표시됩니다.</p><p><b>Spotlight</b>는 설명 대상 외의 화면을 어둡게 하고, <b>Auto-advance</b>는 단계를 완료하면 다음으로 넘어갑니다. 둘 다 헤더에 있습니다. <b>Reset demo</b>는 원래 폴더로 되돌립니다.</p>"}},
+  "zh-CN":{t:"欢迎",b:"上方窗口是实时运行在 <b>NSH WebAssembly</b> 上的真实 OwlCommander 界面，自带示例磁盘与文件。",
+   d:"<p>在左侧挑选章节或按 <kbd class=k>→</kbd> 切换到下一步，上方的真实 OwlCommander 会自动切换至对应的标签页、分屏、搜索、工具或设置视图。</p><p>使用页头的主题与明暗切换可预览全套 <b>18 种主题系列</b>；点击 <b>重置演示</b> 可恢复初始目录。</p>"},
+  "zh-TW":{t:"歡迎",b:"上方視窗是即時執行在 <b>NSH WebAssembly</b> 上的真實 OwlCommander 介面，內建範例磁碟與檔案。",
+   d:"<p>在左側挑選章節或按 <kbd class=k>→</kbd> 切換到下一步，上方的真實 OwlCommander 會自動切換至對應的分頁、分割窗格、搜尋、工具或設定視圖。</p><p>使用頁首的主題與明暗切換可預覽全套 <b>18 種主題系列</b>；點擊 <b>重設示範</b> 可還原初始目錄。</p>"},
+  de:{t:"Willkommen",b:"Oben läuft die echte <b>OwlCommander-UI in NSH WebAssembly</b> mit Beispieldateien und virtuellen Laufwerken.",
+   d:"<p>Wähle links ein Thema oder drücke <kbd class=k>→</kbd> für den nächsten Schritt. Jeder Schritt stellt die echte Anwendung direkt auf das passende Feature ein.</p><p>Über die Header-Auswahl kannst du alle <b>18 Design-Familien</b> im Hell- und Dunkelmodus testen oder mit <b>Demo zurücksetzen</b> neu starten.</p>"},
+  fr:{t:"Bienvenue",b:"Cette fenêtre exécute la véritable interface <b>OwlCommander en NSH WebAssembly</b> avec disques et fichiers d'exemple.",
+   d:"<p>Choisissez un chapitre à gauche ou appuyez sur <kbd class=k>→</kbd>. Chaque étape place la véritable application sur la vue correspondante.</p><p>Changez parmi les <b>18 familles de thèmes</b> (Clair/Sombre) dans l'en-tête ou cliquez sur <b>Réinitialiser la démo</b>.</p>"},
+  ja:{t:"ようこそ",b:"このウィンドウでは、サンプルドライブを備えた本物の <b>OwlCommander UI（NSH WebAssembly）</b>が動作しています。",
+   d:"<p>左の章を選ぶか <kbd class=k>→</kbd> を押すと、上の画面が該当するタブ・ペイン・検索・設定へ切り替わります。</p><p>ヘッダーから <b>18 テーマ</b>やライト/ダークを切り替えたり、<b>デモをリセット</b>で初期状態に戻せます。</p>"},
+  ko:{t:"환영합니다",b:"위 창에서는 샘플 드라이브와 파일이 포함된 실제 <b>OwlCommander UI(NSH WebAssembly)</b>가 실행되고 있습니다.",
+   d:"<p>왼쪽에서 챕터를 선택하거나 <kbd class=k>→</kbd>를 누르면 위 앱이 해당 기능 화면으로 바로 전환됩니다.</p><p>헤더의 테마/모드 선택기로 <b>18개 테마</b>를 전환하거나 <b>데모 초기화</b>로 복원할 수 있습니다.</p>"}},
  "titlebar":{
   "zh-CN":{t:"标题栏",b:"标签页在左边。右边依次是猫头鹰按钮、明暗切换和设置。",where:"标题栏",
    d:"<p>每个<b>标签页</b>是独立的工作区，有自己的文件夹和窗格布局。<b>+</b> 新建标签页。右侧三个按钮分别是猫头鹰、主题切换和设置，然后是常规的窗口按钮。</p>"},
@@ -3479,174 +2969,88 @@ const store={
   set(k,v){try{localStorage.setItem("owlHelp."+k,JSON.stringify(v));}catch(_){}}
 };
 const strip=h=>String(h||"").replace(/<[^>]+>/g," ").replace(/&[a-z]+;/g," ").replace(/\s+/g," ").trim();
+let DEMO_THEME="pure:light";
 const COACH={
-  i:0, done:new Set(store.get("done",[])), dim:store.get("dim",true), auto:store.get("auto",true),
-  hidden:true, wasFalse:false, completed:false, lost:false, filter:"", openCh:new Set([0]), timer:0,
+  i:0, done:new Set(store.get("done",[])), dim:store.get("dim",true), filter:"", openCh:new Set([0]), lastHi:null, ptrHistory:[],
 
   step(){return STEPS[this.i];},
-  /* scroll the replica's own scrollers (settings page, side dock, file list) so the target is visible */
-  bring(el){
-    const host=$("#host"); let n=el&&el.parentElement, guard=0;
-    while(n&&n!==host&&guard++<12){
-      const cs=getComputedStyle(n);
-      if(/(auto|scroll)/.test(cs.overflowY)&&n.scrollHeight>n.clientHeight+2){
-        const a=el.getBoundingClientRect(), b=n.getBoundingClientRect();
-        if(a.top<b.top+4||a.bottom>b.bottom-4) n.scrollTop+=(a.top+a.height/2)-(b.top+b.height/2);
-        return;
+  ensureCoach(){
+    const box=$("#coach"); if(!box||box.firstChild) return box;
+    box.innerHTML=`<div class="ring" style="opacity:0"></div><div class="ptr" style="opacity:0"><svg viewBox="0 0 24 24"><path d="M4 2.5 19 10l-6.6 1.8L9.6 19z" fill="#fff" stroke="#1b1a17" stroke-width="1.5" stroke-linejoin="round"/></svg></div>`;
+    return box;
+  },
+  syncDim(){
+    const box=$("#coach"); if(!box) return;
+    box.classList.toggle("nodim",!this.dim);
+    if(!this.dim){
+      const ring=box.querySelector(".ring"), ptr=box.querySelector(".ptr");
+      if(ring) ring.style.opacity="0";
+      if(ptr){ ptr.style.opacity="0"; ptr.classList.remove("ripple","clicking","dragging"); }
+    }
+  },
+  drawHighlight(h){
+    if(!h) return;
+    this.lastHi=h;
+    const box=this.ensureCoach(); if(!box) return;
+    this.syncDim();
+    const ring=box.querySelector(".ring"), ptr=box.querySelector(".ptr");
+    if(!ring||!ptr) return;
+    const pad=4;
+    const vw=box.clientWidth||1280, vh=box.clientHeight||720;
+    const rx=clamp(Math.round(h.x-pad),1,Math.max(1,vw-12));
+    const ry=clamp(Math.round(h.y-pad),1,Math.max(1,vh-12));
+    const rw=clamp(Math.round(h.w+pad*2),16,vw-rx-1);
+    const rh=clamp(Math.round(h.h+pad*2),16,vh-ry-1);
+    const areaRatio=(rw*rh)/Math.max(1,vw*vh);
+    const suppressRing=Boolean(h.center||h.noRing||areaRatio>=0.85);
+    box.classList.toggle("overview",suppressRing);
+    ring.style.left=rx+"px";
+    ring.style.top=ry+"px";
+    ring.style.width=rw+"px";
+    ring.style.height=rh+"px";
+    ring.style.opacity=suppressRing?"0":"1";
+    if(h.center){
+      ptr.style.opacity="0";
+      ptr.classList.remove("ripple","clicking","dragging");
+    } else {
+      const px=clamp(Math.round(h.pointX-2),4,vw-24);
+      const py=clamp(Math.round(h.pointY-2),4,vh-24);
+      ptr.style.left=px+"px";
+      ptr.style.top=py+"px";
+      ptr.style.opacity="1";
+      ptr.classList.toggle("dragging",Boolean(h.drag));
+      this.ptrHistory.push({stepId:h.stepId,beat:h.beat??0,x:px,y:py,tapNow:Boolean(h.tapNow)});
+      if(this.ptrHistory.length>40) this.ptrHistory.shift();
+      if(h.tapNow){
+        ptr.classList.remove("ripple","clicking");
+        void ptr.offsetWidth;
+        ptr.classList.add("ripple","clicking");
+        clearTimeout(this._tapTimer);
+        this._tapTimer=setTimeout(()=>ptr.classList.remove("clicking"),210);
       }
-      n=n.parentElement;
     }
   },
-  /* the part of the element that is really on screen (inside its scrolling/clipping ancestors) */
-  visibleRect(el){
-    const host=$("#host"); let t=el.getBoundingClientRect(), L=t.left,T=t.top,R=t.right,B=t.bottom, n=el.parentElement, g=0;
-    while(n&&n!==host&&g++<14){
-      const cs=getComputedStyle(n);
-      if(/(auto|scroll|hidden)/.test(cs.overflowY+cs.overflowX)){ const b=n.getBoundingClientRect(); L=Math.max(L,b.left);T=Math.max(T,b.top);R=Math.min(R,b.right);B=Math.min(B,b.bottom); }
-      n=n.parentElement;
-    }
-    return {left:L,top:T,width:Math.max(0,R-L),height:Math.max(0,B-T)};
-  },
-  target(){const s=this.step(); if(!s||!s.at) return null; try{return s.at(APP)||null;}catch(_){return null;}},
-
-  /* ---- navigation ---- */
   go(i,{replay=false}={}){
     i=clamp(i,0,STEPS.length-1);
-    const prev=this.i; this.i=i; this.completed=false; this.lost=false;
+    this.i=i;
+    this.ptrHistory=[];
     const s=this.step(); this.openCh.add(s.ci);
-    clearTimeout(this.timer);
-    this.entering=true;
-    if(s.prep){ try{ s.prep(APP); }catch(e){ console.error("prep failed:",s.id,e); } }
-    APP.render();
-    this.entering=false;
-    this.armed();
+    this.done.add(s.id); store.set("done",[...this.done]);
     store.set("cur",s.id); history.replaceState(null,"","#"+s.id);
-    this.drawToc(); this.drawDetails(); this.drawHowto(); this.draw();
-    if(!replay) this.reveal();
+    this.ensureCoach(); this.syncDim();
+    if(APP){ APP.sendGuideStep(s.id,{theme:DEMO_THEME,lang:LANG,replay}); }
+    this.drawToc(); this.drawDetails(); this.drawHowto(); this.syncCrumb();
   },
   next(){ if(this.i<STEPS.length-1) this.go(this.i+1); },
   prev(){ if(this.i>0) this.go(this.i-1); },
-  again(){ this.hidden=false; this.go(this.i,{replay:true}); },
-  armed(){ const s=this.step(); let v=false; if(s.done){try{v=!!s.done(APP);}catch(_){} } this.wasFalse=!v; },
+  again(){ this.go(this.i,{replay:true}); },
+  mark(id){ if(this.done.has(id)) this.done.delete(id); else this.done.add(id); store.set("done",[...this.done]); this.drawToc(); this.drawDetails(); this.updateProgress(); },
 
-  /* ---- called after every render of the replica ---- */
-  check(){
-    const s=this.step(); if(!s||!s.done||this.completed||this.entering) return;
-    let v=false; try{v=!!s.done(APP);}catch(_){}
-    if(!v) this.wasFalse=true;
-    else if(this.wasFalse) this.complete();
-  },
-  onRender(){
-    this.check();
-    cancelAnimationFrame(this._raf); this._raf=requestAnimationFrame(()=>this.draw());
-  },
-  complete(){
-    const s=this.step(); this.completed=true;
-    this.done.add(s.id); store.set("done",[...this.done]);
-    this.drawToc(); this.updateProgress();
-    if(this.auto && this.i<STEPS.length-1){
-      const at=this.i; this.timer=setTimeout(()=>{ if(this.i===at) this.next(); },1100);
-    }
-  },
-  mark(id){ if(this.done.has(id)) this.done.delete(id); else this.done.add(id); store.set("done",[...this.done]); this.drawToc(); this.updateProgress(); },
-
-  /* ---- bring the stage into view when a step begins ---- */
-  reveal(){ /* one screen: nothing to scroll */
-  },
-
-  /* ---- drawing ---- */
-  ensureDom(){
-    const box=$("#coach"); if(box.firstChild) return box;
-    box.innerHTML=`<div class="ring" style="opacity:0"></div><div class="ptr" style="opacity:0"><svg viewBox="0 0 24 24"><path d="M4 2.5 19 10l-6.6 1.8L9.6 19z" fill="#fff" stroke="#1b1a17" stroke-width="1.5" stroke-linejoin="round"/></svg></div><div class="bub" role="dialog"><div class="arrow"></div><div class="in"></div></div>`;
-    return box;
-  },
-  draw(){
-    const box=this.ensureDom(), s=this.step(), SR=box.getBoundingClientRect();
-    box.classList.toggle("nodim",!this.dim || s.dim===false);
-    box.classList.toggle("off",this.hidden);
-    let el=s.center?null:this.target();
-    if(el) this.bring(el);
-    this.lost=!s.center && !el;
-    const n=s.ch.steps.length, bub=box.querySelector(".bub"), inn=bub.querySelector(".in");
-    const key=[LANG,s.id,this.completed,this.lost,this.i,[...this.done].length].join("|");
-    if(key!==this._key){
-      const stepChanged=this._sid!==s.id; this._key=key; this._sid=s.id;
-      const lostMsg=`<div class="try lost">${T("That spot isn't on screen any more. Press “Show me again”.")}</div>`;
-      const tryLine=this.lost?lostMsg:(s.done?(this.completed?`<div class="try ok">${T("Done. That's how it works.")}</div>`:`<div class="try">${esc(tp("Try it: {h}",{h:gt(s,"hint")||T("do what the pointer shows")}))}</div>`):"");
-      const dots=n>20?`<span class="pbar"><i style="width:${((s.si+1)/n*100).toFixed(1)}%"></i></span>`:s.ch.steps.map((x,k)=>`<i class="${k===s.si?"on":""} ${this.done.has(x.id)?"done":""}"></i>`).join("");
-      bub.setAttribute("aria-label",gt(s,"t"));
-      inn.innerHTML=`<div class="top"><span class="badge">${s.si+1}/${n}</span><span class="ttl">${esc(gt(s,"t"))}</span><button class="x" data-c="hide" title="${T("Hide the bubble (explore on your own)")}">×</button></div>
-        <p>${gt(s,"b")}</p>${tryLine}
-        <div class="dots">${dots}</div><div class="row"><span class="sp"></span>
-          <button class="b" data-c="prev" ${this.i===0?"disabled":""}>${T("‹ Back")}</button>
-          <button class="b" data-c="again" title="${T("Reset the scene and point again")}">${T("Show again")}</button>
-          <button class="b pri ${this.completed?"pulse":""}" data-c="next" ${this.i===STEPS.length-1?"disabled":""}>${T("Next ›")}</button></div>`;
-      if(stepChanged){ bub.classList.remove("pop"); void bub.offsetWidth; bub.classList.add("pop"); }
-    }
-    this.place(box,SR,el,s);
-    this.syncCrumb();
-  },
-  place(box,SR,el,s){
-    const ring=box.querySelector(".ring"), ptr=box.querySelector(".ptr"), bub=box.querySelector(".bub"), arrow=bub.querySelector(".arrow");
-    const W=SR.width,H=SR.height, M=10, bw=bub.offsetWidth, bh=bub.offsetHeight;
-    let r=null;
-    if(el){ const t=this.visibleRect(el); if(t.width>0&&t.height>0) r={x:t.left-SR.left,y:t.top-SR.top,w:t.width,h:t.height}; }
-    if(!r || s.center){
-      ring.style.opacity=0; ptr.style.opacity=0; arrow.style.display="none";
-      bub.style.left=Math.round((W-bw)/2)+"px"; bub.style.top=Math.round(Math.max(M,(H-bh)/2))+"px"; return;
-    }
-    const pad=4, big=(r.w*r.h)>0.4*W*H;
-    Object.assign(ring.style,{left:(r.x-pad)+"px",top:(r.y-pad)+"px",width:(r.w+pad*2)+"px",height:(r.h+pad*2)+"px",opacity:1});
-    const px=r.x+Math.min(r.w*.5,big?60:r.w), py=r.y+Math.min(r.h*.5,big?40:r.h);
-    ptr.style.left=Math.round(px-2)+"px"; ptr.style.top=Math.round(py-2)+"px"; ptr.style.opacity=big?0:1;
-    ptr.classList.toggle("tap",!!s.done && !this.completed);
-    const gap=14, cx=r.x+r.w/2, cy=r.y+r.h/2;
-    /* keep the bubble off the target, and off the whole menu when the target is a menu item */
-    const obs=[r], menu=el.closest&&el.closest(".menu");
-    if(menu){ const m=menu.getBoundingClientRect(); obs.push({x:m.left-SR.left,y:m.top-SR.top,w:m.width,h:m.height}); }
-    const hit=(q)=>obs.some(b=>q.x<b.x+b.w+pad+6&&q.x+bw>b.x-pad-6&&q.y<b.y+b.h+pad+6&&q.y+bh>b.y-pad-6);
-    const opts=[
-      {side:"b",x:cx-bw/2,y:r.y+r.h+gap+pad},
-      {side:"t",x:cx-bw/2,y:r.y-bh-gap-pad},
-      {side:"r",x:r.x+r.w+gap+pad,y:cy-bh/2},
-      {side:"l",x:r.x-bw-gap-pad,y:cy-bh/2}];
-    const ok=q=>{
-      const x=clamp(q.x,M,Math.max(M,W-bw-M)), y=clamp(q.y,M,Math.max(M,H-bh-M));
-      const inY=(q.side==="b"||q.side==="t")?(q.y>=M&&q.y+bh<=H-M):true, inX=(q.side==="r"||q.side==="l")?(q.x>=M&&q.x+bw<=W-M):true;
-      return inY&&inX&&!hit({x,y});
-    };
-    let o=opts.find(ok);
-    if(!o){
-      let best=null;
-      for(let yy=M;yy<=H-bh-M;yy+=24) for(let xx=M;xx<=W-bw-M;xx+=24){
-        if(hit({x:xx,y:yy})) continue;
-        const d=Math.hypot(xx+bw/2-cx,yy+bh/2-cy);
-        if(!best||d<best.d) best={d,x:xx,y:yy};
-      }
-      o=best?{side:"in",x:best.x,y:best.y}:{side:"in",x:(cx<W/2)?W-bw-M:M,y:(cy<H/2)?H-bh-M:M};
-    }
-    const x=clamp(o.x,M,Math.max(M,W-bw-M)), y=clamp(o.y,M,Math.max(M,H-bh-M));
-    bub.style.left=Math.round(x)+"px"; bub.style.top=Math.round(y)+"px";
-    arrow.style.display="block"; arrow.style.left=arrow.style.right=arrow.style.top=arrow.style.bottom="auto";
-    const A=7;
-    if(o.side==="b"||o.side==="t"){
-      arrow.style.left=Math.round(clamp(cx-x,22,bw-22)-A)+"px";
-      arrow.style[o.side==="b"?"top":"bottom"]=(-A)+"px";
-      arrow.style.boxShadow=o.side==="b"?"-1px -1px 0 rgba(0,0,0,.07)":"1px 1px 0 rgba(0,0,0,.07)";
-    }else if(o.side==="r"||o.side==="l"){
-      arrow.style.top=Math.round(clamp(cy-y,22,bh-22)-A)+"px";
-      arrow.style[o.side==="r"?"left":"right"]=(-A)+"px";
-      arrow.style.boxShadow=o.side==="r"?"-1px 1px 0 rgba(0,0,0,.07)":"1px -1px 0 rgba(0,0,0,.07)";
-    }else arrow.style.display="none";
-  },
   syncCrumb(){
     const s=this.step();
-    $("#crumbline").innerHTML=`<span>${esc(chT(s.ch))}</span><span>›</span><b>${esc(gt(s,"t"))}</b><span class="sp"></span>`+
-      (this.hidden?`<button class="btn2" data-c="show">${T("Show the bubble")}</button>`:"")+
-      `<span>${this.i+1} / ${STEPS.length}</span>`;
+    $("#crumbline").innerHTML=`<span>${esc(chT(s.ch))}</span><span>›</span><b>${esc(gt(s,"t"))}</b><span class="sp"></span><span>${this.i+1} / ${STEPS.length}</span>`;
   },
 
-  /* ---- the directory ---- */
   drawToc(){
     const q=this.filter.trim().toLowerCase(), list=$("#toc"); if(!list) return;
     const hl=t=>q?esc(t).replace(new RegExp("("+q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"),"<mark>$1</mark>"):esc(t);
@@ -3656,7 +3060,7 @@ const COACH={
       if(!items.length) return; any=true;
       const doneN=c.steps.filter(s=>this.done.has(s.id)).length, open=q||this.openCh.has(ci);
       html+=`<div class="ch ${open?"open":""}" data-c="${ci}"><button class="chh" data-c="ch" data-ci="${ci}"><span class="n">${ci+1}</span><span class="t">${esc(chT(c))}</span><span class="c">${doneN}/${c.steps.length}</span><svg class="ar" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button><div class="steps">`+
-        items.map(({s,i})=>`<button class="st ${i===this.i?"on":""} ${this.done.has(s.id)?"done":""}" data-c="go" data-i="${i}"><span class="ck"></span><span>${hl(gt(s,"t"))}</span>${s.done?`<span class="go">${T("try")}</span>`:""}</button>`).join("")+`</div></div>`;
+        items.map(({s,i})=>`<button class="st ${i===this.i?"on":""} ${this.done.has(s.id)?"done":""}" data-c="go" data-i="${i}"><span class="ck"></span><span>${hl(gt(s,"t"))}</span></button>`).join("")+`</div></div>`;
     });
     list.innerHTML=any?html:`<div class="none">${tp("Nothing in the guide matches “{q}”.",{q:esc(this.filter)})}</div>`;
     this.updateProgress();
@@ -3668,33 +3072,41 @@ const COACH={
     $("#progBar").style.width=(n/STEPS.length*100)+"%";
   },
 
-  /* ---- bottom strip: how to operate, mouse and keyboard, on one screen ---- */
   drawHowto(){
     const s=this.step(), el=$("#howto"); if(!el||!s) return;
     const kb=(k,l)=>`<span class="ht-i"><kbd>${esc(k)}</kbd>${esc(T(l))}</span>`;
     const ms=(b,l)=>`<span class="ht-i"><b>${esc(T(b))}</b>${esc(T(l))}</span>`;
     const own=(s.keys||[]), used=new Set(own);
-    const hint=s.done?gt(s,"hint"):"";
-    const GK=[["Ctrl+P","commands"],["Ctrl+F","search"],["Ctrl+Shift+O","quick jump"],["Ctrl+T / W","new / close tab"],["Alt+1…9","go to tab"],["F2","rename"],["Delete","recycle"],["Ctrl+Z","undo"]];
+    const GK=[["Ctrl+K","commands"],["Ctrl+F","search"],["Ctrl+Shift+O","quick jump"],["Ctrl+T / W","new / close tab"],["Alt+1…9","go to tab"],["F2","rename"],["Delete","recycle"],["Ctrl+Z","undo"]];
     const prev=STEPS[this.i-1], nxt=STEPS[this.i+1];
     const plain=h=>String(h||"").replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim();
     el.innerHTML=
-      `<div class="ht-row ht-step"><span class="ht-h">${esc(T("This step"))}</span><b class="ht-t">${esc(gt(s,"t"))}</b><span class="ht-b">${esc(plain(gt(s,"b")))}</span>${hint?`<span class="ht-i try">▶ ${esc(hint)}</span>`:""}</div>
+      `<div class="ht-row ht-step"><span class="ht-h">${esc(T("This step"))}</span><b class="ht-t">${esc(gt(s,"t"))}</b><span class="ht-b">${esc(plain(gt(s,"b")))}</span></div>
        <div class="ht-row"><span class="ht-h">${esc(T("Mouse"))}</span>${[["Click","select"],["Double-click","open"],["Right-click","menu"],["Drag","copy / move"],["Middle-click","new tab"]].map(([b,l])=>ms(b,l)).join("")}</div>
        <div class="ht-row"><span class="ht-h">${esc(T("Keyboard"))}</span>${own.map(k=>`<span class="ht-i on"><kbd>${esc(k)}</kbd></span>`).join("")}${GK.filter(([k])=>!used.has(k)).map(([k,l])=>kb(k,l)).join("")}</div>
        <div class="ht-nav"><button class="btn2" data-c="prev" ${prev?"":"disabled"}>‹</button><button class="btn2" data-c="details">${esc(T("Details"))}</button><button class="btn2 pri" data-c="next" ${nxt?"":"disabled"}>${esc(T("Next"))} ›</button></div>`;
   },
 
-  /* ---- the explanation (opens as a drawer) ---- */
   drawDetails(){
     const s=this.step(), prev=STEPS[this.i-1], nxt=STEPS[this.i+1];
     const keys=(s.keys||[]).map(k=>`<span><kbd class="k">${esc(k)}</kbd></span>`).join("");
     $("#details").innerHTML=`<div class="dcard"><button class="xd" data-c="closedetails" title="${T("Close")}">×</button><div><div class="eyebrow">${esc(chT(s.ch))} · ${tp("step {a} of {b}",{a:s.si+1,b:s.ch.steps.length})}</div><h2>${esc(gt(s,"t"))}</h2><div class="body">${gt(s,"d")||""}</div></div>
       <div class="side"><h4>${T("Where")}</h4><div class="where">${esc(gt(s,"where")||"")||"—"}</div>${keys?`<h4>${T("Keyboard")}</h4><div class="keys">${keys}</div>`:""}
-        <h4>${T("Progress")}</h4><div class="where">${this.done.has(s.id)?T("Done"):s.done?T("Waiting for you to try it"):T("Read-through step")} · <a href="#" data-c="mark" style="font-size:12.5px">${this.done.has(s.id)?T("mark as not done"):T("mark as done")}</a></div></div>
+        <h4>${T("Progress")}</h4><div class="where">${this.done.has(s.id)?T("Done"):T("Read-through step")} · <a href="#" data-c="mark" style="font-size:12.5px">${this.done.has(s.id)?T("mark as not done"):T("mark as done")}</a></div></div>
       <div class="nav"><button class="btn2" data-c="prev" ${prev?"":"disabled"}>‹ ${prev?esc(gt(prev,"t")):T("Back")}</button><button class="btn2" data-c="again">${T("Show me again")}</button><span style="flex:1"></span><button class="btn2 pri" data-c="next" ${nxt?"":"disabled"}>${nxt?esc(gt(nxt,"t")):T("The end")} ›</button></div></div>`;
   }
 };
+
+function selectTheme(id){
+  const [f,m]=String(id||"pure:light").split(":");
+  const fam=famById(f).id, mode=m==="dark"?"dark":"light";
+  DEMO_THEME=fam+":"+mode;
+  try{localStorage.setItem("owlcommander.home.theme",DEMO_THEME);}catch(_){}
+  const sel=$("#selTheme"); if(sel) sel.value=fam;
+  const mb=$("#btnMode"); if(mb) mb.textContent=mode==="dark"?"☀ Light":"☾ Dark";
+  paintPage(resolveTheme(DEMO_THEME),mode);
+  if(APP) APP.setTheme(DEMO_THEME);
+}
 
 /* ---------- events ---------- */
 document.addEventListener("click",e=>{
@@ -3707,30 +3119,24 @@ document.addEventListener("click",e=>{
   else if(c==="again") COACH.again();
   else if(c==="details"){ $("#details").classList.toggle("open"); }
   else if(c==="closedetails"){ $("#details").classList.remove("open"); }
-  else if(c==="hide"){ COACH.hidden=true; COACH.draw(); }
-  else if(c==="show"){ COACH.hidden=false; COACH.draw(); }
-  else if(c==="mark"){ e.preventDefault(); COACH.mark(COACH.step().id); COACH.drawDetails(); COACH.draw(); }
+  else if(c==="mark"){ e.preventDefault(); COACH.mark(COACH.step().id); }
 });
 document.addEventListener("keydown",e=>{
   const a=document.activeElement, tag=a&&a.tagName;
-  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&/^[1-9]$/.test(e.key)){
-    if(tag==="INPUT"||tag==="TEXTAREA"||(a&&a.isContentEditable))return;
-    const i=+e.key-1;
-    if(APP&&APP.tabs[i]&&!APP.ovl&&APP.tab!==i){APP.tab=i;APP.render();e.preventDefault();}
-    return;
-  }
-  if(tag==="INPUT"||tag==="TEXTAREA"||(a&&a.closest&&a.closest("#host"))||e.ctrlKey||e.altKey||e.metaKey) return;
+  if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT"||(a&&a.closest&&a.closest("#host"))||e.ctrlKey||e.altKey||e.metaKey) return;
   if(e.key==="ArrowRight"||e.key==="PageDown"){ e.preventDefault(); COACH.next(); }
   else if(e.key==="ArrowLeft"||e.key==="PageUp"){ e.preventDefault(); COACH.prev(); }
   else if(e.key==="/"){ e.preventDefault(); $("#q").focus(); }
 });
 $("#q").addEventListener("input",e=>{ COACH.filter=e.target.value; COACH.drawToc(); });
-function toggle(id,key,label){
-  const b=$(id); b.classList.toggle("on",COACH[key]);
-  b.addEventListener("click",()=>{ COACH[key]=!COACH[key]; b.classList.toggle("on",COACH[key]); store.set(key,COACH[key]); COACH.draw(); });
+const td=$("#togDim");
+if(td){
+  td.classList.toggle("on",COACH.dim);
+  td.addEventListener("click",()=>{ COACH.dim=!COACH.dim; td.classList.toggle("on",COACH.dim); store.set("dim",COACH.dim); COACH.syncDim(); if(COACH.dim&&COACH.lastHi) COACH.drawHighlight(COACH.lastHi); });
 }
-toggle("#togDim","dim"); toggle("#togAuto","auto");
-$("#btnReset").addEventListener("click",()=>{ COACH.again(); });
+$("#selTheme").addEventListener("change",e=>{ const [,m]=DEMO_THEME.split(":"); selectTheme(e.target.value+":"+m); });
+$("#btnMode").addEventListener("click",()=>{ const [f,m]=DEMO_THEME.split(":"); selectTheme(f+":"+(m==="dark"?"light":"dark")); });
+$("#btnReset").addEventListener("click",()=>{ if(APP) APP.reset(); COACH.again(); });
 
 $("#langBtn").addEventListener("click",e=>{e.stopPropagation();const l=$("#lang"),open=l.classList.toggle("open");$("#langBtn").setAttribute("aria-expanded",open);});
 $("#langMenu").addEventListener("click",e=>{const b=e.target.closest("[data-l]");if(b){applyLang(b.dataset.l);$("#lang").classList.remove("open");}});
@@ -3738,25 +3144,29 @@ document.addEventListener("click",e=>{if(!e.target.closest(".lang"))$("#lang").c
 
 /* ---------- boot ---------- */
 (function boot(){
+  const sel=$("#selTheme");
+  if(sel) sel.innerHTML=FAMILIES.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("");
+  try{const s=localStorage.getItem("owlcommander.home.theme");if(s&&famById(s.split(":")[0])&&/:(light|dark)$/.test(s))DEMO_THEME=s;}catch(_){}
+  selectTheme(DEMO_THEME);
   applyLang(detectLang());
   $("#brandOwl").innerHTML=owlSVG("mark");
-  const host=$("#host");
-  APP=new HelpApp(host,{minW:1180,ratio:3,maxH:()=>Math.max(300,$(".stage").clientHeight)});
-  let siteTheme=null;
-  try{const s=localStorage.getItem("owlcommander.home.theme");if(s&&famById(s.split(":")[0])&&/:(light|dark)$/.test(s))siteTheme=s;}catch(_){}
-  if(siteTheme&&siteTheme!==APP.theme)APP.setTheme(siteTheme);
-  APP.onRender=()=>COACH.onRender();
-  window.APP=APP; window.COACH=COACH; window.STEPS=STEPS;
+  COACH.ensureCoach(); COACH.syncDim();
   const hash=decodeURIComponent(location.hash.slice(1)), saved=store.get("cur","");
   let i=STEPS.findIndex(s=>s.id===hash); if(i<0) i=STEPS.findIndex(s=>s.id===saved); if(i<0) i=0;
-  COACH.go(i,{replay:true});
-  addEventListener("resize",()=>{ cancelAnimationFrame(COACH._raf); COACH._raf=requestAnimationFrame(()=>COACH.draw()); });
-  host.addEventListener("scroll",()=>COACH.draw(),true);
-  ["input","keyup","click","mouseup"].forEach(n=>host.addEventListener(n,()=>setTimeout(()=>{COACH.check();COACH.draw();},30),true));
-  $("#main").addEventListener("scroll",()=>{},{passive:true});
+  const initStep=STEPS[i]||STEPS[0];
+  APP=new DemoFrameHost($("#host"),{
+    hostId:"helpHost",
+    fillStage:true,
+    hash:`explore&hud=none&autoplay=0&theme=${encodeURIComponent(DEMO_THEME)}&lang=${encodeURIComponent(LANG)}`,
+    lazy:false,
+    title:"OwlCommander interactive guide",
+    onReady:()=>{ APP.sendGuideStep(initStep.id,{theme:DEMO_THEME,lang:LANG,replay:true}); },
+    onHighlight:(h)=>{ COACH.drawHighlight(h); },
+  });
+  window.APP=APP; window.COACH=COACH; window.STEPS=STEPS;
+  COACH.go(i);
   addEventListener("hashchange",()=>{ const j=STEPS.findIndex(s=>s.id===decodeURIComponent(location.hash.slice(1))); if(j>=0&&j!==COACH.i) COACH.go(j); });
 })();
-
 </script>
 </body>
 </html>

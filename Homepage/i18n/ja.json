@@ -89,7 +89,6 @@
   "Verification gates": "検証ゲート",
   "Upstream & licenses": "上流とライセンス",
   "Development status": "開発状況",
-  "OwlCommander · interface mocks are browser-rendered, not native pixels": "OwlCommander · インターフェースのモックはブラウザレンダリングであり、ネイティブピクセルではありません",
   "Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only": "Yazi MIT · GPUI Kit Apache-2.0 · Zed は監査専用",
   "From locating to acting, every move a full file manager makes.": "検索から操作まで、フル機能ファイルマネージャーのすべての動作。",
   "The default experience targets the mouse, touchpads and Windows users; yazi's keyboard commands, Lua automation, async tasks, plugin model, virtual filesystem, preview pipeline and config semantics remain first-class capabilities.": "既定の体験はマウス、タッチパッド、Windows ユーザー向け。yazi のキーボードコマンド、Lua 自動化、非同期タスク、プラグインモデル、仮想ファイルシステム、プレビューパイプライン、設定セマンティクスも第一級の機能です。",
@@ -300,7 +299,6 @@
   "The scenes are not freehand illustrations. Each one corresponds to a unit in the native render tree: titlebar tabs, the single-row toolbar, the Quick Launch dock, the pane grid, path breadcrumbs, list headers and rows, the status bar drive gauge, plus the settings_float, remote_float, help/quicklook/which-key/spotter overlays, the bulk_rename / bulk_create / conflict / confirm dialogs, and the app recycle bin and task popover.": "これらのシーンはフリーハンドのイラストではありません。それぞれがネイティブのレンダーツリー内のユニットに対応します：タイトルバータブ、単一列ツールバー、Quick Launch ドック、ペイングリッド、パンくずリスト、リストのヘッダーと行、ステータスバーのドライブゲージ、そして settings_float、remote_float、help/quicklook/which-key/spotter のオーバーレイ、bulk_rename / bulk_create / conflict / confirm ダイアログ、アプリ内ごみ箱とタスクポップオーバー。",
   "OwlCommander user guide: getting started, panes and tabs, file tree, operations, search, preview, remote/SFTP, archives, Recycle Bin, settings and shortcuts.": "OwlCommander ユーザーガイド：はじめに、ペインとタブ、ファイルツリー、操作、検索、プレビュー、リモート/SFTP、アーカイブ、ごみ箱、設定、ショートカット。",
   "Interactive guide": "インタラクティブガイド",
-  "Click through a working replica of the app — every control, in all seven interface languages.": "実際に動くアプリのレプリカをクリックしながら体験——すべてのコントロールを、7つのインターフェース言語で。",
   "Community": "コミュニティ",
   "Send feedback": "フィードバックを送る",
   "Donate": "寄付する",
@@ -370,5 +368,7 @@
   "Tour": "ツアー",
   "Themes": "テーマ",
   "FAQ": "よくある質問",
-  "Download": "ダウンロード"
+  "Download": "ダウンロード",
+  "OwlCommander · live browser preview powered by NSH WebAssembly": "OwlCommander · NSH WebAssembly によるライブブラウザープレビュー",
+  "Click through the live OwlCommander NSH WebAssembly app — every control, in all seven interface languages.": "NSH WebAssembly で動く本物の OwlCommander をクリックして体験 — 7 つの表示言語すべてに対応。"
 }

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "OwlCommander product homepage with browser-rendered interface simulations.",
+  "description": "OwlCommander product homepage with live NSH WebAssembly interactive app.",
   "scripts": {
     "dev": "node scripts/serve.mjs",
     "build": "node scripts/publish.mjs",

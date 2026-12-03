@@ -89,7 +89,6 @@
   "Verification gates": "검증 게이트",
   "Upstream & licenses": "업스트림 및 라이선스",
   "Development status": "개발 현황",
-  "OwlCommander · interface mocks are browser-rendered, not native pixels": "OwlCommander · 인터페이스 모의 화면은 브라우저 렌더링이며 네이티브 픽셀이 아닙니다",
   "Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only": "Yazi MIT · GPUI Kit Apache-2.0 · Zed는 감사 전용",
   "From locating to acting, every move a full file manager makes.": "위치 찾기부터 실행까지, 완전한 파일 관리자의 모든 동작.",
   "The default experience targets the mouse, touchpads and Windows users; yazi's keyboard commands, Lua automation, async tasks, plugin model, virtual filesystem, preview pipeline and config semantics remain first-class capabilities.": "기본 경험은 마우스, 터치패드, Windows 사용자를 대상으로 하며 yazi의 키보드 명령, Lua 자동화, 비동기 작업, 플러그인 모델, 가상 파일 시스템, 미리 보기 파이프라인, 설정 의미도 일급 기능으로 유지됩니다.",
@@ -300,7 +299,6 @@
   "The scenes are not freehand illustrations. Each one corresponds to a unit in the native render tree: titlebar tabs, the single-row toolbar, the Quick Launch dock, the pane grid, path breadcrumbs, list headers and rows, the status bar drive gauge, plus the settings_float, remote_float, help/quicklook/which-key/spotter overlays, the bulk_rename / bulk_create / conflict / confirm dialogs, and the app recycle bin and task popover.": "이 장면들은 손으로 그린 일러스트가 아닙니다. 각각 네이티브 렌더 트리의 한 유닛에 대응합니다: 타이틀바 탭, 단일 행 툴바, Quick Launch 도크, 페인 그리드, 경로 브레드크럼, 목록 헤더와 행, 상태바 드라이브 게이지, 그리고 settings_float, remote_float, help/quicklook/which-key/spotter 오버레이, bulk_rename / bulk_create / conflict / confirm 대화상자, 앱 휴지통과 작업 팝오버.",
   "OwlCommander user guide: getting started, panes and tabs, file tree, operations, search, preview, remote/SFTP, archives, Recycle Bin, settings and shortcuts.": "OwlCommander 사용 설명서: 시작하기, 페인과 탭, 파일 트리, 작업, 검색, 미리보기, 원격/SFTP, 아카이브, 휴지통, 설정 및 단축키.",
   "Interactive guide": "대화형 가이드",
-  "Click through a working replica of the app — every control, in all seven interface languages.": "실제로 작동하는 앱 복제본을 클릭하며 체험하세요 — 모든 컨트롤을 7개의 인터페이스 언어로.",
   "Community": "커뮤니티",
   "Send feedback": "피드백 보내기",
   "Donate": "후원하기",
@@ -370,5 +368,7 @@
   "Tour": "둘러보기",
   "Themes": "테마",
   "FAQ": "자주 묻는 질문",
-  "Download": "다운로드"
+  "Download": "다운로드",
+  "OwlCommander · live browser preview powered by NSH WebAssembly": "OwlCommander · NSH WebAssembly 기반 라이브 브라우저 미리보기",
+  "Click through the live OwlCommander NSH WebAssembly app — every control, in all seven interface languages.": "NSH WebAssembly로 실행되는 실제 OwlCommander 앱을 직접 클릭해 보세요 — 7가지 인터페이스 언어 지원."
 }

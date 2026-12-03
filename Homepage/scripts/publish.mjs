@@ -16,7 +16,7 @@ const out = join(home, '_site');
 const INCLUDE = [
   'index.html', 'help.html', 'feedback.html', 'changelog.html',
   'robots.txt', '_redirects',
-  'css', 'js', 'i18n', 'assets', 'favicon.ico',
+  'css', 'js', 'i18n', 'assets', 'demo', 'favicon.ico',
 ];
 
 // A preview server may hold _site as its cwd — fall back to emptying
@@ -47,94 +47,98 @@ if (existsSync(guide)) {
 }
 
 // ---------------------------------------------------------------------------
-// dl/ — bare-exe channel for the download button and the in-app updater
-// (dl/latest.json). Source of truth: the packaged portable folder in dist/
-// matching the crate version (exe + README ship together and stay in sync);
-// artifacts/release-v* serve as an exe-only fallback.
+// dl/ — setup installer + portable zip channels for Homepage and the in-app
+// updater (dl/latest.json). Source of truth for version: app-nsh/nsh.json.
 // ---------------------------------------------------------------------------
+const CF_MAX_BYTES = 25 * 1024 * 1024;
 const dist = join(repo, 'dist');
-const cargoToml = join(repo, 'vendor', 'gpui-component', 'examples', 'dock', 'Cargo.toml');
-const crateVer = existsSync(cargoToml)
-  ? (/^\s*version\s*=\s*"([^"]+)"/m.exec(readFileSync(cargoToml, 'utf8')) || [])[1]
-  : null;
-// Display form pads the patch to two digits ("0.1.1" -> "0.1.01"); semver
+const nshJsonPath = join(repo, 'app-nsh', 'nsh.json');
+const nshOutDir = join(repo, 'app-nsh', '.nsh', 'out');
+
+// Display form pads the patch to two digits ("0.2.0" -> "0.2.00"); semver
 // forbids a literal leading zero, so the pad happens at publication time.
 const padPatch = v => {
-  const p = (v || '').split('.');
-  return p.length >= 3 ? `${p[0]}.${p[1]}.${p[2].padStart(2, '0')}` : v;
+  const p = String(v || '').trim().split('.');
+  return p.length >= 3 ? `${p[0]}.${p[1]}.${p[2].padStart(2, '0')}` : String(v || '').trim();
 };
-const crateVerDisp = padPatch(crateVer);
+
+const appVerRaw = process.env.OWL_RELEASE_VERSION
+  || (existsSync(nshJsonPath) ? JSON.parse(readFileSync(nshJsonPath, 'utf8')).version : null)
+  || '0.2.0';
+const relVer = padPatch(appVerRaw);
+const matchesVer = v => v === appVerRaw || v === relVer || padPatch(v) === relVer;
 
 const sha256 = p => createHash('sha256').update(readFileSync(p)).digest('hex');
-const candidates = [];
+
+// 1. Resolve Setup Installer .exe
+const setupCandidates = [];
 if (existsSync(dist)) {
-  for (const d of readdirSync(dist)) {
-    const m = /^OwlCommander-(.+)-portable$/.exec(d);
+  for (const f of readdirSync(dist)) {
+    const m = /^OwlCommander-(.+)-setup\.exe$/i.exec(f);
     if (!m) continue;
-    const exe = join(dist, d, 'OwlCommander.exe');
-    if (existsSync(exe)) {
-      candidates.push({
-        version: m[1], exe,
-        readme: join(dist, d, 'README.txt'),
-      });
+    const p = join(dist, f);
+    if (statSync(p).isFile()) {
+      setupCandidates.push({ version: m[1], path: p, exact: matchesVer(m[1]), mtime: statSync(p).mtimeMs });
     }
   }
 }
-const art = join(repo, 'artifacts');
-if (existsSync(art)) {
-  for (const d of readdirSync(art)) {
-    const m = /^release-v(.+)$/.exec(d);
+const nshSetup = join(nshOutDir, 'OwlCommander-setup.exe');
+if (existsSync(nshSetup)) {
+  setupCandidates.push({ version: appVerRaw, path: nshSetup, exact: true, mtime: statSync(nshSetup).mtimeMs });
+}
+setupCandidates.sort((a, b) => Number(b.exact) - Number(a.exact) || b.mtime - a.mtime);
+const setupRel = setupCandidates[0];
+
+// 2. Resolve Green Portable .zip
+const zipCandidates = [];
+if (existsSync(dist)) {
+  for (const f of readdirSync(dist)) {
+    const m = /^OwlCommander-(.+)-windows-x64-portable\.zip$/i.exec(f);
     if (!m) continue;
-    const exe = readdirSync(join(art, d)).find(f => f.endsWith('.exe'));
-    if (exe) candidates.push({ version: m[1], exe: join(art, d, exe) });
+    const p = join(dist, f);
+    if (statSync(p).isFile()) {
+      zipCandidates.push({ version: m[1], path: p, exact: matchesVer(m[1]), mtime: statSync(p).mtimeMs });
+    }
   }
 }
-// Prefer the crate's declared version (either raw or padded form); among
-// equals, newest exe wins.
-const rel = candidates
-  .sort((a, b) => statSync(b.exe).mtimeMs - statSync(a.exe).mtimeMs)
-  .sort(
-    (a, b) =>
-      (b.version === crateVer || b.version === crateVerDisp) -
-      (a.version === crateVer || a.version === crateVerDisp),
-  )[0];
+const nshZip = join(nshOutDir, 'OwlCommander.zip');
+if (zipCandidates.length === 0 && existsSync(nshZip)) {
+  zipCandidates.push({ version: appVerRaw, path: nshZip, exact: true, mtime: statSync(nshZip).mtimeMs });
+}
+zipCandidates.sort((a, b) => Number(b.exact) - Number(a.exact) || b.mtime - a.mtime);
+const zipRel = zipCandidates[0];
 
-if (rel) {
+if (setupRel || zipRel) {
   const dl = join(out, 'dl');
   mkdirSync(dl, { recursive: true });
-  copyFileSync(rel.exe, join(dl, 'OwlCommander.exe'));
-  const exeHash = sha256(rel.exe);
-  writeFileSync(join(dl, 'OwlCommander.exe.sha256'), `${exeHash}  OwlCommander.exe\n`);
-  const relVer = padPatch(rel.version);
-  const manifest = {
-    version: relVer,
-    exe_url: 'dl/OwlCommander.exe',
-    exe_size: statSync(join(dl, 'OwlCommander.exe')).size,
-    sha256_url: 'dl/OwlCommander.exe.sha256',
-  };
-  if (rel.readme && existsSync(rel.readme)) {
-    copyFileSync(rel.readme, join(dl, 'README.txt'));
-    manifest.readme_url = 'dl/README.txt';
-    manifest.readme_sha256 = sha256(rel.readme);
+  const manifest = { version: relVer };
+
+  if (setupRel) {
+    const setupOut = 'OwlCommander-setup.exe';
+    copyFileSync(setupRel.path, join(dl, setupOut));
+    const setupHash = sha256(setupRel.path);
+    writeFileSync(join(dl, `${setupOut}.sha256`), `${setupHash}  ${setupOut}\n`);
+    manifest.exe_url = `dl/${setupOut}`;
+    manifest.exe_size = statSync(join(dl, setupOut)).size;
+    manifest.sha256_url = `dl/${setupOut}.sha256`;
+    console.log(`dl/: setup v${relVer} (${manifest.exe_size} bytes) from ${setupRel.path}`);
   }
-  // Portable zip (dist/OwlCommander-<ver>-windows-x64-portable.zip) ships
-  // alongside the bare exe under a stable name — full bundle for users who
-  // want the tools/ directory contents (e.g. tailcat) preinstalled.
-  const zipSrc = join(dist, `OwlCommander-${rel.version}-windows-x64-portable.zip`);
-  if (existsSync(zipSrc)) {
+
+  if (zipRel) {
     const zipOut = 'OwlCommander-portable.zip';
-    copyFileSync(zipSrc, join(dl, zipOut));
-    writeFileSync(join(dl, `${zipOut}.sha256`), `${sha256(zipSrc)}  ${zipOut}\n`);
+    copyFileSync(zipRel.path, join(dl, zipOut));
+    const zipHash = sha256(zipRel.path);
+    writeFileSync(join(dl, `${zipOut}.sha256`), `${zipHash}  ${zipOut}\n`);
     manifest.zip_url = `dl/${zipOut}`;
     manifest.zip_size = statSync(join(dl, zipOut)).size;
     manifest.zip_sha256_url = `dl/${zipOut}.sha256`;
+    console.log(`dl/: portable zip (${manifest.zip_size} bytes) from ${zipRel.path}`);
   }
+
   writeFileSync(join(dl, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
-  console.log(`dl/: v${relVer} (${manifest.exe_size} bytes) from ${rel.exe}`);
   copied += 3;
 
-  // dl/tools/ — CDN fallback mirror for runtime components the bare exe
-  // downloads on demand (yazi_tailcat::TAILCAT_CDN_URL points here).
+  // dl/tools/ — optional tailcat mirror for P2P transfer
   const tools = join(dist, 'tools');
   if (existsSync(tools)) {
     const dlTools = join(dl, 'tools');
@@ -145,27 +149,37 @@ if (rel) {
     }
   }
 
-  // Keep the landing page's DOWNLOAD block in sync with the shipped
-  // release (exe + portable zip + mirrored tools).
+  // Keep the landing page's DOWNLOAD block in sync with the shipped release.
   const idx = join(out, 'index.html');
   if (existsSync(idx)) {
     let html = readFileSync(idx, 'utf8');
-    const zsize = manifest.zip_size ? `${(manifest.zip_size / 1048576).toFixed(0)} MB` : '13 MB';
+    const fmtMb = (bytes, fallback) =>
+      bytes ? `${(bytes / 1048576).toFixed(1).replace(/\.0$/, '')} MB` : fallback;
+    const esize = fmtMb(manifest.exe_size, '12.1 MB');
+    const zsize = fmtMb(manifest.zip_size, esize);
     html = html.replace(
       /const DOWNLOAD=\{[^}]*\}/,
-      `const DOWNLOAD={version:"${relVer}",size:"${(manifest.exe_size / 1048576).toFixed(0)} MB",url:"dl/OwlCommander.exe",zip:"dl/OwlCommander-portable.zip",zsize:"${zsize}",tailcat:"dl/tools/tailcat.exe"}`,
+      `const DOWNLOAD={version:"${relVer}",size:"${esize}",url:"${manifest.exe_url || 'dl/OwlCommander-setup.exe'}",zip:"${manifest.zip_url || 'dl/OwlCommander-portable.zip'}",zsize:"${zsize}",tailcat:"dl/tools/tailcat.exe"}`,
     );
     writeFileSync(idx, html);
   }
 } else {
-  console.warn('warning: no release exe found; dl/ skipped');
+  console.warn('warning: no release setup exe or portable zip found; dl/ skipped');
 }
 
 function size(dir) {
   let n = 0;
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
-    n += statSync(p).isDirectory() ? size(p) : statSync(p).size;
+    const st = statSync(p);
+    if (st.isDirectory()) {
+      n += size(p);
+    } else {
+      if (st.size > CF_MAX_BYTES) {
+        throw new Error(`Cloudflare Pages 25 MiB limit exceeded (${(st.size / 1048576).toFixed(2)} MiB): ${p}`);
+      }
+      n += st.size;
+    }
   }
   return n;
 }

@@ -89,7 +89,6 @@
   "Verification gates": "Portes de vérification",
   "Upstream & licenses": "Amont et licences",
   "Development status": "État du développement",
-  "OwlCommander · interface mocks are browser-rendered, not native pixels": "OwlCommander · les maquettes d'interface sont rendues par le navigateur, pas en pixels natifs",
   "Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only": "Yazi MIT · GPUI Kit Apache-2.0 · Zed audit uniquement",
   "From locating to acting, every move a full file manager makes.": "De la localisation à l'action, chaque geste d'un vrai gestionnaire de fichiers.",
   "The default experience targets the mouse, touchpads and Windows users; yazi's keyboard commands, Lua automation, async tasks, plugin model, virtual filesystem, preview pipeline and config semantics remain first-class capabilities.": "L'expérience par défaut vise la souris, les pavés tactiles et les utilisateurs Windows ; les commandes clavier, l'automatisation Lua, les tâches asynchrones, le modèle de plugins, le système de fichiers virtuel, le pipeline d'aperçu et la sémantique de configuration de yazi restent des capacités de premier plan.",
@@ -300,7 +299,6 @@
   "The scenes are not freehand illustrations. Each one corresponds to a unit in the native render tree: titlebar tabs, the single-row toolbar, the Quick Launch dock, the pane grid, path breadcrumbs, list headers and rows, the status bar drive gauge, plus the settings_float, remote_float, help/quicklook/which-key/spotter overlays, the bulk_rename / bulk_create / conflict / confirm dialogs, and the app recycle bin and task popover.": "Ces scènes ne sont pas des illustrations à main levée. Chacune correspond à une unité de l'arbre de rendu natif : onglets de la barre de titre, barre d'outils unique, dock Quick Launch, grille de volets, fil d'Ariane, en-têtes et lignes de liste, jauge de lecteurs de la barre d'état, plus les overlays settings_float, remote_float, help/quicklook/which-key/spotter, les dialogues bulk_rename / bulk_create / conflict / confirm, la corbeille applicative et le popover de tâches.",
   "OwlCommander user guide: getting started, panes and tabs, file tree, operations, search, preview, remote/SFTP, archives, Recycle Bin, settings and shortcuts.": "Guide utilisateur d’OwlCommander : prise en main, volets et onglets, arborescence, opérations, recherche, aperçu, remote/SFTP, archives, Corbeille, réglages et raccourcis.",
   "Interactive guide": "Guide interactif",
-  "Click through a working replica of the app — every control, in all seven interface languages.": "Cliquez dans une réplique fonctionnelle de l’application — chaque contrôle, dans les sept langues de l’interface.",
   "Community": "Communauté",
   "Send feedback": "Envoyer un avis",
   "Donate": "Faire un don",
@@ -370,5 +368,7 @@
   "Tour": "Visite",
   "Themes": "Thèmes",
   "FAQ": "FAQ",
-  "Download": "Télécharger"
+  "Download": "Télécharger",
+  "OwlCommander · live browser preview powered by NSH WebAssembly": "OwlCommander · aperçu navigateur en direct par NSH WebAssembly",
+  "Click through the live OwlCommander NSH WebAssembly app — every control, in all seven interface languages.": "Explorez la véritable application OwlCommander en NSH WebAssembly — chaque commande, dans les sept langues."
 }

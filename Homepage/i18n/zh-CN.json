@@ -90,7 +90,6 @@
   "Verification gates": "验证门槛",
   "Upstream & licenses": "上游与许可证",
   "Development status": "开发进度",
-  "OwlCommander · interface mocks are browser-rendered, not native pixels": "OwlCommander · 界面模拟图由浏览器渲染，非原生像素",
   "Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only": "Yazi MIT · GPUI Kit Apache-2.0 · Zed 仅供审计",
   "From locating to acting, every move a full file manager makes.": "从定位到操作，完整文件管理器的每一步。",
   "The default experience targets the mouse, touchpads and Windows users; yazi's keyboard commands, Lua automation, async tasks, plugin model, virtual filesystem, preview pipeline and config semantics remain first-class capabilities.": "默认体验面向鼠标、触摸板与 Windows 用户；yazi 的键盘命令、Lua 自动化、异步任务、插件模型、虚拟文件系统、预览管线与配置语义仍是一等能力。",
@@ -300,7 +299,6 @@
   "All 28 scenes are rendered by the browser, using sizes and tokens from the native implementation: title track 40px, toolbar 38px, path bar 30px, column header 26px, file row 24px, status bar 30px. Light and dark use the Default Light / Default Dark token tables directly. They illustrate interface states — they do not claim the native pixel-perfect look has migrated.": "全部 28 个场景由浏览器渲染，使用原生实现的尺寸与 token：标题轨 40px、工具栏 38px、路径栏 30px、列头 26px、文件行 24px、状态栏 30px。明暗直接使用 Default Light / Default Dark token 表。它们用于展示界面状态 —— 并不声称原生像素级外观已完全迁移。",
   "The scenes are not freehand illustrations. Each one corresponds to a unit in the native render tree: titlebar tabs, the single-row toolbar, the Quick Launch dock, the pane grid, path breadcrumbs, list headers and rows, the status bar drive gauge, plus the settings_float, remote_float, help/quicklook/which-key/spotter overlays, the bulk_rename / bulk_create / conflict / confirm dialogs, and the app recycle bin and task popover.": "这些场景不是信手画的示意图。每个都对应原生渲染树中的一个单元：标题栏页签、单行工具栏、Quick Launch 侧坞、窗格网格、路径面包屑、列表头与行、状态栏磁盘计量，以及 settings_float、remote_float、help/quicklook/which-key/spotter 浮层，bulk_rename / bulk_create / 冲突 / 确认对话框，还有应用内回收站与任务弹出层。",
   "Interactive guide": "交互式指南",
-  "Click through a working replica of the app — every control, in all seven interface languages.": "在一个可实际操作的程序复制品里逐个点击体验——每个控件，全部七种界面语言。",
   "Community": "社区",
   "Send feedback": "发送反馈",
   "Donate": "捐赠",
@@ -370,5 +368,7 @@
   "Tour": "导览",
   "Themes": "主题",
   "FAQ": "常见问题",
-  "Download": "下载"
+  "Download": "下载",
+  "OwlCommander · live browser preview powered by NSH WebAssembly": "OwlCommander · 由 NSH WebAssembly 驱动的实时浏览器预览",
+  "Click through the live OwlCommander NSH WebAssembly app — every control, in all seven interface languages.": "在由 NSH WebAssembly 驱动的真实 OwlCommander 应用中直接点击体验——全部七种界面语言可用。"
 }

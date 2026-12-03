@@ -89,7 +89,6 @@
   "Verification gates": "Verifikations-Gates",
   "Upstream & licenses": "Upstream & Lizenzen",
   "Development status": "Entwicklungsstand",
-  "OwlCommander · interface mocks are browser-rendered, not native pixels": "OwlCommander · Oberflächen-Mocks sind browser-gerendert, keine nativen Pixel",
   "Yazi MIT · GPUI Kit Apache-2.0 · Zed audit-only": "Yazi MIT · GPUI Kit Apache-2.0 · Zed nur zur Prüfung",
   "From locating to acting, every move a full file manager makes.": "Vom Suchen bis zum Handeln —— jeder Schritt eines vollwertigen Dateimanagers.",
   "The default experience targets the mouse, touchpads and Windows users; yazi's keyboard commands, Lua automation, async tasks, plugin model, virtual filesystem, preview pipeline and config semantics remain first-class capabilities.": "Das Standard-Erlebnis richtet sich an Maus, Touchpads und Windows-Nutzer; yazis Tastaturbefehle, Lua-Automatisierung, asynchrone Tasks, Plugin-Modell, virtuelles Dateisystem, Vorschau-Pipeline und Konfigurations-Semantik bleiben erstklassige Fähigkeiten.",
@@ -300,7 +299,6 @@
   "The scenes are not freehand illustrations. Each one corresponds to a unit in the native render tree: titlebar tabs, the single-row toolbar, the Quick Launch dock, the pane grid, path breadcrumbs, list headers and rows, the status bar drive gauge, plus the settings_float, remote_float, help/quicklook/which-key/spotter overlays, the bulk_rename / bulk_create / conflict / confirm dialogs, and the app recycle bin and task popover.": "Die Szenen sind keine freihändigen Illustrationen. Jede entspricht einer Einheit im nativen Renderbaum: Titelleisten-Tabs, einzeilige Werkzeugleiste, Quick-Launch-Dock, Pane-Raster, Pfad-Breadcrumbs, Listenköpfe und -zeilen, die Laufwerksanzeige der Statusleiste sowie die Overlays settings_float, remote_float, help/quicklook/which-key/spotter, die Dialoge bulk_rename / bulk_create / conflict / confirm, die App-Papierkorb- und Task-Popovers.",
   "OwlCommander user guide: getting started, panes and tabs, file tree, operations, search, preview, remote/SFTP, archives, Recycle Bin, settings and shortcuts.": "OwlCommander-Benutzerhandbuch: Einstieg, Panes und Tabs, Dateibaum, Operationen, Suche, Vorschau, Remote/SFTP, Archive, Papierkorb, Einstellungen und Tastenkürzel.",
   "Interactive guide": "Interaktive Anleitung",
-  "Click through a working replica of the app — every control, in all seven interface languages.": "Klicke dich durch eine funktionierende Nachbildung der App — jedes Bedienelement, in allen sieben Oberflächensprachen.",
   "Community": "Community",
   "Send feedback": "Feedback senden",
   "Donate": "Spenden",
@@ -370,5 +368,7 @@
   "Tour": "Tour",
   "Themes": "Designs",
   "FAQ": "FAQ",
-  "Download": "Download"
+  "Download": "Download",
+  "OwlCommander · live browser preview powered by NSH WebAssembly": "OwlCommander · Live-Browser-Vorschau mit NSH WebAssembly",
+  "Click through the live OwlCommander NSH WebAssembly app — every control, in all seven interface languages.": "Klicke durch die echte OwlCommander-App in NSH WebAssembly — jedes Element, in allen sieben Oberflächensprachen."
 }
