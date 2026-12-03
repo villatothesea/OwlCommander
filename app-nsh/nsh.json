@@ -1,0 +1,27 @@
+{
+  "name": "OwlCommander",
+  "id": "com.owlcommander.app",
+  "version": "0.2.0",
+  "build": 1,
+  "icon": "assets/owl-logo.png",
+  "singleInstance": true,
+  "capabilities": {
+    "application": true,
+    "windows": {
+      "kinds": ["normal", "dialog", "panel", "popup", "overlay"],
+      "max": 8
+    },
+    "clipboard": true,
+    "process": {
+      "execute": [
+        "owl-bridge.exe",
+        "D:\\Programs\\OwlCommander\\owl-bridge.exe",
+        "D:\\MyWords\\VibeCoding\\DuckCommander\\app-nsh\\bin\\owl-bridge.exe",
+        "D:\\MyWords\\VibeCoding\\DuckCommander\\target\\release\\owl-bridge.exe",
+        "D:\\MyWords\\VibeCoding\\DuckCommander\\target\\debug\\owl-bridge.exe"
+      ],
+      "env": ["OWL_BRIDGE_PATH", "OWL_MOCK", "NSH_TEST", "USERPROFILE", "APPDATA"],
+      "exit": true
+    }
+  }
+}
