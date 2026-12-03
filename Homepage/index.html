@@ -69,7 +69,12 @@ h2{font-size:clamp(30px,4vw,48px);line-height:1.08;font-weight:700}
 .nav .links a:hover{opacity:1}
 .nav .btn{height:38px;padding:0 16px;border-radius:10px;font-size:14px}
 .nav.solid{background:rgba(250,249,245,.96);backdrop-filter:saturate(1.6) blur(14px);-webkit-backdrop-filter:saturate(1.6) blur(14px);box-shadow:0 1px 0 var(--line);color:var(--ink)}
-@media (max-width:820px){.nav .links{display:none}.nav .lang{margin-left:auto}}@media (max-width:520px){.nav-dl span{display:none}.nav-dl{padding:0 12px}}
+.nav-gh{width:38px;height:38px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.06);color:inherit;text-decoration:none;flex:0 0 auto;transition:background .15s,border-color .15s,color .15s}
+.nav-gh:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35)}
+.nav.solid .nav-gh{border-color:var(--line);background:#fff}
+.nav.solid .nav-gh:hover{background:var(--paper2);border-color:rgba(0,0,0,.22)}
+.nav-gh svg{width:18px;height:18px;display:block}
+@media (max-width:820px){.nav .links{display:none}.nav .lang{margin-left:auto}}@media (max-width:520px){.nav .wrap{gap:10px}.nav-dl span{display:none}.nav-dl{padding:0 12px}}
 
 /* hero */
 .hero{position:relative;background:radial-gradient(1200px 600px at 75% -10%,#2a2366 0%,transparent 60%),linear-gradient(180deg,var(--night0) 0%,var(--night1) 45%,var(--night2) 100%);color:#f4f1ea;padding:56px 0 0;overflow:hidden}
@@ -86,6 +91,13 @@ h2{font-size:clamp(30px,4vw,48px);line-height:1.08;font-weight:700}
 .trust{display:flex;flex-wrap:wrap;gap:8px 22px;justify-content:center;margin-top:22px;font-size:13.5px;color:#a9a497}
 .trust span{display:inline-flex;align-items:center;gap:7px}
 .trust svg{width:16px;height:16px;stroke:#ffc764;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.trust-nsh{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:7px;margin-top:12px;font-size:13.5px;color:#a9a497}
+.trust-nsh>span:empty{display:none}
+.nsh-built-link{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 8px;border-radius:999px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);color:#eef2ea;font-weight:600;letter-spacing:.01em;text-decoration:none;transition:background .18s,box-shadow .18s,color .18s}
+.nsh-built-link:hover{background:rgba(169,214,63,.14);box-shadow:inset 0 0 0 1px rgba(185,226,79,.48),0 0 18px rgba(169,214,63,.18);color:#fff;text-decoration:underline;text-underline-offset:3px}
+.nsh-built-link .nsh-logo{width:18px;height:18px;flex:0 0 auto;display:block}
+.nsh-built-link .nsh-wordmark{line-height:1}
+@media (max-width:680px){.stage{margin-top:76px}}
 .stage{position:relative;z-index:2;margin:64px auto 0;max-width:1240px;padding:0 28px;perspective:1800px}
 .stage .tilt{transform-origin:50% 0;transform:rotateX(14deg) scale(.96);transition:transform .9s cubic-bezier(.2,.8,.2,1)}
 .stage.flat .tilt{transform:none}
@@ -369,6 +381,7 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
     <a class="brand" href="#top" data-owl="nav"></a>
     <div class="links"><a href="#tour" data-i="nav.0">Tour</a><a href="#features" data-i="nav.1">Features</a><a href="#ch-themes" data-i="nav.2">Themes</a><a href="#faq" data-i="nav.3">FAQ</a><a href="feedback.html" data-i="nav.5">Feedback</a></div>
     <div class="lang" id="lang"><button class="lang-btn" id="langBtn" aria-haspopup="listbox" aria-expanded="false" title="Language"><svg viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span class="cur">EN</span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button><div class="lang-menu" id="langMenu" role="listbox"></div></div>
+    <a class="nav-gh" href="https://github.com/villatothesea/OwlCommander" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.27-.01-1.18-.02-2.14-3.2.7-3.88-1.35-3.88-1.35-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"/></svg></a>
     <a class="btn btn-amber nav-dl" data-dl href="#download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span data-i="nav.4">Download</span></a>
   </div>
 </nav>
@@ -386,7 +399,40 @@ html:is(:lang(zh-CN),:lang(zh-TW),:lang(ja),:lang(ko)) .hero h1{max-width:13em}
       <a class="btn btn-amber" data-dl href="#download"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span class="stack"><span data-i="dl"></span><small data-i="dlsub"></small></span></a>
       <a class="btn btn-ghost" href="help.html"><svg viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg><span data-i="tourBtn"></span></a>
     </div>
-    <div class="trust"><span><svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg><span data-i="trust.4"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.0"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.1"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.2"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.3"></span></span></div>
+    <div class="trust"><span><svg viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg><span data-i="trust.4"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.0"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.1"></span></span><span><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span data-i="trust.2"></span></span></div>
+    <div class="trust-nsh">
+      <span data-i="nshBuilt.0">Built with</span>
+      <a class="nsh-built-link" href="https://nsh.dev" target="_blank" rel="noopener noreferrer" aria-label="Native Shell (nsh.dev)">
+        <svg class="nsh-logo" viewBox="14 12 100 100" width="18" height="18" aria-hidden="true">
+          <defs>
+            <linearGradient id="nsh-hero-g" gradientUnits="userSpaceOnUse" x1="0" y1="14" x2="0" y2="110">
+              <stop offset="0" stop-color="#d3f07c"></stop>
+              <stop offset="0.55" stop-color="#a9d63f"></stop>
+              <stop offset="1" stop-color="#b9e24f"></stop>
+            </linearGradient>
+            <radialGradient id="nsh-hero-b" gradientUnits="userSpaceOnUse" cx="64" cy="76" r="11" fx="60" fy="71.5">
+              <stop offset="0" stop-color="#ffffff"></stop>
+              <stop offset="0.72" stop-color="#c9ced4"></stop>
+              <stop offset="1" stop-color="#7c838c"></stop>
+            </radialGradient>
+            <filter id="nsh-hero-h" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="1.5"></feGaussianBlur>
+            </filter>
+            <filter id="nsh-hero-s" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="0.6"></feGaussianBlur>
+            </filter>
+          </defs>
+          <path d="M30 100 V58 a34 34 0 0 1 68 0 V100" fill="none" stroke="#55800c" stroke-width="20" stroke-linecap="round"></path>
+          <path d="M30 100 V58 a34 34 0 0 1 68 0 V100" fill="none" stroke="url(#nsh-hero-g)" stroke-width="15" stroke-linecap="round" filter="url(#nsh-hero-h)"></path>
+          <path d="M30 100 V58 a34 34 0 0 1 68 0 V100" fill="none" stroke="#55800c" stroke-opacity="0.45" stroke-width="5" stroke-linecap="round" transform="translate(3 3)" filter="url(#nsh-hero-h)"></path>
+          <path d="M32 39.5 A37 37 0 0 1 48.4 24.5" fill="none" stroke="#fff" stroke-opacity="0.92" stroke-width="3.4" stroke-linecap="round" filter="url(#nsh-hero-s)"></path>
+          <circle cx="64" cy="76" r="11" fill="url(#nsh-hero-b)"></circle>
+          <circle cx="60.4" cy="72" r="2.1" fill="#fff" fill-opacity="0.95"></circle>
+        </svg>
+        <span class="nsh-wordmark">Native Shell</span>
+      </a>
+      <span data-i="nshBuilt.1"></span>
+    </div>
   </div>
   <div class="stage" id="heroStage">
     <div class="tilt"><div class="mock-host mock-frame" id="heroMock"></div></div>
@@ -738,6 +784,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  lead:"OwlCommander is a GPU-rendered, keyboard-first file manager for Windows. Tabs and up to six panes, search across whole drives as you type, SFTP servers and ZIP files that open like folders, available as a clean Windows Setup installer or a zero-install portable ZIP.",
  dl:"Download for Windows",dlsub:"v<span data-ver></span> · x64 · Setup .exe (<span data-size></span>)",tourBtn:"Try it online",
  trust:["Per-user Setup or Portable ZIP","No admin rights","No account","Built in Rust + NSH","Free forever"],
+ nshBuilt:["Built with",""],
  hint:"↑ Not a screenshot. This is the real OwlCommander NSH WebAssembly app — double-click folders, right-click a file, press <kbd>Ctrl F</kbd>, <kbd>Ctrl K</kbd> or <kbd>Space</kbd>.",
  stats:[["files","indexed once in ~11 s. After that, every keystroke searches all of them in under 0.3 s.<sup>1</sup>"],["panes","per tab, in any grid you like"],["","Windows Setup installer; Portable ZIP also available."],["keymaps","built in: Windows, Yazi and Total Commander"],["languages","English, 中文 (简/繁), 日本語, 한국어, Deutsch, Français"]],
  tour:["A guided flight","Everything Explorer does. Then the things you wished it did.","Scroll along. The window on the right is the real OwlCommander UI running live in WebAssembly, and it acts out each chapter. Click into it at any time."],
@@ -773,6 +820,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  lead:"OwlCommander 是一款 GPU 渲染、键盘优先的 Windows 文件管理器。标签页与最多六个窗格、边输入边搜索整块磁盘、像文件夹一样打开 SFTP 服务器和 ZIP 文件——提供标准安装版与免安装绿色便携 ZIP。",
  dl:"下载 Windows 版",dlsub:"v<span data-ver></span> · x64 · 安装包 .exe（<span data-size></span>）",tourBtn:"在线体验",
  trust:["安装版或绿色便携 ZIP","无需管理员权限","无需账号","基于 Rust 与 NSH 构建","永久免费"],
+ nshBuilt:["使用","构建"],
  hint:"↑ 这不是截图，而是真实运行的 OwlCommander（NSH WebAssembly）：双击文件夹、右键单击文件，或按 <kbd>Ctrl F</kbd>、<kbd>Ctrl K</kbd>、<kbd>Space</kbd> 试试。",
  stats:[["个文件","只需约 11 秒建立一次索引，之后每次按键都能在 0.3 秒内搜遍全部文件。<sup>1</sup>"],["个窗格","每个标签页，36px 对齐标题栏"],["","Windows 安装版；同时提供绿色便携 ZIP。"],["套键位","同时可用：Windows、Yazi 与 Total Commander"],["种语言","English、中文（简/繁）、日本語、한국어、Deutsch、Français"]],
  tour:["一次导览飞行","资源管理器能做的，它都能做。还有你一直想要的那些。","向下滚动。右侧窗口是直接编译为 WebAssembly 运行在浏览器里的真实 OwlCommander 界面，它会逐章演示每项功能。随时可以点进去亲自操作。"],
@@ -808,6 +856,7 @@ en:{name:"English",short:"EN",title:"OwlCommander — sharp eyes for every file"
  lead:"OwlCommander 是一款以 GPU 繪製、鍵盤優先的 Windows 檔案管理員。分頁與最多六個窗格、邊輸入邊搜尋整顆磁碟、像資料夾一樣開啟 SFTP 伺服器與 ZIP 檔——提供標準安裝版與免安裝綠色可攜 ZIP。",
  dl:"下載 Windows 版",dlsub:"v<span data-ver></span> · x64 · 安裝包 .exe（<span data-size></span>）",tourBtn:"線上體驗",
  trust:["安裝版或綠色可攜 ZIP","不需系統管理員權限","不需帳號","以 Rust 與 NSH 打造","永久免費"],
+ nshBuilt:["使用","構建"],
  hint:"↑ 這不是截圖，而是真實執行的 OwlCommander（NSH WebAssembly）：雙擊資料夾、右鍵點選檔案，或按 <kbd>Ctrl F</kbd>、<kbd>Ctrl K</kbd>、<kbd>Space</kbd> 試試看。",
  stats:[["個檔案","只需約 11 秒建立一次索引，之後每次按鍵都能在 0.3 秒內搜遍所有檔案。<sup>1</sup>"],["個窗格","每個分頁，36px 對齊標題列"],["","Windows 安裝程式；同時提供綠色可攜 ZIP。"],["套按鍵配置","同時可用：Windows、Yazi 與 Total Commander"],["種語言","English、中文（簡/繁）、日本語、한국어、Deutsch、Français"]],
  tour:["一趟導覽飛行","檔案總管能做的，它都能做。還有你一直希望它能做的。","往下捲動。右側視窗是編譯為 WebAssembly 直接在瀏覽器執行的真實 OwlCommander 介面，會逐章示範每項功能。隨時都能點進去親手操作。"],
@@ -843,6 +892,7 @@ ja:{name:"日本語",short:"日",title:"OwlCommander — すべてのファイ�
  lead:"OwlCommander は、GPU で描画するキーボード中心の Windows 用ファイルマネージャーです。タブと最大 6 つのペイン、入力するそばからドライブ全体を検索、SFTP サーバーや ZIP ファイルもフォルダーのように開け、インストーラー版とポータブル ZIP 版から選べます。",
  dl:"Windows 版をダウンロード",dlsub:"v<span data-ver></span> · x64 · Setup .exe（<span data-size></span>）",tourBtn:"オンラインで体験",
  trust:["インストーラーまたはポータブル ZIP","管理者権限不要","アカウント不要","Rust と NSH で開発","ずっと無料"],
+ nshBuilt:["","で構築"],
  hint:"↑ スクリーンショットではありません。ブラウザー上で実際に動く OwlCommander（NSH WebAssembly）です：フォルダーをダブルクリック、ファイルを右クリック、<kbd>Ctrl F</kbd>・<kbd>Ctrl K</kbd>・<kbd>Space</kbd> を押してみてください。",
  stats:[["ファイル","約 11 秒で一度インデックス化。その後はキーを押すたびに、すべてを 0.3 秒以内で検索。<sup>1</sup>"],["ペイン","タブごとに、36px ヘッダーのペインを最大 6 つ"],["","Windows インストーラー、またはポータブル ZIP。"],["キーマップ","3 種類を切り替え：Windows・Yazi・Total Commander"],["言語","English、中文（简/繁）、日本語、한국어、Deutsch、Français"]],
  tour:["ガイド付きフライト","エクスプローラーにできることは全部。そして、あったらいいなと思っていたことも。","スクロールしてみてください。右のウィンドウは WebAssembly で実際に動作する OwlCommander 本体の画面で、各章の内容を実演します。いつでもクリックして操作できます。"],
@@ -878,6 +928,7 @@ ko:{name:"한국어",short:"한",title:"OwlCommander — 모든 파일을 예리
  lead:"OwlCommander는 GPU로 렌더링되는 키보드 중심의 Windows 파일 관리자입니다. 탭과 최대 6개의 패널, 입력하는 즉시 드라이브 전체 검색, 폴더처럼 열리는 SFTP 서버와 ZIP 파일까지, Windows 설치 버전과 무설치 포터블 ZIP으로 제공합니다.",
  dl:"Windows용 다운로드",dlsub:"v<span data-ver></span> · x64 · Setup .exe (<span data-size></span>)",tourBtn:"온라인으로 체험",
  trust:["설치 버전 또는 포터블 ZIP","관리자 권한 불필요","계정 불필요","Rust와 NSH로 제작","영구 무료"],
+ nshBuilt:["","로 제작"],
  hint:"↑ 스크린샷이 아닙니다. 브라우저에서 직접 실행되는 실제 OwlCommander(NSH WebAssembly)입니다. 폴더를 더블클릭하고, 파일을 오른쪽 클릭하고, <kbd>Ctrl F</kbd>, <kbd>Ctrl K</kbd>, <kbd>Space</kbd>를 눌러 보세요.",
  stats:[["개 파일","약 11초 만에 한 번 색인하면, 이후에는 키를 누를 때마다 0.3초 안에 전부 검색합니다.<sup>1</sup>"],["개 패널","탭마다, 36px 헤더 최대 6패널"],["","Windows 설치 프로그램 및 무설치 포터블 ZIP 지원."],["가지 키맵","Windows · Yazi · Total Commander 전환"],["개 언어","English, 中文(简/繁), 日本語, 한국어, Deutsch, Français"]],
  tour:["안내 비행","탐색기가 하는 모든 것. 그리고 늘 바랐던 것들까지.","스크롤해 보세요. 오른쪽 창은 WebAssembly로 실행되는 실제 OwlCommander 화면으로, 각 장을 직접 시연합니다. 언제든 클릭해서 써 볼 수 있어요."],
@@ -913,6 +964,7 @@ es:{name:"Español",short:"ES",title:"OwlCommander — ojos atentos para cada ar
  lead:"OwlCommander es un gestor de archivos para Windows renderizado por GPU y pensado para el teclado. Pestañas y hasta seis paneles, búsqueda en discos enteros mientras escribes, servidores SFTP y archivos ZIP que se abren como carpetas — disponible como instalador de Windows o ZIP portable sin instalación.",
  dl:"Descargar para Windows",dlsub:"v<span data-ver></span> · x64 · Setup .exe (<span data-size></span>)",tourBtn:"Probar en línea",
  trust:["Instalador o ZIP portable","Sin permisos de administrador","Sin cuenta","Hecho en Rust con NSH","Gratis para siempre"],
+ nshBuilt:["Construido con",""],
  hint:"↑ No es una captura: es la app real OwlCommander en NSH WebAssembly. Haz doble clic en carpetas, clic derecho o pulsa <kbd>Ctrl F</kbd>, <kbd>Ctrl K</kbd> o <kbd>Espacio</kbd>.",
  stats:[["archivos","indexados una vez en ~11 s. Después, cada pulsación busca en todos en menos de 0,3 s.<sup>1</sup>"],["paneles","por pestaña, con encabezados de 36 px"],["","instalador Windows Setup y ZIP portable disponibles."],["mapas de teclas","Windows, Yazi y Total Commander"],["idiomas","English, 中文 (简/繁), 日本語, 한국어, Deutsch, Français"]],
  tour:["Un vuelo guiado","Todo lo que hace el Explorador. Y lo que siempre quisiste que hiciera.","Sigue bajando. La ventana de la derecha es la interfaz real de OwlCommander ejecutándose en vivo con NSH WebAssembly. Haz clic en ella cuando quieras."],
@@ -948,6 +1000,7 @@ de:{name:"Deutsch",short:"DE",title:"OwlCommander — scharfe Augen für jede Da
  lead:"OwlCommander ist ein GPU-gerenderter Dateimanager für Windows, gemacht für die Tastatur. Tabs und bis zu sechs Bereiche, Suche über ganze Laufwerke, während du tippst, SFTP-Server und ZIP-Dateien, die sich wie Ordner öffnen — als Windows-Installer oder portables ZIP.",
  dl:"Für Windows herunterladen",dlsub:"v<span data-ver></span> · x64 · Setup .exe (<span data-size></span>)",tourBtn:"Online ausprobieren",
  trust:["Setup oder portables ZIP","Keine Adminrechte","Kein Konto","In Rust mit NSH gebaut","Dauerhaft kostenlos"],
+ nshBuilt:["Erstellt mit",""],
  hint:"↑ Kein Screenshot — hier läuft das echte OwlCommander in NSH WebAssembly: Ordner doppelklicken, Datei rechtsklicken, <kbd>Strg F</kbd>, <kbd>Strg K</kbd> oder <kbd>Leertaste</kbd> drücken.",
  stats:[["Dateien","einmal in ~11 s indiziert. Danach durchsucht jeder Tastendruck alle in unter 0,3 s.<sup>1</sup>"],["Bereiche","pro Tab, mit 36-px-Kopfzeilen"],["","Windows Setup oder portables ZIP verfügbar."],["Tastenbelegungen","Windows, Yazi und Total Commander"],["Sprachen","English, 中文 (简/繁), 日本語, 한국어, Deutsch, Français"]],
  tour:["Ein geführter Flug","Alles, was der Explorer kann. Und alles, was du dir immer von ihm gewünscht hast.","Scroll weiter. Das Fenster rechts ist die echte OwlCommander-Oberfläche live in NSH WebAssembly und spielt jedes Kapitel vor. Klick jederzeit hinein."],
@@ -983,6 +1036,7 @@ fr:{name:"Français",short:"FR",title:"OwlCommander — un regard perçant sur c
  lead:"OwlCommander est un gestionnaire de fichiers pour Windows rendu par le GPU et pensé pour le clavier. Onglets et jusqu’à six volets, recherche sur des disques entiers pendant la frappe, serveurs SFTP et fichiers ZIP qui s’ouvrent comme des dossiers — disponible en installateur Windows ou ZIP portable sans installation.",
  dl:"Télécharger pour Windows",dlsub:"v<span data-ver></span> · x64 · Setup .exe (<span data-size></span>)",tourBtn:"Essayer en ligne",
  trust:["Installateur ou ZIP portable","Sans droits administrateur","Sans compte","Conçu en Rust avec NSH","Gratuit pour toujours"],
+ nshBuilt:["Construit avec",""],
  hint:"↑ Ceci n’est pas une capture : c’est la véritable app OwlCommander en NSH WebAssembly. Double-cliquez sur les dossiers, clic droit ou <kbd>Ctrl F</kbd>, <kbd>Ctrl K</kbd>, <kbd>Espace</kbd>.",
  stats:[["fichiers","indexés une fois en ~11 s. Ensuite, chaque frappe les parcourt tous en moins de 0,3 s.<sup>1</sup>"],["volets","par onglet, avec en-têtes de 36 px"],["","installateur Windows Setup et ZIP portable disponibles."],["jeux de touches","Windows, Yazi et Total Commander"],["langues","English, 中文 (简/繁), 日本語, 한국어, Deutsch, Français"]],
  tour:["Un vol guidé","Tout ce que fait l’Explorateur. Puis tout ce que vous auriez aimé qu’il fasse.","Continuez à faire défiler. La fenêtre de droite est la véritable interface d’OwlCommander tournant en direct en NSH WebAssembly. Cliquez dedans quand vous voulez."],

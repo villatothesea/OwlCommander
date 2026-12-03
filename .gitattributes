@@ -1,8 +1,13 @@
-# Keep the marketing site and design mockups out of GitHub's language stats.
-Homepage/** linguist-documentation
-site/** linguist-documentation
-docs/**/*.html linguist-documentation
+# Language detection & binary handling for GitHub Linguist
+*.tsx linguist-detectable=true linguist-language=TypeScript
+*.ts linguist-detectable=true linguist-language=TypeScript
+*.rs linguist-detectable=true
+*.html linguist-detectable=true
+*.js linguist-detectable=true
 
-# Generated / build artifacts that Linguist would otherwise miscount.
-dist/** linguist-generated
-build-*.log linguist-generated
+# Exclude legacy/reference snapshots and binary assets from Linguist stats
+vendor/** linguist-vendored
+Homepage/js/i18n-data.js linguist-generated
+tools/*.exe binary
+tools/*.py linguist-vendored
+scripts/*.ps1 linguist-detectable=false
