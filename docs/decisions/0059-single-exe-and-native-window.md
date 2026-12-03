@@ -28,5 +28,5 @@ In `v0.2.00`, OwlCommander ships cleanly as two cooperating executables (`OwlCom
 
 ## Consequences
 
-- `v0.2.00` remains untouched as the stable release baseline on GitHub and Cloudflare Pages until `v0.2.01` completes all checks (`v0.3.00` waits for explicit user instruction).
+- `v0.2.00` remains untouched as the stable release baseline on GitHub and Cloudflare Pages until `v0.2.01` completes all checks (`v0.3.00` waits for explicit user instruction; see [v0.2.01 & v0.3.00 Product Roadmap](../plans/2026-12-03-v0.2.01-v0.3-roadmap.md)).
 - No code changes are introduced by this record alone; implementation begins once `v0.2.01` kicks off.
