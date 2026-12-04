@@ -90,10 +90,13 @@ setupCandidates.sort((a, b) => Number(b.exact) - Number(a.exact) || b.mtime - a.
 const setupRel = setupCandidates[0];
 
 // 2. Resolve Green Portable .zip
+const PORTABLE_ZIP_RE = /^OwlCommander-(.+?)(?:-windows-x64)?-portable\.zip$/i;
 const zipCandidates = [];
 if (existsSync(dist)) {
   for (const f of readdirSync(dist)) {
-    const m = /^OwlCommander-(.+)-windows-x64-portable\.zip$/i.exec(f);
+    // package-windows.ps1 writes OwlCommander-<ver>-portable.zip; older
+    // builds used OwlCommander-<ver>-windows-x64-portable.zip. Accept both.
+    const m = PORTABLE_ZIP_RE.exec(f);
     if (!m) continue;
     const p = join(dist, f);
     if (statSync(p).isFile()) {
