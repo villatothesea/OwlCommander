@@ -6,11 +6,18 @@ import {
   type ChecksumRowDto,
   type DiffLineDto,
   type OpenWithAppDto,
+  type RemoteConnectParams,
   type SearchHitDto,
   type SyncRowDto,
 } from "../backend";
 import { SvgIcon, type IconName } from "../icons";
-import { INITIAL_DIRS, joinPath } from "../mockFs";
+import {
+  defaultRemotePort,
+  INITIAL_DIRS,
+  joinPath,
+  REMOTE_SCHEMES,
+  type RemoteScheme,
+} from "../mockFs";
 import {
   activeDialog,
   activePaneId,
@@ -23,13 +30,18 @@ import {
   backendLive,
   bulkCreateItems,
   closeWorkspaceTab,
+  connectRemote,
+  connectToPeer,
+  copyPeerAddress,
   copyTextToClipboard,
   createDockGroup,
+  type DockGroupKind,
   createMockArchive,
   currentPath,
   defaultChecksumAlgo,
   defaultPackFormat,
   defaultSplitChunkMb,
+  disconnectPeer,
   dirs,
   drives,
   emptyRecycleBin,
@@ -40,14 +52,24 @@ import {
   invokeOpenWithApp,
   navigatePane,
   openSearchHitsInPane,
+  otherPaneId,
+  peerConnectBusy,
+  peerConnections,
+  peerError,
+  peerShare,
+  peerShareBusy,
   pushToast,
   refreshAllVisiblePanes,
   refreshPane,
+  refreshTailcatStatus,
   remoteBookmarks,
   saveEditedSnippet,
   saveRemoteBookmark,
   selectEntry,
   sortedEntries,
+  startPeerShare,
+  stopPeerShare,
+  tailcatAvailable,
   tokens,
   trashSelected,
   uiRadius,
@@ -100,7 +122,7 @@ function ModalFrame(props: {
           width: props.width ?? 640,
           height: props.height,
           maxHeight: 640,
-          borderRadius: uiRadius(10),
+          borderRadius: uiRadius(5),
           backgroundColor: tokens().bg,
           borderWidth: 1,
           borderColor: tokens().borderStrong,
@@ -191,17 +213,19 @@ function ModalBtn(props: {
   tooltip?: string;
   primary?: boolean;
   danger?: boolean;
+  testID?: string;
   onPress: () => void;
 }) {
   return (
     <View
+      testID={props.testID}
       onPress={props.onPress}
       role="button"
       tooltip={tip(t(props.tooltip ?? props.label))}
       hoverStyle={{ opacity: 0.9 }}
       style={{
         height: 30,
-        borderRadius: uiRadius(6),
+        borderRadius: uiRadius(5),
         paddingLeft: 12,
         paddingRight: 12,
         backgroundColor: props.danger
@@ -240,6 +264,8 @@ function FieldBox(props: {
   value: () => string;
   placeholder?: string;
   mono?: boolean;
+  masked?: boolean;
+  testID?: string;
   onChange: (v: string) => void;
 }) {
   return (
@@ -257,7 +283,7 @@ function FieldBox(props: {
       <View
         style={{
           height: 30,
-          borderRadius: uiRadius(6),
+          borderRadius: uiRadius(5),
           paddingLeft: 8,
           paddingRight: 8,
           backgroundColor: tokens().surface,
@@ -267,6 +293,8 @@ function FieldBox(props: {
         }}
       >
         <Input
+          testID={props.testID}
+          masked={props.masked}
           value={props.value()}
           placeholder={props.placeholder ? t(props.placeholder) : undefined}
           onChange={(e) => props.onChange(e.value)}
@@ -289,11 +317,14 @@ function ChipBtn(props: {
   label: string;
   tooltip?: string;
   active?: () => boolean;
+  testID?: string;
   onPress: () => void;
 }) {
   const isAct = () => props.active?.() ?? false;
   return (
     <View
+      testID={props.testID}
+      accessibilityValue={props.testID ? { text: isAct() ? "active" : "inactive" } : undefined}
       onPress={props.onPress}
       role="button"
       tooltip={tip(props.tooltip ? t(props.tooltip) : tf("Select {label}", { label: t(props.label) }))}
@@ -497,201 +528,553 @@ function SelectGroupDialog() {
   );
 }
 
-// 3. Remote / SFTP Dialog (Real OpenSSH test + bookmark persistence)
+// 3. Remote Connection Dialog (ADR 0063): Server (SFTP/FTP/FTPS/FTPES/WebDAV(S)/SMB)
+//    and Peer Transfer (tailcat share / connect). Passwords are session-only.
 function RemoteSftpDialog() {
   const isOpen = () => activeDialog()?.kind === "remoteSftp";
+  const tab = signal<"server" | "peer">("server");
+  const scheme = signal<RemoteScheme>("sftp");
   const label = signal("prod-web");
   const host = signal("10.0.4.18");
   const port = signal("22");
   const user = signal("prod-web");
+  const password = signal("");
   const keyPath = signal("");
   const rootPath = signal("/var/www/owl");
   const testStatus = signal<{ ok: boolean; msg: string } | null>(null);
   const testing = signal(false);
+  const connecting = signal(false);
+  const shareDir = signal("");
+  const shareRw = signal(false);
+  const peerAddress = signal("");
 
-  const buildUrl = () => {
-    const p = parseInt(port(), 10) || 22;
-    const rp = rootPath().startsWith("/") ? rootPath() : `/${rootPath()}`;
-    return `sftp://${user()}@${host()}${p !== 22 ? `:${p}` : ""}${rp}`;
+  const isSftp = () => scheme() === "sftp";
+  const schemeLabel = () =>
+    REMOTE_SCHEMES.find((s) => s.scheme === scheme())?.label ?? "SFTP";
+
+  /** Swap the port only while it still holds the previous scheme's default. */
+  const pickScheme = (next: RemoteScheme) => {
+    const prev = scheme();
+    if (prev === next) return;
+    const cur = parseInt(port(), 10);
+    if (!port().trim() || Number.isNaN(cur) || cur === defaultRemotePort(prev)) {
+      port.set(String(defaultRemotePort(next)));
+    }
+    scheme.set(next);
+    testStatus.set(null);
+  };
+
+  const params = (): RemoteConnectParams => ({
+    scheme: scheme(),
+    host: host().trim(),
+    port: parseInt(port(), 10) || defaultRemotePort(scheme()),
+    user: user().trim(),
+    remotePath: rootPath().trim() || "/",
+    keyPath: isSftp() ? keyPath().trim() || undefined : undefined,
+    password: isSftp() ? undefined : password() || undefined,
+  });
+
+  const validationError = (): string | null => {
+    if (!host().trim()) return t("Host is required");
+    if (isSftp() && !user().trim()) return t("SFTP requires a user name");
+    if (scheme() === "smb" && !rootPath().replace(/[\\/]/g, "").trim()) {
+      return t("SMB path must name a share (e.g. /share)");
+    }
+    return null;
   };
 
   const runTest = () => {
+    const invalid = validationError();
+    if (invalid) {
+      testStatus.set({ ok: false, msg: invalid });
+      return;
+    }
     if (!backendLive()) {
       testStatus.set({
         ok: true,
-        msg: `SSH-2.0-OpenSSH · Handshake OK (${user()}@${host()}:${port()})`,
+        msg: isSftp()
+          ? `SSH-2.0-OpenSSH · Handshake OK (${user()}@${host()}:${port()})`
+          : tf("{scheme} handshake OK ({host}:{port})", {
+              scheme: schemeLabel(),
+              host: host(),
+              port: port(),
+            }),
       });
       return;
     }
     testing.set(true);
     testStatus.set(null);
     backend
-      .testRemote({
-        host: host().trim(),
-        port: parseInt(port(), 10) || 22,
-        user: user().trim(),
-        remotePath: rootPath().trim() || "/",
-        keyPath: keyPath().trim() || undefined,
-      })
+      .testRemote(params())
       .then((res) => testStatus.set({ ok: true, msg: res.message }))
       .catch((err) => testStatus.set({ ok: false, msg: err.message }))
       .finally(() => testing.set(false));
   };
 
+  const runConnect = () => {
+    const invalid = validationError();
+    if (invalid) {
+      testStatus.set({ ok: false, msg: invalid });
+      return;
+    }
+    connecting.set(true);
+    const target = activePaneId();
+    connectRemote(params(), target)
+      .then((url) => {
+        password.set("");
+        pushToast(tf("Connecting {scheme}", { scheme: schemeLabel() }), url, "ok");
+        activeDialog.set(null);
+      })
+      .catch((err) => testStatus.set({ ok: false, msg: err.message }))
+      .finally(() => connecting.set(false));
+  };
+
+  const showPeer = () => {
+    tab.set("peer");
+    if (!shareDir()) shareDir.set(currentPath(activePaneState()));
+    refreshTailcatStatus();
+  };
+
   return (
     <ModalFrame
       open={isOpen}
-      title={() => "Remote SFTP Connection"}
+      title={() => t("Remote Connection")}
       icon="remote"
       iconColor={() => tokens().emerald}
-      width={620}
+      width={660}
       onClose={() => activeDialog.set(null)}
       footer={
         <View style={{ flexDirection: "row", gap: 8 }}>
-          <ModalBtn
-            label={testing() ? t("Testing...") : t("Test Connection")}
-            onPress={runTest}
-          />
-          <ModalBtn
-            label="Save Bookmark"
-            onPress={() => {
-              saveRemoteBookmark({
-                id: `rm-${Date.now()}`,
-                label: label().trim() || `${user()}@${host()}`,
-                host: host().trim(),
-                port: parseInt(port(), 10) || 22,
-                user: user().trim(),
-                remotePath: rootPath().trim() || "/",
-                keyPath: keyPath().trim(),
-              });
-              pushToast(t("Saved SFTP bookmark"), host(), "ok");
-            }}
-          />
-          <ModalBtn label="Cancel" onPress={() => activeDialog.set(null)} />
-          <ModalBtn
-            label="Connect SFTP"
-            primary
-            onPress={() => {
-              const url = buildUrl();
-              navigatePane(activePaneId(), url);
-              pushToast(t("Connecting SFTP"), url, "ok");
-              activeDialog.set(null);
-            }}
-          />
+          <If when={tab() === "server"}>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <ModalBtn
+                testID="remote-test"
+                label={testing() ? t("Testing...") : t("Test Connection")}
+                onPress={runTest}
+              />
+              <ModalBtn
+                testID="remote-save-bookmark"
+                label="Save Bookmark"
+                tooltip="Save host, port, user and path (never the password)"
+                onPress={() => {
+                  if (validationError()) {
+                    testStatus.set({ ok: false, msg: validationError()! });
+                    return;
+                  }
+                  saveRemoteBookmark({
+                    id: `rm-${Date.now()}`,
+                    label: label().trim() || `${user()}@${host()}`,
+                    host: host().trim(),
+                    port: parseInt(port(), 10) || defaultRemotePort(scheme()),
+                    user: user().trim(),
+                    remotePath: rootPath().trim() || "/",
+                    keyPath: isSftp() ? keyPath().trim() : "",
+                    scheme: scheme(),
+                  });
+                  pushToast(t("Saved remote bookmark"), host(), "ok");
+                }}
+              />
+              <ModalBtn label="Cancel" onPress={() => activeDialog.set(null)} />
+              <ModalBtn
+                testID="remote-connect"
+                label={
+                  connecting()
+                    ? t("Connecting...")
+                    : tf("Connect {scheme}", { scheme: schemeLabel() })
+                }
+                primary
+                onPress={runConnect}
+              />
+            </View>
+          </If>
+          <If when={tab() === "peer"}>
+            <ModalBtn label="Close" onPress={() => activeDialog.set(null)} />
+          </If>
         </View>
       }
     >
       <View style={{ padding: 14, gap: 12 }}>
-        <View style={{ gap: 6 }}>
-          <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
-            {tf("SAVED BOOKMARKS ({n})", { n: remoteBookmarks().length })}
-          </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            <Each of={remoteBookmarks()} key={(bm) => bm.id}>
-              {(bm) => (
-                <View
-                  onPress={() => {
-                    label.set(bm().label);
-                    host.set(bm().host);
-                    port.set(String(bm().port));
-                    user.set(bm().user);
-                    rootPath.set(bm().remotePath);
-                    keyPath.set(bm().keyPath);
-                    testStatus.set(null);
-                  }}
-                  role="button"
-                  tooltip={tip(tf("Load {label} bookmark", { label: bm().label }))}
-                  hoverStyle={{ backgroundColor: tokens().hover }}
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          <ChipBtn
+            label="Server"
+            testID="remote-tab-server"
+            tooltip="Connect to an SFTP, FTP, WebDAV or SMB server"
+            active={() => tab() === "server"}
+            onPress={() => tab.set("server")}
+          />
+          <ChipBtn
+            label="Peer Transfer"
+            testID="remote-tab-peer"
+            tooltip="Share a folder with, or connect to, another OwlCommander via tailcat"
+            active={() => tab() === "peer"}
+            onPress={showPeer}
+          />
+        </View>
+
+        <If when={tab() === "server"}>
+          <View style={{ gap: 12 }}>
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
+                {tf("SAVED BOOKMARKS ({n})", { n: remoteBookmarks().length })}
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <Each of={remoteBookmarks()} key={(bm) => bm.id}>
+                  {(bm) => (
+                    <View
+                      onPress={() => {
+                        const s = (bm().scheme || "sftp") as RemoteScheme;
+                        scheme.set(
+                          REMOTE_SCHEMES.some((x) => x.scheme === s) ? s : "sftp",
+                        );
+                        label.set(bm().label);
+                        host.set(bm().host);
+                        port.set(String(bm().port));
+                        user.set(bm().user);
+                        rootPath.set(bm().remotePath);
+                        keyPath.set(bm().keyPath);
+                        password.set("");
+                        testStatus.set(null);
+                      }}
+                      role="button"
+                      tooltip={tip(tf("Load {label} bookmark", { label: bm().label }))}
+                      hoverStyle={{ backgroundColor: tokens().hover }}
+                      style={{
+                        minWidth: 160,
+                        padding: 8,
+                        borderRadius: uiRadius(5),
+                        backgroundColor:
+                          host() === bm().host ? tokens().emeraldSoft : tokens().surface,
+                        borderWidth: 1,
+                        borderColor:
+                          host() === bm().host ? tokens().emeraldBorder : tokens().border,
+                        gap: 2,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Text
+                        style={{
+                          numberOfLines: 1,
+                          color: tokens().text,
+                          fontSize: 11,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {bm().label}
+                      </Text>
+                      <Text
+                        style={{
+                          numberOfLines: 1,
+                          color: tokens().muted,
+                          fontFamily: FONT_MONO,
+                          fontSize: 10,
+                        }}
+                      >
+                        {(bm().scheme || "sftp").toUpperCase()} · {bm().user}@{bm().host}:
+                        {bm().port}
+                      </Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
+                {t("PROTOCOL")}
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                <Each of={REMOTE_SCHEMES} key={(s) => s.scheme}>
+                  {(s) => (
+                    <ChipBtn
+                      label={s().label}
+                      testID={`remote-scheme-${s().scheme}`}
+                      tooltip={tf("Use {scheme} (default port {port})", {
+                        scheme: s().label,
+                        port: s().defaultPort,
+                      })}
+                      active={() => scheme() === s().scheme}
+                      onPress={() => pickScheme(s().scheme)}
+                    />
+                  )}
+                </Each>
+              </View>
+            </View>
+
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <FieldBox label="Label" value={() => label()} onChange={(v) => label.set(v)} />
+              <FieldBox
+                label="Host"
+                testID="remote-host"
+                value={() => host()}
+                mono
+                onChange={(v) => host.set(v)}
+              />
+              <View style={{ width: 80 }}>
+                <FieldBox
+                  label="Port"
+                  testID="remote-port"
+                  value={() => port()}
+                  mono
+                  onChange={(v) => port.set(v)}
+                />
+              </View>
+              <FieldBox
+                label="Username"
+                testID="remote-user"
+                value={() => user()}
+                placeholder={isSftp() ? undefined : "anonymous"}
+                mono
+                onChange={(v) => user.set(v)}
+              />
+            </View>
+
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <If when={isSftp()}>
+                <FieldBox
+                  label="Identity Key (-i, optional)"
+                  testID="remote-key"
+                  value={() => keyPath()}
+                  placeholder={t("C:\\Users\\...\\id_ed25519")}
+                  mono
+                  onChange={(v) => keyPath.set(v)}
+                />
+              </If>
+              <If when={!isSftp()}>
+                <FieldBox
+                  label="Password (this session only)"
+                  testID="remote-password"
+                  value={() => password()}
+                  masked
+                  onChange={(v) => password.set(v)}
+                />
+              </If>
+              <FieldBox
+                label={scheme() === "smb" ? "Share / Path" : "Remote Root Path"}
+                testID="remote-path"
+                value={() => rootPath()}
+                mono
+                onChange={(v) => rootPath.set(v)}
+              />
+            </View>
+
+            <Text testID="remote-auth-hint" style={{ color: tokens().faint, fontSize: 11 }}>
+              {isSftp()
+                ? t("Key-based auth via Windows OpenSSH; no password is stored.")
+                : scheme() === "smb"
+                  ? t("Leave user empty for guest / current Windows credentials. Opens as a UNC path.")
+                  : t("Passwords stay in memory for this session only and are never saved.")}
+            </Text>
+
+            <If when={Boolean(testStatus())}>
+              <View
+                style={{
+                  padding: 8,
+                  borderRadius: uiRadius(5),
+                  backgroundColor: testStatus()!.ok ? tokens().emeraldSoft : tokens().roseSoft,
+                  borderWidth: 1,
+                  borderColor: testStatus()!.ok ? tokens().emeraldBorder : tokens().roseBorder,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <SvgIcon
+                  name={testStatus()!.ok ? "check" : "alert"}
+                  size={14}
+                  color={testStatus()!.ok ? tokens().emerald : tokens().danger}
+                />
+                <Text
                   style={{
-                    minWidth: 160,
-                    padding: 8,
-                    backgroundColor:
-                      host() === bm().host ? tokens().emeraldSoft : tokens().surface,
-                    borderWidth: 1,
-                    borderColor:
-                      host() === bm().host ? tokens().emeraldBorder : tokens().border,
-                    gap: 2,
-                    cursor: "pointer",
+                    flex: 1,
+                    color: testStatus()!.ok ? tokens().emerald : tokens().danger,
+                    fontFamily: FONT_MONO,
+                    fontSize: 11,
                   }}
                 >
-                  <Text
-                    style={{
-                      numberOfLines: 1,
-                      color: tokens().text,
-                      fontSize: 11,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {bm().label}
-                  </Text>
-                  <Text
-                    style={{
-                      numberOfLines: 1,
-                      color: tokens().muted,
-                      fontFamily: FONT_MONO,
-                      fontSize: 10,
-                    }}
-                  >
-                    {bm().user}@{bm().host}:{bm().port}
-                  </Text>
-                </View>
-              )}
-            </Each>
+                  {testStatus()!.msg}
+                </Text>
+              </View>
+            </If>
           </View>
-        </View>
+        </If>
 
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <FieldBox label="Label" value={() => label()} onChange={(v) => label.set(v)} />
-          <FieldBox label="Host" value={() => host()} mono onChange={(v) => host.set(v)} />
-          <View style={{ width: 80 }}>
-            <FieldBox label="Port" value={() => port()} mono onChange={(v) => port.set(v)} />
-          </View>
-          <FieldBox label="Username" value={() => user()} mono onChange={(v) => user.set(v)} />
-        </View>
+        <If when={tab() === "peer"}>
+          <View testID="peer-transfer" style={{ gap: 12 }}>
+            <If when={tailcatAvailable() === false}>
+              <View
+                style={{
+                  padding: 8,
+                  borderRadius: uiRadius(5),
+                  backgroundColor: tokens().roseSoft,
+                  borderWidth: 1,
+                  borderColor: tokens().roseBorder,
+                }}
+              >
+                <Text style={{ color: tokens().danger, fontSize: 11 }}>
+                  {t("tailcat.exe not found. Place it in the tools folder next to OwlCommander.")}
+                </Text>
+              </View>
+            </If>
 
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          <FieldBox
-            label="Identity Key (-i, optional)"
-            value={() => keyPath()}
-            placeholder={t("C:\\Users\\...\\id_ed25519")}
-            mono
-            onChange={(v) => keyPath.set(v)}
-          />
-          <FieldBox
-            label="Remote Root Path"
-            value={() => rootPath()}
-            mono
-            onChange={(v) => rootPath.set(v)}
-          />
-        </View>
-
-        <If when={Boolean(testStatus())}>
-          <View
-            style={{
-              padding: 8,
-              backgroundColor: testStatus()!.ok ? tokens().emeraldSoft : tokens().roseSoft,
-              borderWidth: 1,
-              borderColor: testStatus()!.ok ? tokens().emeraldBorder : tokens().roseBorder,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <SvgIcon
-              name={testStatus()!.ok ? "check" : "alert"}
-              size={14}
-              color={testStatus()!.ok ? tokens().emerald : tokens().danger}
-            />
-            <Text
+            <View
               style={{
-                flex: 1,
-                color: testStatus()!.ok ? tokens().emerald : tokens().danger,
-                fontFamily: FONT_MONO,
-                fontSize: 11,
+                gap: 8,
+                padding: 10,
+                borderRadius: uiRadius(5),
+                borderWidth: 1,
+                borderColor: tokens().border,
               }}
             >
-              {testStatus()!.msg}
-            </Text>
+              <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
+                {t("SHARE A FOLDER")}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
+                <FieldBox
+                  label="Folder"
+                  testID="peer-share-dir"
+                  value={() => shareDir()}
+                  mono
+                  onChange={(v) => shareDir.set(v)}
+                />
+                <ModalBtn
+                  label="Use Current Folder"
+                  tooltip="Share the folder shown in the active pane"
+                  onPress={() => shareDir.set(currentPath(activePaneState()))}
+                />
+              </View>
+              <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
+                <ChipBtn
+                  label="Read-Only"
+                  testID="peer-share-ro"
+                  tooltip="Peers can browse and download only"
+                  active={() => !shareRw()}
+                  onPress={() => shareRw.set(false)}
+                />
+                <ChipBtn
+                  label="Read-Write"
+                  testID="peer-share-rw"
+                  tooltip="Peers can also upload, rename and delete"
+                  active={() => shareRw()}
+                  onPress={() => shareRw.set(true)}
+                />
+                <View style={{ flex: 1 }} />
+                <If when={!peerShare()}>
+                  <ModalBtn
+                    testID="peer-share-start"
+                    label={peerShareBusy() ? t("Starting...") : t("Start Sharing")}
+                    primary
+                    onPress={() => {
+                      startPeerShare(shareDir(), shareRw());
+                    }}
+                  />
+                </If>
+                <If when={Boolean(peerShare())}>
+                  <ModalBtn
+                    testID="peer-share-stop"
+                    label="Stop Sharing"
+                    danger
+                    onPress={() => {
+                      stopPeerShare();
+                    }}
+                  />
+                </If>
+              </View>
+              <If when={Boolean(peerShare())}>
+                <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                  <Text
+                    testID="peer-share-address"
+                    style={{
+                      flex: 1,
+                      numberOfLines: 1,
+                      color: tokens().emerald,
+                      fontFamily: FONT_MONO,
+                      fontSize: 11,
+                    }}
+                  >
+                    {peerShare()?.address ?? ""}
+                  </Text>
+                  <ModalBtn
+                    testID="peer-share-copy"
+                    label="Copy Address"
+                    tooltip="Copy the tc… address; anyone holding it can open this share"
+                    onPress={copyPeerAddress}
+                  />
+                </View>
+                <Text style={{ color: tokens().faint, fontSize: 11 }}>
+                  {tf("Sharing {dir} ({mode}). Treat the address like a password.", {
+                    dir: peerShare()?.dir ?? "",
+                    mode: peerShare()?.readWrite ? t("read-write") : t("read-only"),
+                  })}
+                </Text>
+              </If>
+            </View>
+
+            <View
+              style={{
+                gap: 8,
+                padding: 10,
+                borderRadius: uiRadius(5),
+                borderWidth: 1,
+                borderColor: tokens().border,
+              }}
+            >
+              <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
+                {t("CONNECT TO A PEER")}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
+                <FieldBox
+                  label="Peer Address"
+                  testID="peer-address"
+                  value={() => peerAddress()}
+                  placeholder="tc…"
+                  mono
+                  onChange={(v) => peerAddress.set(v)}
+                />
+                <ModalBtn
+                  testID="peer-connect"
+                  label={peerConnectBusy() ? t("Connecting...") : t("Connect to Peer")}
+                  primary
+                  tooltip="Open the peer's shared folder in the other pane"
+                  onPress={() => {
+                    connectToPeer(peerAddress());
+                  }}
+                />
+              </View>
+              <If when={Boolean(peerError())}>
+                <Text testID="peer-error" style={{ color: tokens().danger, fontSize: 11 }}>
+                  {peerError() ?? ""}
+                </Text>
+              </If>
+              <Each of={peerConnections()} key={(p) => String(p.id)}>
+                {(p) => (
+                  <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                    <Text
+                      style={{
+                        flex: 1,
+                        color: tokens().text,
+                        fontFamily: FONT_MONO,
+                        fontSize: 11,
+                      }}
+                    >
+                      {p().url}
+                    </Text>
+                    <ModalBtn
+                      label="Open"
+                      tooltip="Open this peer in the other pane"
+                      onPress={() => navigatePane(otherPaneId(), p().url)}
+                    />
+                    <ModalBtn
+                      testID={`peer-disconnect-${p().id}`}
+                      label="Disconnect"
+                      tooltip="Stop forwarding to this peer"
+                      onPress={() => {
+                        disconnectPeer(p().id);
+                      }}
+                    />
+                  </View>
+                )}
+              </Each>
+            </View>
           </View>
         </If>
       </View>
@@ -2310,7 +2693,7 @@ function OpenWithDialog() {
             onWheel={() => clearActiveTooltip()}
             style={{
               maxHeight: 280,
-              borderRadius: uiRadius(6),
+              borderRadius: uiRadius(5),
               borderWidth: 1,
               borderColor: tokens().border,
               backgroundColor: tokens().surface,
@@ -2380,7 +2763,7 @@ function OpenWithDialog() {
                       <View
                         style={{
                           height: 18,
-                          borderRadius: uiRadius(4),
+                          borderRadius: uiRadius(5),
                           paddingLeft: 6,
                           paddingRight: 6,
                           backgroundColor: tokens().blueSoft,
@@ -2439,8 +2822,8 @@ function DuplicateFinderDialog() {
         },
         {
           name: "owl-v0.1.0.zip",
-          path: "C:\\Users\\tx_vi\\Downloads\\owl-v0.1.0.zip",
-          dirPath: "C:\\Users\\tx_vi\\Downloads",
+          path: "C:\\Users\\demo\\Downloads\\owl-v0.1.0.zip",
+          dirPath: "C:\\Users\\demo\\Downloads",
           isDir: false,
           sizeBytes: 19293798,
           sizeLabel: "18.4 MB",
@@ -2592,30 +2975,77 @@ function NewDockGroupDialog() {
   };
   const groupName = signal("My Group");
   const color = signal("#2563eb");
+  /** Kind picked in the dialog; null = the kind the dialog was opened with. */
+  const pickedKind = signal<DockGroupKind | null>(null);
+  const kind = (): DockGroupKind => pickedKind() ?? data()?.groupKind ?? "file";
+  const close = () => {
+    pickedKind.set(null);
+    activeDialog.set(null);
+  };
+  const KINDS: { id: DockGroupKind; label: string; icon: IconName }[] = [
+    { id: "file", label: "Files", icon: "fileText" },
+    { id: "apps", label: "Apps", icon: "terminal" },
+  ];
 
   return (
     <ModalFrame
       open={() => Boolean(data())}
-      title={() => tf("New {tab} Group", { tab: data()?.tab ?? "" })}
+      title={() => t("New Quick Access Group")}
       icon="plus"
       width={420}
-      onClose={() => activeDialog.set(null)}
+      onClose={close}
       footer={
         <View style={{ flexDirection: "row", gap: 8 }}>
-          <ModalBtn label="Cancel" onPress={() => activeDialog.set(null)} />
+          <ModalBtn label="Cancel" onPress={close} />
           <ModalBtn
             label="Create Group"
             primary
             onPress={() => {
-              const d = data();
-              if (d) createDockGroup(d.tab, groupName(), color());
-              activeDialog.set(null);
+              if (data()) createDockGroup(kind(), groupName(), color());
+              close();
             }}
           />
         </View>
       }
     >
       <View style={{ padding: 14, gap: 12 }}>
+        <View style={{ gap: 6 }}>
+          <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
+            {t("GROUP TYPE")}
+          </Text>
+          <View style={{ flexDirection: "row", gap: 6 }}>
+            {KINDS.map((k) => {
+              const on = () => kind() === k.id;
+              return (
+                <View
+                  testID={`dock-group-kind-${k.id}`}
+                  accessibilityValue={{ text: on() ? "selected" : "none" }}
+                  onPress={() => pickedKind.set(k.id)}
+                  role="button"
+                  hoverStyle={{ backgroundColor: on() ? tokens().sel : tokens().hover }}
+                  style={{
+                    height: 28,
+                    paddingLeft: 10,
+                    paddingRight: 12,
+                    borderRadius: uiRadius(5),
+                    borderWidth: 1,
+                    borderColor: on() ? tokens().accent : tokens().border,
+                    backgroundColor: on() ? tokens().sel : "transparent",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    cursor: "pointer",
+                  }}
+                >
+                  <SvgIcon name={k.icon} size={13} color={on() ? tokens().accent : tokens().muted} />
+                  <Text style={{ color: on() ? tokens().text : tokens().muted, fontSize: 12, fontWeight: on() ? 600 : 400 }}>
+                    {t(k.label)}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
         <FieldBox
           label="Group Name"
           value={() => groupName()}

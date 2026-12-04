@@ -1,6 +1,6 @@
 import HelixMonoRegular from "../assets/fonts/HelixMono-Regular.ttf";
 
-export const FONT_SANS = '"Microsoft YaHei UI", "Segoe UI", sans-serif';
+export const FONT_SANS = '"Segoe UI", "Microsoft YaHei UI", sans-serif';
 export const FONT_MONO = `${HelixMonoRegular}, Consolas, monospace`;
 
 export const CJK_FONT_OPTIONS = [

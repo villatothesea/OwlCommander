@@ -39,8 +39,7 @@ import {
   quickLookOpen,
   redoEdit,
   refreshPane,
-  roundedCorners,
-  searchPopupOpen,
+  openSearchPopup,
   selectAllInActivePane,
   showBottomDock,
   showHidden,
@@ -65,7 +64,7 @@ function menuPopupStyle(width = 220) {
   return {
     width,
     padding: 4,
-    borderRadius: uiRadius(8),
+    borderRadius: uiRadius(5),
     backgroundColor: tokens().raised,
     borderWidth: 1,
     borderColor: tokens().borderStrong,
@@ -119,8 +118,9 @@ function GroupBtn(props: {
       }}
     >
       <SvgIcon
+        testID={`toolbar-icon-${props.label}`}
         name={props.icon}
-        size={15}
+        size={16}
         color={isActive() ? tokens().accent : tokens().iconFg}
       />
     </View>
@@ -128,7 +128,6 @@ function GroupBtn(props: {
 }
 
 function PillGroup(props: { children: JSX.Element | JSX.Element[] }) {
-  const isRounded = () => roundedCorners();
   return (
     <View
       style={{
@@ -140,7 +139,7 @@ function PillGroup(props: { children: JSX.Element | JSX.Element[] }) {
         paddingRight: 6,
         borderRadius: 0,
         backgroundColor: "transparent",
-        borderRightWidth: isRounded() ? 0 : 1,
+        borderRightWidth: 0,
         borderColor: tokens().border,
         flexShrink: 0,
       }}
@@ -155,10 +154,10 @@ export function Toolbar() {
   const canForward = () =>
     activePaneState().historyIndex < activePaneState().history.length - 1;
   const hasSelection = () => activePaneState().selectedNames.length > 0;
-  const isRounded = () => roundedCorners();
 
   return (
     <View
+      testID="app-toolbar"
       onMouseLeave={() => clearActiveTooltip()}
       style={{
         height: 38,
@@ -167,8 +166,9 @@ export function Toolbar() {
         paddingLeft: 8,
         paddingRight: 8,
         gap: 6,
-        backgroundColor: isRounded() ? tokens().surface : tokens().toolbar,
-        borderBottomWidth: isRounded() ? 0 : 1,
+        // Same scheme as Rounded mode in Square mode too (ADR 0068).
+        backgroundColor: tokens().surface,
+        borderBottomWidth: 0,
         borderColor: tokens().border,
       }}
     >
@@ -293,7 +293,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="newFile" size={14} color={tokens().blue} />
+            <SvgIcon name="newFile" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("New File")}</Text>
           </MenuItem>
           <MenuItem
@@ -301,7 +301,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="bulk" size={14} color={tokens().emerald} />
+            <SvgIcon name="bulk" size={16} color={tokens().emerald} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
               Bulk Create...
             </Text>
@@ -314,7 +314,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="symlink" size={14} color={tokens().muted} />
+            <SvgIcon name="symlink" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Symlink")}</Text>
           </MenuItem>
           <MenuItem
@@ -322,7 +322,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="copyPath" size={14} color={tokens().muted} />
+            <SvgIcon name="copyPath" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Hard Link")}</Text>
           </MenuItem>
           <MenuItem
@@ -330,7 +330,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="symlink" size={14} color={tokens().blue} />
+            <SvgIcon name="symlink" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
               Relative Symlink
             </Text>
@@ -360,7 +360,7 @@ export function Toolbar() {
                 cursor: "pointer",
               }}
             >
-              <SvgIcon name="symlink" size={14} color={tokens().iconFg} />
+              <SvgIcon name="symlink" size={16} color={tokens().iconFg} />
               <Text
                 style={{
                   color: tokens().text,
@@ -384,7 +384,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="open" size={14} color={tokens().accent} />
+            <SvgIcon name="open" size={16} color={tokens().accent} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Open")}</Text>
           </MenuItem>
           <MenuItem
@@ -392,7 +392,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="check" size={14} color={tokens().muted} />
+            <SvgIcon name="check" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Select all")}</Text>
             <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 10 }}>Ctrl+A</Text>
           </MenuItem>
@@ -401,7 +401,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="filter" size={14} color={tokens().muted} />
+            <SvgIcon name="filter" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Invert selection")}</Text>
           </MenuItem>
           <MenuItem
@@ -409,7 +409,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="plus" size={14} color={tokens().blue} />
+            <SvgIcon name="plus" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Select Group...")}</Text>
           </MenuItem>
           <MenuItem
@@ -417,7 +417,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="close" size={14} color={tokens().muted} />
+            <SvgIcon name="close" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Unselect Group...")}</Text>
           </MenuItem>
           <MenuItem
@@ -429,15 +429,15 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="copyPath" size={14} color={tokens().muted} />
+            <SvgIcon name="copyPath" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Copy Full Path")}</Text>
           </MenuItem>
           <MenuItem
-            onSelect={() => searchPopupOpen.set(true)}
+            onSelect={() => openSearchPopup()}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="search" size={14} color={tokens().accent} />
+            <SvgIcon name="search" size={16} color={tokens().accent} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Find Files...")}</Text>
             <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 10 }}>Ctrl+F</Text>
           </MenuItem>
@@ -446,7 +446,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="scan" size={14} color={tokens().amber} />
+            <SvgIcon name="scan" size={16} color={tokens().amber} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Find Duplicate Files...")}</Text>
           </MenuItem>
           <MenuSeparator
@@ -457,7 +457,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="extract" size={14} color={tokens().violet} />
+            <SvgIcon name="extract" size={16} color={tokens().violet} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Extract Zip...")}</Text>
           </MenuItem>
           <MenuItem
@@ -465,7 +465,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="zip" size={14} color={tokens().violet} />
+            <SvgIcon name="zip" size={16} color={tokens().violet} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Pack Files...")}</Text>
             <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 10 }}>Alt+F5</Text>
           </MenuItem>
@@ -474,7 +474,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="rename" size={14} color={tokens().blue} />
+            <SvgIcon name="rename" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Bulk Rename...")}</Text>
           </MenuItem>
           <MenuItem
@@ -482,7 +482,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="sync" size={14} color={tokens().emerald} />
+            <SvgIcon name="sync" size={16} color={tokens().emerald} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
               Synchronize Directories...
             </Text>
@@ -492,7 +492,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="compare" size={14} color={tokens().blue} />
+            <SvgIcon name="compare" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
               Compare Contents...
             </Text>
@@ -502,7 +502,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="checksum" size={14} color={tokens().emerald} />
+            <SvgIcon name="checksum" size={16} color={tokens().emerald} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
               Create Checksums...
             </Text>
@@ -512,7 +512,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="checksum" size={14} color={tokens().amber} />
+            <SvgIcon name="checksum" size={16} color={tokens().amber} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
               Verify Checksums...
             </Text>
@@ -522,7 +522,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="splitFile" size={14} color={tokens().muted} />
+            <SvgIcon name="splitFile" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Split File...")}</Text>
           </MenuItem>
           <MenuItem
@@ -554,7 +554,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="bulk" size={14} color={tokens().muted} />
+            <SvgIcon name="bulk" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Combine Files")}</Text>
           </MenuItem>
           <MenuItem
@@ -562,7 +562,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="fileText" size={14} color={tokens().muted} />
+            <SvgIcon name="fileText" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("View File")}</Text>
           </MenuItem>
           <MenuItem
@@ -570,7 +570,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="editFile" size={14} color={tokens().muted} />
+            <SvgIcon name="editFile" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Edit File")}</Text>
           </MenuItem>
           <MenuSeparator
@@ -581,7 +581,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="layoutEqualize" size={14} color={tokens().muted} />
+            <SvgIcon name="layoutEqualize" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Swap Panes")}</Text>
           </MenuItem>
           <MenuItem
@@ -589,7 +589,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="chevronRight" size={14} color={tokens().muted} />
+            <SvgIcon name="chevronRight" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
               Sync Active to Other Pane
             </Text>
@@ -599,7 +599,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="recycleBin" size={14} color={tokens().rose} />
+            <SvgIcon name="recycleBin" size={16} color={tokens().rose} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Recycle Bin")}</Text>
           </MenuItem>
           <MenuItem
@@ -608,7 +608,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().dangerSoft }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="emptyRecycle" size={14} color={tokens().danger} />
+            <SvgIcon name="emptyRecycle" size={16} color={tokens().danger} />
             <Text style={{ flex: 1, color: tokens().danger, fontSize: 12 }}>
               Empty Recycle Bin
             </Text>
@@ -621,7 +621,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="keymap" size={14} color={tokens().muted} />
+            <SvgIcon name="keymap" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Keymap")}</Text>
           </MenuItem>
         </Menu>
@@ -697,7 +697,7 @@ export function Toolbar() {
                 cursor: "pointer",
               }}
             >
-              <SvgIcon name="sort" size={15} color={tokens().iconFg} />
+              <SvgIcon name="sort" size={16} color={tokens().iconFg} />
             </View>
           }
         >
@@ -757,7 +757,7 @@ export function Toolbar() {
                 cursor: "pointer",
               }}
             >
-              <SvgIcon name="layout" size={15} color={tokens().iconFg} />
+              <SvgIcon name="layout" size={16} color={tokens().iconFg} />
             </View>
           }
         >
@@ -779,7 +779,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="splitLeft" size={14} color={tokens().blue} />
+            <SvgIcon name="splitLeft" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Add Pane Left")}</Text>
           </MenuItem>
           <MenuItem
@@ -788,7 +788,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="splitRight" size={14} color={tokens().blue} />
+            <SvgIcon name="splitRight" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Add Pane Right")}</Text>
           </MenuItem>
           <MenuItem
@@ -797,7 +797,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="splitUp" size={14} color={tokens().blue} />
+            <SvgIcon name="splitUp" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Add Pane Above")}</Text>
           </MenuItem>
           <MenuItem
@@ -806,7 +806,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="splitDown" size={14} color={tokens().blue} />
+            <SvgIcon name="splitDown" size={16} color={tokens().blue} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Add Pane Below")}</Text>
           </MenuItem>
           <MenuSeparator
@@ -818,7 +818,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().dangerSoft }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="paneClose" size={14} color={tokens().danger} />
+            <SvgIcon name="paneClose" size={16} color={tokens().danger} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Close Active Pane")}</Text>
           </MenuItem>
           <MenuItem
@@ -826,7 +826,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="layoutEqualize" size={14} color={tokens().muted} />
+            <SvgIcon name="layoutEqualize" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Equalize Panes")}</Text>
           </MenuItem>
           <MenuItem
@@ -835,7 +835,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="layout" size={14} color={tokens().muted} />
+            <SvgIcon name="layout" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Multi-Pane Split")}</Text>
           </MenuItem>
           <MenuSeparator
@@ -847,7 +847,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="panelLeft" size={14} color={tokens().muted} />
+            <SvgIcon name="panelLeft" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Side Dock")}</Text>
           </MenuItem>
           <MenuItem
@@ -856,7 +856,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="panelRight" size={14} color={tokens().muted} />
+            <SvgIcon name="panelRight" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Preview Dock")}</Text>
           </MenuItem>
           <MenuItem
@@ -865,7 +865,7 @@ export function Toolbar() {
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={menuRowStyle()}
           >
-            <SvgIcon name="panelBottom" size={14} color={tokens().muted} />
+            <SvgIcon name="panelBottom" size={16} color={tokens().muted} />
             <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Bottom Dock")}</Text>
           </MenuItem>
         </Menu>
@@ -903,7 +903,7 @@ export function Toolbar() {
 
       {/* Multi-Function Search Trigger Bar (Ctrl+F) */}
       <View
-        onPress={() => searchPopupOpen.set(true)}
+        onPress={() => openSearchPopup()}
         role="button"
         accessibilityLabel={t("Search Files (Ctrl+F)")}
         tooltip={tip(t("Multi-Function Search (Ctrl+F) — names, file contents, filters & duplicates"))}
@@ -911,7 +911,7 @@ export function Toolbar() {
         style={{
           width: 212,
           height: 27,
-          borderRadius: uiRadius(8),
+          borderRadius: uiRadius(5),
           flexDirection: "row",
           alignItems: "center",
           gap: 6,
@@ -919,11 +919,11 @@ export function Toolbar() {
           paddingRight: 6,
           backgroundColor: tokens().bg,
           borderWidth: 1,
-          borderColor: isRounded() ? tokens().border : tokens().borderStrong,
+          borderColor: tokens().border,
           cursor: "pointer",
         }}
       >
-        <SvgIcon name="search" size={14} color={isRounded() ? tokens().muted : tokens().accent} />
+        <SvgIcon name="search" size={16} color={tokens().muted} />
         <Text
           style={{
             flex: 1,
@@ -939,7 +939,7 @@ export function Toolbar() {
         <View
           style={{
             height: 18,
-            borderRadius: uiRadius(4),
+            borderRadius: uiRadius(5),
             paddingLeft: 5,
             paddingRight: 5,
             backgroundColor: tokens().neutralPillBg,
@@ -971,7 +971,7 @@ export function Toolbar() {
         hoverStyle={{ backgroundColor: tokens().hover, borderColor: tokens().borderStrong }}
         style={{
           height: 27,
-          borderRadius: uiRadius(8),
+          borderRadius: uiRadius(5),
           paddingLeft: 8,
           paddingRight: 8,
           backgroundColor: tokens().bg,

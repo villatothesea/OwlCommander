@@ -17,10 +17,12 @@ import {
   activePreview,
   activeSansFont,
   activeSelectedEntry,
+  cardSurfaceStyle,
   copyTextToClipboard,
   currentPath,
+  DOCK_CARD_INSET,
   entryFullPath,
-  getShellIconAccent,
+  inspectedProcess,
   navigatePane,
   openWithEntry,
   pinPreview,
@@ -32,7 +34,7 @@ import {
   tokens,
   uiRadius,
 } from "../state";
-import { badgePaletteForEntry } from "../theme";
+import { ProcessInspector } from "./SystemPanes";
 import { clearActiveTooltip, tip } from "./Tip";
 
 export function PreviewPane() {
@@ -41,106 +43,9 @@ export function PreviewPane() {
   const provider = () => detectProvider(path());
   const mdMode = signal<MarkdownViewMode>("rendered");
 
-  return (
-    <ContextMenu
-      style={{ flex: 1 }}
-      popupStyle={{
-        width: 212,
-        padding: 4,
-        borderRadius: uiRadius(8),
-        backgroundColor: tokens().raised,
-        borderWidth: 1,
-        borderColor: tokens().borderStrong,
-        boxShadow: "0 12px 32px rgba(0,0,0,0.28)",
-        gap: 1,
-      }}
-      trigger={
-        <View
-          onMouseLeave={() => clearActiveTooltip()}
-          style={{
-            flex: 1,
-            backgroundColor: tokens().surface,
-            borderRadius: uiRadius(12),
-            overflow: "hidden",
-          }}
-        >
-          {/* Inspector Header (Preview title + Pin / Close) */}
-          <View
-            testID="preview-pane-header"
-            style={{
-              height: 36,
-              flexShrink: 0,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingLeft: 10,
-              paddingRight: 6,
-              gap: 4,
-              backgroundColor: tokens().surface,
-              borderBottomWidth: 1,
-              borderColor: tokens().border,
-            }}
-          >
-            <Text
-              style={{
-                flex: 1,
-                numberOfLines: 1,
-                color: tokens().text,
-                fontFamily: activeSansFont(),
-                fontSize: 12,
-                fontWeight: 600,
-                textAlignVertical: "center",
-              }}
-            >
-              {t("Preview")}
-            </Text>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
-              <View
-                onPress={() => {
-                  pinPreview.update((v) => !v);
-                  schedulePersistSettings();
-                }}
-                role="button"
-                  tooltip={tip(t("Pin Preview"))}
-                hoverStyle={{ backgroundColor: tokens().hoverStrong }}
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: uiRadius(5),
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: pinPreview()
-                    ? tokens().accentSoft
-                    : "transparent",
-                  cursor: "pointer",
-                }}
-              >
-                <SvgIcon
-                  name="pin"
-                  size={14}
-                  color={pinPreview() ? tokens().accent : tokens().iconFg}
-                />
-              </View>
-              <View
-                onPress={() => showPreview.set(false)}
-                role="button"
-                  tooltip={tip(t("Close Preview"))}
-                hoverStyle={{ backgroundColor: tokens().hoverStrong }}
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: uiRadius(5),
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                }}
-              >
-                <SvgIcon name="winClose" size={14} color={tokens().iconFg} />
-              </View>
-            </View>
-          </View>
-
-          {/* PREVIEW & DETAILS */}
+  /** File / folder preview & details (the default Inspector content). */
+  const filePreview = () => (
+    <View style={{ flex: 1, minHeight: 0 }}>
           <If
             when={activeSelectedEntry()}
               else={
@@ -167,49 +72,39 @@ export function PreviewPane() {
             >
               {(entry) => {
                 const fullEntryPath = () => entryFullPath(path(), entry());
-                const badge = () =>
-                  badgePaletteForEntry(
-                    entry().kind,
-                    entry().extCategory,
-                    tokens(),
-                    {
-                      ext: entry().ext,
-                      tag: entry().tag,
-                      name: entry().name,
-                      iconAccent: getShellIconAccent(
-                        fullEntryPath(),
-                        entry().kind === "folder",
-                        32,
-                      ),
-                    },
-                  );
-
                 return (
-                  <View style={{ flex: 1, minHeight: 0, backgroundColor: tokens().bg }}>
+                  <View
+                    testID="preview-cards"
+                    style={{
+                      flex: 1,
+                      minHeight: 0,
+                      gap: 4,
+                      paddingTop: 4,
+                      paddingLeft: DOCK_CARD_INSET.left,
+                      paddingRight: DOCK_CARD_INSET.right,
+                      paddingBottom: DOCK_CARD_INSET.bottom,
+                      backgroundColor: tokens().surface,
+                    }}
+                  >
                     <Scroll
                       onScroll={() => clearActiveTooltip()}
                       onWheel={() => clearActiveTooltip()}
-                      style={{ flex: 1, backgroundColor: tokens().bg }}
-                      contentStyle={{ padding: 0, gap: 0 }}
+                      style={{ flex: 1 }}
+                      contentStyle={{ padding: 0, paddingBottom: 2, gap: 4 }}
                     >
-                      {/* Hero File Header */}
+                      {/* Hero File Header card (no colored side stripe) */}
                       <View
+                        testID="preview-hero-card"
+                        accessibilityValue={{ text: String(uiRadius(5)) }}
                         style={{
+                          ...cardSurfaceStyle(),
                           width: "100%",
                           flexDirection: "row",
-                          backgroundColor: tokens().bg,
-                          borderBottomWidth: 1,
-                          borderColor: tokens().border,
+                          overflow: "hidden",
                         }}
                       >
                         <View
-                          style={{
-                            width: 3,
-                            backgroundColor: badge().fg,
-                            flexShrink: 0,
-                          }}
-                        />
-                        <View
+                          testID="preview-hero-row"
                           style={{
                             flex: 1,
                             flexDirection: "row",
@@ -257,11 +152,14 @@ export function PreviewPane() {
                         </View>
                       </View>
 
-                      {/* Preview Content Section */}
+                      {/* Preview / Inspector card */}
                       <View
+                        testID="preview-content-card"
+                        accessibilityValue={{ text: String(uiRadius(5)) }}
                         style={{
+                          ...cardSurfaceStyle(),
                           width: "100%",
-                          backgroundColor: tokens().bg,
+                          overflow: "hidden",
                         }}
                       >
                           <View
@@ -509,15 +407,15 @@ export function PreviewPane() {
                         </View>
                     </Scroll>
 
-                    {/* Details Metadata Table docked flush to the bottom with zero gap */}
+                    {/* Details Metadata card, docked at the bottom */}
                     <View
                       testID="preview-metadata-table"
+                      accessibilityValue={{ text: String(uiRadius(5)) }}
                       style={{
+                        ...cardSurfaceStyle(),
                         width: "100%",
                         flexShrink: 0,
-                        borderTopWidth: 1,
-                        borderColor: tokens().border,
-                        backgroundColor: tokens().bg,
+                        overflow: "hidden",
                       }}
                     >
                       {[
@@ -592,6 +490,113 @@ export function PreviewPane() {
                 );
               }}
             </If>
+    </View>
+  );
+
+  return (
+    <ContextMenu
+      style={{ flex: 1 }}
+      popupStyle={{
+        width: 212,
+        padding: 4,
+        borderRadius: uiRadius(5),
+        backgroundColor: tokens().raised,
+        borderWidth: 1,
+        borderColor: tokens().borderStrong,
+        boxShadow: "0 12px 32px rgba(0,0,0,0.28)",
+        gap: 1,
+      }}
+      trigger={
+        <View
+          onMouseLeave={() => clearActiveTooltip()}
+          style={{
+            flex: 1,
+            backgroundColor: tokens().surface,
+            borderRadius: uiRadius(5),
+            overflow: "hidden",
+          }}
+        >
+          {/* Inspector Header (Preview title + Pin / Close) */}
+          <View
+            testID="preview-pane-header"
+            accessibilityDescription="no-divider"
+            style={{
+              height: 36,
+              flexShrink: 0,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingLeft: 10,
+              paddingRight: 6,
+              gap: 4,
+              // No bottom divider: like the LeftDock tab strip, the header sits directly on the
+              // dock surface and the cards below carry their own borders.
+              backgroundColor: tokens().surface,
+            }}
+          >
+            <Text
+              style={{
+                flex: 1,
+                numberOfLines: 1,
+                color: tokens().text,
+                fontFamily: activeSansFont(),
+                fontSize: 12,
+                fontWeight: 600,
+                textAlignVertical: "center",
+              }}
+            >
+              {t("Preview")}
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
+              <View
+                onPress={() => {
+                  pinPreview.update((v) => !v);
+                  schedulePersistSettings();
+                }}
+                role="button"
+                  tooltip={tip(t("Pin Preview"))}
+                hoverStyle={{ backgroundColor: tokens().hoverStrong }}
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: uiRadius(5),
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: pinPreview()
+                    ? tokens().accentSoft
+                    : "transparent",
+                  cursor: "pointer",
+                }}
+              >
+                <SvgIcon
+                  name="pin"
+                  size={14}
+                  color={pinPreview() ? tokens().accent : tokens().iconFg}
+                />
+              </View>
+              <View
+                onPress={() => showPreview.set(false)}
+                role="button"
+                  tooltip={tip(t("Close Preview"))}
+                hoverStyle={{ backgroundColor: tokens().hoverStrong }}
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: uiRadius(5),
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                <SvgIcon name="winClose" size={14} color={tokens().iconFg} />
+              </View>
+            </View>
+          </View>
+
+          {/* Task Manager pane active + a process selected: show it (ADR 0066) */}
+          <If when={inspectedProcess() !== null} else={filePreview()}>
+            <ProcessInspector process={() => inspectedProcess()!} />
+          </If>
         </View>
       }
     >

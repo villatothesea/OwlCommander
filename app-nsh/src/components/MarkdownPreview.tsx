@@ -348,7 +348,7 @@ export function MarkdownModeToggle(props: {
             }}
             style={{
               height: 16,
-              borderRadius: uiRadius(4),
+              borderRadius: uiRadius(5),
               paddingLeft: 6,
               paddingRight: 6,
               alignItems: "center",
@@ -471,7 +471,7 @@ export function MarkdownPreview(props: {
                   backgroundColor: tokens().surface,
                   borderLeftWidth: 3,
                   borderLeftColor: tokens().accent,
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                 }}
               >
                 {b.lines.map((ln) => (
@@ -494,7 +494,7 @@ export function MarkdownPreview(props: {
                   backgroundColor: tokens().surface,
                   borderWidth: 1,
                   borderColor: tokens().border,
-                  borderRadius: uiRadius(6),
+                  borderRadius: uiRadius(5),
                   overflow: "hidden",
                 }}
               >

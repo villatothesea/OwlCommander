@@ -340,7 +340,7 @@ export function ColorPalette(props: {
           style={{
             padding: 4,
             gap: 2,
-            borderRadius: uiRadius(6),
+            borderRadius: uiRadius(5),
             backgroundColor: tokens().surface,
             borderWidth: 1,
             borderColor: tokens().borderStrong,
@@ -359,7 +359,7 @@ export function ColorPalette(props: {
                 role="button"
                 hoverStyle={{ backgroundColor: tokens().hover }}
                 style={{
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                   paddingLeft: 6,
                   paddingRight: 6,
                   paddingTop: 4,
@@ -546,7 +546,7 @@ export function ColorPalette(props: {
           style={{
             padding: 6,
             gap: 6,
-            borderRadius: uiRadius(6),
+            borderRadius: uiRadius(5),
             backgroundColor: tokens().surface,
             borderWidth: 1,
             borderColor: tokens().borderStrong,
@@ -570,7 +570,7 @@ export function ColorPalette(props: {
               position: "relative",
               width: "100%",
               height: svFieldH,
-              borderRadius: uiRadius(4),
+              borderRadius: uiRadius(5),
               overflow: "hidden",
               borderWidth: 1,
               borderColor: tokens().borderStrong,
@@ -669,7 +669,7 @@ export function ColorPalette(props: {
                 flexDirection: "row",
                 borderWidth: 1,
                 borderColor: tokens().borderStrong,
-                borderRadius: uiRadius(3),
+                borderRadius: uiRadius(5),
                 overflow: "hidden",
                 flexShrink: 0,
               }}
@@ -727,7 +727,7 @@ export function ColorPalette(props: {
                     paddingRight: 3,
                     paddingTop: 0,
                     paddingBottom: 0,
-                    borderRadius: uiRadius(3),
+                    borderRadius: uiRadius(5),
                     backgroundColor: tokens().bg,
                     borderWidth: 1,
                     borderColor: tokens().borderStrong,
@@ -771,7 +771,7 @@ export function ColorPalette(props: {
                 paddingRight: 6,
                 paddingTop: 0,
                 paddingBottom: 0,
-                borderRadius: uiRadius(4),
+                borderRadius: uiRadius(5),
                 backgroundColor: tokens().bg,
                 borderWidth: 1,
                 borderColor: tokens().borderStrong,
@@ -789,7 +789,7 @@ export function ColorPalette(props: {
                 height: 24,
                 paddingLeft: 9,
                 paddingRight: 9,
-                borderRadius: uiRadius(4),
+                borderRadius: uiRadius(5),
                 backgroundColor: tokens().accent,
                 alignItems: "center",
                 justifyContent: "center",

@@ -1,6 +1,6 @@
-import { effect, keymap, mount, signal, View } from "nsh";
+import { effect, keymap, mount, setColorScheme, signal, View } from "nsh";
 import type { PressEvent } from "nsh";
-import { Application, currentWindow, Tray, Window } from "nsh/desktop";
+import { Application, currentWindow, displays, Tray, Window } from "nsh/desktop";
 import owlLogoPng from "./assets/owl-logo.png";
 import { backend } from "./src/backend";
 import { t } from "./src/lang";
@@ -20,8 +20,13 @@ import {
 } from "./src/components/Overlays";
 import { PreviewPane } from "./src/components/PreviewPane";
 import { StatusBar } from "./src/components/StatusBar";
-import { clearActiveTooltip, tip } from "./src/components/Tip";
-import { TitleBar } from "./src/components/TitleBar";
+import { clearActiveTooltip, CursorTooltipOverlay, tip } from "./src/components/Tip";
+import {
+  appDrawsCaptionButtons,
+  initialWindowPlacement,
+  MAIN_WINDOW_CHROME,
+  TitleBar,
+} from "./src/components/TitleBar";
 import { Toolbar } from "./src/components/Toolbar";
 import {
   activeDialog,
@@ -30,6 +35,7 @@ import {
   activePaneState,
   activeSelectedEntry,
   addWorkspaceTab,
+  beginStartup,
   bootstrapBackend,
   bottomDockHeight,
   bottomDockTab,
@@ -57,8 +63,14 @@ import {
   resetPreviewWidth,
   resetSidebarWidth,
   resetSplitRatio,
-  roundedCorners,
+  cardStyleSignature,
+  DOCK_CARD_INSET,
+  DOCK_OUTER_PADDING,
+  dockHandleGeometry,
+  nativeAppearance,
+  resolvedNativeAppearance,
   searchPopupOpen,
+  toggleSearchPopup,
   selectAllInActivePane,
   settingsOpen,
   setWindowViewport,
@@ -76,6 +88,8 @@ import {
   updateDrag,
   updateOwlPointer,
   updatePane,
+  startupReady,
+  studioCardShadow,
   windowMaximized,
   type PaneLayoutNode,
 } from "./src/state";
@@ -233,18 +247,27 @@ function DockResizeHandle(props: {
   active: () => boolean;
   tooltip: string;
   testID?: string;
-  gapMode?: () => boolean;
+  /**
+   * Dock gap handle: transparent inset the neighbour before (`lead`) / after (`trail`) already
+   * adds to the visible gap. Same geometry in Rounded and Square modes. Omitted = 1px divider
+   * between split center panes.
+   */
+  gap?: { lead: number; trail: number };
   scale?: () => number;
   onStartDrag: (e: PressEvent) => void;
   onDoubleClick: () => void;
 }) {
   const isHoriz = props.axis === "horizontal";
-  const isGap = () => props.gapMode?.() ?? false;
+  const isGap = () => props.gap !== undefined;
+  const geometry = () =>
+    props.gap
+      ? dockHandleGeometry(props.gap.lead, props.gap.trail)
+      : { thickness: 1, lineOffset: 0 };
   const scale = () => props.scale?.() ?? 1;
   const hovered = signal(false);
   const thickness = () => {
     if (scale() <= 0.05) return 0;
-    return isGap() ? 6 : 1;
+    return geometry().thickness;
   };
   const showAccent = () => props.active() || hovered();
   return (
@@ -268,8 +291,7 @@ function DockResizeHandle(props: {
         opacity: scale(),
         pointerEvents: scale() >= 0.95 ? "auto" : "none",
         backgroundColor: "transparent",
-        alignItems: "center",
-        justifyContent: "center",
+        position: "relative",
         cursor: isHoriz ? "ew-resize" : "ns-resize",
         flexShrink: 0,
       }}
@@ -277,8 +299,10 @@ function DockResizeHandle(props: {
       <View
         testID={props.testID ? `${props.testID}-line` : undefined}
         style={{
-          width: isHoriz ? 1 : "100%",
-          height: isHoriz ? "100%" : 1,
+          position: "absolute",
+          ...(isHoriz
+            ? { left: geometry().lineOffset, top: 0, bottom: 0, width: 1 }
+            : { top: geometry().lineOffset, left: 0, right: 0, height: 1 }),
           backgroundColor: showAccent()
             ? tokens().accent
             : isGap()
@@ -341,6 +365,7 @@ function PaneTreeView(props: { node: () => PaneLayoutNode }) {
 
           <DockResizeHandle
             axis={splitNode().dir === "h" ? "horizontal" : "vertical"}
+            testID={`split-resize-handle-${splitNode().id}`}
             active={isDraggingThis}
             tooltip={t("Drag to resize panes · Double-click to equalize")}
             onStartDrag={(e) => {
@@ -395,6 +420,19 @@ function OwlCommanderApp() {
     );
   };
 
+  // Host appearance follows OwlCommander's resolved theme (not the OS theme), so the native
+  // Windows 11 caption buttons draw light glyphs on dark chrome and dark ones on light chrome.
+  effect(() => {
+    const scheme = resolvedNativeAppearance();
+    if (nativeAppearance() === scheme) return;
+    try {
+      setColorScheme(scheme);
+      nativeAppearance.set(scheme);
+    } catch (err) {
+      console.warn("[appearance] setColorScheme failed", err);
+    }
+  });
+
   // Never allow quickLookOpen to remain stale true when selection becomes empty
   effect(() => {
     if (quickLookOpen() && !activeSelectedEntry()) {
@@ -413,7 +451,7 @@ function OwlCommanderApp() {
     },
     "mod+f": () => {
       clearActiveTooltip();
-      searchPopupOpen.update((v) => !v);
+      toggleSearchPopup();
     },
     "/": () =>
       updatePane(activePaneId(), (p) => ({ ...p, filterOpen: true })),
@@ -478,17 +516,14 @@ function OwlCommanderApp() {
     { when: "notEditing", overFocused: "pointer" },
   );
 
-  const isRounded = () => roundedCorners();
   const leftProgress = usePanelSlide(showSidebar, 230, 200);
   const rightProgress = usePanelSlide(showPreview, 230, 200);
   const bottomProgress = usePanelSlide(showBottomDock, 230, 200);
-  const studioCardShadow = () =>
-    tokens().dark
-      ? "0 2px 12px rgba(0,0,0,0.32)"
-      : "0 1px 6px rgba(0,0,0,0.05)";
 
   return (
     <View
+      testID="owl-app-root"
+      accessibilityValue={{ text: nativeAppearance() ?? "unset" }}
       onLayout={(e) =>
         setWindowViewport(e.bounds.size.width, e.bounds.size.height)
       }
@@ -518,7 +553,7 @@ function OwlCommanderApp() {
         height: "100%",
         position: "relative",
         overflow: "hidden",
-        backgroundColor: isRounded() ? tokens().surface : tokens().bg,
+        backgroundColor: tokens().surface,
         borderWidth: 1,
         borderColor: tokens().borderStrong,
       }}
@@ -531,15 +566,16 @@ function OwlCommanderApp() {
           flex: 1,
           minHeight: 0,
           flexDirection: "column",
-          padding: isRounded() ? 6 : 0,
-          backgroundColor: isRounded() ? tokens().surface : tokens().bg,
+          // Square mode keeps every gap/padding/border; only radius and shadow change.
+          padding: DOCK_OUTER_PADDING,
+          backgroundColor: tokens().surface,
         }}
       >
         <View style={{ flex: 1, minHeight: 220, flexDirection: "row" }}>
           <If when={leftProgress() > 0}>
             <View
               testID="left-dock-container"
-              accessibilityValue={{ text: String(uiRadius(12)) }}
+              accessibilityValue={{ text: String(uiRadius(5)) }}
               style={{
                 width: Math.round(sidebarWidth() * leftProgress()),
                 height: "100%",
@@ -547,19 +583,18 @@ function OwlCommanderApp() {
                 overflow: "hidden",
                 pointerEvents: showSidebar() ? "auto" : "none",
                 backgroundColor: tokens().surface,
-                borderRadius: uiRadius(12),
-                borderWidth: isRounded() && leftProgress() > 0.05 ? 1 : 0,
-                borderColor: isRounded() ? tokens().border : "transparent",
-                boxShadow:
-                  isRounded() && leftProgress() > 0.15
-                    ? studioCardShadow()
-                    : undefined,
+                borderRadius: uiRadius(5),
+                // No outer border/shadow: the dock's own section cards carry the edges. 1px top
+                // padding keeps the header aligned with the bordered center pane's content; the
+                // bottom runs to the row edge so cards end on the shared baseline (see center).
+                paddingTop: 1,
               }}
             >
               <View
                 style={{
                   width: sidebarWidth(),
-                  height: "100%",
+                  flex: 1,
+                  minHeight: 0,
                   opacity: Math.min(1, leftProgress() * 1.25),
                   transform:
                     leftProgress() >= 0.999
@@ -573,7 +608,7 @@ function OwlCommanderApp() {
             <DockResizeHandle
               axis="horizontal"
               testID="sidebar-resize-handle"
-              gapMode={isRounded}
+              gap={{ lead: DOCK_CARD_INSET.right, trail: 0 }}
               scale={leftProgress}
               active={() => activeDrag()?.kind === "sidebar"}
               tooltip={t("Drag to resize Side Dock · Double-click to restore")}
@@ -591,7 +626,8 @@ function OwlCommanderApp() {
           {/* Center Panes Container */}
           <View
             testID="center-panes-container"
-            accessibilityValue={{ text: String(uiRadius(12)) }}
+            accessibilityValue={{ text: String(uiRadius(5)) }}
+            accessibilityDescription={cardStyleSignature()}
             style={{
               flex: 1,
               minWidth: 260,
@@ -599,10 +635,11 @@ function OwlCommanderApp() {
               flexDirection: "row",
               backgroundColor: tokens().bg,
               overflow: "hidden",
-              borderRadius: uiRadius(12),
-              borderWidth: isRounded() ? 1 : 0,
-              borderColor: isRounded() ? tokens().border : "transparent",
-              boxShadow: isRounded() ? studioCardShadow() : undefined,
+              marginBottom: DOCK_CARD_INSET.bottom,
+              borderRadius: uiRadius(5),
+              borderWidth: 1,
+              borderColor: tokens().border,
+              boxShadow: studioCardShadow(),
             }}
           >
             <If
@@ -617,7 +654,7 @@ function OwlCommanderApp() {
             <DockResizeHandle
               axis="horizontal"
               testID="preview-resize-handle"
-              gapMode={isRounded}
+              gap={{ lead: 0, trail: DOCK_CARD_INSET.left }}
               scale={rightProgress}
               active={() => activeDrag()?.kind === "preview"}
               tooltip={t("Drag to resize Preview Dock · Double-click to restore")}
@@ -632,7 +669,7 @@ function OwlCommanderApp() {
             />
             <View
               testID="right-dock-container"
-              accessibilityValue={{ text: String(uiRadius(12)) }}
+              accessibilityValue={{ text: String(uiRadius(5)) }}
               style={{
                 width: Math.round(previewWidth() * rightProgress()),
                 height: "100%",
@@ -640,19 +677,16 @@ function OwlCommanderApp() {
                 overflow: "hidden",
                 pointerEvents: showPreview() ? "auto" : "none",
                 backgroundColor: tokens().surface,
-                borderRadius: uiRadius(12),
-                borderWidth: isRounded() && rightProgress() > 0.05 ? 1 : 0,
-                borderColor: isRounded() ? tokens().border : "transparent",
-                boxShadow:
-                  isRounded() && rightProgress() > 0.15
-                    ? studioCardShadow()
-                    : undefined,
+                borderRadius: uiRadius(5),
+                // Mirrors the LeftDock container (no outer border, 1px top alignment padding).
+                paddingTop: 1,
               }}
             >
               <View
                 style={{
                   width: previewWidth(),
-                  height: "100%",
+                  flex: 1,
+                  minHeight: 0,
                   opacity: Math.min(1, rightProgress() * 1.25),
                   transform:
                     rightProgress() >= 0.999
@@ -670,7 +704,7 @@ function OwlCommanderApp() {
           <DockResizeHandle
             axis="vertical"
             testID="bottom-resize-handle"
-            gapMode={isRounded}
+            gap={{ lead: DOCK_CARD_INSET.bottom, trail: 0 }}
             scale={bottomProgress}
             active={() => activeDrag()?.kind === "bottom"}
             tooltip={t("Drag to resize Bottom Dock · Double-click to restore")}
@@ -685,7 +719,7 @@ function OwlCommanderApp() {
           />
           <View
             testID="bottom-dock-container"
-            accessibilityValue={{ text: String(uiRadius(12)) }}
+            accessibilityValue={{ text: String(uiRadius(5)) }}
             style={{
               height: Math.round(bottomDockHeight() * bottomProgress()),
               width: "100%",
@@ -693,13 +727,10 @@ function OwlCommanderApp() {
               overflow: "hidden",
               pointerEvents: showBottomDock() ? "auto" : "none",
               backgroundColor: tokens().surface,
-              borderRadius: uiRadius(12),
-              borderWidth: isRounded() && bottomProgress() > 0.05 ? 1 : 0,
-              borderColor: isRounded() ? tokens().border : "transparent",
-              boxShadow:
-                isRounded() && bottomProgress() > 0.15
-                  ? studioCardShadow()
-                  : undefined,
+              borderRadius: uiRadius(5),
+              borderWidth: bottomProgress() > 0.05 ? 1 : 0,
+              borderColor: tokens().border,
+              boxShadow: bottomProgress() > 0.15 ? studioCardShadow() : undefined,
             }}
           >
             <View
@@ -721,7 +752,9 @@ function OwlCommanderApp() {
 
       <StatusBar />
 
-      {/* Frameless Window Edge Resize Hit Strips */}
+      {/* Edge resize strips: only for a frameless host (no system caption buttons). A hidden
+          title bar keeps WS_THICKFRAME, so Windows resizes natively from every edge. */}
+      <If when={appDrawsCaptionButtons()}>
       <View
         desktop={{ windowResize: "left" }}
         style={{ position: "absolute", top: 6, bottom: 6, left: 0, width: 4 }}
@@ -742,6 +775,7 @@ function OwlCommanderApp() {
         desktop={{ windowResize: "bottomRight" }}
         style={{ position: "absolute", right: 0, bottom: 0, width: 8, height: 8 }}
       />
+      </If>
 
       <OwlCompanionOverlay />
       <MultiSearchOverlay />
@@ -751,21 +785,30 @@ function OwlCommanderApp() {
       <KeymapHelpOverlay />
       <NewItemOverlay />
       <ToolDialogsLayer />
+      <CursorTooltipOverlay />
       <ToastLayer />
     </View>
   );
 }
 
 function Root() {
+  let placement = initialWindowPlacement(null);
+  try {
+    placement = initialWindowPlacement(displays());
+  } catch {}
   return (
     <Window
       id="main"
       title="OwlCommander"
-      defaultSize={{ width: 1440, height: 900 }}
+      // Desktop: stays closed until the saved session is applied (<= STARTUP_READY_TIMEOUT_MS),
+      // so the first frame never shows MockFs placeholder tabs. Tests / web: open at once.
+      open={startupReady()}
+      defaultMode="maximized"
+      defaultSize={placement.size}
       minSize={{ width: 1020, height: 640 }}
-      defaultPosition="center"
-      restoreBounds
-      frame="none"
+      defaultPosition={placement.position}
+      // Hidden (not removed) title bar: DWM transitions + native caption buttons (ADR 0060 §4).
+      {...MAIN_WINDOW_CHROME}
       resizable
       minimizable
       maximizable
@@ -779,4 +822,6 @@ function Root() {
   );
 }
 
+// Kick off the backend before the window exists; `startupReady` gates its opening.
+beginStartup().catch(() => {});
 mount(Root);

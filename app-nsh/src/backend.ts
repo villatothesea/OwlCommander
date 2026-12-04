@@ -125,6 +125,209 @@ export interface DiffLineDto {
   right: string;
 }
 
+/** `sys.telemetry` (decision 0062). Disk rates are `null` without perf counters. */
+export interface SysTelemetryDto {
+  cpuPercent: number;
+  cpuCount: number;
+  memUsedBytes: number;
+  memTotalBytes: number;
+  memPercent: number;
+  diskReadBps: number | null;
+  diskWriteBps: number | null;
+  netRxBps: number;
+  netTxBps: number;
+  sampleMs: number;
+}
+
+/** One row of `sys.processes`. */
+export interface ProcessDto {
+  pid: number;
+  ppid: number;
+  name: string;
+  exePath?: string | null;
+  exeDir?: string | null;
+  threads: number;
+  workingSetBytes: number;
+  workingSetLabel: string;
+  /** Commit charge (`PrivateUsage`); null when unavailable. */
+  privateBytes?: number | null;
+  /** Process start time (Unix ms); null when unknown. */
+  startedMs?: number | null;
+  createdTicks?: number;
+  cpuPercent: number;
+  accessible: boolean;
+  critical: boolean;
+}
+
+/** `sys.kill_process { tree: true }` result. */
+export interface KillTreeResultDto {
+  pid: number;
+  tree: true;
+  killed: { pid: number; name: string }[];
+  skipped: { pid: number; name: string; reason: string }[];
+  failed: { pid: number; name: string }[];
+}
+
+/** `sys.elevation_status` (decision 0064). */
+export interface ElevationStatusDto {
+  elevated: boolean;
+  workerAvailable: boolean;
+  workerConnected: boolean;
+  declined: boolean;
+  workerPath?: string | null;
+  lastError?: string | null;
+}
+
+export type DiskScanMethod = "ntfs-mft" | "fast-scan";
+
+/** Node of the `sys.disk_scan_start` treemap tree. */
+export interface DiskScanNodeDto {
+  name: string;
+  path: string;
+  isDir: boolean;
+  sizeBytes: number;
+  sizeLabel: string;
+  /** On-disk allocation (exact for MFT, cluster-rounded estimate otherwise). */
+  allocatedBytes?: number;
+  allocatedLabel?: string;
+  files?: number;
+  dirs?: number;
+  hasChildren?: boolean;
+  aggregate?: boolean;
+  /** `null` when beyond the returned depth (re-scan to drill further). */
+  children?: DiskScanNodeDto[] | null;
+}
+
+export interface DiskScanResultDto {
+  scanId: string;
+  root: string;
+  totalBytes: number;
+  files: number;
+  dirs: number;
+  deniedDirs: number;
+  elapsedMs: number;
+  cancelled: boolean;
+  method?: DiskScanMethod;
+  logicalBytes?: number;
+  allocatedBytes?: number;
+  allocatedEstimated?: boolean;
+  totalFiles?: number;
+  totalDirs?: number;
+  skipped?: number;
+  fallbackReason?: string | null;
+  elevated?: boolean;
+  fromCache?: boolean;
+  volumeRoot?: string;
+  /** Bridge stage timers in ms (ADR 0069); keys depend on the path taken. */
+  timings?: DiskScanTimingsDto;
+  tree: DiskScanNodeDto;
+}
+
+/** `sys.disk_scan_start` stage timers (ADR 0069). */
+export interface DiskScanTimingsDto {
+  cacheHit?: boolean;
+  elevateMs?: number;
+  openVolumeMs?: number;
+  mftReadIoMs?: number;
+  mftReadWaitMs?: number;
+  mftDecodeCpuMs?: number;
+  mftReadDecodeMs?: number;
+  walkMs?: number;
+  treeBuildMs?: number;
+  scanMs?: number;
+  replyMs?: number;
+  ipcSerializeMs?: number;
+  replyBytes?: number;
+  workers?: number;
+  mftBytes?: number;
+  totalMs?: number;
+}
+
+export interface DiskScanProgressDto {
+  scanId: string;
+  files: number;
+  dirs: number;
+  bytes: number;
+  elapsedMs: number;
+  current: string;
+  done?: boolean;
+  method?: DiskScanMethod;
+  allocatedBytes?: number;
+  skipped?: number;
+  recordsRead?: number;
+  records?: number;
+}
+
+/** One indexed root reported by `search.index_status` (decision 0061). */
+export interface SearchIndexVolumeDto {
+  root: string;
+  mode: "mft-usn" | "fast-scan";
+  entries: number;
+  lastScanMs: number;
+  builtAt: number;
+  deniedDirs: number;
+  fallbackReason?: string | null;
+  journalId?: number;
+  nextUsn?: number;
+  usnNote?: string | null;
+}
+
+/** `search.index_status` result and `search.index_status` push event. */
+export interface SearchIndexStatusDto {
+  state: "empty" | "indexing" | "ready";
+  mode: "none" | "mft-usn" | "fast-scan" | "mixed";
+  entries: number;
+  lastScanMs: number;
+  volumes: SearchIndexVolumeDto[];
+  indexDir: string;
+  building: boolean;
+  progress?: { root: string; indexed: number; elapsedMs: number } | null;
+  lastQueryMs?: number | null;
+  lastQuerySource?: "index" | "walk" | null;
+  lastError?: string | null;
+  /** Background warm-up enabled (`OWL_SEARCH_AUTO_INDEX`). */
+  autoIndex?: boolean;
+  /** The running build is a low-priority warm-up. */
+  warming?: boolean;
+}
+
+/** `search.index_progress` push event. */
+export interface SearchIndexProgressDto {
+  root: string;
+  indexed: number;
+  elapsedMs: number;
+}
+
+/** `search.progress` event (ADR 0066): throttled live counters of a running search / dupes task. */
+export interface SearchProgressDto {
+  taskId: string;
+  /** `walk` (name walk), `content` (byte scan), `hash` (duplicate hashing). */
+  phase: string;
+  dirs: number;
+  files: number;
+  hits: number;
+  /** Known number of candidates (index-backed content search, hashing), else null. */
+  total?: number | null;
+  /** Path being scanned when the event was sent. */
+  current: string;
+  elapsedMs: number;
+  done: boolean;
+}
+
+/** `search.run` result; `source`/`elapsedMs` say whether the index answered. */
+export interface SearchRunResult {
+  hits: SearchHitDto[];
+  truncated: boolean;
+  taskId?: string;
+  source?: "index" | "walk";
+  indexMode?: string;
+  elapsedMs?: number;
+  /** Content search over index candidates: how many files were eligible. */
+  candidates?: number | null;
+  /** The bridge started warming this (unindexed) scope in the background. */
+  warming?: boolean;
+}
+
 export interface SearchHitDto {
   name: string;
   path: string;
@@ -146,6 +349,42 @@ export interface RemoteBookmarkDto {
   user: string;
   remotePath: string;
   keyPath: string;
+  /** sftp | ftp | ftps | ftpes | webdav | webdavs | smb; absent = sftp.
+   *  Bookmarks never carry a password (ADR 0063). */
+  scheme?: string;
+}
+
+/** Remote connection parameters; `password` is session-only and never saved. */
+export interface RemoteConnectParams {
+  scheme: string;
+  host: string;
+  port: number;
+  user: string;
+  remotePath: string;
+  keyPath?: string;
+  password?: string;
+}
+
+export interface TailcatShareDto {
+  id: number;
+  address: string;
+  dir: string;
+  readWrite: boolean;
+  running?: boolean;
+}
+
+export interface TailcatPeerDto {
+  id: number;
+  port: number;
+  url: string;
+  running?: boolean;
+}
+
+export interface TailcatStatusDto {
+  available: boolean;
+  path: string | null;
+  searched: string[];
+  sessions: { shares: TailcatShareDto[]; peers: TailcatPeerDto[] };
 }
 
 export interface TaskUpdateDto {
@@ -352,10 +591,6 @@ export function candidateBridgePaths(execPathOverride?: string): string[] {
     }
   }
   out.push("owl-bridge.exe");
-  out.push("D:\\Programs\\OwlCommander\\owl-bridge.exe");
-  out.push("D:\\MyWords\\VibeCoding\\DuckCommander\\app-nsh\\bin\\owl-bridge.exe");
-  out.push("D:\\MyWords\\VibeCoding\\DuckCommander\\target\\release\\owl-bridge.exe");
-  out.push("D:\\MyWords\\VibeCoding\\DuckCommander\\target\\debug\\owl-bridge.exe");
   return [...new Set(out)];
 }
 
@@ -366,12 +601,71 @@ export function candidateIconPaths(): string[] {
     out.push(`${appDir}\\assets\\owl-logo.ico`);
     out.push(`${appDir}\\owl-logo.ico`);
   }
-  out.push("D:\\MyWords\\VibeCoding\\DuckCommander\\app-nsh\\assets\\owl-logo.ico");
   return [...new Set(out)];
 }
 
-class OwlBackendClient {
+/**
+ * In-process `owl-native` transport (single-exe build): the same newline-free JSON protocol the
+ * `owl-bridge.exe` subprocess speaks on stdin/stdout, without a process.
+ * - `start(onLine)` begins delivering response (`{"id","ok","result"|"error"}`) and event
+ *   (`{"event","data"}`) lines to `onLine`; `false` means the native side is unavailable.
+ * - `send(requestJson)` takes one request line `{"id","method","params"}`; `false` means rejected.
+ * - `shutdown()` stops delivery and releases the native bridge.
+ */
+export interface NativeInProcessBridge {
+  start(onLine: (line: string) => void): boolean;
+  send(requestJson: string): boolean;
+  shutdown?(): void;
+}
+
+/** Synthetic bridge path reported while the in-process transport is live. */
+export const IN_PROCESS_BRIDGE_PATH = "in-process://owl-native";
+
+function isNativeBridge(v: unknown): v is NativeInProcessBridge {
+  return (
+    !!v &&
+    (typeof v === "object" || typeof v === "function") &&
+    typeof (v as NativeInProcessBridge).start === "function" &&
+    typeof (v as NativeInProcessBridge).send === "function"
+  );
+}
+
+/**
+ * Finds the in-process bridge the `owl-native` module installs on `globalThis.__owlNative`,
+ * either as its `OwlNativeBridge` export or as the methods directly. `null` when absent,
+ * malformed, or when reading it throws.
+ */
+export function resolveInProcessBridge(source?: unknown): NativeInProcessBridge | null {
+  try {
+    const mod =
+      arguments.length > 0
+        ? source
+        : (globalThis as { __owlNative?: unknown }).__owlNative;
+    if (!mod) return null;
+    const nested = (mod as { OwlNativeBridge?: unknown }).OwlNativeBridge;
+    if (isNativeBridge(nested)) return nested;
+    if (isNativeBridge(mod)) return mod;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Test / host hooks for `OwlBackendClient` (production uses the defaults). */
+export interface OwlBackendClientOptions {
+  /** Supplies the in-process bridge (default: `resolveInProcessBridge()`). */
+  inProcessBridge?: () => NativeInProcessBridge | null;
+  /** Skip the platform / `OWL_MOCK` / `NSH_TEST` / `dataDir` gates (unit tests only). */
+  bypassHostChecks?: boolean;
+  /** Fall back to spawning `owl-bridge.exe` candidates (default `true`). */
+  allowSpawn?: boolean;
+  /** `bridge.ping` deadline per transport attempt, ms (default 2000). */
+  pingTimeoutMs?: number;
+}
+
+export class OwlBackendClient {
   private child: ChildProcess | null = null;
+  private nativeBridge: NativeInProcessBridge | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingCall>();
   private listeners = new Map<string, Set<EventHandler>>();
@@ -379,9 +673,24 @@ class OwlBackendClient {
   private initAttempted = false;
   private mockOnly = false;
   private bridgePath = "";
+  private readonly opts: OwlBackendClientOptions;
+
+  constructor(opts: OwlBackendClientOptions = {}) {
+    this.opts = opts;
+  }
 
   isLive(): boolean {
-    return this.connected && this.child !== null && !this.mockOnly;
+    return (
+      this.connected &&
+      (this.child !== null || this.nativeBridge !== null) &&
+      !this.mockOnly
+    );
+  }
+
+  /** `"in-process"` (owl-native), `"subprocess"` (owl-bridge.exe) or `"mock"`. */
+  transport(): "in-process" | "subprocess" | "mock" {
+    if (!this.isLive()) return "mock";
+    return this.nativeBridge ? "in-process" : "subprocess";
   }
 
   isMockMode(): boolean {
@@ -404,6 +713,106 @@ class OwlBackendClient {
     };
   }
 
+  /**
+   * Shared protocol line handler for both transports (subprocess stdout and in-process
+   * `onLine`): `{"event","data"}` lines go to listeners, `{"id","ok",...}` lines settle calls.
+   * Blank, malformed and unknown-id lines are ignored.
+   */
+  private handleBridgeLine(line: string) {
+    const trimmed = typeof line === "string" ? line.trim() : "";
+    if (!trimmed) return;
+    let msg: any;
+    try {
+      msg = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
+    if (typeof msg.event === "string") {
+      this.dispatchEvent(msg.event, msg.data);
+      return;
+    }
+    if (typeof msg.id === "number") {
+      const call = this.pending.get(msg.id);
+      if (!call) return;
+      this.pending.delete(msg.id);
+      if (msg.ok) {
+        call.resolve(msg.result);
+      } else {
+        call.reject(new Error(msg.error ?? "Backend error"));
+      }
+    }
+  }
+
+  private rejectAllPending(reason: string) {
+    for (const [, p] of this.pending) {
+      p.reject(new Error(reason));
+    }
+    this.pending.clear();
+  }
+
+  /** Writes one request line on the live transport; throws when there is none or it refuses. */
+  private sendRaw(line: string) {
+    if (this.nativeBridge) {
+      if (!this.nativeBridge.send(line)) {
+        throw new Error("owl-native rejected request");
+      }
+      return;
+    }
+    if (this.child) {
+      this.child.write(`${line}\n`);
+      return;
+    }
+    throw new Error("owl-bridge not connected");
+  }
+
+  private pingWithDeadline(): Promise<unknown> {
+    const ms = this.opts.pingTimeoutMs ?? 2000;
+    let timer: number | undefined;
+    return Promise.race([
+      this.rawCall("bridge.ping", {}),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("bridge ping timeout")), ms);
+      }),
+    ]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+    });
+  }
+
+  /** Starts the in-process owl-native bridge and verifies it with `bridge.ping`. */
+  private async tryInProcess(): Promise<boolean> {
+    let native: NativeInProcessBridge | null = null;
+    try {
+      native = (this.opts.inProcessBridge ?? resolveInProcessBridge)();
+    } catch (e) {
+      console.warn("[owl-native] lookup threw:", String(e));
+      return false;
+    }
+    if (!native) return false;
+    try {
+      if (native.start((line) => this.handleBridgeLine(line)) !== true) {
+        console.warn("[owl-native] start() declined; trying owl-bridge.exe");
+        return false;
+      }
+    } catch (e) {
+      console.warn("[owl-native] start() threw:", String(e));
+      return false;
+    }
+    this.nativeBridge = native;
+    try {
+      await this.pingWithDeadline();
+      return true;
+    } catch (e) {
+      console.warn("[owl-native] ping failed:", String(e));
+      this.nativeBridge = null;
+      this.rejectAllPending("owl-native unavailable");
+      try {
+        native.shutdown?.();
+      } catch {}
+      return false;
+    }
+  }
+
   private dispatchEvent(event: string, data: any) {
     const set = this.listeners.get(event);
     if (!set) return;
@@ -415,7 +824,28 @@ class OwlBackendClient {
   }
 
   /**
-   * Attempts to start `owl-bridge.exe` and verify connectivity with `bridge.ping`.
+   * Host gates: Windows only, not `OWL_MOCK` / `NSH_TEST`, and a real `dataDir` (null headless).
+   * `true` means a live backend may come up, so startup may wait for it.
+   */
+  hostAllowsBridge(): boolean {
+    try {
+      if (process.platform !== "windows") {
+        console.warn("[owl-bridge] mock mode: platform=", process.platform);
+        return false;
+      }
+      const env = process.env ?? {};
+      if (env.OWL_MOCK === "1" || env.NSH_TEST === "1") return false;
+      // In `nsh test` headless harness, `process.dataDir` is null.
+      if (!process.dataDir) return false;
+      return true;
+    } catch (e) {
+      console.warn("[owl-bridge] init check threw:", String(e));
+      return false;
+    }
+  }
+
+  /**
+   * Connects the in-process owl-native bridge, else starts `owl-bridge.exe`; verifies with `bridge.ping`.
    * Returns `true` when real Rust backend is online, `false` in headless/mock mode.
    */
   async connect(): Promise<boolean> {
@@ -423,24 +853,19 @@ class OwlBackendClient {
     if (this.initAttempted) return false;
     this.initAttempted = true;
 
-    try {
-      if (process.platform !== "windows") {
-        console.warn("[owl-bridge] mock mode: platform=", process.platform);
-        this.mockOnly = true;
-        return false;
-      }
-      const env = process.env ?? {};
-      if (env.OWL_MOCK === "1" || env.NSH_TEST === "1") {
-        this.mockOnly = true;
-        return false;
-      }
-      // In `nsh test` headless harness, `process.dataDir` is null.
-      if (!process.dataDir) {
-        this.mockOnly = true;
-        return false;
-      }
-    } catch (e) {
-      console.warn("[owl-bridge] init check threw:", String(e));
+    if (!this.opts.bypassHostChecks && !this.hostAllowsBridge()) {
+      this.mockOnly = true;
+      return false;
+    }
+
+    // Single-exe build: the in-process owl-native bridge, before any subprocess.
+    if (await this.tryInProcess()) {
+      this.bridgePath = IN_PROCESS_BRIDGE_PATH;
+      this.connected = true;
+      console.log("[owl-bridge] connected:", IN_PROCESS_BRIDGE_PATH);
+      return true;
+    }
+    if (this.opts.allowSpawn === false) {
       this.mockOnly = true;
       return false;
     }
@@ -475,47 +900,18 @@ class OwlBackendClient {
     }
 
     this.child = proc;
-    proc.on("stdout", (line: string) => {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      try {
-        const msg = JSON.parse(trimmed);
-        if (typeof msg.event === "string") {
-          this.dispatchEvent(msg.event, msg.data);
-          return;
-        }
-        if (typeof msg.id === "number") {
-          const call = this.pending.get(msg.id);
-          if (call) {
-            this.pending.delete(msg.id);
-            if (msg.ok) {
-              call.resolve(msg.result);
-            } else {
-              call.reject(new Error(msg.error ?? "Backend error"));
-            }
-          }
-        }
-      } catch {}
-    });
+    proc.on("stdout", (line: string) => this.handleBridgeLine(line));
 
     proc.on("exit", () => {
       if (this.child === proc) {
         this.child = null;
         this.connected = false;
-        for (const [, p] of this.pending) {
-          p.reject(new Error("owl-bridge exited"));
-        }
-        this.pending.clear();
+        this.rejectAllPending("owl-bridge exited");
       }
     });
 
     try {
-      await Promise.race([
-        this.rawCall("bridge.ping", {}),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("bridge ping timeout")), 2000),
-        ),
-      ]);
+      await this.pingWithDeadline();
       return true;
     } catch {
       try {
@@ -527,15 +923,15 @@ class OwlBackendClient {
   }
 
   private rawCall<T = any>(method: string, params: Record<string, any>): Promise<T> {
-    if (!this.child) {
+    if (!this.child && !this.nativeBridge) {
       return Promise.reject(new Error("owl-bridge not connected"));
     }
     const id = this.nextId++;
-    const payload = JSON.stringify({ id, method, params }) + "\n";
+    const payload = JSON.stringify({ id, method, params });
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       try {
-        this.child!.write(payload);
+        this.sendRaw(payload);
       } catch (e) {
         this.pending.delete(id);
         reject(e instanceof Error ? e : new Error(String(e)));
@@ -551,14 +947,22 @@ class OwlBackendClient {
   }
 
   shutdown() {
+    if (this.nativeBridge) {
+      const native = this.nativeBridge;
+      this.nativeBridge = null;
+      try {
+        native.shutdown?.();
+      } catch {}
+    }
     if (this.child) {
       try {
         this.child.end();
         this.child.kill();
       } catch {}
       this.child = null;
-      this.connected = false;
     }
+    this.connected = false;
+    this.rejectAllPending("owl-bridge shut down");
   }
 
   // --- Typed Convenience Methods ---
@@ -850,14 +1254,41 @@ class OwlBackendClient {
     });
   }
 
-  testRemote(params: {
-    host: string;
-    port: number;
-    user: string;
-    remotePath: string;
-    keyPath?: string;
-  }) {
+  testRemote(params: RemoteConnectParams) {
     return this.call<{ message: string; url: string }>("remote.test", params);
+  }
+
+  /** Stores the password in the bridge's in-memory session store and
+   *  returns the URL to open (UNC for SMB). */
+  remoteConnect(params: RemoteConnectParams) {
+    return this.call<{ url: string; scheme: string }>("remote.connect", params);
+  }
+
+  remoteDisconnect(url: string) {
+    return this.call<{ disconnected: boolean; forgotPassword: boolean }>(
+      "remote.disconnect",
+      { url },
+    );
+  }
+
+  tailcatStatus() {
+    return this.call<TailcatStatusDto>("tailcat.status");
+  }
+
+  tailcatShareStart(dir: string, readWrite: boolean) {
+    return this.call<TailcatShareDto>("tailcat.share_start", { dir, readWrite });
+  }
+
+  tailcatShareStop(id: number) {
+    return this.call<{ stopped: boolean }>("tailcat.share_stop", { id });
+  }
+
+  tailcatConnect(address: string) {
+    return this.call<TailcatPeerDto>("tailcat.connect", { address });
+  }
+
+  tailcatDisconnect(id: number) {
+    return this.call<{ disconnected: boolean }>("tailcat.disconnect", { id });
   }
 
   listRemoteBookmarks() {
@@ -927,11 +1358,103 @@ class OwlBackendClient {
     modifiedWithinDays?: number;
     maxHits?: number;
     taskId?: string;
+    /** Default `true`: answer from the name index when it covers every root. */
+    useIndex?: boolean;
   }) {
-    return this.call<{ hits: SearchHitDto[]; truncated: boolean; taskId?: string }>(
-      "search.run",
-      params,
+    return this.call<SearchRunResult>("search.run", params);
+  }
+
+  /** CPU / RAM / disk / network rates since the previous call. */
+  sysTelemetry() {
+    return this.call<SysTelemetryDto>("sys.telemetry", {});
+  }
+
+  sysProcesses() {
+    return this.call<{
+      processes: ProcessDto[];
+      cpuCount: number;
+      memTotalBytes: number;
+      /** `false` on the first call: CPU % needs a second sample. */
+      cpuSampled?: boolean;
+    }>(
+      "sys.processes",
+      {},
     );
+  }
+
+  /** Guarded termination; the bridge refuses unconfirmed / critical / reused PIDs. */
+  killProcess(pid: number, name: string, confirmed: boolean) {
+    return this.call<{ killed: boolean; pid: number; name: string }>("sys.kill_process", {
+      pid,
+      expectedName: name,
+      confirmed,
+    });
+  }
+
+  /** End a process and its descendants (deepest first, guarded in the bridge). */
+  killProcessTree(pid: number, name: string, confirmed: boolean) {
+    return this.call<KillTreeResultDto>("sys.kill_process", {
+      pid,
+      expectedName: name,
+      confirmed,
+      tree: true,
+    });
+  }
+
+  elevationStatus() {
+    return this.call<ElevationStatusDto>("sys.elevation_status", {});
+  }
+
+  /** Start the UAC handle-donation worker (shows the UAC prompt). */
+  elevateWorker() {
+    return this.call<ElevationStatusDto>("sys.elevate_worker", {});
+  }
+
+  /** Packaged single-EXE fallback: relaunch the app elevated after it quits. */
+  relaunchElevated(exePath?: string) {
+    return this.call<{ launched: boolean; quitRequired: boolean }>("sys.relaunch_elevated", {
+      exePath,
+    });
+  }
+
+  diskScanStart(params: {
+    root: string;
+    scanId: string;
+    maxDepth?: number;
+    maxChildren?: number;
+    method?: "auto" | "fast";
+    useCache?: boolean;
+    /** Start the elevated worker (UAC) if the volume is refused (ADR 0069). */
+    autoElevate?: boolean;
+  }) {
+    return this.call<DiskScanResultDto>("sys.disk_scan_start", params);
+  }
+
+  diskScanCancel(scanId: string) {
+    return this.call<{ cancelled: boolean }>("sys.disk_scan_cancel", { scanId });
+  }
+
+  /** Index state, entry counts, source mode and last query latency. */
+  searchIndexStatus() {
+    return this.call<SearchIndexStatusDto>("search.index_status", {});
+  }
+
+  /**
+   * Low-priority background warm-up of unindexed search roots: the whole
+   * drive when its $MFT is readable, else just the folder (decision 0061).
+   */
+  searchWarm(roots: string[]) {
+    return this.call<{ started: boolean; status: SearchIndexStatusDto }>("search.warm", { roots });
+  }
+
+  /** Start a background rebuild (all local fixed drives when `roots` is empty). */
+  searchReindex(roots: string[] = [], taskId?: string) {
+    return this.call<{
+      started: boolean;
+      alreadyRunning: boolean;
+      taskId: string;
+      status: SearchIndexStatusDto;
+    }>("search.reindex", taskId ? { roots, taskId } : { roots });
   }
 
   findDuplicates(params: {

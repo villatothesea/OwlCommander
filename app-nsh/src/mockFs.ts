@@ -1,3 +1,11 @@
+import type {
+  DiskScanNodeDto,
+  DiskScanResultDto,
+  ProcessDto,
+  SearchIndexStatusDto,
+  SearchIndexVolumeDto,
+  SysTelemetryDto,
+} from "./backend";
 import type { IconName } from "./icons";
 
 export type ExtCategory =
@@ -248,8 +256,8 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
 
   "C:\\Users": [
     {
-      id: "cu-txvi",
-      name: "tx_vi",
+      id: "cu-demo",
+      name: "demo",
       kind: "folder",
       sizeBytes: 0,
       sizeLabel: "—",
@@ -258,7 +266,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       type: "Folder",
       extCategory: "folder",
       tag: "DIR",
-      targetPath: "C:\\Users\\tx_vi",
+      targetPath: "C:\\Users\\demo",
     },
   ],
 
@@ -781,7 +789,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
     },
   ],
 
-  "C:\\Users\\tx_vi\\Downloads": [
+  "C:\\Users\\demo\\Downloads": [
     {
       id: "dl-nsh",
       name: "nsh-0.8.0-x86_64-windows.msi",
@@ -822,7 +830,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
     },
   ],
 
-  "C:\\Users\\tx_vi\\Desktop": [
+  "C:\\Users\\demo\\Desktop": [
     {
       id: "dk-owl",
       name: "OwlCommander.lnk",
@@ -855,7 +863,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
     },
   ],
 
-  "C:\\Users\\tx_vi\\Documents": [
+  "C:\\Users\\demo\\Documents": [
     {
       id: "docs-rfc",
       name: "nsh-migration-notes.md",
@@ -870,7 +878,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
     },
   ],
 
-  "C:\\Users\\tx_vi": [
+  "C:\\Users\\demo": [
     {
       id: "hm-desktop",
       name: "Desktop",
@@ -882,7 +890,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       type: "Folder",
       extCategory: "folder",
       tag: "DIR",
-      targetPath: "C:\\Users\\tx_vi\\Desktop",
+      targetPath: "C:\\Users\\demo\\Desktop",
     },
     {
       id: "hm-docs",
@@ -895,7 +903,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       type: "Folder",
       extCategory: "folder",
       tag: "DIR",
-      targetPath: "C:\\Users\\tx_vi\\Documents",
+      targetPath: "C:\\Users\\demo\\Documents",
     },
     {
       id: "hm-dl",
@@ -908,7 +916,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       type: "Folder",
       extCategory: "folder",
       tag: "DIR",
-      targetPath: "C:\\Users\\tx_vi\\Downloads",
+      targetPath: "C:\\Users\\demo\\Downloads",
     },
     {
       id: "hm-pic",
@@ -921,7 +929,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       type: "Folder",
       extCategory: "folder",
       tag: "DIR",
-      targetPath: "C:\\Users\\tx_vi\\Pictures",
+      targetPath: "C:\\Users\\demo\\Pictures",
     },
     {
       id: "hm-mus",
@@ -934,11 +942,11 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       type: "Folder",
       extCategory: "folder",
       tag: "DIR",
-      targetPath: "C:\\Users\\tx_vi\\Music",
+      targetPath: "C:\\Users\\demo\\Music",
     },
   ],
 
-  "C:\\Users\\tx_vi\\Pictures": [
+  "C:\\Users\\demo\\Pictures": [
     {
       id: "pic-1",
       name: "owl-workspace-shot.png",
@@ -967,7 +975,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
     },
   ],
 
-  "C:\\Users\\tx_vi\\Music": [
+  "C:\\Users\\demo\\Music": [
     {
       id: "mus-1",
       name: "notify-owl.mp3",
@@ -1023,7 +1031,7 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       type: "PNG Image",
       extCategory: "image",
       tag: "PNG",
-      originalPath: "C:\\Users\\tx_vi\\Desktop\\splash-concept-v1.png",
+      originalPath: "C:\\Users\\demo\\Desktop\\splash-concept-v1.png",
       deletedAt: "Nov 28 17:44",
     },
   ],
@@ -1081,6 +1089,36 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       type: "Markdown",
       extCategory: "doc",
       tag: "MD",
+    },
+  ],
+
+  // Deterministic tailcat peer share (MOCK_TAILCAT.peerUrl, ADR 0063).
+  "sftp://tailcat@127.0.0.1:50123/": [
+    {
+      id: "sftp://tailcat@127.0.0.1:50123/Holiday Photos",
+      name: "Holiday Photos",
+      kind: "folder",
+      sizeBytes: 0,
+      sizeLabel: "—",
+      modified: "Today 09:12",
+      modifiedOrder: 100,
+      type: "Remote Dir",
+      extCategory: "folder",
+      tag: "DIR",
+      permissions: "drwxr-xr-x",
+    },
+    {
+      id: "sftp://tailcat@127.0.0.1:50123/peer-notes.txt",
+      name: "peer-notes.txt",
+      kind: "file",
+      sizeBytes: 1536,
+      sizeLabel: "1.5 KB",
+      modified: "Today 09:10",
+      modifiedOrder: 98,
+      type: "Text",
+      extCategory: "doc",
+      tag: "TXT",
+      permissions: "-rw-r--r--",
     },
   ],
 
@@ -1157,12 +1195,12 @@ export const PINNED_PLACES: PlaceItem[] = [
 ];
 
 export const SYSTEM_LOCATIONS: PlaceItem[] = [
-  { id: "loc-desktop", label: "Desktop", path: "C:\\Users\\tx_vi\\Desktop", icon: "monitor", color: "#d97706" },
-  { id: "loc-home", label: "Home", path: "C:\\Users\\tx_vi", icon: "home", color: "#059669" },
-  { id: "loc-downloads", label: "Downloads", path: "C:\\Users\\tx_vi\\Downloads", icon: "download", color: "#2563eb" },
-  { id: "loc-documents", label: "Documents", path: "C:\\Users\\tx_vi\\Documents", icon: "fileText", color: "#7c3aed" },
-  { id: "loc-pictures", label: "Pictures", path: "C:\\Users\\tx_vi\\Pictures", icon: "image", color: "#0d9488" },
-  { id: "loc-music", label: "Music", path: "C:\\Users\\tx_vi\\Music", icon: "music", color: "#9333ea" },
+  { id: "loc-desktop", label: "Desktop", path: "C:\\Users\\demo\\Desktop", icon: "monitor", color: "#d97706" },
+  { id: "loc-home", label: "Home", path: "C:\\Users\\demo", icon: "home", color: "#059669" },
+  { id: "loc-downloads", label: "Downloads", path: "C:\\Users\\demo\\Downloads", icon: "download", color: "#2563eb" },
+  { id: "loc-documents", label: "Documents", path: "C:\\Users\\demo\\Documents", icon: "fileText", color: "#7c3aed" },
+  { id: "loc-pictures", label: "Pictures", path: "C:\\Users\\demo\\Pictures", icon: "image", color: "#0d9488" },
+  { id: "loc-music", label: "Music", path: "C:\\Users\\demo\\Music", icon: "music", color: "#9333ea" },
   { id: "loc-trash", label: "Recycle Bin", path: "trash://", icon: "recycleBin", badge: "3", color: "#e11d48" },
 ];
 
@@ -1217,7 +1255,7 @@ export const VFS_LOCATIONS: PlaceItem[] = [
 ];
 
 export const DRIVES: DriveItem[] = [
-  { id: "drv-c", label: "System (C:)", path: "C:\\Users\\tx_vi\\Desktop", usedGb: 364, totalGb: 512, freeLabel: "148/512 GB", driveType: "fixed" },
+  { id: "drv-c", label: "System (C:)", path: "C:\\Users\\demo\\Desktop", usedGb: 364, totalGb: 512, freeLabel: "148/512 GB", driveType: "fixed" },
   { id: "drv-d", label: "Projects (D:)", path: "D:\\Projects\\OwlCommander", usedGb: 469, totalGb: 512, freeLabel: "43/512 GB", driveType: "fixed" },
   { id: "drv-e", label: "USB Drive (E:)", path: "D:\\Projects\\OwlCommander\\docs", usedGb: 18, totalGb: 64, freeLabel: "46/64 GB", driveType: "removable" },
 ];
@@ -1275,9 +1313,143 @@ export const INITIAL_TASKS: TaskItem[] = [
 export function detectProvider(path: string): ProviderKind {
   if (path.startsWith("trash://")) return "trash";
   if (path.startsWith("archive://")) return "archive";
-  if (path.startsWith("sftp://") || path.startsWith("ssh://")) return "sftp";
+  // "sftp" is the pane provider kind for every remote VFS scheme (ADR 0063).
+  if (isRemoteUrl(path)) return "sftp";
   if (path.startsWith("search://")) return "search";
   return "local";
+}
+
+// --- Remote schemes (ADR 0063) ---
+
+export type RemoteScheme = "sftp" | "ftp" | "ftps" | "ftpes" | "webdav" | "webdavs" | "smb";
+
+export const REMOTE_SCHEMES: { scheme: RemoteScheme; label: string; defaultPort: number }[] = [
+  { scheme: "sftp", label: "SFTP", defaultPort: 22 },
+  { scheme: "ftp", label: "FTP", defaultPort: 21 },
+  { scheme: "ftps", label: "FTPS", defaultPort: 990 },
+  { scheme: "ftpes", label: "FTPES", defaultPort: 21 },
+  { scheme: "webdav", label: "WebDAV", defaultPort: 80 },
+  { scheme: "webdavs", label: "WebDAVS", defaultPort: 443 },
+  { scheme: "smb", label: "SMB", defaultPort: 445 },
+];
+
+const SCHEME_ALIASES: Record<string, RemoteScheme> = {
+  sftp: "sftp",
+  ssh: "sftp",
+  ftp: "ftp",
+  ftps: "ftps",
+  ftpes: "ftpes",
+  webdav: "webdav",
+  dav: "webdav",
+  webdavs: "webdavs",
+  davs: "webdavs",
+  smb: "smb",
+  cifs: "smb",
+};
+
+export function defaultRemotePort(scheme: RemoteScheme): number {
+  return REMOTE_SCHEMES.find((s) => s.scheme === scheme)?.defaultPort ?? 22;
+}
+
+/** Remote scheme of a location (`\\server\share` UNC → smb), else null. */
+export function remoteSchemeOf(path: string): RemoteScheme | null {
+  const t = path.trim();
+  if (t.startsWith("\\\\") && !t.startsWith("\\\\?\\") && !t.startsWith("\\\\.\\")) return "smb";
+  const m = /^([a-zA-Z]+):\/\//.exec(t);
+  return m ? (SCHEME_ALIASES[m[1].toLowerCase()] ?? null) : null;
+}
+
+/** True for locations served by the remote VFS (SMB is browsed as UNC). */
+export function isRemoteUrl(path: string): boolean {
+  const s = remoteSchemeOf(path);
+  return s !== null && s !== "smb";
+}
+
+/** Display label of a location's remote scheme ("SFTP", "FTPES", "WebDAV", …). */
+export function remoteSchemeLabel(path: string): string {
+  const s = remoteSchemeOf(path);
+  return REMOTE_SCHEMES.find((x) => x.scheme === s)?.label ?? "SFTP";
+}
+
+/** `scheme://authority` prefix of a remote URL. */
+function remoteBase(path: string): { base: string; tail: string } {
+  const idx = path.indexOf("://");
+  const rest = path.slice(idx + 3);
+  const slash = rest.indexOf("/");
+  const authority = slash >= 0 ? rest.slice(0, slash) : rest;
+  return {
+    base: `${path.slice(0, idx)}://${authority}`,
+    tail: slash >= 0 ? rest.slice(slash) : "",
+  };
+}
+
+/** Pane URL for a connection; default ports are omitted, SMB becomes UNC. */
+export function buildRemoteUrl(p: {
+  scheme?: string;
+  user: string;
+  host: string;
+  port: number;
+  remotePath: string;
+}): string {
+  const scheme = (SCHEME_ALIASES[(p.scheme || "sftp").toLowerCase()] ?? "sftp") as RemoteScheme;
+  const rp = p.remotePath.trim() || "/";
+  const path = rp.startsWith("/") ? rp : `/${rp}`;
+  const host = p.host.trim();
+  if (scheme === "smb") {
+    const parts = path.split("/").filter(Boolean);
+    return `\\\\${host}${parts.length ? `\\${parts.join("\\")}` : ""}`;
+  }
+  const port = p.port && p.port !== defaultRemotePort(scheme) ? `:${p.port}` : "";
+  const user = p.user.trim() ? `${p.user.trim()}@` : "";
+  return `${scheme}://${user}${host}${port}${path}`;
+}
+
+/** Deterministic listing for a simulated remote server in mock mode. */
+export function mockRemoteListing(url: string): FsEntry[] {
+  const remote = isRemoteUrl(url);
+  const child = (name: string) =>
+    remote ? `${url.replace(/\/+$/, "")}/${name}` : `${url.replace(/\\+$/, "")}\\${name}`;
+  return [
+    {
+      id: child("incoming"),
+      name: "incoming",
+      kind: "folder",
+      sizeBytes: 0,
+      sizeLabel: "—",
+      modified: "Today 08:00",
+      modifiedOrder: 100,
+      type: remote ? "Remote Dir" : "File folder",
+      extCategory: "folder",
+      tag: "DIR",
+      permissions: remote ? "drwxr-xr-x" : undefined,
+    },
+    {
+      id: child("README.txt"),
+      name: "README.txt",
+      kind: "file",
+      sizeBytes: 2048,
+      sizeLabel: "2.0 KB",
+      modified: "Today 07:45",
+      modifiedOrder: 95,
+      type: "Text",
+      extCategory: "doc",
+      tag: "TXT",
+      permissions: remote ? "-rw-r--r--" : undefined,
+    },
+  ];
+}
+
+/** Deterministic stand-in for `tailcat` in mock mode (ADR 0063). */
+export const MOCK_TAILCAT = {
+  available: true,
+  path: "D:\\Programs\\OwlCommander\\tools\\tailcat.exe",
+  shareAddress: "tc7Kq2mVx9PzR4sLw8NbT3yHf6Ju1Dc5Ea0Gk",
+  forwardPort: 50123,
+  peerUrl: "sftp://tailcat@127.0.0.1:50123/",
+};
+
+export function isTailcatAddress(raw: string): boolean {
+  return /^tc[A-Za-z0-9._~+/=-]{16,4094}$/.test(raw.trim());
 }
 
 export function joinPath(base: string, name: string): string {
@@ -1286,7 +1458,7 @@ export function joinPath(base: string, name: string): string {
     const trimmed = base.replace(/\/+$/, "");
     return hasBang ? `${trimmed}/${name}` : `${trimmed}!/${name}`;
   }
-  if (base.startsWith("sftp://") || base.startsWith("ssh://")) {
+  if (isRemoteUrl(base)) {
     return `${base.replace(/\/+$/, "")}/${name}`;
   }
   return `${base.replace(/\\+$/, "")}\\${name}`;
@@ -1313,12 +1485,9 @@ export function pathSegments(path: string): { label: string; path: string }[] {
     }
     return segs;
   }
-  if (path.startsWith("sftp://")) {
-    const rest = path.slice("sftp://".length);
-    const slash = rest.indexOf("/");
-    const host = slash >= 0 ? rest.slice(0, slash) : rest;
-    const tail = slash >= 0 ? rest.slice(slash).split("/").filter(Boolean) : [];
-    const base = `sftp://${host}`;
+  if (isRemoteUrl(path)) {
+    const { base, tail: rawTail } = remoteBase(path);
+    const tail = rawTail.split("/").filter(Boolean);
     const segs = [{ label: base, path: `${base}/` }];
     let acc = "";
     for (const part of tail) {
@@ -1395,15 +1564,13 @@ export function upPath(path: string, allowAnyLocal = false): string | null {
       ? `archive://${zipPart}!/${inner.slice(0, idx)}`
       : `archive://${zipPart}!`;
   }
-  if (path.startsWith("sftp://")) {
-    const rest = path.slice("sftp://".length);
-    const slash = rest.indexOf("/");
-    if (slash < 0) return null;
-    const host = rest.slice(0, slash);
-    const p = rest.slice(slash).replace(/\/+$/, "");
+  if (isRemoteUrl(path)) {
+    const { base, tail } = remoteBase(path);
+    const p = tail.replace(/\/+$/, "");
+    if (!p) return null;
     const last = p.lastIndexOf("/");
-    if (last <= 0) return `sftp://${host}/`;
-    return `sftp://${host}${p.slice(0, last)}`;
+    if (last <= 0) return `${base}/`;
+    return `${base}${p.slice(0, last)}`;
   }
   const normalized = path.replace(/\\+$/, "");
   const last = normalized.lastIndexOf("\\");
@@ -1421,11 +1588,239 @@ export function leafName(path: string): string {
     const clean = path.slice("archive://".length).replace(/!\/?$/, "");
     return clean.split(/[\\/]/).filter(Boolean).pop() ?? "Archive";
   }
-  if (path.startsWith("sftp://")) {
-    const rest = path.slice("sftp://".length).replace(/\/+$/, "");
+  if (isRemoteUrl(path)) {
+    const rest = path.slice(path.indexOf("://") + 3).replace(/\/+$/, "");
     const parts = rest.split("/").filter(Boolean);
     return parts.length > 1 ? parts[parts.length - 1] : rest;
   }
   const parts = path.replace(/\\+$/, "").split("\\");
   return parts[parts.length - 1] || path;
+}
+
+/**
+ * Deterministic `search.index_status` for mock mode (`nsh test`, web demo),
+ * mirroring the bridge's non-elevated Fast Scan index (decision 0061): one
+ * volume per drive letter found in the mock tree, counting every entry.
+ */
+export function mockSearchIndexStatus(
+  tree: Record<string, FsEntry[]>,
+  opts: { state?: SearchIndexStatusDto["state"]; lastScanMs?: number } = {},
+): SearchIndexStatusDto {
+  const perRoot = new Map<string, number>();
+  for (const [dirPath, entries] of Object.entries(tree)) {
+    const m = dirPath.match(/^([A-Za-z]):/);
+    if (!m) continue;
+    const root = `${m[1].toUpperCase()}:\\`;
+    perRoot.set(root, (perRoot.get(root) ?? 0) + entries.length);
+  }
+  const lastScanMs = opts.lastScanMs ?? 42;
+  const volumes: SearchIndexVolumeDto[] = [...perRoot.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([root, entries]) => ({
+      root,
+      mode: "fast-scan",
+      entries,
+      lastScanMs,
+      builtAt: 0,
+      deniedDirs: 0,
+      fallbackReason: "volume handle denied (not elevated)",
+    }));
+  const state = opts.state ?? (volumes.length > 0 ? "ready" : "empty");
+  return {
+    state,
+    mode: volumes.length > 0 ? "fast-scan" : "none",
+    entries: volumes.reduce((n, v) => n + v.entries, 0),
+    lastScanMs,
+    volumes,
+    indexDir: "%LOCALAPPDATA%\\OwlCommander\\search-index-v1",
+    building: state === "indexing",
+    progress: null,
+    lastQueryMs: null,
+    lastQuerySource: null,
+    lastError: null,
+  };
+}
+
+// --- System modules (decision 0062): deterministic mock data ---
+
+/** Fixed telemetry for mock mode / `nsh test` (no polling timers). */
+export const MOCK_TELEMETRY: SysTelemetryDto = {
+  cpuPercent: 12.5,
+  cpuCount: 8,
+  memUsedBytes: 6 * 1024 ** 3,
+  memTotalBytes: 16 * 1024 ** 3,
+  memPercent: 37.5,
+  diskReadBps: 2 * 1024 ** 2,
+  diskWriteBps: 512 * 1024,
+  netRxBps: 128 * 1024,
+  netTxBps: 32 * 1024,
+  sampleMs: 2000,
+};
+
+const MOCK_BOOT_MS = 1_780_000_000_000;
+
+function mockProc(
+  pid: number,
+  ppid: number,
+  name: string,
+  cpuPercent: number,
+  mb: number,
+  privateMb: number,
+  threads: number,
+  exeDir: string | null,
+  startedSec: number,
+  critical = false,
+): ProcessDto {
+  const bytes = Math.round(mb * 1024 * 1024);
+  return {
+    pid,
+    ppid,
+    name,
+    exePath: exeDir ? `${exeDir}\\${name}` : null,
+    exeDir,
+    threads,
+    workingSetBytes: bytes,
+    workingSetLabel: `${mb.toFixed(1)} MB`,
+    privateBytes: exeDir ? Math.round(privateMb * 1024 * 1024) : null,
+    startedMs: MOCK_BOOT_MS + startedSec * 1000,
+    cpuPercent,
+    accessible: exeDir !== null,
+    critical,
+  };
+}
+
+/**
+ * Deterministic process tree for mock mode (decision 0064):
+ *
+ * ```
+ * System (4) ─ csrss.exe (812)            explorer.exe (1024, parent gone)
+ * OwlCommander.exe (2048)   ← explorer child, stands as a root
+ * Code.exe (3120)           ← explorer child, stands as a root
+ *   └ Code.exe (3300) ─ node.exe (3310) ─ cargo.exe (4400) ─ rustc.exe (4410)
+ * notepad.exe (5012)        ← explorer child, stands as a root
+ * stale.exe (6000)          ← claims Code.exe as parent but started earlier → root
+ * ```
+ */
+export function mockProcesses(): ProcessDto[] {
+  const vsc = "C:\\Users\\demo\\AppData\\Local\\Programs\\Microsoft VS Code";
+  return [
+    mockProc(4, 0, "System", 0.4, 0.1, 0, 210, null, 0, true),
+    mockProc(812, 4, "csrss.exe", 0.1, 5.2, 0, 14, null, 2, true),
+    mockProc(1024, 900, "explorer.exe", 1.8, 182.4, 120.5, 96, "C:\\Windows", 20),
+    mockProc(2048, 1024, "OwlCommander.exe", 3.2, 148.6, 96.2, 42, "D:\\Programs\\OwlCommander", 90),
+    mockProc(3120, 1024, "Code.exe", 6.5, 612.3, 540.8, 58, vsc, 60),
+    mockProc(3300, 3120, "Code.exe", 2.4, 210.2, 180.4, 24, vsc, 61),
+    mockProc(3310, 3300, "node.exe", 1.1, 64.0, 58.3, 12, "C:\\Program Files\\nodejs", 62),
+    mockProc(4400, 3310, "cargo.exe", 22.1, 96.0, 80.1, 18, "C:\\Users\\demo\\.cargo\\bin", 100),
+    mockProc(4410, 4400, "rustc.exe", 31.7, 420.5, 400.2, 9, "C:\\Users\\demo\\.rustup\\toolchains\\1.98.0\\bin", 101),
+    mockProc(5012, 1024, "notepad.exe", 0.0, 14.7, 3.1, 7, "C:\\Windows\\System32", 120),
+    mockProc(6000, 3120, "stale.exe", 0.0, 3.0, 1.0, 2, "C:\\Tools", 30),
+  ];
+}
+
+function mockNodeSize(tree: Record<string, FsEntry[]>, path: string, e: FsEntry): number {
+  if (e.kind !== "folder") return e.sizeBytes;
+  const child = joinPath(path, e.name);
+  const list = tree[child];
+  if (!list) return e.sizeBytes;
+  return list.reduce((n, c) => n + mockNodeSize(tree, child, c), 0);
+}
+
+function mockSizeLabel(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+/** Cluster-rounded (4 KiB) allocation estimate. */
+function mockAlloc(bytes: number): number {
+  return bytes <= 0 ? 0 : Math.ceil(bytes / 4096) * 4096;
+}
+
+function mockScanNode(
+  tree: Record<string, FsEntry[]>,
+  path: string,
+  name: string,
+  depth: number,
+  maxDepth: number,
+): DiskScanNodeDto {
+  const list = tree[path] ?? [];
+  const children = list
+    .map((e) => {
+      const childPath = joinPath(path, e.name);
+      if (e.kind === "folder" && tree[childPath] && depth + 1 < maxDepth) {
+        return mockScanNode(tree, childPath, e.name, depth + 1, maxDepth);
+      }
+      const size = mockNodeSize(tree, path, e);
+      const alloc = mockAlloc(size);
+      const node: DiskScanNodeDto = {
+        name: e.name,
+        path: childPath,
+        isDir: e.kind === "folder",
+        sizeBytes: size,
+        sizeLabel: mockSizeLabel(size),
+        allocatedBytes: alloc,
+        allocatedLabel: mockSizeLabel(alloc),
+      };
+      if (e.kind === "folder") {
+        node.hasChildren = Boolean(tree[childPath]?.length);
+        node.children = null;
+      }
+      return node;
+    })
+    .sort((a, b) => b.sizeBytes - a.sizeBytes);
+  const size = children.reduce((n, c) => n + c.sizeBytes, 0);
+  const alloc = children.reduce((n, c) => n + (c.allocatedBytes ?? 0), 0);
+  return {
+    name,
+    path,
+    isDir: true,
+    sizeBytes: size,
+    sizeLabel: mockSizeLabel(size),
+    allocatedBytes: alloc,
+    allocatedLabel: mockSizeLabel(alloc),
+    files: list.filter((e) => e.kind !== "folder").length,
+    dirs: list.filter((e) => e.kind === "folder").length,
+    hasChildren: children.length > 0,
+    children,
+  };
+}
+
+/** Disk-scan result computed from the mock tree (same shape as the bridge). */
+export function mockDiskScan(
+  tree: Record<string, FsEntry[]>,
+  root: string,
+  scanId: string,
+  maxDepth = 4,
+  opts: { elevated?: boolean } = {},
+): DiskScanResultDto {
+  const node = mockScanNode(tree, root, root, 0, maxDepth);
+  const driveRoot = /^[A-Za-z]:\\?$/.test(root);
+  const mft = Boolean(opts.elevated) && driveRoot;
+  return {
+    scanId,
+    root,
+    totalBytes: node.sizeBytes,
+    files: node.files ?? 0,
+    dirs: node.dirs ?? 0,
+    deniedDirs: 0,
+    elapsedMs: mft ? 840 : 2350,
+    cancelled: false,
+    method: mft ? "ntfs-mft" : "fast-scan",
+    logicalBytes: node.sizeBytes,
+    allocatedBytes: node.allocatedBytes ?? node.sizeBytes,
+    allocatedEstimated: !mft,
+    totalFiles: node.files ?? 0,
+    totalDirs: node.dirs ?? 0,
+    skipped: 0,
+    fallbackReason: mft
+      ? null
+      : driveRoot
+        ? `Access denied to \\\\.\\${root.slice(0, 2).toUpperCase()} (not elevated)`
+        : "Folder scan (MFT reads whole volumes)",
+    elevated: Boolean(opts.elevated),
+    fromCache: false,
+    tree: node,
+  };
 }

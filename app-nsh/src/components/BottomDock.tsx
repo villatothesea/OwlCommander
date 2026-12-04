@@ -68,7 +68,7 @@ export function BottomDock() {
       style={{
         flex: 1,
         backgroundColor: tokens().surface,
-        borderRadius: uiRadius(12),
+        borderRadius: uiRadius(5),
         overflow: "hidden",
       }}
     >
@@ -368,7 +368,7 @@ export function BottomDock() {
                 hoverStyle={{ backgroundColor: tokens().hover }}
                 style={{
                   height: 22,
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                   paddingLeft: 7,
                   paddingRight: 7,
                   backgroundColor:
@@ -409,7 +409,7 @@ export function BottomDock() {
               hoverStyle={{ backgroundColor: tokens().hover }}
               style={{
                 height: 22,
-                borderRadius: uiRadius(4),
+                borderRadius: uiRadius(5),
                 paddingLeft: 7,
                 paddingRight: 7,
                 backgroundColor: globalSearchRegex()

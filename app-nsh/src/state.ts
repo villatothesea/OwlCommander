@@ -1,4 +1,4 @@
-import { batch, computed, signal } from "nsh";
+import { batch, computed, pixelRatio, signal } from "nsh";
 import { Application } from "nsh/desktop";
 import {
   backend,
@@ -12,7 +12,19 @@ import {
   type OpenWithAppDto,
   type PreviewResult,
   type RemoteBookmarkDto,
+  type RemoteConnectParams,
+  type TailcatPeerDto,
+  type TailcatShareDto,
   type SearchHitDto,
+  type DiskScanNodeDto,
+  type DiskScanProgressDto,
+  type DiskScanResultDto,
+  type ElevationStatusDto,
+  type ProcessDto,
+  type SysTelemetryDto,
+  type SearchIndexProgressDto,
+  type SearchProgressDto,
+  type SearchIndexStatusDto,
   type TaskUpdateDto,
   type UpdateApplyDto,
   type UpdateCheckDto,
@@ -20,12 +32,21 @@ import {
 } from "./backend";
 import {
   APP_GROUPS,
+  buildRemoteUrl,
+  isRemoteUrl,
+  isTailcatAddress,
+  MOCK_TAILCAT,
+  mockRemoteListing,
   detectProvider,
   DRIVES,
   INITIAL_DIRS,
   INITIAL_TASKS,
   joinPath,
   leafName,
+  mockDiskScan,
+  mockProcesses,
+  mockSearchIndexStatus,
+  MOCK_TELEMETRY,
   PINNED_FILE_GROUPS,
   PINNED_PLACES,
   SYSTEM_LOCATIONS,
@@ -38,6 +59,7 @@ import {
   type PlaceItem,
   type TaskItem,
 } from "./mockFs";
+import { buildProcessTree, processDescendants, processSubtree } from "./processTree";
 import {
   buildMonoFont,
   buildSansFont,
@@ -89,7 +111,7 @@ export type {
   OwlPose,
 };
 
-export const APP_VERSION = "0.2.00";
+export const APP_VERSION = "0.2.01";
 export const INSTALLER_TRACK = "0.6.6";
 
 export type ViewMode = "details" | "list" | "grid" | "tree";
@@ -105,7 +127,8 @@ export type SortDir = "asc" | "desc";
 export type PaneMode = "dual" | "single";
 export type Density = "compact" | "default" | "comfy";
 export type KeymapProfile = "windows" | "yazi" | "tc";
-export type LeftDockTab = "places" | "file" | "apps";
+/** User-created LeftDock group kinds (Places sections are built in). */
+export type DockGroupKind = "file" | "apps";
 export type BottomDockTab = "tasks" | "search" | "log";
 export type SettingsPage =
   | "appearance"
@@ -300,9 +323,9 @@ export const DEFAULT_CONTEXT_MENU_ITEMS: ContextMenuSchemeItem[] = [
   { id: "sep-1", kind: "separator", label: "Separator", category: "Separator", scope: "all", enabled: true },
   { id: "copy-path", kind: "verb", label: "Copy Path", category: "Clipboard", scope: "all", enabled: true },
   { id: "copy-name", kind: "verb", label: "Copy Name", category: "Clipboard", scope: "all", enabled: true },
-  { id: "pin-places", kind: "verb", label: "Pin to Places", category: "Navigation", scope: "folders", enabled: true },
-  { id: "send-file-dock", kind: "verb", label: "Send to File Dock", category: "Navigation", scope: "files", enabled: true },
-  { id: "send-apps-dock", kind: "verb", label: "Send to Apps Dock", category: "Navigation", scope: "files", enabled: true },
+  { id: "pin-places", kind: "verb", label: "Pin to Quick Access", category: "Navigation", scope: "folders", enabled: true },
+  { id: "send-file-dock", kind: "verb", label: "Add to Quick Access Files", category: "Navigation", scope: "files", enabled: true },
+  { id: "send-apps-dock", kind: "verb", label: "Add to Quick Access Apps", category: "Navigation", scope: "files", enabled: true },
   { id: "copy", kind: "verb", label: "Copy", category: "Clipboard", scope: "all", enabled: true, shortcut: "Ctrl+C" },
   { id: "cut", kind: "verb", label: "Cut", category: "Clipboard", scope: "all", enabled: true, shortcut: "Ctrl+X" },
   { id: "paste", kind: "verb", label: "Paste", category: "Clipboard", scope: "all", enabled: true, shortcut: "Ctrl+V" },
@@ -322,11 +345,19 @@ export const DEFAULT_CONTEXT_MENU_ITEMS: ContextMenuSchemeItem[] = [
   { id: "bg-splits", kind: "verb", label: "Pane Split Verbs", category: "Navigation", scope: "background", enabled: true },
 ];
 
+const RENAMED_MENU_VERBS = new Set(["pin-places", "send-file-dock", "send-apps-dock"]);
+
 export function ensureContextMenuCatalog(
   loaded: ContextMenuSchemeItem[],
 ): ContextMenuSchemeItem[] {
   const existingIds = new Set(loaded.map((it) => it.id));
-  const merged = [...loaded];
+  // Built-in verbs renamed by ADR 0065 (unified LeftDock) take the current
+  // label; order, enabled state and shortcuts stay the user's.
+  const merged = loaded.map((it) => {
+    if (!RENAMED_MENU_VERBS.has(it.id)) return it;
+    const def = DEFAULT_CONTEXT_MENU_ITEMS.find((d) => d.id === it.id);
+    return def ? { ...it, label: def.label } : it;
+  });
   for (const def of DEFAULT_CONTEXT_MENU_ITEMS) {
     if (!existingIds.has(def.id)) {
       merged.push({ ...def });
@@ -378,7 +409,7 @@ export type ActiveDialog =
     }
   | { kind: "openWith"; path: string; name: string }
   | { kind: "duplicateFinder" }
-  | { kind: "newDockGroup"; tab: "places" | "file" | "apps" }
+  | { kind: "newDockGroup"; groupKind: DockGroupKind }
   | ActiveDialogConfirmClose;
 
 export interface TabDragSlot {
@@ -482,28 +513,46 @@ const shellIconsPending = new Set<string>();
 export function getShellIconAccent(
   path: string,
   isDir: boolean,
-  size = 18,
+  size = 16,
 ): string | undefined {
   if (!path || isDir) return undefined;
   const cache = shellIconAccentsCache();
-  const primary = shellIconKey(path, isDir, shellIconBucket(size));
+  const bucket = shellIconBucket(size);
+  const primary = shellIconKey(path, isDir, bucket);
   if (cache[primary]) return cache[primary];
-  const altBucket: 64 | 128 = shellIconBucket(size) === 64 ? 128 : 64;
-  return cache[shellIconKey(path, isDir, altBucket)];
+  for (const fallback of [16, 20, 24, 32, 48, 64, 128] as const) {
+    if (fallback === bucket) continue;
+    const hit = cache[shellIconKey(path, isDir, fallback)];
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
-export function shellIconBucket(displaySize = 18): 64 | 128 {
-  return displaySize <= 24 ? 64 : 128;
+export type ShellIconBucket = 16 | 20 | 24 | 32 | 48 | 64 | 128;
+
+export function shellIconBucket(displaySize = 16): ShellIconBucket {
+  let ratio = 1;
+  try {
+    ratio = pixelRatio() || 1;
+  } catch {}
+  const px = Math.round(displaySize * ratio);
+  if (px <= 16) return 16;
+  if (px <= 20) return 20;
+  if (px <= 24) return 24;
+  if (px <= 32) return 32;
+  if (px <= 48) return 48;
+  if (px <= 64) return 64;
+  return 128;
 }
 
 export function shellIconKey(
   path: string,
   isDir: boolean,
-  bucket: 64 | 128 = 64,
+  bucket: ShellIconBucket = 64,
 ): string {
   const trimmed = path.trim();
   if (trimmed.startsWith("trash://")) return `special:trash:${bucket}`;
-  if (trimmed.startsWith("sftp://") || trimmed.startsWith("ssh://")) {
+  if (isRemoteUrl(trimmed)) {
     if (isDir) return `special:netdir:${bucket}`;
     const m = trimmed.toLowerCase().match(/(\.[a-z0-9]{1,10})$/);
     return m ? `ext:${m[1]}:${bucket}` : `ext:generic:${bucket}`;
@@ -530,36 +579,131 @@ const shellIconsQueued = new Map<
 >();
 let shellIconsFlushTimer: number | undefined;
 
+/** Items per `icon.batch` RPC: small, so the first (visible) icons land fast. */
+export const SHELL_ICON_BATCH_SIZE = 24;
+/** `icon.batch` RPCs in flight at once (the bridge serves each on its own thread). */
+export const SHELL_ICON_MAX_IN_FLIGHT = 3;
+
+/**
+ * Split queued icon requests into `icon.batch` chunks, preserving request
+ * order (rows request in on-screen order) and dropping duplicate keys (many
+ * `svchost.exe` / `chrome.exe` processes share one `.exe` icon).
+ */
+export function planShellIconBatches<T extends { key: string }>(
+  items: readonly T[],
+  size = SHELL_ICON_BATCH_SIZE,
+): T[][] {
+  const seen = new Set<string>();
+  const unique = items.filter((it) => {
+    if (seen.has(it.key)) return false;
+    seen.add(it.key);
+    return true;
+  });
+  const out: T[][] = [];
+  const n = Math.max(1, Math.floor(size));
+  for (let i = 0; i < unique.length; i += n) out.push(unique.slice(i, i + n));
+  return out;
+}
+
+type ShellIconReq = { key: string; path: string; isDir: boolean; size: number };
+const shellIconBatches: ShellIconReq[][] = [];
+let shellIconsInFlight = 0;
+
+function pumpShellIconBatches(): void {
+  while (shellIconsInFlight < SHELL_ICON_MAX_IN_FLIGHT && shellIconBatches.length > 0) {
+    const batchReq = shellIconBatches.shift()!;
+    shellIconsInFlight++;
+    backend
+      .getIconsBatch(batchReq)
+      .then((res) => {
+        if (res?.icons && Object.keys(res.icons).length > 0) {
+          shellIconsCache.update((prev) => ({ ...prev, ...res.icons }));
+        }
+        if (res?.accents && Object.keys(res.accents).length > 0) {
+          shellIconAccentsCache.update((prev) => ({ ...prev, ...res.accents }));
+        }
+        // Only a clean answer marks keys as attempted; a rejected RPC leaves
+        // them retryable (the next render requests them again).
+        for (const req of batchReq) {
+          shellIconsAttempted.add(req.key);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        for (const req of batchReq) {
+          shellIconsPending.delete(req.key);
+        }
+        shellIconsInFlight--;
+        pumpShellIconBatches();
+      });
+  }
+}
+
 function flushShellIconsQueue(): void {
   shellIconsFlushTimer = undefined;
   if (!backendLive() || shellIconsQueued.size === 0) {
     shellIconsQueued.clear();
     return;
   }
-  const batchReq = Array.from(shellIconsQueued.values());
+  const queued = Array.from(shellIconsQueued.values());
   shellIconsQueued.clear();
-  for (const req of batchReq) {
+  for (const req of queued) {
     shellIconsPending.add(req.key);
   }
-  backend
-    .getIconsBatch(batchReq)
-    .then((res) => {
-      if (res?.icons && Object.keys(res.icons).length > 0) {
-        shellIconsCache.update((prev) => ({ ...prev, ...res.icons }));
+  shellIconBatches.push(...planShellIconBatches(queued));
+  pumpShellIconBatches();
+}
+
+/**
+ * The most common plain-folder shell icon already cached for a size bucket. Folder icons are
+ * keyed per path (`dir:<bucket>:<path>`), so every newly entered folder starts uncached; while
+ * its exact icon is in flight the row shows this standard Explorer folder icon instead of the
+ * SVG glyph, so entering a folder no longer flashes glyph -> icon.
+ */
+export const genericDirIconByBucket = computed(() => {
+  const counts: Record<string, Map<string, number>> = {};
+  for (const [key, uri] of Object.entries(shellIconsCache())) {
+    const m = key.match(/^dir:(\d+):/);
+    if (!m || !uri) continue;
+    const bucket = m[1];
+    const byUri = counts[bucket] ?? (counts[bucket] = new Map());
+    byUri.set(uri, (byUri.get(uri) ?? 0) + 1);
+  }
+  const out: Record<string, string> = {};
+  for (const [bucket, byUri] of Object.entries(counts)) {
+    let best = "";
+    let bestN = 0;
+    for (const [uri, n] of byUri) {
+      if (n > bestN) {
+        best = uri;
+        bestN = n;
       }
-      if (res?.accents && Object.keys(res.accents).length > 0) {
-        shellIconAccentsCache.update((prev) => ({ ...prev, ...res.accents }));
-      }
-      for (const req of batchReq) {
-        shellIconsAttempted.add(req.key);
-      }
-    })
-    .catch(() => {})
-    .finally(() => {
-      for (const req of batchReq) {
-        shellIconsPending.delete(req.key);
-      }
-    });
+    }
+    if (best) out[bucket] = best;
+  }
+  return out;
+});
+
+/**
+ * Synchronous icon lookup for a row: the exact cached icon, else (folders) the cached generic
+ * folder icon for the same bucket, else `undefined` (caller draws its extension glyph).
+ */
+export function resolveShellIconUri(
+  path: string,
+  isDir: boolean,
+  bucket: ShellIconBucket,
+): string | undefined {
+  const exact = shellIconsCache()[shellIconKey(path, isDir, bucket)];
+  if (exact) return exact;
+  if (isDir && !path.includes("://")) {
+    return genericDirIconByBucket()[String(bucket)];
+  }
+  return undefined;
+}
+
+/** Stable per-folder row identity: rows never reuse a sibling folder's row across transitions. */
+export function entryRowKey(dirPath: string, entry: FsEntry): string {
+  return entryFullPath(dirPath, entry).toLowerCase();
 }
 
 export function requestShellIcons(
@@ -667,6 +811,918 @@ export const globalSearchResults = signal<SearchHitDto[]>([]);
 export const globalSearchLoading = signal<boolean>(false);
 export const searchPopupOpen = signal<boolean>(false);
 
+// --- Instant search index (decision 0061) ---
+
+/** Latest `search.index_status`; mock mode mirrors a non-elevated Fast Scan index. */
+export const searchIndexStatus = signal<SearchIndexStatusDto>(mockSearchIndexStatus(INITIAL_DIRS));
+/** Live `search.index_progress` while a rebuild runs. */
+export const searchIndexProgress = signal<SearchIndexProgressDto | null>(null);
+/** Latest `search.progress` event (the overlay shows it for its active task id). */
+export const searchProgress = signal<SearchProgressDto | null>(null);
+
+/** Shorten a path in the middle, keeping the drive / root and the leaf: `C:/Users/…/src/main.rs`. */
+export function middleTruncatePath(path: string, max = 72): string {
+  if (path.length <= max) return path;
+  const keep = Math.max(8, max - 1);
+  const head = Math.ceil(keep * 0.4);
+  const tail = keep - head;
+  return `${path.slice(0, head)}…${path.slice(path.length - tail)}`;
+}
+
+/**
+ * Text + bar model of a search progress event. `fraction` is set only when
+ * the total is known (determinate bar); otherwise the bar is indeterminate
+ * and `pulse` (0..1, derived from elapsed time, no timers) places its sweep.
+ */
+export function searchProgressView(p: SearchProgressDto | null): {
+  fraction: number | null;
+  pulse: number;
+  summary: string;
+  current: string;
+} {
+  if (!p) return { fraction: null, pulse: 0, summary: t("Starting search…"), current: "" };
+  const n = (v: number) => v.toLocaleString("en-US");
+  const total = typeof p.total === "number" && p.total > 0 ? p.total : null;
+  const fraction = total ? Math.max(0, Math.min(1, p.files / total)) : null;
+  const secs = `${(p.elapsedMs / 1000).toFixed(1)} s`;
+  const what =
+    p.phase === "hash"
+      ? tf("Hashing {done} / {total} candidates", { done: n(p.files), total: n(total ?? p.files) })
+      : total
+        ? tf("Checked {done} / {total} files", { done: n(p.files), total: n(total) })
+        : tf("{dirs} folders · {files} files", { dirs: n(p.dirs), files: n(p.files) });
+  return {
+    fraction,
+    pulse: (p.elapsedMs % 1600) / 1600,
+    summary: `${what} · ${tf("{n} hits", { n: n(p.hits) })} · ${secs}`,
+    current: middleTruncatePath(p.current),
+  };
+}
+/** Latency of the most recent name search and whether the index answered it. */
+export const lastSearchLatency = signal<{ ms: number; source: "index" | "walk" } | null>(null);
+
+export type SearchIndexBadgeTone = "ok" | "busy" | "warn" | "muted";
+
+/** Badge text + tone for the Search overlay index strip. */
+export function searchIndexBadge(st: SearchIndexStatusDto): {
+  label: string;
+  tone: SearchIndexBadgeTone;
+} {
+  if (st.building || st.state === "indexing") return { label: "Indexing...", tone: "busy" };
+  if (st.state === "empty" || st.mode === "none") return { label: "Not indexed", tone: "muted" };
+  if (st.mode === "mft-usn") return { label: "MFT+USN", tone: "ok" };
+  if (st.mode === "mixed") return { label: "MFT+USN + Fast Scan", tone: "ok" };
+  return { label: "Fast Scan", tone: "warn" };
+}
+
+/** `1234567` -> `1,234,567` (locale-independent, no Intl dependency). */
+export function formatCount(n: number): string {
+  const whole = Math.max(0, Math.floor(n));
+  return String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/** Integer-or-1-decimal millisecond label: `3.4 ms`, `128 ms`. */
+export function formatLatencyMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "— ms";
+  return ms < 10 ? `${ms.toFixed(1)} ms` : `${Math.round(ms)} ms`;
+}
+
+export function recordSearchLatency(ms: number, source: "index" | "walk") {
+  lastSearchLatency.set({ ms: Math.max(0, ms), source });
+}
+
+/**
+ * Refresh index status from the bridge. With `autoBuild`, the active pane's
+ * folder is warmed in the background (low priority; the bridge indexes the
+ * whole drive when its $MFT is readable and skips covered roots).
+ */
+export async function refreshSearchIndexStatus(autoBuild = false): Promise<SearchIndexStatusDto> {
+  if (!backendLive()) {
+    const prev = searchIndexStatus();
+    if (!prev.building) {
+      searchIndexStatus.set(mockSearchIndexStatus(dirs(), { lastScanMs: prev.lastScanMs }));
+    }
+    return searchIndexStatus();
+  }
+  try {
+    if (autoBuild) {
+      const root = currentPath(activePaneState());
+      if (detectProvider(root) === "local") {
+        const res = await backend.searchWarm([root]);
+        searchIndexStatus.set(res.status);
+        if (res.started) addLog(`[search-index] warming ${root} in the background`);
+        return searchIndexStatus();
+      }
+    }
+    searchIndexStatus.set(await backend.searchIndexStatus());
+  } catch (err) {
+    addLog(`[search-index] status failed: ${(err as Error).message}`);
+  }
+  return searchIndexStatus();
+}
+
+/** Rebuild the index (all local fixed drives when `roots` is empty). */
+export async function rebuildSearchIndex(roots: string[] = []): Promise<boolean> {
+  if (!backendLive()) {
+    const t0 = Date.now();
+    searchIndexStatus.set(mockSearchIndexStatus(dirs(), { state: "indexing" }));
+    const next = mockSearchIndexStatus(dirs(), { lastScanMs: Math.max(1, Date.now() - t0) });
+    searchIndexStatus.set(next);
+    searchIndexProgress.set(null);
+    addLog(`[search-index] mock rebuild -> ${next.entries} entries`);
+    return true;
+  }
+  try {
+    const res = await backend.searchReindex(roots);
+    searchIndexStatus.set(res.status);
+    if (!res.started) {
+      pushToast(t("Index rebuild already running"), t("Wait for the current scan to finish"), "info");
+    } else {
+      addLog(`[search-index] rebuild started (${res.taskId})`);
+    }
+    return res.started;
+  } catch (err) {
+    pushToast(t("Index rebuild failed"), (err as Error).message, "danger");
+    return false;
+  }
+}
+
+/** Open the Search overlay and refresh (or warm) the index status. */
+export function openSearchPopup() {
+  searchPopupOpen.set(true);
+  refreshSearchIndexStatus(true).catch(() => {});
+}
+
+export function toggleSearchPopup() {
+  if (searchPopupOpen()) {
+    searchPopupOpen.set(false);
+  } else {
+    openSearchPopup();
+  }
+}
+
+// --- In-pane system modules & telemetry (decision 0062) ---
+
+export type PaneViewMode = "files" | "tasks" | "diskscan";
+export const PANE_VIEW_MODES: readonly PaneViewMode[] = ["files", "tasks", "diskscan"];
+/** Per-pane module; absent = "files". Switching never changes the pane path. */
+export const paneViewModes = signal<Record<string, PaneViewMode>>({});
+
+export function paneViewMode(paneId: string): PaneViewMode {
+  return paneViewModes()[paneId] ?? "files";
+}
+
+export function setPaneViewMode(paneId: string, mode: PaneViewMode) {
+  paneViewModes.update((prev) => ({ ...prev, [paneId]: mode }));
+  activePaneId.set(paneId);
+  if (mode === "tasks") {
+    refreshProcesses().catch(() => {});
+    startProcessPolling();
+  } else if (mode === "diskscan" && !diskScans()[paneId]) {
+    startDiskScan(paneId, defaultDiskScanRoot(paneId)).catch(() => {});
+  }
+}
+
+/** Fixed mock values until the bridge's first `sys.telemetry` arrives. */
+export const sysTelemetry = signal<SysTelemetryDto>(MOCK_TELEMETRY);
+let telemetryTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Poll `sys.telemetry` (live bridge only; mock / `nsh test` never starts a timer). */
+export function startTelemetryPolling(intervalMs = 2000): boolean {
+  if (telemetryTimer !== undefined || !backendLive()) return false;
+  const tick = () => {
+    backend
+      .sysTelemetry()
+      .then((tm) => sysTelemetry.set(tm))
+      .catch(() => {});
+  };
+  tick();
+  telemetryTimer = setInterval(tick, intervalMs);
+  return true;
+}
+
+export function stopTelemetryPolling() {
+  if (telemetryTimer !== undefined) {
+    clearInterval(telemetryTimer);
+    telemetryTimer = undefined;
+  }
+}
+
+/** `1536` -> `1.5 KB/s`; `null` -> `—`. */
+export function formatRate(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined || !Number.isFinite(bps)) return "—";
+  if (bps >= 1024 ** 3) return `${(bps / 1024 ** 3).toFixed(1)} GB/s`;
+  if (bps >= 1024 ** 2) return `${(bps / 1024 ** 2).toFixed(1)} MB/s`;
+  if (bps >= 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+  return `${Math.round(bps)} B/s`;
+}
+
+export function formatGb(bytes: number): string {
+  return (bytes / 1024 ** 3).toFixed(1);
+}
+
+// Task Manager
+let processTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Refresh live processes every 3 s while any pane shows Task Manager (live only). */
+function startProcessPolling() {
+  if (processTimer !== undefined || !backendLive()) return;
+  processTimer = setInterval(() => {
+    if (!Object.values(paneViewModes()).includes("tasks")) {
+      clearInterval(processTimer);
+      processTimer = undefined;
+      return;
+    }
+    if (!pendingEndTask()) refreshProcesses().catch(() => {});
+  }, 3000);
+}
+
+export const processList = signal<ProcessDto[]>(mockProcesses());
+export const processesLoading = signal<boolean>(false);
+/** Process awaiting End Task confirmation. */
+export const pendingEndTask = signal<ProcessDto | null>(null);
+/** The pending confirmation ends the whole process tree. */
+export const pendingEndTree = signal<boolean>(false);
+const mockEndedPids = new Set<number>();
+
+/**
+ * Task Manager selection per pane. The Inspector (PreviewPane) shows the
+ * selected process while the active pane is in Task Manager mode.
+ */
+export const taskSelectedPids = signal<Record<string, number | null>>({});
+
+export function selectTaskProcess(paneId: string, pid: number | null) {
+  taskSelectedPids.update((prev) => ({ ...prev, [paneId]: pid }));
+}
+
+/** The process the Inspector should show (active pane in Task Manager mode), else null. */
+export function inspectedProcess(): ProcessDto | null {
+  const id = activePaneId();
+  if (paneViewMode(id) !== "tasks") return null;
+  const pid = taskSelectedPids()[id];
+  if (pid === null || pid === undefined) return null;
+  return processList().find((p) => p.pid === pid) ?? null;
+}
+
+/** Descendant count of `pid` in the current (validated) process tree. */
+export function processDescendantCount(pid: number): number {
+  return processDescendants(buildProcessTree(processList()), pid);
+}
+
+export async function refreshProcesses(): Promise<ProcessDto[]> {
+  if (!backendLive()) {
+    processList.set(mockProcesses().filter((p) => !mockEndedPids.has(p.pid)));
+    return processList();
+  }
+  processesLoading.set(true);
+  try {
+    const res = await backend.sysProcesses();
+    processList.set(res.processes);
+    // The bridge answers the first call at once (no CPU baseline yet);
+    // fetch the CPU % sample shortly after instead of blocking the pane.
+    if (res.cpuSampled === false) {
+      setTimeout(() => {
+        refreshProcesses().catch(() => {});
+      }, 600);
+    }
+  } catch (err) {
+    pushToast(t("Process list failed"), (err as Error).message, "danger");
+  } finally {
+    processesLoading.set(false);
+  }
+  return processList();
+}
+
+/**
+ * Ask for End Task / End Process Tree confirmation; protected processes are
+ * refused up front (the bridge re-checks, including its own ancestors).
+ */
+export function requestEndTask(p: ProcessDto, tree = false): boolean {
+  if (p.critical) {
+    pushToast(t("Protected process"), tf("{name} cannot be ended", { name: p.name }), "danger");
+    return false;
+  }
+  pendingEndTree.set(tree);
+  pendingEndTask.set(p);
+  return true;
+}
+
+export function cancelEndTask() {
+  pendingEndTask.set(null);
+  pendingEndTree.set(false);
+}
+
+export async function confirmEndTask(): Promise<boolean> {
+  const p = pendingEndTask();
+  if (!p) return false;
+  const tree = pendingEndTree();
+  pendingEndTask.set(null);
+  pendingEndTree.set(false);
+  if (!backendLive()) {
+    const ended = tree
+      ? processSubtree(buildProcessTree(processList()), p.pid).filter(
+          (pid) => !processList().find((x) => x.pid === pid)?.critical,
+        )
+      : [p.pid];
+    for (const pid of ended) mockEndedPids.add(pid);
+    processList.update((prev) => prev.filter((x) => !ended.includes(x.pid)));
+    addLog(`[tasks] ended ${tree ? "tree of " : ""}${p.name} (${p.pid}) [mock]`);
+    pushToast(
+      tree ? t("Process tree ended") : t("Task ended"),
+      tree ? tf("{name} and {n} child processes", { name: p.name, n: ended.length - 1 }) : `${p.name} (${p.pid})`,
+      "ok",
+    );
+    return true;
+  }
+  try {
+    if (tree) {
+      const res = await backend.killProcessTree(p.pid, p.name, true);
+      addLog(
+        `[tasks] ended tree of ${p.name} (${p.pid}): ${res.killed.length} ended, ${res.skipped.length} protected, ${res.failed.length} failed`,
+      );
+      pushToast(
+        t("Process tree ended"),
+        tf("{name} and {n} child processes", { name: p.name, n: Math.max(0, res.killed.length - 1) }),
+        res.failed.length > 0 ? "danger" : "ok",
+      );
+    } else {
+      await backend.killProcess(p.pid, p.name, true);
+      addLog(`[tasks] ended ${p.name} (${p.pid})`);
+      pushToast(t("Task ended"), `${p.name} (${p.pid})`, "ok");
+    }
+    await refreshProcesses();
+    return true;
+  } catch (err) {
+    pushToast(t("End Task failed"), (err as Error).message, "danger");
+    return false;
+  }
+}
+
+/** Switch the pane back to Files at the process binary's folder. */
+export function revealProcessLocation(paneId: string, p: ProcessDto): boolean {
+  if (!p.exeDir) return false;
+  setPaneViewMode(paneId, "files");
+  navigatePane(paneId, p.exeDir);
+  selectEntry(paneId, p.name);
+  return true;
+}
+
+// Disk Scanner elevation (decision 0064)
+export const elevationStatus = signal<ElevationStatusDto>({
+  elevated: false,
+  workerAvailable: true,
+  workerConnected: false,
+  declined: false,
+});
+/** Mock mode: "elevated" after the user grants the (simulated) UAC prompt. */
+let mockElevated = false;
+export const elevationBusy = signal<boolean>(false);
+/** Packaged single-EXE: confirm restarting the window as administrator. */
+export const pendingRelaunchElevated = signal<string | null>(null);
+
+export async function refreshElevationStatus(): Promise<ElevationStatusDto> {
+  if (!backendLive()) {
+    elevationStatus.update((s) => ({ ...s, workerConnected: mockElevated }));
+    return elevationStatus();
+  }
+  try {
+    elevationStatus.set(await backend.elevationStatus());
+  } catch {}
+  return elevationStatus();
+}
+
+/** Drive root (`C:\`) of a scan root, or null for folders/remote paths. */
+export function driveRootOf(path: string): string | null {
+  const m = /^([A-Za-z]):[\\/]?$/.exec(path.trim());
+  return m ? `${m[1].toUpperCase()}:\\` : null;
+}
+
+/**
+ * "Elevate for WizTree $MFT Speed": start the UAC handle-donation worker and
+ * rescan; in a packaged single-EXE build ask to restart as administrator.
+ * Only ever called from an explicit click.
+ */
+export async function elevateForMftScan(paneId: string): Promise<boolean> {
+  const st = diskScans()[paneId];
+  const root = driveRootOf(st?.result?.root ?? st?.root ?? "") ?? st?.root ?? "";
+  if (!backendLive()) {
+    mockElevated = true;
+    elevationStatus.update((s) => ({ ...s, workerConnected: true, declined: false }));
+    addLog("[diskscan] elevated worker connected [mock]");
+    if (root) await startDiskScan(paneId, root);
+    return true;
+  }
+  const status = await refreshElevationStatus();
+  if (!status.workerAvailable) {
+    pendingRelaunchElevated.set(root);
+    return false;
+  }
+  elevationBusy.set(true);
+  try {
+    elevationStatus.set(await backend.elevateWorker());
+    addLog("[diskscan] elevated worker connected (UAC handle donation)");
+    if (root) await startDiskScan(paneId, root);
+    return true;
+  } catch (err) {
+    await refreshElevationStatus();
+    pushToast(t("Elevation not granted"), (err as Error).message, "danger");
+    return false;
+  } finally {
+    elevationBusy.set(false);
+  }
+}
+
+/**
+ * Search strip "Elevate / MFT Index": start the UAC handle-donation worker
+ * (explicit click only), then rebuild the fixed drives through the $MFT so
+ * the index carries real sizes / dates and follows the USN journal.
+ */
+export async function elevateForSearchIndex(): Promise<boolean> {
+  if (!backendLive()) {
+    mockElevated = true;
+    elevationStatus.update((s) => ({ ...s, workerConnected: true, declined: false }));
+    addLog("[search-index] elevated worker connected [mock]");
+    return true;
+  }
+  const status = await refreshElevationStatus();
+  if (!status.elevated && !status.workerConnected) {
+    if (!status.workerAvailable) {
+      pushToast(
+        t("Elevation not granted"),
+        t("Run OwlCommander as administrator to build the MFT index"),
+        "info",
+      );
+      return false;
+    }
+    elevationBusy.set(true);
+    try {
+      elevationStatus.set(await backend.elevateWorker());
+      addLog("[search-index] elevated worker connected (UAC handle donation)");
+    } catch (err) {
+      await refreshElevationStatus();
+      pushToast(t("Elevation not granted"), (err as Error).message, "danger");
+      return false;
+    } finally {
+      elevationBusy.set(false);
+    }
+  }
+  return rebuildSearchIndex();
+}
+
+const ELEVATED_SCAN_KEY = "elevatedScan";
+
+/** Confirmed "Scan as Admin (MFT)": hand off to the waiter, then quit. */
+export async function confirmRelaunchElevated(): Promise<boolean> {
+  const root = pendingRelaunchElevated();
+  pendingRelaunchElevated.set(null);
+  if (root === null) return false;
+  if (!backendLive()) {
+    addLog(`[diskscan] would relaunch elevated for ${root} [mock]`);
+    return true;
+  }
+  try {
+    await backend.saveStorage(ELEVATED_SCAN_KEY, { root, at: Date.now() });
+    const exePath = (globalThis as { process?: { execPath?: unknown } }).process?.execPath;
+    await backend.relaunchElevated(typeof exePath === "string" ? exePath : undefined);
+    addLog(`[diskscan] relaunching elevated to scan ${root}`);
+    flushPersistSettings();
+    backend.shutdown();
+    setTimeout(() => {
+      try {
+        Application.quit();
+      } catch {}
+    }, 250);
+    return true;
+  } catch (err) {
+    pushToast(t("Elevation not granted"), (err as Error).message, "danger");
+    return false;
+  }
+}
+
+export function cancelRelaunchElevated() {
+  pendingRelaunchElevated.set(null);
+}
+
+/** After an elevated relaunch, open the Disk Scanner on the stored root. */
+async function resumeElevatedScan() {
+  try {
+    const saved = await backend.loadStorage<{ root?: string; at?: number } | null>(ELEVATED_SCAN_KEY);
+    const v = saved.value;
+    if (!v?.root || !v.at) return;
+    await backend.saveStorage(ELEVATED_SCAN_KEY, null);
+    const status = await refreshElevationStatus();
+    if (!status.elevated || Date.now() - v.at > 10 * 60 * 1000) return;
+    const paneId = activePaneId();
+    paneViewModes.update((prev) => ({ ...prev, [paneId]: "diskscan" }));
+    await startDiskScan(paneId, v.root);
+  } catch {}
+}
+
+// Disk Scanner (treemap)
+export interface DiskScanPaneState {
+  root: string;
+  scanId: string;
+  loading: boolean;
+  result: DiskScanResultDto | null;
+  progress: DiskScanProgressDto | null;
+  /** Folder currently shown by the treemap (drill-down position). */
+  focusPath: string;
+  error?: string;
+  /**
+   * Items deleted since the `$MFT` index was read (ADR 0067). Replies served
+   * from the bridge's volume cache are pruned with them, so browsing the
+   * index never brings a deleted item back and no delete re-reads the drive.
+   */
+  removed?: DiskScanRemoval[];
+  /** Frontend stage timers of the last scan (ADR 0069). */
+  uiTimings?: DiskScanUiTimings;
+}
+
+/** Frontend side of the Disk Scanner stage timers (ADR 0069). */
+export interface DiskScanUiTimings {
+  /** RPC call -> reply, end to end (bridge work + transport + parse). */
+  rpcMs: number;
+  /** Applying the reply to the pane state (signal updates). */
+  applyMs: number;
+  /** Treemap layout + tile plan of the shown folder. */
+  layoutMs?: number;
+}
+
+const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10_000 ? 1 : 2)} s` : `${Math.round(ms)} ms`);
+
+/**
+ * One-line breakdown of where a scan's time went (ADR 0069), e.g.
+ * `UAC 2.10 s · open 3 ms · read 1.40 s · decode 380 ms · tree 210 ms ·
+ * reply 3 ms · JSON 2 ms · IPC 35 ms · UI 6 ms · layout 1 ms · total 4.12 s`.
+ * `IPC` is the RPC time not spent inside the bridge handler.
+ */
+export function diskScanTimingLine(
+  bridge: import("./backend").DiskScanTimingsDto | undefined,
+  ui: DiskScanUiTimings | undefined,
+): string {
+  const b = bridge ?? {};
+  const parts: string[] = [];
+  const add = (label: string, v: number | undefined, always = false) => {
+    if (typeof v === "number" && (always || v > 0)) parts.push(`${label} ${fmtMs(v)}`);
+  };
+  if (b.cacheHit) parts.push("index");
+  // The UAC wait happens inside the volume open; show them apart.
+  add("UAC", b.elevateMs);
+  add("open", typeof b.openVolumeMs === "number" ? Math.max(0, b.openVolumeMs - (b.elevateMs ?? 0)) : undefined);
+  add("read", b.mftReadIoMs);
+  add("decode", b.mftDecodeCpuMs);
+  add("walk", b.walkMs);
+  add("tree", b.treeBuildMs);
+  add("reply", b.replyMs);
+  add("JSON", b.ipcSerializeMs);
+  if (ui) {
+    const handler = (b.totalMs ?? 0) + (b.ipcSerializeMs ?? 0);
+    add("IPC", Math.max(0, ui.rpcMs - handler), true);
+    add("UI", ui.applyMs, true);
+    add("layout", ui.layoutMs);
+  }
+  const total = ui ? ui.rpcMs + ui.applyMs : b.totalMs;
+  add("total", total, true);
+  return parts.join(" · ");
+}
+
+/**
+ * DumpingGround's `openVolume` behaviour (ADR 0069): a drive-root scan that
+ * is not elevated asks the bridge to start the elevated worker (one UAC
+ * prompt) and read the `$MFT`, instead of a ~30-45 s directory walk.
+ * Declining is remembered for the session; Elevate stays available.
+ */
+export function shouldAutoElevate(root: string, opts: { useCache?: boolean } = {}): boolean {
+  const st = elevationStatus();
+  return (
+    !opts.useCache &&
+    driveRootOf(root) !== null &&
+    !st.elevated &&
+    !st.declined &&
+    st.workerAvailable !== false
+  );
+}
+
+export interface DiskScanRemoval {
+  path: string;
+  sizeBytes: number;
+  allocatedBytes: number;
+  files: number;
+  dirs: number;
+}
+
+/**
+ * The result came from the bridge's in-memory `$MFT` index (disktree-style
+ * browse model, ADR 0067): drill, Up and expand are served from it and only
+ * Rescan reads the volume again.
+ */
+export function diskScanFromIndex(result: DiskScanResultDto | null | undefined): boolean {
+  return result?.method === "ntfs-mft";
+}
+
+function isUnder(path: string, parent: string): boolean {
+  const norm = (x: string) => x.replace(/[\\/]+$/, "").toLowerCase();
+  const p = norm(path);
+  const q = norm(parent);
+  return p === q || p.startsWith(`${q}\\`) || p.startsWith(`${q}/`);
+}
+
+/**
+ * Copy of `tree` without the removed items: each removal is dropped where it
+ * is loaded and its bytes / counts are subtracted from every loaded
+ * ancestor, so totals stay consistent without a rescan.
+ */
+export function applyDiskScanRemovals(tree: DiskScanNodeDto, removed: readonly DiskScanRemoval[]): DiskScanNodeDto {
+  let out = tree;
+  for (const r of removed) {
+    if (!isUnder(r.path, out.path) || samePath(r.path, out.path)) continue;
+    out = pruneOne(out, r);
+  }
+  return out;
+}
+
+function pruneOne(node: DiskScanNodeDto, r: DiskScanRemoval): DiskScanNodeDto {
+  const sub = (n: DiskScanNodeDto): DiskScanNodeDto => ({
+    ...n,
+    sizeBytes: Math.max(0, n.sizeBytes - r.sizeBytes),
+    allocatedBytes:
+      n.allocatedBytes === undefined ? undefined : Math.max(0, n.allocatedBytes - r.allocatedBytes),
+    files: n.files === undefined ? undefined : Math.max(0, n.files - r.files),
+    dirs: n.dirs === undefined ? undefined : Math.max(0, n.dirs - r.dirs),
+    // Labels are re-derived from the bytes by the view.
+    sizeLabel: "",
+    allocatedLabel: undefined,
+  });
+  if (!Array.isArray(node.children)) return sub(node);
+  const kids: DiskScanNodeDto[] = [];
+  for (const c of node.children) {
+    if (samePath(c.path, r.path) && !c.aggregate) continue;
+    kids.push(c.isDir && !c.aggregate && isUnder(r.path, c.path) ? pruneOne(c, r) : c);
+  }
+  return { ...sub(node), children: kids };
+}
+
+function removalOf(node: DiskScanNodeDto): DiskScanRemoval {
+  return {
+    path: node.path,
+    sizeBytes: node.sizeBytes,
+    allocatedBytes: node.allocatedBytes ?? node.sizeBytes,
+    files: node.isDir ? (node.files ?? 0) : 1,
+    dirs: node.isDir ? (node.dirs ?? 0) + 1 : 0,
+  };
+}
+export const diskScans = signal<Record<string, DiskScanPaneState>>({});
+
+function patchDiskScan(paneId: string, patch: Partial<DiskScanPaneState>) {
+  diskScans.update((prev) => {
+    const cur = prev[paneId];
+    if (!cur) return prev;
+    return { ...prev, [paneId]: { ...cur, ...patch } };
+  });
+}
+
+export function defaultDiskScanRoot(paneId: string): string {
+  const pane = getPaneState(paneId);
+  const cur = pane ? currentPath(pane) : "";
+  if (cur && detectProvider(cur) === "local") return cur;
+  return drives()[0]?.path ?? "C:\\";
+}
+
+function samePath(a: string, b: string): boolean {
+  const norm = (x: string) => x.replace(/[\\/]+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+export function findDiskScanNode(
+  node: DiskScanNodeDto | null | undefined,
+  path: string,
+): DiskScanNodeDto | null {
+  if (!node) return null;
+  if (node.isDir && samePath(node.path, path)) return node;
+  for (const c of node.children ?? []) {
+    if (c.isDir && !c.aggregate) {
+      const hit = findDiskScanNode(c, path);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+export async function startDiskScan(
+  paneId: string,
+  root: string,
+  focusPath = root,
+  opts: { useCache?: boolean; keepPrevious?: boolean } = {},
+): Promise<DiskScanResultDto | null> {
+  const scanId = `disk-scan-${paneId}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  // Removals stay valid only while replies come from the same index.
+  const removed = opts.useCache ? (diskScans()[paneId]?.removed ?? []) : [];
+  // A drill / Up that needs a new scan keeps the folder on screen until the
+  // reply lands (ADR 0072): the treemap stays mounted, so the zoom has a
+  // camera to drive and runs from the old view to the new one, and the map
+  // never blanks (instant for `$MFT` index browses; a walk shows progress
+  // over the old map).
+  const prev = opts.keepPrevious ? diskScans()[paneId] : undefined;
+  const kept = prev?.result ? prev : undefined;
+  diskScans.update((all) => ({
+    ...all,
+    [paneId]: {
+      root,
+      scanId,
+      loading: true,
+      result: kept?.result ?? null,
+      progress: null,
+      focusPath: kept?.focusPath ?? focusPath,
+      removed,
+    },
+  }));
+  const autoElevate = shouldAutoElevate(root, opts);
+  if (!backendLive()) {
+    // Mock: the simulated UAC prompt is accepted (ADR 0069).
+    if (autoElevate) {
+      mockElevated = true;
+      elevationStatus.update((s) => ({ ...s, workerConnected: true }));
+    }
+    const res = mockDiskScan(dirs(), root, scanId, 4, { elevated: mockElevated });
+    patchDiskScan(paneId, { loading: false, result: res, focusPath, uiTimings: { rpcMs: 0, applyMs: 0 } });
+    return res;
+  }
+  try {
+    const t0 = Date.now();
+    const raw = await backend.diskScanStart({ root, scanId, useCache: opts.useCache, autoElevate });
+    const rpcMs = Date.now() - t0;
+    if (autoElevate) refreshElevationStatus().catch(() => {});
+    if (diskScans()[paneId]?.scanId !== scanId) return null;
+    const t1 = Date.now();
+    const res =
+      raw.fromCache && removed.length > 0 ? { ...raw, tree: applyDiskScanRemovals(raw.tree, removed) } : raw;
+    patchDiskScan(paneId, { loading: false, result: res, focusPath });
+    const uiTimings: DiskScanUiTimings = { rpcMs, applyMs: Date.now() - t1 };
+    patchDiskScan(paneId, { uiTimings });
+    addLog(`[diskscan] timings ${root}: ${diskScanTimingLine(res.timings, uiTimings)}`);
+    addLog(
+      `[diskscan] ${root} -> ${res.totalBytes} bytes in ${res.elapsedMs} ms via ${res.method ?? "fast-scan"}${
+        res.fromCache ? " (cached)" : ""
+      }${res.fallbackReason ? ` (fallback: ${res.fallbackReason})` : ""}`,
+    );
+    return res;
+  } catch (err) {
+    if (diskScans()[paneId]?.scanId === scanId) {
+      patchDiskScan(paneId, { loading: false, error: (err as Error).message });
+    }
+    return null;
+  }
+}
+
+export function cancelDiskScan(paneId: string) {
+  const st = diskScans()[paneId];
+  if (!st || !st.loading) return;
+  if (backendLive()) {
+    backend.diskScanCancel(st.scanId).catch(() => {});
+  } else {
+    patchDiskScan(paneId, { loading: false });
+  }
+}
+
+/** Drill into a folder: in-tree when loaded, otherwise re-scan that folder. */
+export function drillDiskScan(paneId: string, node: DiskScanNodeDto): boolean {
+  if (!node.isDir || node.aggregate) return false;
+  const st = diskScans()[paneId];
+  if (!st) return false;
+  if (node.children === null || node.children === undefined) {
+    if (!node.hasChildren) return false;
+    // An MFT scan keeps the whole volume in the bridge: drill from cache.
+    const cached = st.result?.method === "ntfs-mft";
+    startDiskScan(paneId, node.path, node.path, { useCache: cached, keepPrevious: true }).catch(() => {});
+    return true;
+  }
+  patchDiskScan(paneId, { focusPath: node.path });
+  return true;
+}
+
+/** Copy of `tree` with the folder at `path` given `children` (ADR 0066). */
+export function graftDiskScanChildren(
+  tree: DiskScanNodeDto,
+  path: string,
+  children: DiskScanNodeDto[],
+): DiskScanNodeDto {
+  if (tree.isDir && samePath(tree.path, path)) return { ...tree, children };
+  if (!Array.isArray(tree.children)) return tree;
+  let changed = false;
+  const next = tree.children.map((c) => {
+    if (!c.isDir || c.aggregate) return c;
+    const g = graftDiskScanChildren(c, path, children);
+    if (g !== c) changed = true;
+    return g;
+  });
+  return changed ? { ...tree, children: next } : tree;
+}
+
+/**
+ * Expand a tree folder that lies beyond the inlined depth without moving
+ * the treemap focus. `$MFT` results load it from the bridge's volume cache;
+ * other scans fall back to drilling in.
+ */
+export async function expandDiskScanNode(paneId: string, node: DiskScanNodeDto): Promise<boolean> {
+  const st = diskScans()[paneId];
+  if (!st?.result || !node.isDir || node.aggregate || !node.hasChildren) return false;
+  if (Array.isArray(node.children)) return true;
+  if (!backendLive() || st.result.method !== "ntfs-mft") return drillDiskScan(paneId, node);
+  const scanId = `${st.scanId}-expand-${Date.now()}`;
+  try {
+    const res = await backend.diskScanStart({ root: node.path, scanId, useCache: true });
+    const cur = diskScans()[paneId];
+    if (!cur?.result || cur.scanId !== st.scanId) return false;
+    const sub = cur.removed?.length ? applyDiskScanRemovals(res.tree, cur.removed) : res.tree;
+    patchDiskScan(paneId, {
+      result: { ...cur.result, tree: graftDiskScanChildren(cur.result.tree, node.path, sub.children ?? []) },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Up one folder. Returns the folder that becomes the focus (the zoom target),
+ * or null when there is no parent. Inside the loaded tree it only moves the
+ * focus; at the returned root it scans the parent and focuses the parent in
+ * the same click (ADR 0072; it used to keep the old folder focused, so the
+ * first Up showed the same folder again with no transition).
+ */
+export function drillUpDiskScan(paneId: string): string | null {
+  const st = diskScans()[paneId];
+  if (!st?.result) return null;
+  if (!samePath(st.focusPath, st.result.root)) {
+    const parent = upPath(st.focusPath);
+    if (!parent) return null;
+    patchDiskScan(paneId, { focusPath: parent });
+    return parent;
+  }
+  const parentRoot = upPath(st.result.root);
+  if (!parentRoot) return null;
+  // Above the returned root: an `$MFT` result is browsed from the bridge's
+  // index (instant) instead of re-reading the whole volume.
+  const cached = diskScanFromIndex(st.result);
+  startDiskScan(paneId, parentRoot, parentRoot, { useCache: cached, keepPrevious: true }).catch(() => {});
+  return parentRoot;
+}
+
+export function openDiskScanNodeInFiles(paneId: string, node: DiskScanNodeDto) {
+  setPaneViewMode(paneId, "files");
+  if (node.isDir && !node.aggregate) {
+    navigatePane(paneId, node.path);
+  } else {
+    const parent = upPath(node.path) ?? node.path;
+    navigatePane(paneId, parent);
+    selectEntry(paneId, node.name);
+  }
+}
+
+/**
+ * Recycle / delete a treemap node. Live mode goes through `ops.delete`
+ * (BridgeDispatcher) exactly like a file pane; the caller has already shown
+ * the confirmation, so `confirmed` is true.
+ */
+export async function deleteDiskScanNode(
+  paneId: string,
+  node: DiskScanNodeDto,
+  permanent: boolean,
+): Promise<boolean> {
+  const st = diskScans()[paneId];
+  if (!st?.result || node.aggregate) return false;
+  if (!backendLive()) {
+    const parent = upPath(node.path);
+    if (!parent) return false;
+    dirs.update((prev) => ({
+      ...prev,
+      [parent]: (prev[parent] ?? []).filter((e) => e.name !== node.name),
+    }));
+    addLog(`[diskscan] ${permanent ? "deleted" : "recycled"} ${node.path} [mock]`);
+  } else {
+    try {
+      await backend.deleteItems([node.path], permanent, true);
+    } catch (err) {
+      pushToast(t("Delete failed"), (err as Error).message, "danger");
+      return false;
+    }
+  }
+  pushToast(permanent ? t("Deleted permanently") : t("Moved to Recycle Bin"), node.name, "ok");
+  const cur = diskScans()[paneId];
+  if (cur?.result && diskScanFromIndex(cur.result)) {
+    // `$MFT` results: prune the tree in place and remember the removal for
+    // later cache-served replies; a volume re-read takes seconds (ADR 0067).
+    const removal = removalOf(node);
+    patchDiskScan(paneId, {
+      result: { ...cur.result, tree: applyDiskScanRemovals(cur.result.tree, [removal]) },
+      removed: [...(cur.removed ?? []), removal],
+    });
+    return true;
+  }
+  await startDiskScan(paneId, st.result.root, st.focusPath);
+  return true;
+}
+
 export interface SearchHistoryItem {
   q: string;
   mode: number; // 0 = name, 1 = content, 2 = dupes
@@ -717,6 +1773,125 @@ export function removeSearchHistory(entry: {
 
 // Configurable LeftDock section colors (unconfigured sections default to active theme Neon accent)
 export const dockSectionColors = signal<Record<string, string>>({});
+
+// Collapsed LeftDock sections, keyed by section id ("pinned", "drives", "file:<group>", "apps:<group>").
+export const collapsedDockSections = signal<Record<string, boolean>>({});
+
+/** Built-in LeftDock blocks, in their default top-to-bottom order. */
+export const DOCK_PLACES_BLOCKS = ["pinned", "locations", "drives", "remote"] as const;
+
+/** Stable LeftDock block id of a user group ("file:<id>" / "apps:<id>"). */
+export function dockGroupBlockId(kind: DockGroupKind, id: string): string {
+  return `${kind}:${id}`;
+}
+
+/** Default block order: Places sections, then file groups, then app groups. */
+export function defaultDockOrder(
+  fileGroupIds: readonly string[],
+  appGroupIds: readonly string[],
+): string[] {
+  return [
+    ...DOCK_PLACES_BLOCKS,
+    ...fileGroupIds.map((id) => dockGroupBlockId("file", id)),
+    ...appGroupIds.map((id) => dockGroupBlockId("apps", id)),
+  ];
+}
+
+/**
+ * Resolve the persisted LeftDock order against the blocks that exist now.
+ * Unknown / duplicate ids (deleted groups, older builds) are dropped; blocks
+ * missing from the saved order (new groups, first run, pre-0065 settings
+ * that only knew the Places | File | Apps tabs) are inserted right after
+ * their default-order predecessor, so a new file group lands below the last
+ * file group instead of at a random spot.
+ */
+export function resolveDockOrder(
+  saved: readonly string[] | null | undefined,
+  fileGroupIds: readonly string[],
+  appGroupIds: readonly string[],
+): string[] {
+  const defaults = defaultDockOrder(fileGroupIds, appGroupIds);
+  const known = new Set(defaults);
+  const out: string[] = [];
+  for (const id of saved ?? []) {
+    if (typeof id === "string" && known.has(id) && !out.includes(id)) out.push(id);
+  }
+  defaults.forEach((id, i) => {
+    if (out.includes(id)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = out.indexOf(defaults[j]);
+      if (k >= 0) {
+        at = k + 1;
+        break;
+      }
+    }
+    out.splice(at, 0, id);
+  });
+  return out;
+}
+
+/**
+ * Move block `id` so it lands at insertion slot `slot` of `order` (0 = top,
+ * `order.length` = bottom; slots are counted with the block still in place,
+ * exactly as the drop indicator shows them). Unknown ids are a no-op.
+ */
+export function moveDockBlock(order: readonly string[], id: string, slot: number): string[] {
+  const from = order.indexOf(id);
+  if (from < 0) return [...order];
+  const clamped = Math.max(0, Math.min(order.length, Math.round(slot)));
+  const next = order.filter((x) => x !== id);
+  next.splice(clamped > from ? clamped - 1 : clamped, 0, id);
+  return next;
+}
+
+/** Persisted LeftDock block order (raw; resolve with `leftDockBlocks()`). */
+export const leftDockOrder = signal<string[]>([]);
+
+/** The LeftDock blocks to render, top to bottom. */
+export const leftDockBlocks = computed(() =>
+  resolveDockOrder(
+    leftDockOrder(),
+    pinnedFileGroups().map((g) => g.id),
+    appGroups().map((g) => g.id),
+  ),
+);
+
+/** Drag-reorder commit: move a block to an insertion slot and persist it. */
+export function reorderDockBlock(id: string, slot: number) {
+  const current = leftDockBlocks();
+  const next = moveDockBlock(current, id, slot);
+  if (next.every((x, i) => x === current[i])) return;
+  leftDockOrder.set(next);
+  schedulePersistSettings();
+}
+
+export function isDockSectionCollapsed(key: string): boolean {
+  return collapsedDockSections()[key] === true;
+}
+
+export function toggleDockSectionCollapsed(key: string) {
+  collapsedDockSections.update((prev) => {
+    const next = { ...prev };
+    if (next[key]) {
+      delete next[key];
+    } else {
+      next[key] = true;
+    }
+    return next;
+  });
+  schedulePersistSettings();
+}
+
+/** Collapse (or expand) every LeftDock block at once (header button). */
+export function setAllDockSectionsCollapsed(collapsed: boolean) {
+  const next: Record<string, boolean> = {};
+  if (collapsed) {
+    for (const id of leftDockBlocks()) next[id] = true;
+  }
+  collapsedDockSections.set(next);
+  schedulePersistSettings();
+}
 
 export function setDockGroupColor(
   kind: "section" | "file" | "apps",
@@ -823,8 +1998,103 @@ export function setCustomAccent(rawHex: string | null) {
 }
 /** Global corner style: false = crisp 0px square corners (default), true = rounded studio corners. */
 export const roundedCorners = signal<boolean>(false);
+/** The design radius every `uiRadius(5)` was drawn with: the minimum (ADR 0070). */
+export const CORNER_RADIUS_MIN = 5;
+export const CORNER_RADIUS_MAX = 12;
+/** Rounded-mode corner radius in px; scales every `uiRadius` proportionally. */
+export const cornerRadius = signal<number>(CORNER_RADIUS_MIN);
+
+export function clampCornerRadius(v: unknown): number {
+  const n = typeof v === "number" && Number.isFinite(v) ? Math.round(v) : CORNER_RADIUS_MIN;
+  return Math.max(CORNER_RADIUS_MIN, Math.min(CORNER_RADIUS_MAX, n));
+}
+
+export function setCornerRadius(v: number) {
+  cornerRadius.set(clampCornerRadius(v));
+  schedulePersistSettings();
+}
+
+/**
+ * Pure form of [`uiRadius`]: Square is always 0; Rounded scales the design
+ * radius `r` by `radius / CORNER_RADIUS_MIN` (pills, `r >= 999`, stay pills).
+ */
+export function scaledRadius(r: number, rounded: boolean, radius: number): number {
+  if (!rounded) return 0;
+  if (r >= 999 || r <= 0) return r;
+  return Math.round((r * clampCornerRadius(radius)) / CORNER_RADIUS_MIN);
+}
+
 export function uiRadius(r: number): number {
-  return roundedCorners() ? r : 0;
+  return scaledRadius(r, roundedCorners(), cornerRadius());
+}
+
+/** Light / dark card shadows: a crisp 1-2px bottom-right falloff, Rounded mode only. */
+export const CARD_SHADOW_LIGHT = "1px 2px 3px rgba(15,23,42,0.08)";
+export const CARD_SHADOW_DARK = "1px 2px 4px rgba(0,0,0,0.28)";
+
+/** Shared card shadow (center panes, LeftDock cards, Preview cards, BottomDock); none in Square mode. */
+export function studioCardShadow(): string | undefined {
+  if (!roundedCorners()) return undefined;
+  return tokens().dark ? CARD_SHADOW_DARK : CARD_SHADOW_LIGHT;
+}
+
+/** Shared card surface: 4-sided 1px border, unified `uiRadius(5)` corners, and `studioCardShadow()`. */
+export function cardSurfaceStyle() {
+  return {
+    backgroundColor: tokens().bg,
+    borderWidth: 1,
+    borderColor: tokens().border,
+    borderRadius: uiRadius(5),
+    boxShadow: studioCardShadow(),
+  };
+}
+
+/**
+ * `radius|border|shadow` of the shared card surface, exposed as an accessibility description on
+ * card-styled views (center panes, workspace tab pill) so tests can assert they match.
+ */
+export function cardStyleSignature(): string {
+  const s = cardSurfaceStyle();
+  return `${s.borderRadius}|${s.borderWidth}|${s.boxShadow ?? "none"}`;
+}
+
+/**
+ * Breathing room around dock cards so the right border and the bottom-right shadow are not clipped
+ * by the dock's `overflow: hidden` edge.
+ */
+export const DOCK_CARD_INSET = { left: 1, right: 2, bottom: 2 } as const;
+
+/**
+ * The appearance last handed to the host (`setColorScheme`), so NSH's Windows 11 caption
+ * buttons (minimize / maximize / close) draw light glyphs on OwlCommander's dark chrome and dark
+ * glyphs on its light chrome, whatever the OS theme is. `null` until first synced.
+ */
+export const nativeAppearance = signal<"light" | "dark" | null>(null);
+
+/** OwlCommander's resolved theme → the host surface appearance. */
+export function resolvedNativeAppearance(): "light" | "dark" {
+  return tokens().dark ? "dark" : "light";
+}
+
+/** Outer padding around the dock/pane area — identical in Rounded and Square modes. */
+export const DOCK_OUTER_PADDING = 6;
+
+/**
+ * Visible gap between two adjacent card borders (LeftDock card ↔ center pane, center pane ↔
+ * Preview card, center pane ↔ BottomDock). Odd, so a 1px resize line can sit exactly centered.
+ */
+export const DOCK_VISIBLE_GAP = 9;
+
+/**
+ * Geometry of a dock resize handle whose neighbours already contribute `lead` px (before the
+ * handle) and `trail` px (after it) of transparent inset to the visible gap: the handle fills
+ * the rest of `DOCK_VISIBLE_GAP`, and its 1px line sits at its middle, so the space from each
+ * card border to the line is identical (`(DOCK_VISIBLE_GAP - 1) / 2` on both sides).
+ */
+export function dockHandleGeometry(lead: number, trail: number) {
+  const thickness = DOCK_VISIBLE_GAP - lead - trail;
+  const lineOffset = (DOCK_VISIBLE_GAP - 1) / 2 - lead;
+  return { thickness, lineOffset };
 }
 export const density = signal<Density>("default");
 export const keymapProfile = signal<KeymapProfile>("windows");
@@ -842,6 +2112,44 @@ export const activeMonoFont = computed(() => buildMonoFont(monoFont()));
 
 export function uiFs(base: number): number {
   return Math.max(10, Math.round(base + (uiFontSize() - 12)));
+}
+
+// ---- Compact metadata columns in multi-pane mode ----
+/** Horizontal padding of Type / Size / Modified cells and headers when panes are split. */
+export const COMPACT_COL_PAD = 1;
+/** Standard horizontal padding of metadata cells and headers in single-pane mode. */
+export const DEFAULT_COL_PAD = 8;
+
+/** True while more than one file pane is visible (dual / split layouts). */
+export function isCompactPaneColumns(): boolean {
+  return paneMode() !== "single" && allPaneIds().length > 1;
+}
+
+function fitTextW(chars: number, fontSize: number): number {
+  // ~0.62em per glyph covers HelixMono / Segoe UI semibold digits and caps.
+  return Math.ceil(chars * fontSize * 0.62);
+}
+
+/** Header needs: label + 4px gap + 18px sort badge. */
+function headerFitW(label: string): number {
+  return fitTextW(label.length, uiFs(12)) + 4 + 18;
+}
+
+/**
+ * Tight content-fitted width for a metadata column in multi-pane mode:
+ * `FOLDER` badge (5px pad + 1px border each side), `123.4 KB`, `Nov 08 17:21`,
+ * plus `COMPACT_COL_PAD` on both sides. Never narrower than its header.
+ */
+export function compactColumnWidth(col: "type" | "size" | "modified"): number {
+  const fs = uiFs(12);
+  const content =
+    col === "type"
+      ? fitTextW(6, 11) + 12
+      : col === "size"
+        ? fitTextW(8, fs)
+        : fitTextW(12, fs);
+  const header = headerFitW(col === "type" ? "Type" : col === "size" ? "Size" : "Modified");
+  return Math.max(content, header) + 2 * COMPACT_COL_PAD;
 }
 
 export function bumpUiFontSize(delta: number) {
@@ -875,6 +2183,16 @@ export const toastOnDone = signal<boolean>(true);
 export const launchPrivileges = signal<LaunchPrivilegesMode>("standard");
 export const restoreSession = signal<boolean>(true);
 export const confirmDelete = signal<boolean>(true);
+
+// Tooltip hover delay (temporary tuning control in Settings → Behavior).
+export const DEFAULT_TOOLTIP_DELAY_MS = 500;
+export const TOOLTIP_DELAY_MIN_MS = 100;
+export const TOOLTIP_DELAY_MAX_MS = 1500;
+export const tooltipDelayMs = signal<number>(DEFAULT_TOOLTIP_DELAY_MS);
+export function clampTooltipDelayMs(v: number): number {
+  if (!Number.isFinite(v)) return DEFAULT_TOOLTIP_DELAY_MS;
+  return Math.max(TOOLTIP_DELAY_MIN_MS, Math.min(TOOLTIP_DELAY_MAX_MS, Math.round(v)));
+}
 export const foldersFirst = signal<boolean>(true);
 export const doubleClickOpen = signal<boolean>(true);
 
@@ -1814,6 +3132,7 @@ export function resetSettingsPage(page: SettingsPage) {
     activePaletteId.set("executive");
     themeOverrides.set({});
     roundedCorners.set(false);
+    cornerRadius.set(CORNER_RADIUS_MIN);
     density.set("default");
     uiFontSize.set(12);
     cjkFont.set("Microsoft YaHei UI");
@@ -1847,6 +3166,7 @@ export function resetSettingsPage(page: SettingsPage) {
     showHidden.set(false);
     confirmDelete.set(true);
     foldersFirst.set(true);
+    tooltipDelayMs.set(DEFAULT_TOOLTIP_DELAY_MS);
   } else if (page === "menus") {
     showSystemShellMenu.set(false);
     showRowQuickActions.set(true);
@@ -1890,7 +3210,6 @@ export const showBottomDock = signal<boolean>(false);
 export const showHidden = signal<boolean>(false);
 export const pinPreview = signal<boolean>(false);
 export const paneMode = signal<PaneMode>("dual");
-export const leftDockTab = signal<LeftDockTab>("places");
 export const bottomDockTab = signal<BottomDockTab>("tasks");
 
 export const sidebarWidth = signal<number>(DEFAULT_SIDEBAR_W);
@@ -2020,7 +3339,7 @@ export const workspaceTabs = signal<WorkspaceTab[]>([
     id: "ws-2",
     title: "docs & assets",
     leftPath: "D:\\Projects\\OwlCommander\\docs",
-    rightPath: "C:\\Users\\tx_vi\\Downloads",
+    rightPath: "C:\\Users\\demo\\Downloads",
     paneMode: "dual",
     accent: "#0d9488",
   },
@@ -2099,7 +3418,7 @@ export function entryFullPath(dirPath: string, entry: FsEntry): string {
   if (entry.targetPath && dirPath.startsWith("search://")) {
     return entry.targetPath;
   }
-  if (entry.id && (dirPath.startsWith("archive://") || dirPath.startsWith("sftp://"))) {
+  if (entry.id && (dirPath.startsWith("archive://") || isRemoteUrl(dirPath))) {
     return entry.id;
   }
   return joinPath(dirPath, entry.name);
@@ -2866,6 +4185,7 @@ export function applySettingsObject(s: Record<string, any>) {
     if (s.themeOverrides && typeof s.themeOverrides === "object") {
       themeOverrides.set(s.themeOverrides);
     }
+    if (s.cornerRadius !== undefined) cornerRadius.set(clampCornerRadius(s.cornerRadius));
     if (typeof s.roundedCorners === "boolean") {
       roundedCorners.set(s.roundedCorners);
     } else if (s.uiDesign === "studio" || s.uiDesign === "tactile") {
@@ -2927,6 +4247,7 @@ export function applySettingsObject(s: Record<string, any>) {
     }
     if (typeof s.restoreSession === "boolean") restoreSession.set(s.restoreSession);
     if (typeof s.confirmDelete === "boolean") confirmDelete.set(s.confirmDelete);
+    if (typeof s.tooltipDelayMs === "number") tooltipDelayMs.set(clampTooltipDelayMs(s.tooltipDelayMs));
     if (typeof s.foldersFirst === "boolean") foldersFirst.set(s.foldersFirst);
     if (typeof s.showSystemShellMenu === "boolean") showSystemShellMenu.set(s.showSystemShellMenu);
     if (typeof s.showRowQuickActions === "boolean") showRowQuickActions.set(s.showRowQuickActions);
@@ -2954,6 +4275,16 @@ export function applySettingsObject(s: Record<string, any>) {
     if (typeof s.bottomDockHeight === "number") bottomDockHeight.set(s.bottomDockHeight);
     if (s.dockSectionColors && typeof s.dockSectionColors === "object") {
       dockSectionColors.set(s.dockSectionColors);
+    }
+    if (Array.isArray(s.leftDockOrder)) {
+      leftDockOrder.set(s.leftDockOrder.filter((x: unknown): x is string => typeof x === "string"));
+    }
+    if (s.collapsedDockSections && typeof s.collapsedDockSections === "object") {
+      const clean: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(s.collapsedDockSections)) {
+        if (v === true) clean[k] = true;
+      }
+      collapsedDockSections.set(clean);
     }
     if (typeof s.listColumns === "number") {
       applyListColumnsMaskToPanes(s.listColumns);
@@ -3230,7 +4561,7 @@ export async function runLegacyConfigImport(
   }
 }
 
-function buildSettingsSnapshot() {
+export function buildSettingsSnapshot() {
   return {
     language: lang(),
     themeFamilyId: themeFamilyId(),
@@ -3242,6 +4573,7 @@ function buildSettingsSnapshot() {
     recentPaletteColors: recentPaletteColors(),
     themeOverrides: themeOverrides(),
     roundedCorners: roundedCorners(),
+    cornerRadius: cornerRadius(),
     density: density(),
     uiFontSize: uiFontSize(),
     cjkFont: cjkFont(),
@@ -3272,6 +4604,7 @@ function buildSettingsSnapshot() {
     launchPrivileges: launchPrivileges(),
     restoreSession: restoreSession(),
     confirmDelete: confirmDelete(),
+    tooltipDelayMs: tooltipDelayMs(),
     foldersFirst: foldersFirst(),
     doubleClickOpen: doubleClickOpen(),
     showSystemShellMenu: showSystemShellMenu(),
@@ -3297,6 +4630,8 @@ function buildSettingsSnapshot() {
     previewWidth: previewWidth(),
     bottomDockHeight: bottomDockHeight(),
     dockSectionColors: dockSectionColors(),
+    collapsedDockSections: collapsedDockSections(),
+    leftDockOrder: leftDockBlocks(),
     listColumns: defaultListColumnsMask(),
     legacyImported: legacyImported(),
     legacySourceDir: legacySourceDir(),
@@ -3473,11 +4808,12 @@ export async function loadDirectoryFromBackend(
     if (paneId && res.provider === "local") {
       backend.watchPane(paneId, res.path).catch(() => {});
     }
-    // Warm real Windows Explorer shell icons for loaded entries
+    // Warm real Windows Explorer shell icons matching default Details row size (20px)
     requestShellIcons(
       mapped.slice(0, 120).map((e) => ({
         path: entryFullPath(res.path, e),
         isDir: e.kind === "folder",
+        size: iconScale() === "small" ? 16 : iconScale() === "large" ? 24 : 20,
       })),
     );
     if (!paneId || paneId === activePaneId()) {
@@ -3546,6 +4882,60 @@ export async function applyOfficialWindowIcon() {
 }
 
 let bootstrapped = false;
+
+/** Longest the desktop window waits for the backend before showing (it can never hang). */
+export const STARTUP_READY_TIMEOUT_MS = 1500;
+
+/**
+ * Whether the main window may open. Desktop with a live backend: false until `bootstrapBackend()`
+ * has applied the saved session (or the timeout passes), so the first frame never shows the MockFs
+ * placeholder tabs. Tests, `OWL_MOCK=1` and the web demo: true at once.
+ */
+export const startupReady = signal<boolean>(true);
+
+/**
+ * Starts the backend bootstrap and gates `startupReady` on it. `live` defaults to whether the host
+ * allows a live bridge; `bootstrap` and `timeoutMs` are injectable for tests.
+ */
+export function beginStartup(
+  opts: { live?: boolean; timeoutMs?: number; bootstrap?: () => Promise<unknown> } = {},
+): Promise<void> {
+  const run = opts.bootstrap ?? bootstrapBackend;
+  let live = false;
+  try {
+    live = opts.live ?? backend.hostAllowsBridge();
+  } catch {
+    live = false;
+  }
+  if (!live) {
+    startupReady.set(true);
+    run().catch(() => {});
+    return Promise.resolve();
+  }
+  startupReady.set(false);
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      startupReady.set(true);
+      resolve();
+    };
+    const timer = setTimeout(finish, opts.timeoutMs ?? STARTUP_READY_TIMEOUT_MS);
+    let pending: Promise<unknown>;
+    try {
+      pending = run();
+    } catch {
+      pending = Promise.resolve();
+    }
+    pending
+      .catch(() => {})
+      .then(() => {
+        clearTimeout(timer);
+        finish();
+      });
+  });
+}
 export async function bootstrapBackend() {
   if (bootstrapped) return;
   bootstrapped = true;
@@ -3589,11 +4979,37 @@ export async function bootstrapBackend() {
     }
   });
 
+  backend.on("search.index_progress", (ev: SearchIndexProgressDto) => {
+    searchIndexProgress.set(ev);
+    searchIndexStatus.update((prev) => ({
+      ...prev,
+      state: "indexing",
+      building: true,
+      progress: ev,
+    }));
+  });
+
+  backend.on("search.progress", (ev: SearchProgressDto) => {
+    searchProgress.set(ev);
+  });
+
+  backend.on("search.index_status", (st: SearchIndexStatusDto) => {
+    searchIndexStatus.set(st);
+    if (!st.building) searchIndexProgress.set(null);
+  });
+
+  backend.on("sys.disk_scan_progress", (ev: DiskScanProgressDto) => {
+    for (const [paneId, st] of Object.entries(diskScans())) {
+      if (st.scanId === ev.scanId && st.loading) patchDiskScan(paneId, { progress: ev });
+    }
+  });
+  startTelemetryPolling();
+
   backend.on("drives.changed", (ev: { drives?: DriveItem[] }) => {
     if (Array.isArray(ev?.drives) && ev.drives.length > 0) {
       drives.set(ev.drives);
       requestShellIcons(
-        ev.drives.map((d) => ({ path: d.path, isDir: true, size: 18 })),
+        ev.drives.map((d) => ({ path: d.path, isDir: true, size: 16 })),
       );
       addLog(`[drives] hotplug updated (${ev.drives.length} mounted)`);
     }
@@ -3613,6 +5029,9 @@ export async function bootstrapBackend() {
       }
     }
   } catch {}
+
+  refreshElevationStatus().catch(() => {});
+  resumeElevatedScan().catch(() => {});
 
   // Load persisted search history (including imported legacy searches.json)
   try {
@@ -3646,10 +5065,9 @@ export async function bootstrapBackend() {
   probeDependencies().catch(() => {});
   checkForUpdates(false).catch(() => {});
 
-  const repoRoot = "D:\\MyWords\\VibeCoding\\DuckCommander";
-  const defaultLeft = pingInfo?.cwd || repoRoot;
-  const defaultRight = `${defaultLeft}\\app-nsh`;
   const homeDir = pingInfo?.home || "C:\\Users";
+  const defaultLeft = pingInfo?.cwd || homeDir;
+  const defaultRight = `${defaultLeft}\\app-nsh`;
 
   batch(() => {
     if (realDrives.length > 0) drives.set(realDrives);
@@ -3660,9 +5078,9 @@ export async function bootstrapBackend() {
         savedBookmarks.map((b) => ({
           id: b.id,
           label: b.label,
-          path: `sftp://${b.user}@${b.host}${b.port !== 22 ? `:${b.port}` : ""}${b.remotePath}`,
+          path: buildRemoteUrl(b),
           icon: "remote",
-          badge: "SSH",
+          badge: remoteBadge(b.scheme),
           color: "#3fd0a8",
         })),
       );
@@ -4311,7 +5729,7 @@ export function setWorkspaceTabAccent(id: string, accent?: string) {
   );
 }
 
-// --- LeftDock Persistence: Pin Folder, Send to File/Apps, New Group ---
+// --- LeftDock persistence: pin folders, add files / programs, new groups (ADR 0065) ---
 
 export function pinFolderToPlaces(path: string, customLabel?: string) {
   const clean = path.trim();
@@ -4331,7 +5749,7 @@ export function pinFolderToPlaces(path: string, customLabel?: string) {
     },
   ]);
   schedulePersistSession();
-  pushToast("Pinned folder to Places", leafName(clean), "ok");
+  pushToast("Pinned to Quick Access", leafName(clean), "ok");
 }
 
 export function unpinPlace(id: string) {
@@ -4340,123 +5758,156 @@ export function unpinPlace(id: string) {
   pushToast("Removed pinned folder", undefined, "info");
 }
 
-export function sendSelectedToFileDock() {
-  const pane = activePaneState();
-  const entry = activeSelectedEntry();
-  if (!entry || entry.kind !== "file") {
-    pushToast("Select a file to pin to File dock", undefined, "warn");
-    return;
-  }
-  const dirPath = currentPath(pane);
-  pinnedFileGroups.update((groups) => {
-    if (groups.length === 0) {
-      return [
-        {
-          id: `fg-${Date.now()}`,
-          label: "Pinned Files",
-          items: [
-            {
-              id: `pf-${Date.now()}`,
-              label: entry.name,
-              dirPath,
-              extCategory: entry.extCategory,
-              tag: entry.tag,
-              sizeLabel: entry.sizeLabel,
-            },
-          ],
-        },
-      ];
-    }
-    const [first, ...rest] = groups;
-    if (
-      first.items.some(
-        (it) => it.label === entry.name && it.dirPath === dirPath,
-      )
-    ) {
-      return groups;
-    }
-    return [
-      {
-        ...first,
-        items: [
-          {
-            id: `pf-${Date.now()}`,
-            label: entry.name,
-            dirPath,
-            extCategory: entry.extCategory,
-            tag: entry.tag,
-            sizeLabel: entry.sizeLabel,
-          },
-          ...first.items,
-        ],
-      },
-      ...rest,
-    ];
-  });
-  schedulePersistSession();
-  pushToast("Sent to LeftDock File tab", entry.name, "ok");
+/** Files that launch as programs and therefore belong in an app group. */
+const LAUNCHABLE_EXT = /\.(exe|lnk|bat|cmd|com|msc|ps1|appref-ms|url)$/i;
+
+export function isLaunchableEntryName(name: string): boolean {
+  return LAUNCHABLE_EXT.test(name.trim());
 }
 
-export function sendSelectedToAppsDock() {
-  const pane = activePaneState();
-  const entry = activeSelectedEntry();
-  if (!entry) {
-    pushToast("Select an app or shortcut first", undefined, "warn");
-    return;
-  }
-  const full = entryFullPath(currentPath(pane), entry);
-  appGroups.update((groups) => {
-    const newItem = {
-      id: `app-${Date.now()}`,
-      label: entry.name.replace(/\.(exe|lnk)$/i, ""),
-      target: full,
+/**
+ * Where "Add to LeftDock" puts an entry: folders are pinned, programs and
+ * shortcuts go to an app group, every other file to a file group.
+ */
+export function dockTargetKind(entry: Pick<FsEntry, "kind" | "name">): "pinned" | DockGroupKind {
+  if (entry.kind === "folder") return "pinned";
+  return isLaunchableEntryName(entry.name) ? "apps" : "file";
+}
+
+/** The topmost group of `kind` in the current LeftDock order (null if none). */
+export function topDockGroupId(kind: DockGroupKind): string | null {
+  const prefix = `${kind}:`;
+  const block = leftDockBlocks().find((b) => b.startsWith(prefix));
+  return block ? block.slice(prefix.length) : null;
+}
+
+function splitDockFilePath(full: string): { dir: string; leaf: string } {
+  const cut = Math.max(full.lastIndexOf("\\"), full.lastIndexOf("/"));
+  if (cut < 0) return { dir: "", leaf: full };
+  const dir = full.slice(0, cut);
+  return { dir: /^[A-Za-z]:$/.test(dir) ? `${dir}\\` : dir, leaf: full.slice(cut + 1) };
+}
+
+/**
+ * Add a file to a LeftDock group. `groupId` targets a specific group;
+ * otherwise the topmost group of `kind` (as currently ordered) is used, or a
+ * new "Pinned Files" / "Quick Launch" group is created. Returns the group id.
+ */
+export function addFileToDockGroup(
+  kind: DockGroupKind,
+  fullPath: string,
+  entry: Pick<FsEntry, "name" | "extCategory" | "tag" | "sizeLabel">,
+  groupId?: string,
+): string | null {
+  const clean = fullPath.trim();
+  if (!clean) return null;
+  const stamp = Date.now();
+  const { dir, leaf } = splitDockFilePath(clean);
+  const name = entry.name || leaf;
+  const targetId = groupId ?? topDockGroupId(kind);
+  let usedId = targetId ?? "";
+  let groupLabel = "";
+  let duplicate = false;
+  if (kind === "file") {
+    const item = {
+      id: `pf-${stamp}`,
+      label: name,
+      dirPath: dir,
+      extCategory: entry.extCategory,
+      tag: entry.tag,
+      sizeLabel: entry.sizeLabel,
+    };
+    pinnedFileGroups.update((groups) => {
+      const g = targetId ? groups.find((x) => x.id === targetId) : undefined;
+      if (!g) {
+        usedId = `fg-${stamp}`;
+        groupLabel = "Pinned Files";
+        return [...groups, { id: usedId, label: groupLabel, items: [item] }];
+      }
+      groupLabel = g.label;
+      if (g.items.some((it) => it.label === name && it.dirPath === dir)) {
+        duplicate = true;
+        return groups;
+      }
+      return groups.map((x) => (x.id === g.id ? { ...x, items: [item, ...x.items] } : x));
+    });
+  } else {
+    const item = {
+      id: `app-${stamp}`,
+      label: name.replace(LAUNCHABLE_EXT, ""),
+      target: clean,
       icon: "open" as const,
       color: "#2563eb",
     };
-    if (groups.length === 0) {
-      return [
-        {
-          id: `grp-${Date.now()}`,
-          label: "Quick Launch",
-          color: "#2563eb",
-          items: [newItem],
-        },
-      ];
-    }
-    const [first, ...rest] = groups;
-    return [{ ...first, items: [newItem, ...first.items] }, ...rest];
-  });
-  schedulePersistSession();
-  pushToast("Sent to LeftDock Apps tab", entry.name, "ok");
-}
-
-export function createDockGroup(
-  tab: "places" | "file" | "apps",
-  label: string,
-  color?: string,
-) {
-  const clean = label.trim();
-  if (!clean) return;
-  if (tab === "file") {
-    pinnedFileGroups.update((prev) => [
-      ...prev,
-      { id: `fg-${Date.now()}`, label: clean, color, items: [] },
-    ]);
-  } else if (tab === "apps") {
-    appGroups.update((prev) => [
-      ...prev,
-      { id: `grp-${Date.now()}`, label: clean, color, items: [] },
-    ]);
-  } else {
-    pinFolderToPlaces(currentPath(activePaneState()), clean);
-    return;
+    appGroups.update((groups) => {
+      const g = targetId ? groups.find((x) => x.id === targetId) : undefined;
+      if (!g) {
+        usedId = `grp-${stamp}`;
+        groupLabel = "Quick Launch";
+        return [...groups, { id: usedId, label: groupLabel, color: "#2563eb", items: [item] }];
+      }
+      groupLabel = g.label;
+      if (g.items.some((it) => it.target.toLowerCase() === clean.toLowerCase())) {
+        duplicate = true;
+        return groups;
+      }
+      return groups.map((x) => (x.id === g.id ? { ...x, items: [item, ...x.items] } : x));
+    });
+  }
+  if (duplicate) {
+    pushToast(tf("Already in {group}", { group: groupLabel }), name, "info");
+    return usedId;
   }
   schedulePersistSession();
-  pushToast(tf("Created {tab} group", { tab: t(tab) }), clean, "ok");
+  pushToast(tf("Added to Quick Access · {group}", { group: groupLabel }), name, "ok");
+  return usedId;
+}
+
+/**
+ * Context-menu "Add to LeftDock": route a folder / program / file entry to
+ * the matching LeftDock block (see `dockTargetKind`). `kind` forces a group
+ * kind for files (e.g. pin an `.exe` as a plain file).
+ */
+export function addEntryToLeftDock(
+  fullPath: string,
+  entry: FsEntry,
+  kind?: DockGroupKind,
+  groupId?: string,
+): void {
+  const target = kind ?? dockTargetKind(entry);
+  if (target === "pinned") {
+    pinFolderToPlaces(fullPath, entry.name);
+    return;
+  }
+  addFileToDockGroup(target, fullPath, entry, groupId);
+}
+
+/** LeftDock group menu: add the active pane's selected file to this group. */
+export function addSelectedToDockGroup(kind: DockGroupKind, groupId: string) {
+  const entry = activeSelectedEntry();
+  if (!entry || entry.kind !== "file") {
+    pushToast("Select a file first", undefined, "warn");
+    return;
+  }
+  addFileToDockGroup(kind, entryFullPath(currentPath(activePaneState()), entry), entry, groupId);
+}
+
+export function createDockGroup(kind: DockGroupKind, label: string, color?: string): string | null {
+  const clean = label.trim();
+  if (!clean) return null;
+  const id = kind === "file" ? `fg-${Date.now()}` : `grp-${Date.now()}`;
+  if (kind === "file") {
+    pinnedFileGroups.update((prev) => [...prev, { id, label: clean, color, items: [] }]);
+  } else {
+    appGroups.update((prev) => [...prev, { id, label: clean, color, items: [] }]);
+  }
+  schedulePersistSession();
+  pushToast(kind === "file" ? "Created file group" : "Created app group", clean, "ok");
+  return id;
 }
 
 export function launchAppShortcut(target: string, label: string) {
-  if (target.startsWith("sftp://")) {
+  if (isRemoteUrl(target)) {
     activeDialog.set({ kind: "remoteSftp" });
     return;
   }
@@ -4475,16 +5926,39 @@ export function launchAppShortcut(target: string, label: string) {
   }
 }
 
-export function saveRemoteBookmark(bm: RemoteBookmarkDto) {
+/** Short sidebar badge for a bookmark's scheme. */
+export function remoteBadge(scheme?: string): string {
+  switch ((scheme || "sftp").toLowerCase()) {
+    case "ftp":
+    case "ftps":
+    case "ftpes":
+      return "FTP";
+    case "webdav":
+    case "webdavs":
+      return "DAV";
+    case "smb":
+      return "SMB";
+    default:
+      return "SSH";
+  }
+}
+
+export function saveRemoteBookmark(input: RemoteBookmarkDto & { password?: string }) {
+  // Passwords are session-only (ADR 0063): never part of a saved bookmark.
+  const { password: _dropped, ...bm } = input;
   remoteBookmarks.update((prev) => {
-    const idx = prev.findIndex((x) => x.id === bm.id || (x.host === bm.host && x.user === bm.user));
+    const idx = prev.findIndex(
+      (x) =>
+        x.id === bm.id ||
+        (x.host === bm.host && x.user === bm.user && (x.scheme || "sftp") === (bm.scheme || "sftp")),
+    );
     const next = idx >= 0 ? prev.map((x, i) => (i === idx ? bm : x)) : [...prev, bm];
     if (backendLive()) {
       backend.saveRemoteBookmarks(next).catch(() => {});
     }
     return next;
   });
-  const url = `sftp://${bm.user}@${bm.host}${bm.port !== 22 ? `:${bm.port}` : ""}${bm.remotePath}`;
+  const url = buildRemoteUrl(bm);
   vfsLocations.update((prev) => {
     if (prev.some((x) => x.path === url)) return prev;
     return [
@@ -4494,12 +5968,169 @@ export function saveRemoteBookmark(bm: RemoteBookmarkDto) {
         label: bm.label,
         path: url,
         icon: "remote",
-        badge: "SSH",
+        badge: remoteBadge(bm.scheme),
         color: "#3fd0a8",
       },
     ];
   });
   schedulePersistSession();
+}
+
+/** The pane opposite `paneId` (itself when only one pane is visible). */
+export function otherPaneId(paneId = activePaneId()): string {
+  const ids = allPaneIds();
+  if (ids.length <= 1) return paneId;
+  const idx = ids.indexOf(paneId);
+  return ids[(idx + 1) % ids.length];
+}
+
+/**
+ * Connects to a remote server and opens it in `paneId`. Live mode calls
+ * `remote.connect`, which keeps the password in the bridge's in-memory
+ * session store only; it is never persisted or logged.
+ */
+export function connectRemote(params: RemoteConnectParams, paneId = activePaneId()): Promise<string> {
+  const scheme = (params.scheme || "sftp").toLowerCase();
+  const fallbackUrl = buildRemoteUrl(params);
+  if (!backendLive()) {
+    // Simulated server: seed a deterministic listing so the pane opens it.
+    if (!dirs()[fallbackUrl]) {
+      dirs.update((d) => ({ ...d, [fallbackUrl]: mockRemoteListing(fallbackUrl) }));
+    }
+    navigatePane(paneId, fallbackUrl);
+    addLog(`[remote] mock connect ${scheme}://${params.host}`);
+    return Promise.resolve(fallbackUrl);
+  }
+  // SFTP uses key auth through OpenSSH batch mode; navigate straight away.
+  if (scheme === "sftp") {
+    navigatePane(paneId, fallbackUrl);
+    return Promise.resolve(fallbackUrl);
+  }
+  return backend.remoteConnect({ ...params, scheme }).then((res) => {
+    navigatePane(paneId, res.url);
+    addLog(`[remote] connected ${scheme}://${params.host}`);
+    return res.url;
+  });
+}
+
+// --- tailcat peer transfer (ADR 0054 / 0063) ---
+
+export const tailcatAvailable = signal<boolean | null>(null);
+export const tailcatPath = signal<string | null>(null);
+export const peerShare = signal<TailcatShareDto | null>(null);
+export const peerShareBusy = signal(false);
+export const peerConnectBusy = signal(false);
+export const peerConnections = signal<TailcatPeerDto[]>([]);
+export const peerError = signal<string | null>(null);
+let mockTailcatNextId = 1;
+
+export function refreshTailcatStatus(): Promise<void> {
+  if (!backendLive()) {
+    tailcatAvailable.set(MOCK_TAILCAT.available);
+    tailcatPath.set(MOCK_TAILCAT.path);
+    return Promise.resolve();
+  }
+  return backend
+    .tailcatStatus()
+    .then((st) => {
+      batch(() => {
+        tailcatAvailable.set(st.available);
+        tailcatPath.set(st.path);
+        peerShare.set(st.sessions.shares[0] ?? null);
+        peerConnections.set(st.sessions.peers);
+      });
+    })
+    .catch(() => tailcatAvailable.set(false));
+}
+
+export function startPeerShare(dir: string, readWrite: boolean): Promise<void> {
+  const clean = dir.trim();
+  if (!clean || peerShareBusy() || peerShare()) return Promise.resolve();
+  peerError.set(null);
+  if (!backendLive()) {
+    peerShare.set({
+      id: mockTailcatNextId++,
+      address: MOCK_TAILCAT.shareAddress,
+      dir: clean,
+      readWrite,
+    });
+    pushToast(t("Peer share started"), clean, "ok");
+    return Promise.resolve();
+  }
+  peerShareBusy.set(true);
+  return backend
+    .tailcatShareStart(clean, readWrite)
+    .then((share) => {
+      peerShare.set(share);
+      pushToast(t("Peer share started"), share.dir, "ok");
+    })
+    .catch((err) => {
+      peerError.set(err.message);
+      pushToast(t("Peer share failed"), err.message, "danger");
+    })
+    .finally(() => peerShareBusy.set(false));
+}
+
+export function stopPeerShare(): Promise<void> {
+  const share = peerShare();
+  if (!share) return Promise.resolve();
+  peerShare.set(null);
+  pushToast(t("Peer share stopped"), share.dir, "ok");
+  if (!backendLive()) return Promise.resolve();
+  return backend
+    .tailcatShareStop(share.id)
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
+export function copyPeerAddress() {
+  const share = peerShare();
+  if (share) copyTextToClipboard(share.address, t("Copied peer address"));
+}
+
+/** Forwards a `tc…` address to a loopback SFTP port and opens it in the
+ *  other pane for side-by-side transfer. */
+export function connectToPeer(address: string): Promise<void> {
+  const addr = address.trim();
+  peerError.set(null);
+  if (!isTailcatAddress(addr)) {
+    peerError.set(t("Not a tailcat address (expected tc…)"));
+    return Promise.resolve();
+  }
+  if (peerConnectBusy()) return Promise.resolve();
+  const target = otherPaneId();
+  const open = (peer: TailcatPeerDto) => {
+    peerConnections.update((prev) => [...prev, peer]);
+    navigatePane(target, peer.url);
+    pushToast(t("Connected to peer"), peer.url, "ok");
+    activeDialog.set(null);
+  };
+  if (!backendLive()) {
+    open({
+      id: mockTailcatNextId++,
+      port: MOCK_TAILCAT.forwardPort,
+      url: MOCK_TAILCAT.peerUrl,
+    });
+    return Promise.resolve();
+  }
+  peerConnectBusy.set(true);
+  return backend
+    .tailcatConnect(addr)
+    .then(open)
+    .catch((err) => {
+      peerError.set(err.message);
+      pushToast(t("Peer connection failed"), err.message, "danger");
+    })
+    .finally(() => peerConnectBusy.set(false));
+}
+
+export function disconnectPeer(id: number): Promise<void> {
+  peerConnections.update((prev) => prev.filter((p) => p.id !== id));
+  if (!backendLive()) return Promise.resolve();
+  return backend
+    .tailcatDisconnect(id)
+    .then(() => undefined)
+    .catch(() => undefined);
 }
 
 // --- Selection & Navigation ---
@@ -5824,8 +7455,13 @@ export function runGlobalSearch(
             useRegex,
             maxHits: 200,
           });
+    const t0 = Date.now();
     prom
       .then((res) => {
+        if (mode === "name") {
+          const r = res as { elapsedMs?: number; source?: "index" | "walk" };
+          recordSearchLatency(r.elapsedMs ?? Date.now() - t0, r.source ?? "walk");
+        }
         globalSearchResults.set(res.hits);
         addLog(`[search] ${mode} "${q}" in ${root} -> ${res.hits.length} hits`);
         if (openAsPane) {

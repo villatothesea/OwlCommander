@@ -9,12 +9,14 @@ import {
   Submenu,
 } from "nsh/base";
 import { EntryIcon, ShellIcon, SvgIcon } from "../icons";
+import { PaneModeMenu, SystemPane } from "./SystemPanes";
 import { t, tf } from "../lang";
 import {
   detectProvider,
   leafName,
   listCrumbMenuDirs,
   pathSegments,
+  remoteSchemeLabel,
   upPath,
   type FsEntry,
 } from "../mockFs";
@@ -27,6 +29,7 @@ import {
   addPaneRelative,
   addWorkspaceTab,
   allPaneIds,
+  paneViewMode,
   backendLive,
   cancelInlineRename,
   clipboard,
@@ -40,6 +43,7 @@ import {
   dirs,
   drives,
   entryFullPath,
+  entryRowKey,
   equalizePanes,
   fileBadgeStyle,
   getPaneState,
@@ -54,6 +58,13 @@ import {
   MAX_PANES,
   middleClickFolder,
   MIN_COL_DATE_W,
+  COMPACT_COL_PAD,
+  compactColumnWidth,
+  DEFAULT_COL_MOD_W,
+  DEFAULT_COL_PAD,
+  DEFAULT_COL_SIZE_W,
+  DEFAULT_COL_TYPE_W,
+  isCompactPaneColumns,
   navigatePane,
   newItemModal,
   openEntry,
@@ -65,7 +76,8 @@ import {
   paneClickMode,
   paneCount,
   pasteToActivePane,
-  pinFolderToPlaces,
+  addEntryToLeftDock,
+  isLaunchableEntryName,
   pushToast,
   quickLookOpen,
   refreshPane,
@@ -78,8 +90,6 @@ import {
   rowStripes,
   selectAllInActivePane,
   selectEntry,
-  sendSelectedToAppsDock,
-  sendSelectedToFileDock,
   showEntryProperties,
   showFileIcons,
   showHidden,
@@ -108,7 +118,13 @@ import {
   FONT_MONO,
   FONT_SANS,
 } from "../theme";
-import { clearActiveTooltip, tip } from "./Tip";
+import {
+  clearActiveTooltip,
+  enterCursorTip,
+  leaveCursorTip,
+  moveCursorTip,
+  tip,
+} from "./Tip";
 
 function ctxItemStyle() {
   return {
@@ -127,7 +143,7 @@ function ctxPopupStyle(width = 236) {
   return {
     width,
     padding: 4,
-    borderRadius: uiRadius(8),
+    borderRadius: uiRadius(5),
     backgroundColor: tokens().raised,
     borderWidth: 1,
     borderColor: tokens().borderStrong,
@@ -144,11 +160,15 @@ function HeaderCol(props: {
   width?: () => number;
   flex?: number;
   alignRight?: boolean;
+  /** Horizontal padding override (compact multi-pane columns use 1px). */
+  padX?: () => number;
+  testID?: string;
   onPress: () => void;
 }) {
   const active = () => props.paneSortKey() === props.sortKey;
   return (
     <View
+      testID={props.testID}
       onPress={props.onPress}
       role="button"
       tooltip={tip(tf("Sort by {column}", { column: t(props.label) }))}
@@ -162,9 +182,10 @@ function HeaderCol(props: {
         alignItems: "center",
         justifyContent: props.alignRight ? "flex-end" : "flex-start",
         gap: 4,
-        paddingLeft: props.flex ? 10 : 8,
-        paddingRight: 8,
+        paddingLeft: props.flex ? 10 : (props.padX?.() ?? 8),
+        paddingRight: props.flex ? 8 : (props.padX?.() ?? 8),
         flexShrink: props.flex ? 1 : 0,
+        overflow: props.flex ? undefined : "hidden",
         cursor: "pointer",
       }}
     >
@@ -183,7 +204,7 @@ function HeaderCol(props: {
         <View
           style={{
             height: 16,
-            borderRadius: uiRadius(4),
+            borderRadius: uiRadius(5),
             paddingLeft: 4,
             paddingRight: 4,
             backgroundColor: tokens().accentSoft,
@@ -413,7 +434,7 @@ function InlineRenameInput(props: { testID: string; centered?: boolean }) {
           paddingRight: 4,
           paddingTop: 0,
           paddingBottom: 0,
-          borderRadius: uiRadius(4),
+          borderRadius: uiRadius(5),
           backgroundColor: tokens().bg,
           borderWidth: 1,
           borderColor: tokens().accent,
@@ -725,37 +746,43 @@ function EntryRowContextMenu(props: {
       </If>
       <If when={props.entry().kind === "folder" && menuVerbEnabled("pin-places")}>
         <MenuItem
-          onSelect={() => pinFolderToPlaces(targetDir(), props.entry().name)}
+          onSelect={() => addEntryToLeftDock(targetDir(), props.entry())}
           hoverStyle={{ backgroundColor: tokens().hover }}
           style={ctxItemStyle()}
         >
           <SvgIcon name="pin" size={15} color={tokens().blue} />
           <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Pin to Places")}
+            {t("Pin to Quick Access")}
           </Text>
         </MenuItem>
       </If>
       <If when={props.entry().kind === "file" && menuVerbEnabled("send-file-dock")}>
         <MenuItem
-          onSelect={sendSelectedToFileDock}
+          onSelect={() => addEntryToLeftDock(fullPath(), props.entry(), "file")}
           hoverStyle={{ backgroundColor: tokens().hover }}
           style={ctxItemStyle()}
         >
           <SvgIcon name="pin" size={15} color={tokens().emerald} />
           <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Send to File Dock")}
+            {t("Add to Quick Access Files")}
           </Text>
         </MenuItem>
       </If>
-      <If when={props.entry().kind === "file" && menuVerbEnabled("send-apps-dock")}>
+      <If
+        when={
+          props.entry().kind === "file" &&
+          isLaunchableEntryName(props.entry().name) &&
+          menuVerbEnabled("send-apps-dock")
+        }
+      >
         <MenuItem
-          onSelect={sendSelectedToAppsDock}
+          onSelect={() => addEntryToLeftDock(fullPath(), props.entry(), "apps")}
           hoverStyle={{ backgroundColor: tokens().hover }}
           style={ctxItemStyle()}
         >
           <SvgIcon name="plusBare" size={15} color={tokens().violet} />
           <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Send to Apps Dock")}
+            {t("Add to Quick Access Apps")}
           </Text>
         </MenuItem>
       </If>
@@ -975,7 +1002,22 @@ function EntryRowContextMenu(props: {
   );
 }
 
+/**
+ * A pane hosts Files, Task Manager or Disk Scanner (decision 0062). The mode
+ * is per pane and never changes its path, so Files is restored as it was.
+ */
 export function FilePane(props: { paneId: () => string }) {
+  return (
+    <If
+      when={paneViewMode(props.paneId()) === "files"}
+      else={<SystemPane paneId={props.paneId} />}
+    >
+      <FilesPaneBody paneId={props.paneId} />
+    </If>
+  );
+}
+
+function FilesPaneBody(props: { paneId: () => string }) {
   const draftPath = signal("");
   let panePerchRef: ViewRef | null = null;
   const pane = () => getPaneState(props.paneId());
@@ -1102,7 +1144,22 @@ export function FilePane(props: { paneId: () => string }) {
     pane().showColCreated &&
     pane().showColAttrs;
 
-  const effectiveColModW = () => Math.max(MIN_COL_DATE_W, pane().colModW);
+  // Multi-pane: Type / Size / Modified shrink to their content with 1px side padding while at
+  // their default widths, so every saved pixel goes to Name. A user-resized width always wins.
+  const compactCols = () => isCompactPaneColumns();
+  const metaPadX = () => (compactCols() ? COMPACT_COL_PAD : DEFAULT_COL_PAD);
+  const effectiveColTypeW = () =>
+    compactCols() && pane().colTypeW === DEFAULT_COL_TYPE_W
+      ? compactColumnWidth("type")
+      : pane().colTypeW;
+  const effectiveColSizeW = () =>
+    compactCols() && pane().colSizeW === DEFAULT_COL_SIZE_W
+      ? compactColumnWidth("size")
+      : pane().colSizeW;
+  const effectiveColModW = () =>
+    compactCols() && pane().colModW === DEFAULT_COL_MOD_W
+      ? compactColumnWidth("modified")
+      : Math.max(MIN_COL_DATE_W, pane().colModW);
   const effectiveColCreatedW = () => Math.max(MIN_COL_DATE_W, pane().colCreatedW);
 
   return (
@@ -1129,7 +1186,7 @@ export function FilePane(props: { paneId: () => string }) {
           alignItems: "center",
           paddingLeft: 8,
           paddingRight: 6,
-          paddingTop: !isRounded() && isActive() ? 1 : 0,
+          paddingTop: 0,
           gap: 4,
           backgroundColor: tokens().bg,
           borderBottomWidth: 1,
@@ -1143,8 +1200,7 @@ export function FilePane(props: { paneId: () => string }) {
               position: "absolute",
               left: 0,
               right: 0,
-              top: !isRounded() ? 0 : undefined,
-              bottom: isRounded() ? 0 : undefined,
+              bottom: 0,
               height: 2,
               backgroundColor: tokens().accent,
               pointerEvents: "none",
@@ -1291,7 +1347,7 @@ export function FilePane(props: { paneId: () => string }) {
                           <View
                             style={{
                               height: 15,
-                              borderRadius: uiRadius(3),
+                              borderRadius: uiRadius(5),
                               paddingLeft: 4,
                               paddingRight: 4,
                               backgroundColor:
@@ -1417,7 +1473,7 @@ export function FilePane(props: { paneId: () => string }) {
                             hoverStyle={{ backgroundColor: tokens().hoverStrong }}
                             style={{
                               height: 24,
-                              borderRadius: uiRadius(4),
+                              borderRadius: uiRadius(5),
                               paddingLeft: 6,
                               paddingRight: 6,
                               flexDirection: "row",
@@ -1519,7 +1575,7 @@ export function FilePane(props: { paneId: () => string }) {
                             style={{
                               width: 20,
                               height: 24,
-                              borderRadius: uiRadius(4),
+                              borderRadius: uiRadius(5),
                               alignItems: "center",
                               justifyContent: "center",
                               cursor: "pointer",
@@ -1636,6 +1692,8 @@ export function FilePane(props: { paneId: () => string }) {
 
               {/* Per-Pane .pacts Controls: Filter | Sort | More (...) | Pane Badge & Close */}
               <View style={{ height: 24, flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
+                {/* 0. Pane module: Files / Task Manager / Disk Scanner */}
+                <PaneModeMenu paneId={props.paneId} />
                 {/* 1. Per-Pane Filter Toggle */}
                 <View
                   testID={`pathbar-filter-${props.paneId()}`}
@@ -2422,7 +2480,10 @@ export function FilePane(props: { paneId: () => string }) {
               {provider() === "trash"
                 ? t("System Recycle Bin — Select items to restore or purge")
                 : provider() === "sftp"
-                  ? tf("SFTP Remote Session — {path}", { path: path() })
+                  ? tf("{scheme} Remote Session — {path}", {
+                      scheme: remoteSchemeLabel(path()),
+                      path: path(),
+                    })
                   : tf("Archive Browser (Read-Only) — {name}", { name: leafName(path()) })}
             </Text>
           </View>
@@ -2505,6 +2566,7 @@ export function FilePane(props: { paneId: () => string }) {
         >
           <View style={{ width: 2, height: "100%", flexShrink: 0 }} />
           <HeaderCol
+            testID={`col-header-name-${props.paneId()}`}
             label="Name"
             sortKey="name"
             paneSortKey={() => pane().sortKey}
@@ -2516,14 +2578,16 @@ export function FilePane(props: { paneId: () => string }) {
             <ColResizeDivider
               paneId={props.paneId}
               col="type"
-              currentWidth={() => pane().colTypeW}
+              currentWidth={effectiveColTypeW}
             />
             <HeaderCol
+              testID={`col-header-type-${props.paneId()}`}
               label="Type"
               sortKey="type"
               paneSortKey={() => pane().sortKey}
               paneSortDir={() => pane().sortDir}
-              width={() => pane().colTypeW}
+              width={effectiveColTypeW}
+              padX={metaPadX}
               onPress={() => toggleSort(props.paneId(), "type")}
             />
           </If>
@@ -2546,14 +2610,16 @@ export function FilePane(props: { paneId: () => string }) {
             <ColResizeDivider
               paneId={props.paneId}
               col="size"
-              currentWidth={() => pane().colSizeW}
+              currentWidth={effectiveColSizeW}
             />
             <HeaderCol
+              testID={`col-header-size-${props.paneId()}`}
               label="Size"
               sortKey="size"
               paneSortKey={() => pane().sortKey}
               paneSortDir={() => pane().sortDir}
-              width={() => pane().colSizeW}
+              width={effectiveColSizeW}
+              padX={metaPadX}
               alignRight
               onPress={() => toggleSort(props.paneId(), "size")}
             />
@@ -2565,11 +2631,13 @@ export function FilePane(props: { paneId: () => string }) {
               currentWidth={effectiveColModW}
             />
             <HeaderCol
+              testID={`col-header-modified-${props.paneId()}`}
               label="Modified"
               sortKey="modified"
               paneSortKey={() => pane().sortKey}
               paneSortDir={() => pane().sortDir}
               width={effectiveColModW}
+              padX={metaPadX}
               onPress={() => toggleSort(props.paneId(), "modified")}
             />
           </If>
@@ -2688,7 +2756,7 @@ export function FilePane(props: { paneId: () => string }) {
                       else={
                         <List
                           each={entries()}
-                          keyExtractor={(entry) => entry.id}
+                          keyExtractor={(entry) => entryRowKey(path(), entry)}
                           onScroll={() => clearActiveTooltip(280)}
                           onWheel={() => clearActiveTooltip(280)}
                           style={{ flex: 1 }}
@@ -2720,6 +2788,9 @@ export function FilePane(props: { paneId: () => string }) {
                             const contentOpacity = () =>
                               cutRow() ? 0.5 : hiddenRow() ? 0.55 : 1;
 
+                            const rowTipKey = () =>
+                              `row:${props.paneId()}:${entryPath()}`;
+
                             return (
                               <EntryRowContextMenu
                                 paneId={props.paneId}
@@ -2736,12 +2807,27 @@ export function FilePane(props: { paneId: () => string }) {
                                       handleMiddleClickFolder(e, entryAccessor());
                                     }
                                   }}
-                                  onMouseLeave={() => clearActiveTooltip()}
+                                  onMouseEnter={(e) =>
+                                    enterCursorTip(
+                                      rowTipKey(),
+                                      entryAccessor().name,
+                                      e.pagePosition.x,
+                                      e.pagePosition.y,
+                                    )
+                                  }
+                                  onMouseMove={(e) =>
+                                    moveCursorTip(
+                                      rowTipKey(),
+                                      entryAccessor().name,
+                                      e.pagePosition.x,
+                                      e.pagePosition.y,
+                                    )
+                                  }
+                                  onMouseLeave={() => leaveCursorTip(rowTipKey())}
                                   onPress={(e) =>
                                     handleRowPress(e, entryAccessor())
                                   }
                                   role="button"
-                                  tooltip={tip(entryAccessor().name)}
                                   hoverStyle={{
                                     backgroundColor: selected()
                                       ? tokens().sel
@@ -2751,7 +2837,7 @@ export function FilePane(props: { paneId: () => string }) {
                                     height: rowH(),
                                     marginLeft: isRounded() ? 6 : 0,
                                     marginRight: isRounded() ? 6 : 0,
-                                    borderRadius: uiRadius(7),
+                                    borderRadius: uiRadius(5),
                                     flexDirection: "row",
                                     alignItems: "center",
                                     backgroundColor: activeSel()
@@ -2806,8 +2892,8 @@ export function FilePane(props: { paneId: () => string }) {
                                           iconScale() === "small"
                                             ? 16
                                             : iconScale() === "large"
-                                              ? 20
-                                              : 18
+                                              ? 24
+                                              : 20
                                         }
                                         tokens={tokens()}
                                       />
@@ -2896,11 +2982,12 @@ export function FilePane(props: { paneId: () => string }) {
                                           }}
                                         />
                                         <View
+                                          testID={`cell-type-${props.paneId()}-${entryAccessor().name}`}
                                           style={{
-                                            width: pane().colTypeW,
+                                            width: effectiveColTypeW(),
                                             height: "100%",
-                                            paddingLeft: 8,
-                                            paddingRight: 8,
+                                            paddingLeft: metaPadX(),
+                                            paddingRight: metaPadX(),
                                             justifyContent: "center",
                                             alignItems: "flex-start",
                                             overflow: "hidden",
@@ -2912,7 +2999,7 @@ export function FilePane(props: { paneId: () => string }) {
                                               <View
                                                 style={{
                                                   height: 18,
-                                                  borderRadius: uiRadius(4),
+                                                  borderRadius: uiRadius(5),
                                                   paddingLeft: 5,
                                                   paddingRight: 5,
                                                   backgroundColor: badge().bg,
@@ -3023,14 +3110,15 @@ export function FilePane(props: { paneId: () => string }) {
                                           }}
                                         />
                                         <View
+                                          testID={`cell-size-${props.paneId()}-${entryAccessor().name}`}
                                           style={{
-                                            width: pane().colSizeW,
+                                            width: effectiveColSizeW(),
                                             height: "100%",
                                             flexDirection: "row",
                                             alignItems: "center",
                                             justifyContent: "flex-end",
-                                            paddingLeft: 8,
-                                            paddingRight: 8,
+                                            paddingLeft: metaPadX(),
+                                            paddingRight: metaPadX(),
                                             overflow: "hidden",
                                           }}
                                         >
@@ -3053,13 +3141,14 @@ export function FilePane(props: { paneId: () => string }) {
                                           }}
                                         />
                                         <View
+                                          testID={`cell-modified-${props.paneId()}-${entryAccessor().name}`}
                                           style={{
                                             width: effectiveColModW(),
                                             height: "100%",
                                             flexDirection: "row",
                                             alignItems: "center",
-                                            paddingLeft: 8,
-                                            paddingRight: 8,
+                                            paddingLeft: metaPadX(),
+                                            paddingRight: metaPadX(),
                                             overflow: "hidden",
                                           }}
                                         >
@@ -3267,18 +3356,18 @@ export function FilePane(props: { paneId: () => string }) {
                                       style={{
                                         width: 18,
                                         height: 18,
-                                        borderRadius: uiRadius(3),
+                                        borderRadius: uiRadius(5),
                                         alignItems: "center",
                                         justifyContent: "center",
                                         flexShrink: 0,
                                         cursor: "pointer",
+                                        transform: [{ rotate: row().expanded ? "90deg" : "0deg" }],
+                                        transitionProperty: "transform",
+                                        transitionDuration: 140,
+                                        transitionTimingFunction: "ease-out",
                                       }}
                                     >
-                                      <SvgIcon
-                                        name={row().expanded ? "chevronDown" : "chevronRight"}
-                                        size={11}
-                                        color={tokens().muted}
-                                      />
+                                      <SvgIcon name="chevronRight" size={11} color={tokens().muted} />
                                     </View>
                                   </If>
                                   {/* Row Body: single-click selects in place; double-click folder expands/collapses in place, file opens */}
@@ -3295,7 +3384,27 @@ export function FilePane(props: { paneId: () => string }) {
                                         handleMiddleClickFolder(e, row().entry);
                                       }
                                     }}
-                                    onMouseLeave={() => clearActiveTooltip()}
+                                    onMouseEnter={(e) =>
+                                      enterCursorTip(
+                                        `tree:${props.paneId()}:${row().fullPath}`,
+                                        row().fullPath,
+                                        e.pagePosition.x,
+                                        e.pagePosition.y,
+                                      )
+                                    }
+                                    onMouseMove={(e) =>
+                                      moveCursorTip(
+                                        `tree:${props.paneId()}:${row().fullPath}`,
+                                        row().fullPath,
+                                        e.pagePosition.x,
+                                        e.pagePosition.y,
+                                      )
+                                    }
+                                    onMouseLeave={() =>
+                                      leaveCursorTip(
+                                        `tree:${props.paneId()}:${row().fullPath}`,
+                                      )
+                                    }
                                     onPress={(e) => {
                                       clearActiveTooltip();
                                       if (
@@ -3322,7 +3431,6 @@ export function FilePane(props: { paneId: () => string }) {
                                       }
                                     }}
                                     role="button"
-                                    tooltip={tip(row().fullPath)}
                                     style={{
                                       flex: 1,
                                       height: "100%",
@@ -3390,7 +3498,7 @@ export function FilePane(props: { paneId: () => string }) {
                                     <View
                                       style={{
                                         height: 18,
-                                        borderRadius: uiRadius(4),
+                                        borderRadius: uiRadius(5),
                                         paddingLeft: 5,
                                         paddingRight: 5,
                                         backgroundColor: badge().bg,
@@ -3441,7 +3549,7 @@ export function FilePane(props: { paneId: () => string }) {
                       padding: 12,
                     }}
                   >
-                    <Each of={entries()} key={(entry) => entry.id}>
+                    <Each of={entries()} key={(entry) => entryRowKey(path(), entry)}>
                       {(entry) => {
                         const selected = () =>
                           selectedSet().has(entry().name);
@@ -3477,10 +3585,27 @@ export function FilePane(props: { paneId: () => string }) {
                                   handleMiddleClickFolder(e, entry());
                                 }
                               }}
-                              onMouseLeave={() => clearActiveTooltip()}
+                              onMouseEnter={(e) =>
+                                enterCursorTip(
+                                  `grid:${props.paneId()}:${entry().name}`,
+                                  entry().name,
+                                  e.pagePosition.x,
+                                  e.pagePosition.y,
+                                )
+                              }
+                              onMouseMove={(e) =>
+                                moveCursorTip(
+                                  `grid:${props.paneId()}:${entry().name}`,
+                                  entry().name,
+                                  e.pagePosition.x,
+                                  e.pagePosition.y,
+                                )
+                              }
+                              onMouseLeave={() =>
+                                leaveCursorTip(`grid:${props.paneId()}:${entry().name}`)
+                              }
                               onPress={(e) => handleRowPress(e, entry())}
                               role="button"
-                              tooltip={tip(entry().name)}
                               hoverStyle={{
                                 backgroundColor: selected()
                                   ? tokens().sel
@@ -3492,7 +3617,7 @@ export function FilePane(props: { paneId: () => string }) {
                               style={{
                                 width: 136,
                                 height: 122,
-                                borderRadius: uiRadius(7),
+                                borderRadius: uiRadius(5),
                                 justifyContent: "space-between",
                                 backgroundColor: selected()
                                   ? isActive()
@@ -3522,7 +3647,7 @@ export function FilePane(props: { paneId: () => string }) {
                                 <View
                                   style={{
                                     height: 18,
-                                    borderRadius: uiRadius(4),
+                                    borderRadius: uiRadius(5),
                                     paddingLeft: 5,
                                     paddingRight: 5,
                                     backgroundColor: badge().bg,

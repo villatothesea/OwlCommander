@@ -9,8 +9,16 @@ import {
   View,
 } from "nsh";
 import type { ViewRef } from "nsh";
-import { ContextMenu, Input, MenuItem, MenuSeparator, Popover } from "nsh/base";
-import { currentWindow } from "nsh/desktop";
+import {
+  ContextMenu,
+  Input,
+  MenuItem,
+  MenuSeparator,
+  Popover,
+  TitleBar as NshTitleBar,
+} from "nsh/base";
+import { currentWindow, titleBar as nshTitleBarArea } from "nsh/desktop";
+import type { Display } from "nsh/desktop";
 import { SvgIcon, type IconName } from "../icons";
 import { t, tf } from "../lang";
 import {
@@ -41,6 +49,9 @@ import {
   togglePinWorkspaceTab,
   tokens,
   uiRadius,
+  cardSurfaceStyle,
+  cardStyleSignature,
+  studioCardShadow,
   updateDrag,
   updateInfo,
   windowMaximized,
@@ -51,6 +62,85 @@ import {
 import { FAMILIES, FONT_MONO, FONT_SANS, SURFACE_TONE_PRESETS } from "../theme";
 import { ColorPalette } from "./ColorPalette";
 import { clearActiveTooltip, tip } from "./Tip";
+import { CornerRadiusStepper } from "./CornerRadiusStepper";
+
+/** Height of the app-drawn title bar; `<Window titleBar={{ height }}>` centers the system buttons in it. */
+export const TITLE_BAR_HEIGHT = 38;
+
+/**
+ * Main window chrome, spread onto `<Window id="main">`. A hidden (not removed) title bar keeps
+ * WS_CAPTION, so DWM plays the launch fade and the minimize / maximize / restore transitions, and
+ * Windows 11 draws the caption buttons (snap layouts). `frame: "none"` must not come back: it maps
+ * to WS_POPUP and disables those transitions (ADR 0060 section 4).
+ */
+export const MAIN_WINDOW_CHROME = {
+  titleBar: { style: "hidden", height: TITLE_BAR_HEIGHT },
+} as const;
+
+/** Fallback content size when no display is known (headless, web). */
+export const FALLBACK_WINDOW_SIZE = { width: 1440, height: 900 } as const;
+
+/**
+ * Initial size / position for the maximized main window: the primary display's work area
+ * (`visibleBounds`, taskbar excluded), in whole points, so the first frame already covers the
+ * screen even before Win32 applies WS_MAXIMIZE. Falls back to a centered 1440x900 window.
+ */
+export function initialWindowPlacement(list: readonly Display[] | null | undefined): {
+  size: { width: number; height: number };
+  position: { x: number; y: number } | "center";
+} {
+  const primary = list?.find((d) => d.primary) ?? list?.[0];
+  const vb = primary?.visibleBounds;
+  const w = Math.floor(vb?.size?.width ?? 0);
+  const h = Math.floor(vb?.size?.height ?? 0);
+  if (!vb || w < 640 || h < 480) {
+    return { size: { ...FALLBACK_WINDOW_SIZE }, position: "center" };
+  }
+  return {
+    size: { width: w, height: h },
+    position: { x: Math.round(vb.origin.x), y: Math.round(vb.origin.y) },
+  };
+}
+
+/** Duration of the workspace-tab active pill glide (ms, cubic ease-out). */
+export const WORKSPACE_TAB_SLIDE_MS = 140;
+
+/**
+ * One frame of the workspace-tab pill glide: cubic ease-out from `from` to `to` over
+ * `WORKSPACE_TAB_SLIDE_MS`, rounded to whole points (no fractional geometry).
+ */
+export function tabPillFrame(
+  from: { x: number; w: number },
+  to: { x: number; w: number },
+  elapsedMs: number,
+): { x: number; w: number; done: boolean } {
+  const k = Math.max(0, Math.min(1, elapsedMs / WORKSPACE_TAB_SLIDE_MS));
+  const e = 1 - Math.pow(1 - k, 3);
+  return {
+    x: Math.round(from.x + (to.x - from.x) * e),
+    w: Math.round(from.w + (to.w - from.w) * e),
+    done: k >= 1,
+  };
+}
+
+/**
+ * Width the system's own caption buttons take at the bar's right end (Windows 11 draws them for a
+ * `titleBar: { style: "hidden" }` window). 0 headless, in `nsh test`, on the web and wherever the
+ * app must draw its own minimize / maximize / close buttons.
+ */
+export function systemCaptionButtonsWidth(): number {
+  try {
+    const right = nshTitleBarArea()?.right ?? 0;
+    return Number.isFinite(right) && right > 0 ? Math.round(right) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** True when the app must draw its own caption buttons (no system ones in the bar). */
+export function appDrawsCaptionButtons(): boolean {
+  return systemCaptionButtonsWidth() <= 0;
+}
 
 function TitleActionBtn(props: {
   testID?: string;
@@ -89,7 +179,7 @@ function TitleActionBtn(props: {
         cursor: "pointer",
       }}
     >
-      <SvgIcon name={props.icon} size={15} color={resolvedTint()} />
+      <SvgIcon name={props.icon} size={16} color={resolvedTint()} />
     </View>
   );
 }
@@ -135,7 +225,6 @@ export function TitleBar() {
     } catch {}
   };
 
-  const isRounded = () => roundedCorners();
   const themePopoverTab = signal<"base" | "accent">("base");
   const editingTabId = signal<string | null>(null);
   const editingTabDraft = signal<string>("");
@@ -165,6 +254,16 @@ export function TitleBar() {
   // --- Workspace Tab Drag-to-Reorder: layout snapshot + ghost + eased neighbor displacement ---
   const TAB_GAP = 3;
   const tabLayouts = new Map<string, { left: number; width: number }>();
+  // Reactive slot boxes (track coordinates) driving the shared sliding active pill.
+  const tabBoxes = signal<Record<string, { x: number; y: number; w: number; h: number }>>({});
+  const recordTabBox = (id: string, x: number, y: number, w: number, h: number) => {
+    const next = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+    const prev = tabBoxes()[id];
+    if (prev && prev.x === next.x && prev.y === next.y && prev.w === next.w && prev.h === next.h) {
+      return;
+    }
+    tabBoxes.update((m) => ({ ...m, [id]: next }));
+  };
   const tabRefs = new Map<string, ViewRef | null>();
   let skipNextTabDrag = false;
 
@@ -234,6 +333,53 @@ export function TitleBar() {
       .catch(() => {});
   };
 
+  // ---- Shared sliding active pill: one view glides (x + width) to the active tab's slot ----
+  const pillTarget = () => tabBoxes()[activeWorkspaceTabId()] ?? null;
+  const pillX = signal(0);
+  const pillW = signal(0);
+  const pillReady = signal(false);
+  let pillRaf: number | undefined;
+  let lastDragEndAt = 0;
+  let wasDragging = false;
+  const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  const stopPill = () => {
+    if (pillRaf !== undefined) {
+      cancelAnimationFrame(pillRaf);
+      pillRaf = undefined;
+    }
+  };
+  effect(() => {
+    const dragging = activeTabDrag() !== null;
+    if (wasDragging && !dragging) lastDragEndAt = nowMs();
+    wasDragging = dragging;
+    const tgt = pillTarget();
+    if (!tgt || tgt.w <= 0) return;
+    stopPill();
+    // Snap (no glide) on first placement and while / right after a drag-reorder re-lays the slots.
+    if (!pillReady() || dragging || nowMs() - lastDragEndAt < 250) {
+      pillX.set(tgt.x);
+      pillW.set(tgt.w);
+      pillReady.set(true);
+      return;
+    }
+    const fromX = pillX();
+    const fromW = pillW();
+    if (fromX === tgt.x && fromW === tgt.w) return;
+    const startAt = nowMs();
+    const step = () => {
+      const f = tabPillFrame({ x: fromX, w: fromW }, tgt, nowMs() - startAt);
+      pillX.set(f.x);
+      pillW.set(f.w);
+      pillRaf = f.done ? undefined : requestAnimationFrame(step);
+    };
+    pillRaf = requestAnimationFrame(step);
+    return stopPill;
+  });
+  const activeTabAccent = () => {
+    const tab = workspaceTabs().find((w) => w.id === activeWorkspaceTabId());
+    return tab?.accent ?? tokens().accent;
+  };
+
   const ghostTab = () => {
     const d = activeTabDrag();
     if (!d) return null;
@@ -248,17 +394,20 @@ export function TitleBar() {
   };
 
   return (
-    <View
+    <NshTitleBar
+      testID="app-title-bar"
+      accessibilityValue={{ text: String(systemCaptionButtonsWidth()) }}
       onMouseLeave={() => clearActiveTooltip()}
       style={{
-        height: 38,
+        height: TITLE_BAR_HEIGHT,
         flexDirection: "row",
         alignItems: "center",
-        paddingLeft: 8,
-        paddingRight: 0,
+        ...(appDrawsCaptionButtons() ? { paddingRight: 0 } : {}),
         gap: 6,
-        backgroundColor: isRounded() ? tokens().surface : tokens().chrome,
-        borderBottomWidth: isRounded() ? 0 : 1,
+        // One colour scheme in both corner styles (Square only drops radius
+        // and shadows, never the surface): ADR 0068.
+        backgroundColor: tokens().surface,
+        borderBottomWidth: 0,
         borderColor: tokens().border,
       }}
     >
@@ -267,6 +416,7 @@ export function TitleBar() {
         style={{
           flexDirection: "row",
           alignItems: "center",
+          paddingLeft: 8,
           gap: TAB_GAP,
           flexShrink: 0,
         }}
@@ -281,9 +431,50 @@ export function TitleBar() {
             overflow: "visible",
           }}
         >
+          <If when={pillReady()}>
+            <View
+              testID="workspace-tab-indicator"
+              accessibilityDescription={cardStyleSignature()}
+              accessibilityValue={{
+                text: `${pillTarget()?.x ?? 0},${pillTarget()?.w ?? 0}`,
+              }}
+              style={{
+                position: "absolute",
+                left: pillX(),
+                top: pillTarget()?.y ?? 0,
+                width: pillW(),
+                height: pillTarget()?.h ?? 28,
+                // Same card surface as the panes / dock cards: 1px border, uiRadius(5),
+                // bottom-right studioCardShadow() (Rounded) / 0px + no shadow (Square).
+                ...cardSurfaceStyle(),
+                pointerEvents: "none",
+                opacity: activeTabDrag() ? 0 : 1,
+              }}
+            >
+              <View
+                testID="workspace-tab-indicator-accent"
+                style={{
+                  position: "absolute",
+                  left: 8,
+                  right: 8,
+                  bottom: 0,
+                  height: 2,
+                  borderRadius: uiRadius(1),
+                  backgroundColor: activeTabAccent(),
+                  transitionProperty: "colors",
+                  transitionDuration: WORKSPACE_TAB_SLIDE_MS,
+                  transitionTimingFunction: "ease-out",
+                }}
+              />
+            </View>
+          </If>
           <Each of={workspaceTabs()} key={(tab) => tab.id}>
             {(tab, idx) => {
               const active = () => activeWorkspaceTabId() === tab().id;
+              // Until the pill is placed (first frame), the active tab paints its own fill.
+              const ownFill = () => active() && !pillReady();
+              const tabAccentOpacity = () =>
+                active() ? (ownFill() ? 1 : 0) : tab().accent ? 0.45 : 0;
               const isEditing = () => editingTabId() === tab().id;
               const tabAccent = () => tab().accent ?? tokens().accent;
               const isDraggedSource = () => {
@@ -381,6 +572,13 @@ export function TitleBar() {
                       left: e.bounds.origin.x,
                       width: e.bounds.size.width,
                     });
+                    recordTabBox(
+                      tab().id,
+                      e.bounds.origin.x,
+                      e.bounds.origin.y,
+                      e.bounds.size.width,
+                      e.bounds.size.height,
+                    );
                   }}
                   style={{
                     transform: [{ translateX: shiftX }],
@@ -391,7 +589,7 @@ export function TitleBar() {
                     popupStyle={{
                       width: 204,
                       padding: 4,
-                      borderRadius: uiRadius(8),
+                      borderRadius: uiRadius(5),
                       backgroundColor: tokens().raised,
                       borderWidth: 1,
                       borderColor: tokens().borderStrong,
@@ -435,49 +633,64 @@ export function TitleBar() {
                             : tf("{title} (double-click to rename · right-click to pin, color & options)", { title: tab().title }),
                         )}
                         hoverStyle={{
-                          backgroundColor: active() ? tokens().raised : tokens().hover,
+                          backgroundColor: active()
+                            ? ownFill()
+                              ? tokens().bg
+                              : "transparent"
+                            : tokens().hover,
                         }}
                         style={{
                           height: 28,
                           maxWidth: 196,
                           minWidth: 112,
-                          borderRadius: uiRadius(8),
+                          borderRadius: uiRadius(5),
                           position: "relative",
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 7,
                           paddingLeft: 8,
                           paddingRight: 7,
-                          backgroundColor: active() ? tokens().raised : "transparent",
+                          backgroundColor: ownFill() ? tokens().bg : "transparent",
+                          boxShadow: ownFill() ? studioCardShadow() : undefined,
                           borderWidth: 1,
                           borderColor: isEditing()
                             ? tokens().accent
-                            : active()
+                            : ownFill()
                               ? tokens().border
                               : "transparent",
                           overflow: "hidden",
                           cursor: isEditing() ? "text" : "pointer",
+                          transitionProperty: "colors",
+                          transitionDuration: 140,
+                          transitionTimingFunction: "ease-out",
                         }}
                       >
-                    <If when={active() || Boolean(tab().accent)}>
-                      <View
-                        style={{
-                          position: "absolute",
-                          left: 8,
-                          right: 8,
-                          bottom: 0,
-                          height: 2,
-                          borderRadius: uiRadius(1),
-                          backgroundColor: tabAccent(),
-                          opacity: active() ? 1 : 0.45,
-                        }}
-                      />
-                    </If>
+                    {/* Inactive custom-accent hint; the active tab's bar rides on the sliding pill. */}
+                    <View
+                      testID={`workspace-tab-accent-${tab().id}`}
+                      accessibilityValue={{
+                        text: String(tabAccentOpacity()),
+                      }}
+                      style={{
+                        position: "absolute",
+                        left: 8,
+                        right: 8,
+                        bottom: 0,
+                        height: 2,
+                        borderRadius: uiRadius(1),
+                        backgroundColor: tabAccent(),
+                        opacity: tabAccentOpacity(),
+                        pointerEvents: "none",
+                        transitionProperty: "opacity, colors",
+                        transitionDuration: 140,
+                        transitionTimingFunction: "ease-out",
+                      }}
+                    />
                     <View
                       style={{
                         width: 16,
                         height: 16,
-                        borderRadius: uiRadius(4),
+                        borderRadius: uiRadius(5),
                         backgroundColor: active()
                           ? tabAccent()
                           : tokens().neutralPillBg,
@@ -512,7 +725,8 @@ export function TitleBar() {
                             color: active() ? tokens().text : tokens().muted,
                             fontFamily: FONT_SANS,
                             fontSize: 12,
-                            fontWeight: active() ? 600 : 400,
+                            // Same weight in both states: bolding would widen the active tab and shift neighbors.
+                            fontWeight: 400,
                             textAlignVertical: "center",
                           }}
                         >
@@ -546,7 +760,7 @@ export function TitleBar() {
                           paddingRight: 4,
                           paddingTop: 0,
                           paddingBottom: 0,
-                          borderRadius: uiRadius(4),
+                          borderRadius: uiRadius(5),
                           backgroundColor: tokens().bg,
                           borderWidth: 1,
                           borderColor: tokens().accent,
@@ -575,7 +789,7 @@ export function TitleBar() {
                             style={{
                               width: 16,
                               height: 16,
-                              borderRadius: uiRadius(4),
+                              borderRadius: uiRadius(5),
                               alignItems: "center",
                               justifyContent: "center",
                               flexShrink: 0,
@@ -776,7 +990,7 @@ export function TitleBar() {
                 height: 28,
                 zIndex: 40,
                 pointerEvents: "none",
-                borderRadius: uiRadius(8),
+                borderRadius: uiRadius(5),
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 7,
@@ -806,7 +1020,7 @@ export function TitleBar() {
                 style={{
                   width: 16,
                   height: 16,
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                   backgroundColor: ghostTab()?.accent ?? tokens().accent,
                   alignItems: "center",
                   justifyContent: "center",
@@ -848,7 +1062,7 @@ export function TitleBar() {
                       style={{
                         width: 16,
                         height: 16,
-                        borderRadius: uiRadius(4),
+                        borderRadius: uiRadius(5),
                         alignItems: "center",
                         justifyContent: "center",
                         flexShrink: 0,
@@ -932,7 +1146,7 @@ export function TitleBar() {
           flexDirection: "row",
           alignItems: "center",
           gap: 2,
-          marginRight: 4,
+          marginRight: appDrawsCaptionButtons() ? 4 : 8,
           flexShrink: 0,
         }}
       >
@@ -961,7 +1175,7 @@ export function TitleBar() {
           popupStyle={{
             width: 344,
             padding: 0,
-            borderRadius: uiRadius(11),
+            borderRadius: uiRadius(5),
             backgroundColor: tokens().raised,
             borderWidth: 1,
             borderColor: tokens().borderStrong,
@@ -1024,7 +1238,7 @@ export function TitleBar() {
                 hoverStyle={{ backgroundColor: tokens().hover }}
                 style={{
                   height: 22,
-                  borderRadius: uiRadius(999),
+                  borderRadius: uiRadius(5),
                   paddingLeft: 9,
                   paddingRight: 9,
                   backgroundColor: tokens().accentSoft,
@@ -1064,21 +1278,14 @@ export function TitleBar() {
                 backgroundColor: tokens().surface,
               }}
             >
-              <Text
-                style={{
-                  color: tokens().faint,
-                  fontFamily: FONT_SANS,
-                  fontSize: 10,
-                  fontWeight: 700,
-                }}
-              >
-                {t("Corner style")}
-              </Text>
               <View
+                testID="appearance-corner-style"
+                accessibilityLabel={t("Corner style")}
+                tooltip={tip(t("Corner style"))}
                 style={{
                   width: 148,
                   height: 24,
-                  borderRadius: uiRadius(7),
+                  borderRadius: uiRadius(5),
                   padding: 2,
                   backgroundColor: tokens().chrome,
                   borderWidth: 1,
@@ -1097,6 +1304,7 @@ export function TitleBar() {
                   const active = () => roundedCorners() === opt.rounded;
                   return (
                     <View
+                      testID={`appearance-corner-${opt.rounded ? "rounded" : "square"}`}
                       onPress={() => {
                         roundedCorners.set(opt.rounded);
                         schedulePersistSettings();
@@ -1132,6 +1340,8 @@ export function TitleBar() {
                   );
                 })}
               </View>
+              <View style={{ flex: 1 }} />
+              <CornerRadiusStepper testID="appearance-corner-radius" compact />
             </View>
 
             {/* Popover Section Switcher: Base Surface | Accent Color */}
@@ -1296,7 +1506,7 @@ export function TitleBar() {
                         hoverStyle={{ backgroundColor: tokens().hover }}
                         style={{
                           width: 158,
-                          borderRadius: uiRadius(7),
+                          borderRadius: uiRadius(5),
                           flexDirection: "row",
                           alignItems: "center",
                           gap: 6,
@@ -1314,7 +1524,7 @@ export function TitleBar() {
                           style={{
                             width: 14,
                             height: 14,
-                            borderRadius: uiRadius(4),
+                            borderRadius: uiRadius(5),
                             backgroundColor: seed().bg,
                             borderWidth: 2,
                             borderColor: seed().chrome,
@@ -1366,8 +1576,14 @@ export function TitleBar() {
         />
       </View>
 
-      {/* Window Controls */}
-      <View style={{ flexDirection: "row", alignItems: "center", height: "100%" }}>
+      {/* Window Controls: the app's own only where the system draws none (headless, web, frameless).
+          With `titleBar: { style: "hidden" }` Windows 11 draws native caption buttons + snap layouts,
+          and <NshTitleBar> pads its content clear of them. */}
+      <If when={appDrawsCaptionButtons()}>
+      <View
+        testID="app-caption-buttons"
+        style={{ flexDirection: "row", alignItems: "center", height: "100%" }}
+      >
         <View
           desktop={{ windowControl: "minimize" }}
           onPress={handleMinimize}
@@ -1424,6 +1640,7 @@ export function TitleBar() {
           <SvgIcon name="winClose" size={14} color={tokens().iconFg} />
         </View>
       </View>
-    </View>
+      </If>
+    </NshTitleBar>
   );
 }

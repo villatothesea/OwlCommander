@@ -5,9 +5,11 @@ import {
   requestShellIcons,
   shellIconBucket,
   shellIconKey,
+  resolveShellIconUri,
   shellIconsCache,
 } from "./state";
 import { mixHex, type OwlTokens } from "./theme";
+import { isRemoteUrl } from "./mockFs";
 
 import owlLogo from "../assets/icons/owl-logo.svg";
 import owlBody from "../assets/icons/owl-body.svg";
@@ -204,10 +206,15 @@ export function SvgIcon(props: {
   size?: number;
   color: string;
   style?: ViewStyle;
+  testID?: string;
 }) {
+  // NSH rasterizes vectors at a sqrt(2) bucket >= ceil(box * scale)
+  // (... 11, 16, 23, 32 ...): 16 px is exact at 100 % / 200 %, while
+  // 14-15 px render at 16 and get downscaled (blurry). See decision 0064 §5.
   const s = () => Math.round(props.size ?? 16);
   return (
     <Image
+      testID={props.testID}
       src={ICONS[props.name]}
       style={[
         {
@@ -235,22 +242,24 @@ export function ShellIcon(props: {
   size?: number;
   fallbackIcon?: IconName;
   fallbackColor: string;
+  /** Test id of the native image; the fallback glyph gets `<id>-fallback`. */
+  testID?: string;
 }) {
   const s = () => Math.round(props.size ?? 16);
   const bucket = () => shellIconBucket(s());
   const uri = () => {
     const key = shellIconKey(props.path, props.isDir, bucket());
-    const cached = shellIconsCache()[key];
-    if (!cached && props.path) {
+    if (!shellIconsCache()[key] && props.path) {
       requestShellIcons([{ path: props.path, isDir: props.isDir, size: s() }]);
     }
-    return cached;
+    return resolveShellIconUri(props.path, props.isDir, bucket());
   };
   return (
     <If
       when={Boolean(uri())}
       else={
         <SvgIcon
+          testID={props.testID ? `${props.testID}-fallback` : undefined}
           name={props.fallbackIcon ?? (props.isDir ? "folderFill" : "fileText")}
           size={s()}
           color={props.fallbackColor}
@@ -258,6 +267,7 @@ export function ShellIcon(props: {
       }
     >
       <Image
+        testID={props.testID}
         src={uri()!}
         style={{
           width: s(),
@@ -311,7 +321,7 @@ function fallbackSolarIconForEntry(
 ): IconName {
   if (targetPath?.startsWith("trash://")) return "recycleBin";
   if (kind === "folder") {
-    if (targetPath?.startsWith("sftp://")) return "remote";
+    if (targetPath && isRemoteUrl(targetPath)) return "remote";
     if (targetPath?.startsWith("archive://")) return "zip";
     return folderIconStyle() === "outline" ? "folder" : "folderFill";
   }

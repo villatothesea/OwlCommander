@@ -1,6 +1,6 @@
-import { Scroll, Text, View } from "nsh";
-import type { JSX, ViewRef } from "nsh";
-import { ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
+import { PanResponder, Scroll, signal, Text, View } from "nsh";
+import type { JSX, TouchProps, ViewRef } from "nsh";
+import { Collapsible, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 import {
   EntryIcon,
   ShellIcon,
@@ -12,16 +12,20 @@ import {
   activeDialog,
   activePaneId,
   activePaneState,
+  addSelectedToDockGroup,
   addWorkspaceTab,
   appGroups,
+  cardSurfaceStyle,
+  collapsedDockSections,
   copyTextToClipboard,
   currentPath,
   dirs,
+  DOCK_CARD_INSET,
   dockSectionColors,
   drives,
   ejectDriveByPath,
   launchAppShortcut,
-  leftDockTab,
+  leftDockBlocks,
   navigatePane,
   openPathInOtherPane,
   pinnedFileGroups,
@@ -29,24 +33,43 @@ import {
   pinFolderToPlaces,
   quickLookOpen,
   registerOwlPerch,
+  reorderDockBlock,
   selectEntry,
+  setAllDockSectionsCollapsed,
   setDockGroupColor,
   systemPlaces,
+  toggleDockSectionCollapsed,
   tokens,
   uiRadius,
   unpinPlace,
   vfsLocations,
-  type LeftDockTab,
+  type DockGroupKind,
 } from "../state";
 import { FONT_MONO, FONT_SANS } from "../theme";
 import { ColorPalette } from "./ColorPalette";
 import { clearActiveTooltip, tip } from "./Tip";
 
+/**
+ * Right inset shared by every LeftDock row and section header: counts,
+ * badges, header "+" buttons, drive free/total and file sizes all end on one
+ * vertical line, `DOCK_ROW_PAD_X` inside the highlighted row's right edge.
+ */
+export const DOCK_ROW_PAD_X = 6;
+/** Vertical travel (px) before a header press turns into a block drag. */
+export const DOCK_DRAG_THRESHOLD_PX = 4;
+
+/** Shared drag-reorder controller handed to every LeftDock block header. */
+type DockDragApi = {
+  handlers: (blockId: string) => TouchProps;
+  /** True right after a drag ended, so the release does not toggle collapse. */
+  consumePress: () => boolean;
+};
+
 function dockCtxPopupStyle() {
   return {
     width: 212,
     padding: 4,
-    borderRadius: uiRadius(8),
+    borderRadius: uiRadius(5),
     backgroundColor: tokens().raised,
     borderWidth: 1,
     borderColor: tokens().borderStrong,
@@ -69,6 +92,7 @@ function dockCtxRowStyle() {
 }
 
 function DockRow(props: {
+  testID?: string;
   icon?: IconName;
   shellPath?: string;
   shellIsDir?: boolean;
@@ -91,6 +115,7 @@ function DockRow(props: {
       popupStyle={dockCtxPopupStyle()}
       trigger={
         <View
+          testID={props.testID}
           onPress={props.onPress}
           role="button"
           tooltip={tip(props.tooltip)}
@@ -100,11 +125,11 @@ function DockRow(props: {
           activeStyle={{ backgroundColor: tokens().press }}
           style={{
             height: 28,
-            borderRadius: uiRadius(6),
+            borderRadius: uiRadius(5),
             flexDirection: "row",
             alignItems: "center",
             paddingLeft: 6,
-            paddingRight: 6,
+            paddingRight: DOCK_ROW_PAD_X,
             gap: 8,
             backgroundColor: isActive() ? tokens().sel : "transparent",
             cursor: "pointer",
@@ -115,7 +140,7 @@ function DockRow(props: {
             else={
               <SvgIcon
                 name={props.icon ?? "folder"}
-                size={15}
+                size={16}
                 color={
                   isActive()
                     ? tokens().text
@@ -127,7 +152,7 @@ function DockRow(props: {
             <ShellIcon
               path={props.shellPath!}
               isDir={props.shellIsDir ?? true}
-              size={15}
+              size={16}
               fallbackIcon={props.icon ?? (props.shellIsDir === false ? "fileText" : "folder")}
               fallbackColor={
                 isActive()
@@ -151,6 +176,7 @@ function DockRow(props: {
           </Text>
           <If when={badgeText()}>
             <View
+              testID={props.testID ? `${props.testID}-badge` : undefined}
               style={{
                 height: 18,
                 borderRadius: uiRadius(5),
@@ -247,6 +273,56 @@ function DockRow(props: {
   );
 }
 
+/** Centered borderless "+ New group" action at the bottom of the LeftDock (file or app group). */
+function NewGroupFooterButton() {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        paddingTop: 2,
+        paddingBottom: 6,
+        backgroundColor: "transparent",
+      }}
+    >
+      <View
+        testID="leftdock-new-group"
+        onPress={() => activeDialog.set({ kind: "newDockGroup", groupKind: "file" })}
+        role="button"
+        tooltip={tip(t("Create a new file or app group"))}
+        hoverStyle={{ backgroundColor: tokens().hover }}
+        activeStyle={{ backgroundColor: tokens().press }}
+        style={{
+          paddingLeft: 10,
+          paddingRight: 10,
+          height: 24,
+          borderRadius: uiRadius(5),
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 5,
+          backgroundColor: "transparent",
+          cursor: "pointer",
+        }}
+      >
+        <SvgIcon name="plusBare" size={12} color={tokens().muted} />
+        <Text
+          style={{
+            color: tokens().muted,
+            fontFamily: FONT_SANS,
+            fontSize: 11,
+            fontWeight: 500,
+            textAlignVertical: "center",
+          }}
+        >
+          {t("New group")}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 /** Bordered sidebar section card with equal 4px padding, untinted header, and colored leading icon. */
 function RailSection(props: {
   label: string;
@@ -260,21 +336,48 @@ function RailSection(props: {
   customColor?: () => string | undefined;
   onColorChange?: (color?: string) => void;
   headerRight?: JSX.Element;
+  /** Extra header context-menu rows (above the color palette). */
+  menuExtra?: JSX.Element;
+  /** Stable key in `collapsedDockSections` ("pinned", "file:<group id>", ...). */
+  collapseKey: string;
+  /** Drag-reorder controller; the header is the block's drag handle. */
+  drag?: DockDragApi;
   children: JSX.Element | JSX.Element[];
 }) {
   const isEmpty = () => Number(props.count()) === 0;
+  const collapsed = () => collapsedDockSections()[props.collapseKey] === true;
+  const open = () => !collapsed() && !isEmpty();
 
+  const headerID = props.headerTestID ?? `rail-header-${props.label}`;
+  const panHandlers = props.drag?.handlers(props.collapseKey) ?? {};
   const headerBar = (
     <View
-      testID={props.headerTestID ?? `rail-header-${props.label}`}
+      testID={headerID}
+      {...panHandlers}
+      accessibilityValue={{ text: collapsed() ? "collapsed" : "expanded" }}
+      accessibilityState={{ expanded: !collapsed() }}
+      onPress={() => {
+        clearActiveTooltip();
+        if (props.drag?.consumePress()) return;
+        toggleDockSectionCollapsed(props.collapseKey);
+      }}
+      role="button"
+      tooltip={tip(
+        collapsed()
+          ? t("Expand section · drag to reorder")
+          : t("Collapse section · drag to reorder"),
+      )}
+      hoverStyle={{ backgroundColor: tokens().hover }}
       style={{
         height: 20,
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
         paddingLeft: 4,
-        paddingRight: 4,
+        paddingRight: DOCK_ROW_PAD_X,
+        borderRadius: uiRadius(5),
         backgroundColor: "transparent",
+        cursor: "pointer",
       }}
     >
       <View
@@ -286,6 +389,21 @@ function RailSection(props: {
           gap: 6,
         }}
       >
+        <View
+          style={{
+            width: 10,
+            height: 10,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+            transform: [{ rotate: collapsed() ? "-90deg" : "0deg" }],
+            transitionProperty: "transform",
+            transitionDuration: 160,
+            transitionTimingFunction: "ease-out",
+          }}
+        >
+          <SvgIcon name="chevronDown" size={10} color={tokens().faint} />
+        </View>
         <View
           testID={props.iconTestID ?? `rail-icon-${props.label}`}
           accessibilityValue={{ text: props.iconColor() }}
@@ -315,9 +433,11 @@ function RailSection(props: {
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         {props.headerRight}
         <View
+          testID={`${headerID}-count`}
+          accessibilityValue={{ text: String(props.count()) }}
           style={{
             height: 17,
-            borderRadius: uiRadius(4),
+            borderRadius: uiRadius(5),
             paddingLeft: 5,
             paddingRight: 5,
             backgroundColor: tokens().neutralPillBg,
@@ -344,25 +464,37 @@ function RailSection(props: {
   );
 
   return (
-    <View
+    <Collapsible
       testID={props.sectionTestID ?? `rail-section-${props.label}`}
-      accessibilityValue={{ text: String(uiRadius(8)) }}
+      accessibilityValue={{ text: String(uiRadius(5)) }}
+      open={open()}
+      reveal
+      revealSpring={{ stiffness: 420, damping: 41 }}
       style={{
+        ...cardSurfaceStyle(),
         width: "100%",
         flexDirection: "column",
-        backgroundColor: tokens().bg,
-        borderWidth: 1,
-        borderColor: tokens().border,
-        borderRadius: uiRadius(8),
         paddingTop: 4,
         paddingBottom: 4,
         paddingLeft: 4,
         paddingRight: 4,
-        gap: isEmpty() ? 0 : 4,
+        gap: 0,
+        overflow: "hidden",
       }}
+      content={
+        <View style={{ width: "100%", paddingTop: 4 }}>
+          <View
+            testID={props.bodyTestID ?? `rail-body-${props.label}`}
+            style={{ width: "100%", gap: 4 }}
+          >
+            {props.children}
+          </View>
+        </View>
+      }
     >
       {props.onColorChange ? (
         <ContextMenu popupStyle={dockCtxPopupStyle()} trigger={headerBar}>
+          {props.menuExtra ?? null}
           <View style={{ paddingLeft: 6, paddingRight: 6, paddingTop: 4, paddingBottom: 4, gap: 4 }}>
             <Text style={{ color: tokens().muted, fontFamily: FONT_SANS, fontSize: 10, fontWeight: 700 }}>
               {t("Group color")}
@@ -379,16 +511,78 @@ function RailSection(props: {
       ) : (
         headerBar
       )}
-      <If when={!isEmpty()}>
-        <View
-          testID={props.bodyTestID ?? `rail-body-${props.label}`}
-          style={{ width: "100%", gap: 4 }}
-        >
-          {props.children}
-        </View>
-      </If>
-    </View>
+    </Collapsible>
   );
+}
+
+/** Accent drop line shown in the 4px gap where a dragged block will land. */
+function DockDropLine(props: { edge: "top" | "bottom"; testID: string }) {
+  return (
+    <View
+      testID={props.testID}
+      style={{
+        position: "absolute",
+        left: 4,
+        right: 4,
+        top: props.edge === "top" ? -3 : undefined,
+        bottom: props.edge === "bottom" ? -3 : undefined,
+        height: 2,
+        borderRadius: 1,
+        backgroundColor: tokens().accent,
+        pointerEvents: "none",
+      }}
+    />
+  );
+}
+
+/** "Add Selected File Here" row for a file / app group header menu. */
+function AddSelectedHereItem(props: { kind: DockGroupKind; groupId: string }) {
+  return (
+    <>
+      <MenuItem
+        onSelect={() => addSelectedToDockGroup(props.kind, props.groupId)}
+        hoverStyle={{ backgroundColor: tokens().hover }}
+        style={dockCtxRowStyle()}
+      >
+        <SvgIcon name="plusBare" size={15} color={tokens().accent} />
+        <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+          {t("Add Selected File Here")}
+        </Text>
+      </MenuItem>
+      <MenuSeparator
+        style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+      />
+    </>
+  );
+}
+
+/** Header midline offset inside a block card (1px border + 4px padding + 20px header / 2). */
+const DOCK_HEADER_PROBE_Y = 15;
+
+/**
+ * Pick the insertion slot (0..n, counted with the dragged block still in
+ * place) for a block dragged `dy` px. The probe is the dragged header's
+ * midline (where the pointer holds it, capped at half the block), compared
+ * with the other blocks' centres, so tall blocks such as DRIVES move as
+ * readily as one-line ones. Pure; exported for tests.
+ */
+export function dockDropSlot(
+  order: readonly string[],
+  boxes: ReadonlyMap<string, { y: number; h: number }>,
+  id: string,
+  dy: number,
+): number {
+  const from = order.indexOf(id);
+  const box = boxes.get(id);
+  if (from < 0 || !box) return Math.max(0, from);
+  const centre = box.y + Math.min(box.h / 2, DOCK_HEADER_PROBE_Y) + dy;
+  let k = 0;
+  for (const other of order) {
+    if (other === id) continue;
+    const b = boxes.get(other);
+    if (b && b.y + b.h / 2 < centre) k++;
+  }
+  return k <= from ? k : k + 1;
 }
 
 export function LeftDock() {
@@ -412,107 +606,72 @@ export function LeftDock() {
   const activePath = () => currentPath(activePaneState());
   const trashCount = () => (dirs()["trash://"] ?? []).length;
 
-  return (
-    <View
-      onMouseLeave={() => clearActiveTooltip()}
-      style={{
-        flex: 1,
-        backgroundColor: tokens().surface,
-        borderRadius: uiRadius(12),
-        overflow: "hidden",
-      }}
-    >
-      {/* LeftDock Tabs: Places | File | Apps — transparent track, active tab fill only */}
-      <View
-        testID="left-dock-header"
-        style={{
-          height: 36,
-          flexShrink: 0,
-          flexDirection: "row",
-          alignItems: "center",
-          paddingLeft: 8,
-          paddingRight: 8,
-          borderBottomWidth: 1,
-          borderColor: tokens().border,
-          backgroundColor: tokens().surface,
-        }}
-      >
-        <View
-          testID="left-dock-tab-strip"
-          style={{
-            flex: 1,
-            height: 26,
-            borderRadius: uiRadius(8),
-            backgroundColor: "transparent",
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 2,
-          }}
-        >
-          {(
-            [
-              { id: "places", label: "Places", tip: "Pinned folders, locations, drives & remote" },
-              { id: "file", label: "File", tip: "Pinned files & quick collections" },
-              { id: "apps", label: "Apps", tip: "Program shortcuts & launch groups" },
-            ] as { id: LeftDockTab; label: string; tip: string }[]
-          ).map((tab) => {
-            const active = () => leftDockTab() === tab.id;
-            return (
-              <View
-                testID={`left-dock-tab-${tab.id}`}
-                onPress={() => leftDockTab.set(tab.id)}
-                role="button"
-                tooltip={tip(t(tab.tip))}
-                hoverStyle={{
-                  backgroundColor: active() ? tokens().raised : tokens().hover,
-                }}
-                style={{
-                  flex: 1,
-                  height: 24,
-                  borderRadius: uiRadius(6),
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: active() ? tokens().raised : "transparent",
-                  borderWidth: active() ? 1 : 0,
-                  borderColor: active() ? tokens().border : "transparent",
-                  cursor: "pointer",
-                }}
-              >
-                <Text
-                  style={{
-                    color: active() ? tokens().text : tokens().muted,
-                    fontFamily: FONT_SANS,
-                    fontSize: 12,
-                    fontWeight: active() ? 600 : 400,
-                    textAlignVertical: "center",
-                  }}
-                >
-                  {t(tab.label)}
-                </Text>
-              </View>
-            );
-          })}
-        </View>
-      </View>
+  // ---- drag reorder (header = handle; slot shown as an accent drop line) ----
+  const blockBoxes = new Map<string, { y: number; h: number }>();
+  const drag = signal<{ id: string; dy: number; slot: number } | null>(null);
+  let dragSnapshot: { order: string[]; boxes: Map<string, { y: number; h: number }> } | null = null;
+  /** Set while the input event that ended a drag is still being dispatched. */
+  let dragJustEnded = false;
+  const trackDrag = (id: string, dy: number) => {
+    if (!dragSnapshot) {
+      dragSnapshot = { order: leftDockBlocks(), boxes: new Map(blockBoxes) };
+    }
+    drag.set({ id, dy, slot: dockDropSlot(dragSnapshot.order, dragSnapshot.boxes, id, dy) });
+  };
+  const finishDrag = (commit: boolean) => {
+    const d = drag();
+    dragSnapshot = null;
+    drag.set(null);
+    dragJustEnded = true;
+    setTimeout(() => {
+      dragJustEnded = false;
+    }, 0);
+    if (commit && d) reorderDockBlock(d.id, d.slot);
+  };
+  const dragApi: DockDragApi = {
+    handlers: (blockId: string) =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_e: unknown, g: { dx: number; dy: number }) =>
+          Math.abs(g.dy) >= DOCK_DRAG_THRESHOLD_PX && Math.abs(g.dy) >= Math.abs(g.dx),
+        onPanResponderGrant: (_e: unknown, g: { dy: number }) => {
+          clearActiveTooltip();
+          trackDrag(blockId, g.dy);
+        },
+        onPanResponderMove: (_e: unknown, g: { dy: number }) => trackDrag(blockId, g.dy),
+        onPanResponderRelease: () => finishDrag(true),
+        onPanResponderTerminate: () => finishDrag(false),
+      }).panHandlers,
+    // The press can arrive before or after the pan release, so both a live
+    // drag and one that just ended swallow it.
+    consumePress: () => drag() !== null || dragJustEnded,
+  };
+  /** Drop line for block `i`: above it, or below the last block. */
+  const dropEdge = (id: string): "top" | "bottom" | null => {
+    const d = drag();
+    if (!d) return null;
+    const order = dragSnapshot?.order ?? leftDockBlocks();
+    const from = order.indexOf(d.id);
+    if (d.slot === from || d.slot === from + 1) return null; // no-op drop
+    const i = order.indexOf(id);
+    if (d.slot === i) return "top";
+    if (d.slot === order.length && i === order.length - 1) return "bottom";
+    return null;
+  };
 
-      {/* Scroll container with equal 4px outer padding & 4px card gap */}
-      <Scroll
-        testID="left-dock-scroll"
-        onScroll={() => clearActiveTooltip(280)}
-        onWheel={() => clearActiveTooltip(280)}
-        style={{ flex: 1, backgroundColor: tokens().surface }}
-        contentStyle={{
-          paddingTop: 4,
-          paddingBottom: 4,
-          paddingLeft: 4,
-          paddingRight: 4,
-          gap: 4,
-        }}
-      >
-        <If when={leftDockTab() === "places"}>
-          <View style={{ width: "100%", gap: 4 }}>
+  const allCollapsed = () => {
+    const c = collapsedDockSections();
+    return leftDockBlocks().every((id) => c[id] === true);
+  };
+
+  const fileGroup = (id: string) => pinnedFileGroups().find((g) => g.id === id);
+  const appGroup = (id: string) => appGroups().find((g) => g.id === id);
+
+  const renderPinned = () => (
             <RailSection
               label={t("PINNED")}
+              drag={dragApi}
+              collapseKey="pinned"
               icon="pin"
               iconColor={() => customSectionColor("pinned") ?? tokens().amber}
               count={() => pinnedPlaces().length}
@@ -524,6 +683,7 @@ export function LeftDock() {
               onColorChange={(c) => setDockGroupColor("section", "pinned", c)}
               headerRight={
                 <View
+                  testID="leftdock-pin-current"
                   onPress={() => pinFolderToPlaces(activePath())}
                   role="button"
                   tooltip={tip(t("Pin current active folder"))}
@@ -531,7 +691,7 @@ export function LeftDock() {
                   style={{
                     width: 18,
                     height: 18,
-                    borderRadius: uiRadius(4),
+                    borderRadius: uiRadius(5),
                     alignItems: "center",
                     justifyContent: "center",
                     cursor: "pointer",
@@ -548,6 +708,7 @@ export function LeftDock() {
               <Each of={pinnedPlaces()} key={(item) => item.id}>
                 {(item) => (
                   <DockRow
+                    testID={`leftdock-pin-${item().id}`}
                     shellPath={item().path}
                     shellIsDir={true}
                     icon="folder"
@@ -561,9 +722,13 @@ export function LeftDock() {
                 )}
               </Each>
             </RailSection>
+  );
 
+  const renderLocations = () => (
             <RailSection
               label={t("LOCATIONS")}
+              drag={dragApi}
+              collapseKey="locations"
               icon="folder"
               iconColor={() => customSectionColor("locations") ?? tokens().blue}
               count={() => systemPlaces().length}
@@ -576,6 +741,7 @@ export function LeftDock() {
               <Each of={systemPlaces()} key={(item) => item.id}>
                 {(item) => (
                   <DockRow
+                    testID={`leftdock-place-${item().id}`}
                     shellPath={item().path}
                     shellIsDir={true}
                     icon={item().path === "trash://" ? "recycleBin" : item().icon}
@@ -591,9 +757,13 @@ export function LeftDock() {
                 )}
               </Each>
             </RailSection>
+  );
 
+  const renderDrives = () => (
             <RailSection
               label={t("DRIVES")}
+              drag={dragApi}
+              collapseKey="drives"
               icon="hdd"
               iconColor={() => customSectionColor("drives") ?? tokens().emerald}
               count={() => drives().length}
@@ -633,6 +803,7 @@ export function LeftDock() {
                         popupStyle={dockCtxPopupStyle()}
                         trigger={
                           <View
+                            testID={`leftdock-drive-${drv().id}`}
                             onPress={() => navigatePane(activePaneId(), drv().path)}
                             role="button"
                             tooltip={tip(
@@ -645,9 +816,9 @@ export function LeftDock() {
                             }}
                             style={{
                               height: 42,
-                              borderRadius: uiRadius(6),
+                              borderRadius: uiRadius(5),
                               paddingLeft: 6,
-                              paddingRight: 6,
+                              paddingRight: DOCK_ROW_PAD_X,
                               flexDirection: "row",
                               alignItems: "center",
                               gap: 8,
@@ -660,7 +831,7 @@ export function LeftDock() {
                             <ShellIcon
                               path={drv().path}
                               isDir={true}
-                              size={15}
+                              size={16}
                               fallbackIcon="hdd"
                               fallbackColor={
                                 isActiveDrive() ? tokens().text : tokens().muted
@@ -711,7 +882,7 @@ export function LeftDock() {
                                     <View
                                       style={{
                                         height: 15,
-                                        borderRadius: uiRadius(4),
+                                        borderRadius: uiRadius(5),
                                         paddingLeft: 4,
                                         paddingRight: 4,
                                         backgroundColor: tokens().neutralPillBg,
@@ -741,8 +912,10 @@ export function LeftDock() {
                                   </If>
                                 </View>
                                 <Text
+                                  testID={`leftdock-drive-size-${drv().id}`}
                                   style={{
                                     numberOfLines: 1,
+                                    flexShrink: 0,
                                     color: tokens().faint,
                                     fontFamily: FONT_MONO,
                                     fontSize: 11,
@@ -841,9 +1014,13 @@ export function LeftDock() {
                 </Each>
               </View>
             </RailSection>
+  );
 
+  const renderRemote = () => (
             <RailSection
               label={t("REMOTE")}
+              drag={dragApi}
+              collapseKey="remote"
               icon="remote"
               iconColor={() => customSectionColor("remote") ?? tokens().violet}
               count={() => vfsLocations().length}
@@ -854,6 +1031,7 @@ export function LeftDock() {
               onColorChange={(c) => setDockGroupColor("section", "remote", c)}
               headerRight={
                 <View
+                  testID="leftdock-remote-add"
                   onPress={() => activeDialog.set({ kind: "remoteSftp" })}
                   role="button"
                   tooltip={tip(t("Connect or add SFTP remote"))}
@@ -861,7 +1039,7 @@ export function LeftDock() {
                   style={{
                     width: 18,
                     height: 18,
-                    borderRadius: uiRadius(4),
+                    borderRadius: uiRadius(5),
                     alignItems: "center",
                     justifyContent: "center",
                     cursor: "pointer",
@@ -878,6 +1056,7 @@ export function LeftDock() {
               <Each of={vfsLocations()} key={(item) => item.id}>
                 {(item) => (
                   <DockRow
+                    testID={`leftdock-remote-${item().id}`}
                     shellPath={item().path}
                     shellIsDir={true}
                     icon={item().badge === "SSH" ? "remote" : "zip"}
@@ -891,58 +1070,22 @@ export function LeftDock() {
                 )}
               </Each>
             </RailSection>
-          </View>
-        </If>
+  );
 
-        {/* Original OwlCommander "File" Tab */}
-        <If when={leftDockTab() === "file"}>
-          <View style={{ width: "100%", gap: 4 }}>
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "flex-end",
-                paddingLeft: 4,
-                paddingRight: 4,
-                paddingTop: 2,
-                paddingBottom: 2,
-                backgroundColor: "transparent",
-              }}
-            >
-              <View
-                onPress={() => activeDialog.set({ kind: "newDockGroup", tab: "file" })}
-                role="button"
-                tooltip={tip(t("Create new pinned file group"))}
-                hoverStyle={{ backgroundColor: tokens().hover }}
-                style={{
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  height: 22,
-                  borderRadius: uiRadius(6),
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                  borderWidth: 1,
-                  borderColor: tokens().borderStrong,
-                  backgroundColor: tokens().raised,
-                  cursor: "pointer",
-                }}
-              >
-                <SvgIcon name="plus" size={11} color={tokens().iconFg} />
-                <Text style={{ color: tokens().text, fontSize: 10, fontWeight: 600, textAlignVertical: "center" }}>
-                  {t("New group")}
-                </Text>
-              </View>
-            </View>
-            <Each of={pinnedFileGroups()} key={(grp) => grp.id}>
-              {(grp) => (
+  const renderFileGroup = (gid: string) => {
+    const grp = () => fileGroup(gid)!;
+    return (
+      <If when={Boolean(fileGroup(gid))}>
                 <RailSection
                   label={grp().label.toUpperCase()}
+                  drag={dragApi}
+                  collapseKey={`file:${gid}`}
                   icon="fileText"
                   iconColor={() => grp().color ?? tokens().accent}
                   count={() => grp().items.length}
                   customColor={() => grp().color}
-                  onColorChange={(c) => setDockGroupColor("file", grp().id, c)}
+                  onColorChange={(c) => setDockGroupColor("file", gid, c)}
+                  menuExtra={<AddSelectedHereItem kind="file" groupId={gid} />}
                 >
                   <Each of={grp().items} key={(item) => item.id}>
                     {(item) => (
@@ -950,6 +1093,7 @@ export function LeftDock() {
                         popupStyle={dockCtxPopupStyle()}
                         trigger={
                           <View
+                            testID={`leftdock-file-${item().id}`}
                             onPress={() => {
                               navigatePane(activePaneId(), item().dirPath);
                               selectEntry(activePaneId(), item().label);
@@ -959,11 +1103,11 @@ export function LeftDock() {
                             hoverStyle={{ backgroundColor: tokens().hover }}
                             style={{
                               height: 28,
-                              borderRadius: uiRadius(6),
+                              borderRadius: uiRadius(5),
                               flexDirection: "row",
                               alignItems: "center",
                               paddingLeft: 6,
-                              paddingRight: 6,
+                              paddingRight: DOCK_ROW_PAD_X,
                               gap: 8,
                               cursor: "pointer",
                             }}
@@ -989,7 +1133,9 @@ export function LeftDock() {
                               {item().label}
                             </Text>
                             <Text
+                              testID={`leftdock-file-${item().id}-size`}
                               style={{
+                                flexShrink: 0,
                                 color: tokens().faint,
                                 fontFamily: FONT_MONO,
                                 fontSize: 11,
@@ -1046,79 +1192,193 @@ export function LeftDock() {
                     )}
                   </Each>
                 </RailSection>
-              )}
-            </Each>
-          </View>
-        </If>
+      </If>
+    );
+  };
 
-        {/* Original OwlCommander "Apps" Tab */}
-        <If when={leftDockTab() === "apps"}>
-          <View style={{ width: "100%", gap: 4 }}>
+  const renderAppGroup = (gid: string) => {
+    const grp = () => appGroup(gid)!;
+    return (
+      <If when={Boolean(appGroup(gid))}>
+        <RailSection
+          label={grp().label.toUpperCase()}
+          drag={dragApi}
+          collapseKey={`apps:${gid}`}
+          icon="terminal"
+          iconColor={() => grp().color ?? tokens().accent}
+          count={() => grp().items.length}
+          customColor={() => grp().color}
+          onColorChange={(c) => setDockGroupColor("apps", gid, c)}
+          menuExtra={<AddSelectedHereItem kind="apps" groupId={gid} />}
+        >
+          <Each of={grp().items} key={(app) => app.id}>
+            {(app) => (
+              <DockRow
+                testID={`leftdock-app-${app().id}`}
+                shellPath={app().target}
+                shellIsDir={false}
+                icon={app().icon}
+                label={app().label}
+                tooltip={tf("Launch {label} ({path})", { label: app().label, path: app().target })}
+                targetPath={app().target}
+                onPress={() => launchAppShortcut(app().target, app().label)}
+              />
+            )}
+          </Each>
+        </RailSection>
+      </If>
+    );
+  };
+
+  const renderBlock = (id: string) => {
+    if (id === "pinned") return renderPinned();
+    if (id === "locations") return renderLocations();
+    if (id === "drives") return renderDrives();
+    if (id === "remote") return renderRemote();
+    if (id.startsWith("file:")) return renderFileGroup(id.slice(5));
+    return renderAppGroup(id.slice(5));
+  };
+
+  return (
+    <View
+      testID="left-dock"
+      onMouseLeave={() => clearActiveTooltip()}
+      style={{
+        flex: 1,
+        backgroundColor: tokens().surface,
+        borderRadius: uiRadius(5),
+        overflow: "hidden",
+      }}
+    >
+      {/* 36px header (shared baseline with the pane path bars and the Preview header):
+          title + new group + collapse / expand all. No tabs: see ADR 0065. */}
+      <View
+        testID="left-dock-header"
+        style={{
+          height: 36,
+          flexShrink: 0,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingLeft: 10,
+          paddingRight: 6,
+          gap: 4,
+          backgroundColor: tokens().surface,
+        }}
+      >
+        <Text
+          style={{
+            flex: 1,
+            numberOfLines: 1,
+            color: tokens().text,
+            fontFamily: FONT_SANS,
+            fontSize: 12,
+            fontWeight: 600,
+            textAlignVertical: "center",
+          }}
+        >
+          {t("Quick Access")}
+        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 2, flexShrink: 0 }}>
+          <View
+            testID="leftdock-header-new-group"
+            onPress={() => activeDialog.set({ kind: "newDockGroup", groupKind: "file" })}
+            role="button"
+            tooltip={tip(t("Create a new file or app group"))}
+            hoverStyle={{ backgroundColor: tokens().hoverStrong }}
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: uiRadius(5),
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+            }}
+          >
+            <SvgIcon name="plusBare" size={14} color={tokens().muted} />
+          </View>
+          <View
+            testID="leftdock-collapse-all"
+            accessibilityValue={{ text: allCollapsed() ? "collapsed" : "expanded" }}
+            onPress={() => setAllDockSectionsCollapsed(!allCollapsed())}
+            role="button"
+            tooltip={tip(allCollapsed() ? t("Expand all sections") : t("Collapse all sections"))}
+            hoverStyle={{ backgroundColor: tokens().hoverStrong }}
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: uiRadius(5),
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+            }}
+          >
             <View
               style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "flex-end",
-                paddingLeft: 4,
-                paddingRight: 4,
-                paddingTop: 2,
-                paddingBottom: 2,
-                backgroundColor: "transparent",
+                transform: [{ rotate: allCollapsed() ? "-90deg" : "0deg" }],
+                transitionProperty: "transform",
+                transitionDuration: 160,
+                transitionTimingFunction: "ease-out",
               }}
             >
-              <View
-                onPress={() => activeDialog.set({ kind: "newDockGroup", tab: "apps" })}
-                role="button"
-                tooltip={tip(t("Create new app launch group"))}
-                hoverStyle={{ backgroundColor: tokens().hover }}
-                style={{
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  height: 22,
-                  borderRadius: uiRadius(6),
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                  borderWidth: 1,
-                  borderColor: tokens().borderStrong,
-                  backgroundColor: tokens().raised,
-                  cursor: "pointer",
-                }}
-              >
-                <SvgIcon name="plus" size={11} color={tokens().iconFg} />
-                <Text style={{ color: tokens().text, fontSize: 10, fontWeight: 600, textAlignVertical: "center" }}>
-                  {t("New group")}
-                </Text>
-              </View>
+              <SvgIcon name="chevronDown" size={13} color={tokens().muted} />
             </View>
-            <Each of={appGroups()} key={(grp) => grp.id}>
-              {(grp) => (
-                <RailSection
-                  label={grp().label.toUpperCase()}
-                  icon="terminal"
-                  iconColor={() => grp().color ?? tokens().accent}
-                  count={() => grp().items.length}
-                  customColor={() => grp().color}
-                  onColorChange={(c) => setDockGroupColor("apps", grp().id, c)}
-                >
-                  <Each of={grp().items} key={(app) => app.id}>
-                    {(app) => (
-                      <DockRow
-                        shellPath={app().target}
-                        shellIsDir={false}
-                        icon={app().icon}
-                        label={app().label}
-                        tooltip={tf("Launch {label} ({path})", { label: app().label, path: app().target })}
-                        targetPath={app().target}
-                        onPress={() => launchAppShortcut(app().target, app().label)}
-                      />
-                    )}
-                  </Each>
-                </RailSection>
-              )}
-            </Each>
           </View>
-        </If>
+        </View>
+      </View>
+
+      {/* One unified scroll: Places sections, file groups and app groups are peer blocks in the
+          user's order (ADR 0065). Cards sit 1px/2px inside the borderless dock so their right
+          border and bottom-right shadow are not clipped; 4px vertical gap. */}
+      <Scroll
+        testID="left-dock-scroll"
+        onScroll={() => clearActiveTooltip(280)}
+        onWheel={() => clearActiveTooltip(280)}
+        style={{ flex: 1, backgroundColor: tokens().surface }}
+        contentStyle={{
+          paddingTop: 4,
+          paddingBottom: DOCK_CARD_INSET.bottom,
+          paddingLeft: DOCK_CARD_INSET.left,
+          paddingRight: DOCK_CARD_INSET.right,
+          gap: 4,
+        }}
+      >
+        <View
+          testID="left-dock-blocks"
+          accessibilityValue={{ text: leftDockBlocks().join(",") }}
+          style={{ width: "100%", gap: 4 }}
+        >
+          <Each of={leftDockBlocks()} key={(id) => id}>
+            {(id) => {
+              const dragging = () => drag()?.id === id();
+              return (
+                <View
+                  testID={`leftdock-block-${id()}`}
+                  accessibilityValue={{ text: dragging() ? "dragging" : "idle" }}
+                  onLayout={(e) =>
+                    blockBoxes.set(id(), { y: e.bounds.origin.y, h: e.bounds.size.height })
+                  }
+                  style={{
+                    position: "relative",
+                    width: "100%",
+                    zIndex: dragging() ? 10 : 0,
+                    opacity: dragging() ? 0.85 : 1,
+                    transform: [{ translateY: dragging() ? drag()!.dy : 0 }],
+                  }}
+                >
+                  {renderBlock(id())}
+                  <If when={dropEdge(id()) !== null}>
+                    <DockDropLine
+                      edge={dropEdge(id()) ?? "top"}
+                      testID={`leftdock-drop-${dropEdge(id()) ?? "top"}-${id()}`}
+                    />
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+        <NewGroupFooterButton />
       </Scroll>
     </View>
   );

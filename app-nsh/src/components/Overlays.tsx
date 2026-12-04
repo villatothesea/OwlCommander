@@ -1,10 +1,10 @@
 import { Image, Overlay, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Command, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
-import { backend, type SearchHitDto } from "../backend";
+import { backend, type SearchHitDto, type SearchProgressDto } from "../backend";
 import { EntryIcon, OwlCompanion, ShellIcon, SvgIcon, type IconName } from "../icons";
 import { LANGS, lang, langNativeName, t, tf } from "../lang";
-import { detectProvider, joinPath } from "../mockFs";
+import { buildRemoteUrl, detectProvider, joinPath } from "../mockFs";
 import {
   isMarkdownFile,
   MarkdownModeToggle,
@@ -84,6 +84,22 @@ import {
   openConfigDirectory,
   openKeymapFile,
   openSearchHitsInPane,
+  openSearchPopup,
+  setPaneViewMode,
+  formatCount,
+  formatLatencyMs,
+  lastSearchLatency,
+  elevateForSearchIndex,
+  elevationBusy,
+  elevationStatus,
+  rebuildSearchIndex,
+  recordSearchLatency,
+  refreshSearchIndexStatus,
+  searchIndexBadge,
+  searchIndexProgress,
+  searchIndexStatus,
+  searchProgress,
+  searchProgressView,
   owlBank,
   owlBubble,
   owlBubbleCountdown,
@@ -144,6 +160,7 @@ import {
   themeOverrides,
   toastOnDone,
   toggleContextMenuItem,
+  tooltipDelayMs,
   togglePaneMode,
   tokens,
   uiFontSize,
@@ -181,6 +198,7 @@ import {
   SURFACE_TONE_PRESETS,
 } from "../theme";
 import { ColorPalette } from "./ColorPalette";
+import { CornerRadiusStepper } from "./CornerRadiusStepper";
 import { clearActiveTooltip, tip } from "./Tip";
 import { ToolDialogsLayer } from "./ToolDialogs";
 
@@ -227,7 +245,7 @@ function CenteredDialog(props: {
           width: props.width,
           height: props.height,
           maxHeight: props.maxHeight,
-          borderRadius: uiRadius(10),
+          borderRadius: uiRadius(5),
           backgroundColor: props.bg ? props.bg() : tokens().bg,
           borderWidth: 1,
           borderColor: tokens().borderStrong,
@@ -239,6 +257,133 @@ function CenteredDialog(props: {
       </View>
     </Dialog>
   );
+}
+
+/** Static command-palette ids (dynamic ones use `tab:<id>` / `go:<path>`). */
+export const PALETTE_COMMAND_IDS = [
+"multi-search",
+"find-dupes",
+"nav-trash",
+"add-pane-r",
+"add-pane-d",
+"equalize",
+"close-pane",
+"toggle-pane",
+"swap-panes",
+"sync-panes",
+"toggle-sidebar",
+"toggle-preview",
+"toggle-dock",
+"toggle-hidden",
+"toggle-theme-mode",
+"open-settings",
+"new-folder",
+"bulk-rename",
+"shell-cmd",
+"remote-sftp",
+"pane-tasks",
+"pane-diskscan",
+"pane-files",
+"copy-sel",
+"paste-sel",
+] as const;
+
+/** Runs a command-palette entry; returns false for an id with no handler (a dead command). */
+export function runPaletteCommand(id: string): boolean {
+  commandPaletteOpen.set(false);
+  if (id.startsWith("tab:")) {
+    selectWorkspaceTab(id.slice(4));
+    return true;
+  }
+  if (id.startsWith("go:")) {
+    navigatePane(activePaneId(), id.slice(3));
+    return true;
+  }
+  switch (id) {
+    case "multi-search":
+      openSearchPopup();
+      break;
+    case "nav-trash":
+      navigatePane(activePaneId(), "trash://");
+      break;
+    case "pane-files":
+      setPaneViewMode(activePaneId(), "files");
+      break;
+    case "pane-tasks":
+      setPaneViewMode(activePaneId(), "tasks");
+      break;
+    case "pane-diskscan":
+      setPaneViewMode(activePaneId(), "diskscan");
+      break;
+    case "remote-sftp":
+      activeDialog.set({ kind: "remoteSftp" });
+      break;
+    case "add-pane-r":
+      addPaneRelative("right");
+      break;
+    case "add-pane-d":
+      addPaneRelative("down");
+      break;
+    case "equalize":
+      equalizePanes();
+      break;
+    case "close-pane":
+      closePane();
+      break;
+    case "toggle-pane":
+      togglePaneMode();
+      break;
+    case "swap-panes":
+      swapPanes();
+      break;
+    case "sync-panes":
+      syncOtherPane();
+      break;
+    case "toggle-sidebar":
+      showSidebar.update((v) => !v);
+      break;
+    case "toggle-preview":
+      showPreview.update((v) => !v);
+      break;
+    case "toggle-dock":
+      showBottomDock.update((v) => !v);
+      break;
+    case "toggle-hidden":
+      showHidden.update((v) => !v);
+      schedulePersistSettings();
+      break;
+    case "toggle-theme-mode":
+      // Same as the TitleBar toggle: an explicit choice stops following the system theme,
+      // otherwise the next system sync silently reverts it.
+      followSystemColor.set(false);
+      colorMode.update((m) => (m === "dark" ? "light" : "dark"));
+      schedulePersistSettings();
+      break;
+    case "open-settings":
+      settingsOpen.set(true);
+      break;
+    case "new-folder":
+      newItemModal.set({ kind: "folder", initialValue: "new-folder" });
+      break;
+    case "find-dupes":
+      activeDialog.set({ kind: "duplicateFinder" });
+      break;
+    case "bulk-rename":
+      activeDialog.set({ kind: "bulkRename" });
+      break;
+    case "shell-cmd":
+      activeDialog.set({ kind: "shellCommand" });
+      break;
+    case "copy-sel":
+      copyOrCutSelection("copy");
+      break;
+    case "paste-sel":
+      pasteToActivePane();
+      break;
+    default:
+      return false;
+  }
+  return true;
 }
 
 export function CommandPaletteOverlay() {
@@ -258,7 +403,7 @@ export function CommandPaletteOverlay() {
       },
       { id: "swap-panes", label: t("Swap Panes"), group: t("Layout") },
       { id: "sync-panes", label: t("Sync Active Location to Other Pane"), group: t("Layout") },
-      { id: "toggle-sidebar", label: t("Toggle Left Dock Sidebar"), group: t("Layout"), shortcut: "ctrl+b" },
+      { id: "toggle-sidebar", label: t("Toggle Quick Access Sidebar"), group: t("Layout"), shortcut: "ctrl+b" },
       { id: "toggle-preview", label: t("Toggle Preview Inspector"), group: t("Layout") },
       { id: "toggle-dock", label: t("Toggle Bottom Task Dock"), group: t("Layout") },
       {
@@ -276,6 +421,9 @@ export function CommandPaletteOverlay() {
       { id: "bulk-rename", label: t("Open Bulk Rename"), group: t("Tools") },
       { id: "shell-cmd", label: t("Run Shell Command (:)"), group: t("Tools") },
       { id: "remote-sftp", label: t("Connect Remote SFTP..."), group: t("Tools") },
+      { id: "pane-files", label: t("Pane: Files"), group: t("Pane") },
+      { id: "pane-tasks", label: t("Pane: Task Manager"), group: t("Pane") },
+      { id: "pane-diskscan", label: t("Pane: Disk Scanner"), group: t("Pane") },
       { id: "copy-sel", label: t("Copy Selected Items"), group: t("Actions"), shortcut: "ctrl+c" },
       { id: "paste-sel", label: t("Paste Clipboard Items"), group: t("Actions"), shortcut: "ctrl+v" },
     ];
@@ -302,7 +450,7 @@ export function CommandPaletteOverlay() {
       });
     }
     for (const bm of remoteBookmarks()) {
-      const url = `sftp://${bm.user}@${bm.host}${bm.port !== 22 ? `:${bm.port}` : ""}${bm.remotePath}`;
+      const url = buildRemoteUrl(bm);
       items.push({
         id: `go:${url}`,
         label: tf("Connect Remote: {label}", { label: bm.label }),
@@ -312,86 +460,6 @@ export function CommandPaletteOverlay() {
     return items;
   };
 
-  const runCommand = (id: string) => {
-    commandPaletteOpen.set(false);
-    if (id.startsWith("tab:")) {
-      selectWorkspaceTab(id.slice(4));
-      return;
-    }
-    if (id.startsWith("go:")) {
-      navigatePane(activePaneId(), id.slice(3));
-      return;
-    }
-    switch (id) {
-      case "multi-search":
-        searchPopupOpen.set(true);
-        break;
-      case "nav-trash":
-        navigatePane(activePaneId(), "trash://");
-        break;
-      case "remote-sftp":
-        activeDialog.set({ kind: "remoteSftp" });
-        break;
-      case "add-pane-r":
-        addPaneRelative("right");
-        break;
-      case "add-pane-d":
-        addPaneRelative("down");
-        break;
-      case "equalize":
-        equalizePanes();
-        break;
-      case "close-pane":
-        closePane();
-        break;
-      case "toggle-pane":
-        togglePaneMode();
-        break;
-      case "swap-panes":
-        swapPanes();
-        break;
-      case "sync-panes":
-        syncOtherPane();
-        break;
-      case "toggle-sidebar":
-        showSidebar.update((v) => !v);
-        break;
-      case "toggle-preview":
-        showPreview.update((v) => !v);
-        break;
-      case "toggle-dock":
-        showBottomDock.update((v) => !v);
-        break;
-      case "toggle-hidden":
-        showHidden.update((v) => !v);
-        break;
-      case "toggle-theme-mode":
-        colorMode.update((m) => (m === "dark" ? "light" : "dark"));
-        schedulePersistSettings();
-        break;
-      case "open-settings":
-        settingsOpen.set(true);
-        break;
-      case "new-folder":
-        newItemModal.set({ kind: "folder", initialValue: "new-folder" });
-        break;
-      case "find-dupes":
-        activeDialog.set({ kind: "duplicateFinder" });
-        break;
-      case "bulk-rename":
-        activeDialog.set({ kind: "bulkRename" });
-        break;
-      case "shell-cmd":
-        activeDialog.set({ kind: "shellCommand" });
-        break;
-      case "copy-sel":
-        copyOrCutSelection("copy");
-        break;
-      case "paste-sel":
-        pasteToActivePane();
-        break;
-    }
-  };
 
   return (
     <CenteredDialog
@@ -405,7 +473,9 @@ export function CommandPaletteOverlay() {
         items={commands()}
         autoFocus
         placeholder={t("Type a command, tab, drive, or pinned folder...")}
-        onSelect={(e) => runCommand(e.id)}
+        onSelect={(e) => {
+          runPaletteCommand(e.id);
+        }}
         onCancel={() => commandPaletteOpen.set(false)}
         searchBarStyle={{
           height: 44,
@@ -643,10 +713,11 @@ function OptionPillGroup<T extends string>(props: {
   return (
     <View
       testID={props.testID}
+      accessibilityValue={{ text: props.value() }}
       style={{
         flexDirection: "row",
         alignItems: "center",
-        borderRadius: uiRadius(6),
+        borderRadius: uiRadius(5),
         borderWidth: 1,
         borderColor: tokens().borderStrong,
         backgroundColor: tokens().chrome,
@@ -672,7 +743,7 @@ function OptionPillGroup<T extends string>(props: {
             }}
             style={{
               height: 24,
-              borderRadius: uiRadius(4),
+              borderRadius: uiRadius(5),
               paddingLeft: 9,
               paddingRight: 9,
               backgroundColor: active() ? tokens().raised : "transparent",
@@ -724,7 +795,7 @@ function ActionBtn(props: {
       }}
       style={{
         height: props.small ? 24 : 30,
-        borderRadius: uiRadius(6),
+        borderRadius: uiRadius(5),
         paddingLeft: props.small ? 8 : 12,
         paddingRight: props.small ? 8 : 12,
         backgroundColor: props.primary ? tokens().primaryBtn : tokens().raised,
@@ -904,7 +975,7 @@ export function SettingsDialogOverlay() {
             style={{
               width: 240,
               height: 28,
-              borderRadius: uiRadius(6),
+              borderRadius: uiRadius(5),
               flexDirection: "row",
               alignItems: "center",
               gap: 6,
@@ -1250,7 +1321,7 @@ export function SettingsDialogOverlay() {
                                       style={{
                                         width: 24,
                                         height: 24,
-                                        borderRadius: uiRadius(4),
+                                        borderRadius: uiRadius(5),
                                         backgroundColor: currentVal(),
                                         borderWidth: isEditing() ? 2 : 1,
                                         borderColor: isEditing() ? tokens().accent : tokens().borderStrong,
@@ -1607,7 +1678,7 @@ export function SettingsDialogOverlay() {
                               hoverStyle={{ borderColor: tokens().accent }}
                               style={{
                                 width: 174,
-                                borderRadius: uiRadius(7),
+                                borderRadius: uiRadius(5),
                                 padding: 9,
                                 backgroundColor: selected() ? tokens().sel : tokens().surface,
                                 borderWidth: 1,
@@ -1686,7 +1757,7 @@ export function SettingsDialogOverlay() {
                                       paddingLeft: 3,
                                       paddingRight: 3,
                                       height: 16,
-                                      borderRadius: uiRadius(4),
+                                      borderRadius: uiRadius(5),
                                       alignItems: "center",
                                       justifyContent: "center",
                                       cursor: "pointer",
@@ -1794,18 +1865,24 @@ export function SettingsDialogOverlay() {
                     title={t("Corner style")}
                     desc={t("Switch between crisp 0px square corners (default) and soft rounded corners")}
                     control={
-                      <OptionPillGroup<"square" | "rounded">
-                        testID="setting-corner-style"
-                        options={[
-                          { id: "square", label: t("Square") },
-                          { id: "rounded", label: t("Rounded") },
-                        ]}
-                        value={() => (roundedCorners() ? "rounded" : "square")}
-                        onChange={(v) => {
-                          roundedCorners.set(v === "rounded");
-                          schedulePersistSettings();
-                        }}
-                      />
+                      <View
+                        testID="setting-corner-row"
+                        style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
+                      >
+                        <OptionPillGroup<"square" | "rounded">
+                          testID="setting-corner-style"
+                          options={[
+                            { id: "square", label: t("Square") },
+                            { id: "rounded", label: t("Rounded") },
+                          ]}
+                          value={() => (roundedCorners() ? "rounded" : "square")}
+                          onChange={(v) => {
+                            roundedCorners.set(v === "rounded");
+                            schedulePersistSettings();
+                          }}
+                        />
+                        <CornerRadiusStepper testID="setting-corner-radius" />
+                      </View>
                     }
                   />
                   <SettingRow
@@ -1815,7 +1892,7 @@ export function SettingsDialogOverlay() {
                       <Menu
                         popupStyle={{
                           minWidth: 184,
-                          borderRadius: uiRadius(8),
+                          borderRadius: uiRadius(5),
                           padding: 4,
                           backgroundColor: tokens().raised,
                           borderWidth: 1,
@@ -1831,7 +1908,7 @@ export function SettingsDialogOverlay() {
                             style={{
                               height: 28,
                               minWidth: 172,
-                              borderRadius: uiRadius(6),
+                              borderRadius: uiRadius(5),
                               paddingLeft: 10,
                               paddingRight: 8,
                               flexDirection: "row",
@@ -1904,7 +1981,7 @@ export function SettingsDialogOverlay() {
                           flexDirection: "row",
                           alignItems: "center",
                           height: 28,
-                          borderRadius: uiRadius(6),
+                          borderRadius: uiRadius(5),
                           overflow: "hidden",
                           borderWidth: 1,
                           borderColor: tokens().borderStrong,
@@ -2302,6 +2379,22 @@ export function SettingsDialogOverlay() {
                       ]}
                       value={() => middleClickFolder()}
                       onChange={(v) => middleClickFolder.set(v)}
+                    />
+                  }
+                />
+                {/* Temporary tuning control: remove once the final delay is decided. */}
+                <SettingRow
+                  title={t("Tooltip hover delay")}
+                  desc={t("How long to hover before a tooltip appears")}
+                  control={
+                    <OptionPillGroup
+                      testID="settings-tooltip-delay"
+                      options={["100", "250", "400", "500", "700"].map((id) => ({
+                        id,
+                        label: `${id} ms`,
+                      }))}
+                      value={() => String(tooltipDelayMs())}
+                      onChange={(v) => tooltipDelayMs.set(Number(v))}
                     />
                   }
                 />
@@ -2776,7 +2869,7 @@ export function SettingsDialogOverlay() {
                         style={{
                           padding: 9,
                           gap: 7,
-                          borderRadius: uiRadius(6),
+                          borderRadius: uiRadius(5),
                           backgroundColor: tokens().amberSoft,
                           borderWidth: 1,
                           borderColor: tokens().amberBorder,
@@ -4051,7 +4144,7 @@ export function QuickLookOverlay() {
                               backgroundColor: tokens().chrome,
                               borderWidth: 1,
                               borderColor: tokens().border,
-                              borderRadius: uiRadius(6),
+                              borderRadius: uiRadius(5),
                               gap: 4,
                             }}
                           >
@@ -4083,7 +4176,7 @@ export function QuickLookOverlay() {
                             backgroundColor: tokens().bg,
                             borderWidth: 1,
                             borderColor: tokens().border,
-                            borderRadius: uiRadius(6),
+                            borderRadius: uiRadius(5),
                           }}
                         >
                           <MarkdownPreview lines={snippet} comfortable />
@@ -4252,7 +4345,7 @@ export function KeymapHelpOverlay() {
               <View
                 style={{
                   height: 20,
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                   paddingLeft: 8,
                   paddingRight: 8,
                   backgroundColor: tokens().surface,
@@ -4315,7 +4408,7 @@ export function NewItemOverlay() {
             <View
               style={{
                 height: 34,
-                borderRadius: uiRadius(6),
+                borderRadius: uiRadius(5),
                 paddingLeft: 10,
                 paddingRight: 10,
                 backgroundColor: tokens().surface,
@@ -4401,7 +4494,7 @@ function RecentSearchChip(props: {
         hoverStyle={{ backgroundColor: tokens().hover }}
         style={{
           height: 22,
-          borderRadius: uiRadius(4),
+          borderRadius: uiRadius(5),
           paddingLeft: 8,
           paddingRight: 8,
           backgroundColor: tokens().raised,
@@ -4455,6 +4548,201 @@ function RecentSearchChip(props: {
           <SvgIcon name="winClose" size={8} color="#ffffff" />
         </View>
       </If>
+    </View>
+  );
+}
+
+/** Height of the Search overlay index strip (integer px, 1px bottom border). */
+export const SEARCH_INDEX_STRIP_HEIGHT = 30;
+
+/**
+ * Instant-search index strip (decision 0061): source badge, indexed count,
+ * last scan duration, last query latency and a Rebuild Index action.
+ */
+function SearchIndexStrip() {
+  const status = () => searchIndexStatus();
+  const badge = () => searchIndexBadge(status());
+  /** Offer elevation until every indexed volume reads the $MFT. */
+  const showElevate = () => {
+    const st = status();
+    const el = elevationStatus();
+    if (el.elevated || el.workerConnected) return false;
+    return st.volumes.length === 0 || st.volumes.some((v) => v.mode !== "mft-usn");
+  };
+  const badgeColors = () => {
+    const tk = tokens();
+    switch (badge().tone) {
+      case "ok":
+        return { bg: tk.okSoft, fg: tk.ok, border: tk.ok };
+      case "warn":
+        return { bg: tk.warnSoft, fg: tk.warn, border: tk.warn };
+      case "busy":
+        return { bg: tk.accentSoft, fg: tk.accent, border: tk.accent };
+      default:
+        return { bg: tk.raised, fg: tk.muted, border: tk.borderStrong };
+    }
+  };
+  const badgeTip = () => {
+    const st = status();
+    const reasons = st.volumes
+      .map((v) => (v.fallbackReason ? `${v.root} ${v.fallbackReason}` : `${v.root} ${v.mode}`))
+      .join(" · ");
+    return reasons || t("No drive has been indexed yet");
+  };
+  const countLabel = () => {
+    const st = status();
+    const prog = searchIndexProgress() ?? st.progress ?? null;
+    if (st.building && prog) {
+      return tf("{n} scanned", { n: formatCount(prog.indexed) });
+    }
+    return tf("{n} indexed", { n: formatCount(st.entries) });
+  };
+  const latencyLabel = () => {
+    const q = lastSearchLatency();
+    if (!q) return t("Query — ms");
+    return tf("Query {ms} · {source}", {
+      ms: formatLatencyMs(q.ms),
+      source: q.source === "index" ? t("Index") : t("Walk"),
+    });
+  };
+  const textStyle = {
+    color: tokens().muted,
+    fontFamily: activeSansFont(),
+    fontSize: 11,
+    textAlignVertical: "center" as const,
+  };
+  return (
+    <View
+      testID="search-index-strip"
+      style={{
+        height: SEARCH_INDEX_STRIP_HEIGHT,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingLeft: 16,
+        paddingRight: 16,
+        gap: 8,
+        backgroundColor: tokens().surface,
+        borderBottomWidth: 1,
+        borderColor: tokens().border,
+        flexShrink: 0,
+      }}
+    >
+      <View
+        testID="search-index-badge"
+        accessibilityValue={{ text: String(uiRadius(5)) }}
+        tooltip={tip(badgeTip())}
+        style={{
+          height: 20,
+          borderRadius: uiRadius(5),
+          paddingLeft: 7,
+          paddingRight: 7,
+          backgroundColor: badgeColors().bg,
+          borderWidth: 1,
+          borderColor: badgeColors().border,
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        }}
+      >
+        <Text
+          style={{
+            color: badgeColors().fg,
+            fontFamily: activeSansFont(),
+            fontSize: 10,
+            fontWeight: 700,
+            textAlignVertical: "center",
+          }}
+        >
+          {t(badge().label)}
+        </Text>
+      </View>
+      <Text testID="search-index-entries" style={{ ...textStyle, color: tokens().text, fontWeight: 600 }}>
+        {countLabel()}
+      </Text>
+      <If when={status().lastScanMs > 0}>
+        <Text testID="search-index-scan" style={textStyle}>
+          {tf("Last scan {ms}", { ms: formatLatencyMs(status().lastScanMs) })}
+        </Text>
+      </If>
+      <View style={{ flex: 1 }} />
+      <Text testID="search-query-latency" style={{ ...textStyle, fontFamily: activeMonoFont() }}>
+        {latencyLabel()}
+      </Text>
+      <If when={showElevate()}>
+        <ActionBtn
+          testID="search-elevate-index"
+          small
+          label={t("Elevate / MFT Index")}
+          tooltip={t("Allow the elevated helper (UAC) and rebuild the drives from the NTFS $MFT")}
+          disabled={() => status().building || elevationBusy()}
+          onPress={() => {
+            elevateForSearchIndex().catch(() => {});
+          }}
+        />
+      </If>
+      <ActionBtn
+        testID="search-rebuild-index"
+        small
+        label={t("Rebuild Index")}
+        tooltip={t("Rebuild the instant name index for all local fixed drives")}
+        disabled={() => status().building}
+        onPress={() => {
+          rebuildSearchIndex().catch(() => {});
+        }}
+      />
+    </View>
+  );
+}
+
+
+/** Progress bar + live counters + current path of the running search (fixed height, no wrap). */
+export function SearchProgressStrip(props: { progress: () => SearchProgressDto | null }) {
+  const view = () => searchProgressView(props.progress());
+  return (
+    <View testID="search-progress" style={{ height: 40, flexShrink: 0, gap: 4, justifyContent: "center" }}>
+      <View
+        testID="search-progress-track"
+        accessibilityValue={{
+          text: view().fraction === null ? "indeterminate" : String(Math.round(view().fraction! * 100)),
+        }}
+        style={{
+          height: 4,
+          borderRadius: 2,
+          overflow: "hidden",
+          position: "relative",
+          backgroundColor: tokens().border,
+        }}
+      >
+        <View
+          testID="search-progress-bar"
+          style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: view().fraction === null ? `${Math.round(view().pulse * 75)}%` : "0%",
+            width: view().fraction === null ? "25%" : `${Math.max(1, Math.round(view().fraction! * 100))}%`,
+            borderRadius: 2,
+            backgroundColor: tokens().accent,
+            transitionProperty: "all",
+            transitionDuration: 120,
+            transitionTimingFunction: "linear",
+          }}
+        />
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, height: 16 }}>
+        <Text
+          testID="search-progress-summary"
+          style={{ flexShrink: 0, numberOfLines: 1, color: tokens().text, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 600 }}
+        >
+          {view().summary}
+        </Text>
+        <Text
+          testID="search-progress-current"
+          style={{ flex: 1, minWidth: 0, numberOfLines: 1, color: tokens().muted, fontFamily: activeMonoFont(), fontSize: 11 }}
+        >
+          {view().current}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -4614,9 +4902,15 @@ export function MultiSearchOverlay() {
               maxHits: 300,
               taskId: tid,
             });
+      const t0 = Date.now();
       prom
         .then((res) => {
           if (activeTaskId() !== tid) return;
+          if (activeMode === "name") {
+            const meta = res as { elapsedMs?: number; source?: "index" | "walk" };
+            recordSearchLatency(meta.elapsedMs ?? Date.now() - t0, meta.source ?? "walk");
+            if (meta.source === "index") refreshSearchIndexStatus().catch(() => {});
+          }
           results.set(res.hits);
           truncated.set(Boolean(res.truncated));
         })
@@ -4634,6 +4928,7 @@ export function MultiSearchOverlay() {
     }
 
     // Offline / headless mock search matching real Rust multi-word & Unicode filters
+    const mockT0 = Date.now();
     const qNorm = caseSensitive() ? parsed.cleanQ : parsed.cleanQ.toLowerCase();
     const qTokens = qNorm.split(/\s+/).filter(Boolean);
     const cleanExts = parsed.exts.map((e) => e.replace(/^\*?\./, "").toLowerCase());
@@ -4688,6 +4983,10 @@ export function MultiSearchOverlay() {
     }
     results.set(out.slice(0, 120));
     truncated.set(false);
+    if (activeMode === "name") {
+      // MockFs stands in for the in-memory name index (decision 0061 parity).
+      recordSearchLatency(Date.now() - mockT0, "index");
+    }
   };
 
   const scheduleAutoSearch = (rawVal: string) => {
@@ -4857,7 +5156,7 @@ export function MultiSearchOverlay() {
               style={{
                 flex: 1,
                 height: 34,
-                borderRadius: uiRadius(6),
+                borderRadius: uiRadius(5),
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 8,
@@ -4919,6 +5218,16 @@ export function MultiSearchOverlay() {
             />
           </View>
 
+          {/* Live progress while a bridge search runs (ADR 0066): bar + counters + current path */}
+          <If when={running()}>
+            <SearchProgressStrip
+              progress={() => {
+                const p = searchProgress();
+                return p && p.taskId === activeTaskId() ? p : null;
+              }}
+            />
+          </If>
+
           {/* Guided Filter Builder Row 1: Scope + Extension + Flags */}
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
             <Text style={{ color: tokens().muted, fontSize: 11, fontWeight: 700 }}>
@@ -4938,7 +5247,7 @@ export function MultiSearchOverlay() {
                 hoverStyle={{ backgroundColor: tokens().hover }}
                 style={{
                   height: 22,
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                   paddingLeft: 7,
                   paddingRight: 7,
                   backgroundColor: scopeKind() === sc.id ? tokens().sel : tokens().raised,
@@ -4970,7 +5279,7 @@ export function MultiSearchOverlay() {
                     role="button"
                     style={{
                       height: 22,
-                      borderRadius: uiRadius(4),
+                      borderRadius: uiRadius(5),
                       paddingLeft: 6,
                       paddingRight: 6,
                       backgroundColor:
@@ -4997,7 +5306,7 @@ export function MultiSearchOverlay() {
                 style={{
                   width: 220,
                   height: 24,
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                   paddingLeft: 6,
                   paddingRight: 6,
                   backgroundColor: tokens().bg,
@@ -5031,7 +5340,7 @@ export function MultiSearchOverlay() {
               hoverStyle={{ backgroundColor: tokens().hover }}
               style={{
                 height: 22,
-                borderRadius: uiRadius(4),
+                borderRadius: uiRadius(5),
                 paddingLeft: 7,
                 paddingRight: 7,
                 backgroundColor: caseSensitive() ? tokens().sel : tokens().raised,
@@ -5060,7 +5369,7 @@ export function MultiSearchOverlay() {
               hoverStyle={{ backgroundColor: tokens().hover }}
               style={{
                 height: 22,
-                borderRadius: uiRadius(4),
+                borderRadius: uiRadius(5),
                 paddingLeft: 7,
                 paddingRight: 7,
                 backgroundColor: useRegex() ? tokens().sel : tokens().raised,
@@ -5091,7 +5400,7 @@ export function MultiSearchOverlay() {
               style={{
                 width: 132,
                 height: 24,
-                borderRadius: uiRadius(4),
+                borderRadius: uiRadius(5),
                 paddingLeft: 6,
                 paddingRight: 6,
                 backgroundColor: tokens().bg,
@@ -5130,7 +5439,7 @@ export function MultiSearchOverlay() {
                 role="button"
                 style={{
                   height: 22,
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                   paddingLeft: 6,
                   paddingRight: 6,
                   backgroundColor: sizePreset() === sz.id ? tokens().sel : tokens().raised,
@@ -5167,7 +5476,7 @@ export function MultiSearchOverlay() {
                 role="button"
                 style={{
                   height: 22,
-                  borderRadius: uiRadius(4),
+                  borderRadius: uiRadius(5),
                   paddingLeft: 6,
                   paddingRight: 6,
                   backgroundColor: modifiedPreset() === md.id ? tokens().sel : tokens().raised,
@@ -5228,6 +5537,8 @@ export function MultiSearchOverlay() {
             </View>
           </If>
         </View>
+
+        <SearchIndexStrip />
 
         {/* Results Table Header */}
         <View
@@ -5481,7 +5792,7 @@ export function OwlCompanionOverlay() {
             bottom: bubbleLayout()!.bottom,
             minWidth: bubble()!.say ? 0 : 180,
             maxWidth: 300,
-            borderRadius: uiRadius(10),
+            borderRadius: uiRadius(5),
             backgroundColor: tokens().raised,
             borderWidth: 1,
             borderColor: tokens().border,

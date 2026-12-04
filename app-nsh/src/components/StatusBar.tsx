@@ -10,19 +10,36 @@ import {
   currentPath,
   ensureFolderSize,
   ensureSelectionSize,
+  formatGb,
+  formatRate,
+  owlPerch,
   registerOwlPerch,
   roundedCorners,
   showBottomDock,
+  showOwlCompanion,
   showPreview,
   showSidebar,
   sortedEntries,
   statusMsg,
+  sysTelemetry,
   tasks,
   tokens,
   uiRadius,
 } from "../state";
 import { formatBytes } from "../theme";
 import { tip } from "./Tip";
+
+function telemetryStyle() {
+  return {
+    color: tokens().muted,
+    fontFamily: activeMonoFont(),
+    fontSize: 10,
+    textAlignVertical: "center" as const,
+  };
+}
+
+/** Owl Companion footprint (46×29) reserved next to the dock toggles. */
+export const HOME_PERCH_W = 46;
 
 function BarSep() {
   return (
@@ -51,16 +68,20 @@ export function StatusBar() {
       ?.measure()
       .then((m) => {
         if (m) {
+          // Right-anchored: the slot only takes width while the owl lives here,
+          // so report where the full 46px perch sits even when it is collapsed.
           registerOwlPerch("home", {
-            x: m.pagePosition.x,
+            x: m.pagePosition.x + m.bounds.size.width - HOME_PERCH_W,
             y: m.pagePosition.y,
-            w: m.bounds.size.width,
+            w: HOME_PERCH_W,
             h: m.bounds.size.height,
           });
         }
       })
       .catch(() => {});
   };
+  /** Reserve the owl's perch only while it is enabled and perched (or heading) home. */
+  const perchReserved = () => showOwlCompanion() && owlPerch() === "home";
   const pane = () => activePaneState();
   const path = () => currentPath(pane());
   const provider = () => detectProvider(path());
@@ -100,7 +121,7 @@ export function StatusBar() {
         flexDirection: "row",
         alignItems: "center",
         paddingLeft: 8,
-        paddingRight: 8,
+        paddingRight: 4,
         gap: 8,
         backgroundColor: isRounded() ? tokens().surface : tokens().headerBg,
         borderTopWidth: isRounded() ? 0 : 1,
@@ -261,12 +282,33 @@ export function StatusBar() {
         </If>
       </View>
 
+      {/* Hardware telemetry (decision 0062): unobtrusive, mono, no fractional px */}
+      <View
+        testID="statusbar-telemetry"
+        tooltip={tip(t("CPU, memory, disk and network activity"))}
+        style={{ height: 20, flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 0 }}
+      >
+        <Text testID="statusbar-cpu" style={telemetryStyle()}>
+          {`CPU ${sysTelemetry().cpuPercent.toFixed(1)}%`}
+        </Text>
+        <Text testID="statusbar-ram" style={telemetryStyle()}>
+          {`RAM ${formatGb(sysTelemetry().memUsedBytes)}/${formatGb(sysTelemetry().memTotalBytes)} GB`}
+        </Text>
+        <Text testID="statusbar-disk" style={telemetryStyle()}>
+          {`Disk ↓${formatRate(sysTelemetry().diskReadBps)} ↑${formatRate(sysTelemetry().diskWriteBps)}`}
+        </Text>
+        <Text testID="statusbar-net" style={telemetryStyle()}>
+          {`Net ↓${formatRate(sysTelemetry().netRxBps)} ↑${formatRate(sysTelemetry().netTxBps)}`}
+        </Text>
+      </View>
+      <BarSep />
+
       {/* Right: Non-local provider badge + Tasks + Bottom/Preview dock toggles */}
       <If when={provider() !== "local"}>
         <View
           style={{
             height: 18,
-            borderRadius: uiRadius(4),
+            borderRadius: uiRadius(5),
             paddingLeft: 6,
             paddingRight: 6,
             backgroundColor: providerBadge().bg,
@@ -300,6 +342,7 @@ export function StatusBar() {
       </If>
 
       <View
+        testID="statusbar-tasks"
         onPress={() => showBottomDock.update((v) => !v)}
         role="button"
         tooltip={tip(t("background tasks"))}
@@ -310,8 +353,8 @@ export function StatusBar() {
           flexDirection: "row",
           alignItems: "center",
           gap: 5,
-          paddingLeft: 8,
-          paddingRight: 8,
+          paddingLeft: 6,
+          paddingRight: 6,
           backgroundColor:
             runningTasks() > 0 ? tokens().accentSoft : "transparent",
           borderWidth: runningTasks() > 0 ? 1 : 0,
@@ -341,23 +384,24 @@ export function StatusBar() {
         </Text>
       </View>
 
-      <BarSep />
-
-      {/* Owl Companion Home Perch Marker in StatusBar (rendered by OwlCompanionOverlay at exact 46x29) */}
+      {/* Owl Companion Home Perch Marker (rendered by OwlCompanionOverlay at exact 46x29).
+          Collapses while the owl is off or perched elsewhere, so the right edge stays tight. */}
       <View
+        testID="statusbar-owl-perch"
         ref={(r) => {
           homePerchRef = r;
           measureHomePerch();
         }}
         onLayout={measureHomePerch}
         style={{
-          width: 48,
+          width: perchReserved() ? HOME_PERCH_W : 0,
+          marginLeft: perchReserved() ? 0 : -8,
           height: "100%",
           flexShrink: 0,
         }}
       />
 
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+      <View testID="statusbar-dock-toggles" style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
         <View
           onPress={() => showBottomDock.update((v) => !v)}
           role="button"
