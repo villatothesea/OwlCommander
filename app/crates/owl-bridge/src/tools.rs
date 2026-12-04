@@ -27,7 +27,7 @@ use walkdir::WalkDir;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const SKIP_DIRS: &[&str] = &[
+pub(crate) const SKIP_DIRS: &[&str] = &[
     "node_modules",
     ".git",
     ".svn",
@@ -529,11 +529,18 @@ pub struct SearchOptions {
     pub max_size_bytes: Option<u64>,
     pub modified_within_days: Option<u64>,
     pub max_hits: usize,
+    /// Live `search.progress` reporter (ADR 0066); `None` = silent.
+    pub progress: Option<Arc<crate::search_progress::SearchProgress>>,
 }
 
 fn format_modified_short(meta: &fs::Metadata) -> Option<String> {
     let mtime = meta.modified().ok()?;
     let secs = mtime.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    Some(format_unix_short(secs))
+}
+
+/// Short "Today hh:mm" / "Yesterday hh:mm" / ISO date label for unix seconds.
+pub(crate) fn format_unix_short(secs: u64) -> String {
     let days_since_epoch = secs / 86_400;
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -545,9 +552,9 @@ fn format_modified_short(meta: &fs::Metadata) -> Option<String> {
     let hh = rem / 3_600;
     let mm = (rem % 3_600) / 60;
     if age_days == 0 {
-        Some(format!("Today {hh:02}:{mm:02}"))
+        format!("Today {hh:02}:{mm:02}")
     } else if age_days == 1 {
-        Some(format!("Yesterday {hh:02}:{mm:02}"))
+        format!("Yesterday {hh:02}:{mm:02}")
     } else {
         // Simple ISO date from days since 1970-01-01 (Howard Hinnant algorithm)
         let z = days_since_epoch as i64 + 719_468;
@@ -560,7 +567,7 @@ fn format_modified_short(meta: &fs::Metadata) -> Option<String> {
         let d = doy - (153 * mp + 2) / 5 + 1;
         let m = if mp < 10 { mp + 3 } else { mp - 9 };
         let year = if m <= 2 { y + 1 } else { y };
-        Some(format!("{year:04}-{m:02}-{d:02}"))
+        format!("{year:04}-{m:02}-{d:02}")
     }
 }
 
@@ -594,6 +601,10 @@ pub fn search_files_advanced(
     opts: &SearchOptions,
     cancel: &AtomicBool,
 ) -> Result<(Vec<SearchHitDto>, bool)> {
+    if opts.search_content {
+        // Byte-level engine: binary skip, reusable buffers, one regex pass.
+        return crate::content_search::search_walk(opts, cancel);
+    }
     let q = opts.query.trim();
     let has_filter_criteria = !opts.extensions.is_empty()
         || opts.min_size_bytes.is_some()
@@ -691,7 +702,6 @@ pub fn search_files_advanced(
             });
 
         let root_arc = Arc::new(root);
-        let search_content = opts.search_content;
         let case_sensitive = opts.case_sensitive;
         let min_size_bytes = opts.min_size_bytes;
         let max_size_bytes = opts.max_size_bytes;
@@ -705,6 +715,7 @@ pub fn search_files_advanced(
             let hits_ref = Arc::clone(&hits);
             let count_ref = Arc::clone(&hit_count);
             let trunc_ref = Arc::clone(&truncated);
+            let progress = opts.progress.clone();
 
             Box::new(move |entry_res| {
                 if cancel.load(Ordering::Relaxed) {
@@ -725,11 +736,15 @@ pub fn search_files_advanced(
                     return WalkState::Continue;
                 }
                 let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
+                if let Some(pg) = progress.as_deref() {
+                    if is_dir {
+                        pg.dir(path);
+                    } else {
+                        pg.file(path);
+                    }
+                }
 
                 // 1. Cheap in-memory filters BEFORE touching entry.metadata()
-                if search_content && is_dir {
-                    return WalkState::Continue;
-                }
                 if (min_size_bytes.is_some() || max_size_bytes.is_some()) && is_dir {
                     return WalkState::Continue;
                 }
@@ -748,16 +763,14 @@ pub fn search_files_advanced(
                 }
 
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !search_content
-                    && !matches_name_query(
-                        &name,
-                        wildcard_any,
-                        rx_ref.as_deref(),
-                        case_sensitive,
-                        &q_cmp_ref,
-                        &q_tokens_ref,
-                    )
-                {
+                if !matches_name_query(
+                    &name,
+                    wildcard_any,
+                    rx_ref.as_deref(),
+                    case_sensitive,
+                    &q_cmp_ref,
+                    &q_tokens_ref,
+                ) {
                     return WalkState::Continue;
                 }
 
@@ -793,90 +806,33 @@ pub fn search_files_advanced(
                 }
                 let modified = meta_opt.as_ref().and_then(format_modified_short);
 
-                if search_content {
-                    if size_bytes > 2 * 1024 * 1024 {
-                        return WalkState::Continue;
-                    }
-                    let matched_line = if wildcard_any {
-                        Some(None)
-                    } else {
-                        let Ok(file) = File::open(path) else {
-                            return WalkState::Continue;
-                        };
-                        let reader = BufReader::new(file);
-                        let mut found: Option<Option<String>> = None;
-                        for (idx, line_res) in reader.lines().take(2000).enumerate() {
-                            if idx & 0xff == 0 && cancel.load(Ordering::Relaxed) {
-                                return WalkState::Quit;
-                            }
-                            let Ok(line) = line_res else { break };
-                            let matched = match rx_ref.as_deref() {
-                                Some(r) => r.is_match(&line),
-                                None => {
-                                    if case_sensitive {
-                                        line.contains(q_cmp_ref.as_str())
-                                    } else {
-                                        line.to_lowercase().contains(q_cmp_ref.as_str())
-                                    }
-                                }
-                            };
-                            if matched {
-                                found = Some(Some(format!("L{}: {}", idx + 1, line.trim())));
-                                break;
-                            }
-                        }
-                        found
-                    };
-
-                    if let Some(line_opt) = matched_line {
-                        let prev = count_ref.fetch_add(1, Ordering::Relaxed);
-                        if prev >= max_hits {
-                            trunc_ref.store(true, Ordering::Relaxed);
-                            return WalkState::Quit;
-                        }
-                        let (_, type_label, _, _) = classify_extension(&name, false);
-                        let dir_path = path.parent().map(local_path_string).unwrap_or_default();
-                        if let Ok(mut guard) = hits_ref.lock() {
-                            guard.push(SearchHitDto {
-                                name,
-                                path: local_path_string(path),
-                                dir_path,
-                                is_dir: false,
-                                size_bytes,
-                                size_label: format_bytes(size_bytes),
-                                type_label,
-                                modified,
-                                line: line_opt,
-                                group: None,
-                            });
-                        }
-                    }
-                } else {
-                    let prev = count_ref.fetch_add(1, Ordering::Relaxed);
-                    if prev >= max_hits {
-                        trunc_ref.store(true, Ordering::Relaxed);
-                        return WalkState::Quit;
-                    }
-                    let (_, type_label, _, _) = classify_extension(&name, is_dir);
-                    let dir_path = path.parent().map(local_path_string).unwrap_or_default();
-                    if let Ok(mut guard) = hits_ref.lock() {
-                        guard.push(SearchHitDto {
-                            name,
-                            path: local_path_string(path),
-                            dir_path,
-                            is_dir,
-                            size_bytes,
-                            size_label: if is_dir {
-                                "—".into()
-                            } else {
-                                format_bytes(size_bytes)
-                            },
-                            type_label,
-                            modified,
-                            line: None,
-                            group: None,
-                        });
-                    }
+                let prev = count_ref.fetch_add(1, Ordering::Relaxed);
+                if prev >= max_hits {
+                    trunc_ref.store(true, Ordering::Relaxed);
+                    return WalkState::Quit;
+                }
+                let (_, type_label, _, _) = classify_extension(&name, is_dir);
+                let dir_path = path.parent().map(local_path_string).unwrap_or_default();
+                if let Some(pg) = progress.as_deref() {
+                    pg.hit();
+                }
+                if let Ok(mut guard) = hits_ref.lock() {
+                    guard.push(SearchHitDto {
+                        name,
+                        path: local_path_string(path),
+                        dir_path,
+                        is_dir,
+                        size_bytes,
+                        size_label: if is_dir {
+                            "—".into()
+                        } else {
+                            format_bytes(size_bytes)
+                        },
+                        type_label,
+                        modified,
+                        line: None,
+                        group: None,
+                    });
                 }
 
                 WalkState::Continue
@@ -925,6 +881,7 @@ pub fn find_duplicates(
     by_size: bool,
     by_content: bool,
     cancel: &AtomicBool,
+    progress: Option<&crate::search_progress::SearchProgress>,
 ) -> Result<Vec<SearchHitDto>> {
     if !by_name && !by_size && !by_content {
         bail!("Select at least one duplicate criterion (name, size, or content)");
@@ -955,7 +912,15 @@ pub fn find_duplicates(
             break;
         }
         if !entry.file_type().is_some_and(|t| t.is_file()) {
+            if let Some(pg) = progress
+                && entry.depth() > 0
+            {
+                pg.dir(entry.path());
+            }
             continue;
+        }
+        if let Some(pg) = progress {
+            pg.file(entry.path());
         }
         let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
         if size == 0 {
@@ -979,6 +944,10 @@ pub fn find_duplicates(
     let mut groups: Vec<Vec<Cand>> = buckets.into_values().filter(|g| g.len() > 1).collect();
 
     if by_content {
+        if let Some(pg) = progress {
+            pg.set_phase("hash");
+            pg.set_total(groups.iter().map(|g| g.len() as u64).sum());
+        }
         let mut refined = Vec::new();
         for g in groups {
             if cancel.load(Ordering::Relaxed) {
@@ -988,6 +957,9 @@ pub fn find_duplicates(
             for c in g {
                 if cancel.load(Ordering::Relaxed) {
                     break;
+                }
+                if let Some(pg) = progress {
+                    pg.file(&c.path);
                 }
                 let h = if c.size > 256 * 1024 * 1024 {
                     format!("oversize:{}", c.size)

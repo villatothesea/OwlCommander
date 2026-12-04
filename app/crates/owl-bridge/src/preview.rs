@@ -88,9 +88,9 @@ pub fn read_preview(
         ));
     }
 
-    if raw_path.starts_with("sftp://") {
+    if remote::is_remote_url(raw_path) {
         let tmp = std::env::temp_dir().join(format!(
-            "owl-sftp-preview-{}.tmp",
+            "owl-remote-preview-{}.tmp",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())

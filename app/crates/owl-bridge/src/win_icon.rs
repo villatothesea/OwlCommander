@@ -27,6 +27,7 @@ use windows_core::GUID;
 
 const SHGFI_ICON: u32 = 0x0000_0100;
 const SHGFI_LARGEICON: u32 = 0x0000_0000;
+const SHGFI_SMALLICON: u32 = 0x0000_0001;
 const SHGFI_SYSICONINDEX: u32 = 0x0000_4000;
 const SHGFI_USEFILEATTRIBUTES: u32 = 0x0000_0010;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
@@ -40,6 +41,8 @@ const SIID_DRIVEFIXED: u32 = 8;
 const SIID_DRIVENET: u32 = 9;
 const SIID_ZIPFILE: u32 = 105;
 
+const SHIL_LARGE: i32 = 0; // 32x32
+const SHIL_SMALL: i32 = 1; // 16x16
 const SHIL_EXTRALARGE: i32 = 2; // 48x48
 const SHIL_JUMBO: i32 = 4; // 256x256
 const ILD_TRANSPARENT: u32 = 0x0000_0001;
@@ -49,7 +52,10 @@ const SIIGBF_ICONONLY: i32 = 0x0000_0004;
 
 const BI_RGB: u32 = 0;
 const DIB_RGB_COLORS: u32 = 0;
-const CACHE_CAP: usize = 4096;
+/// Byte budget for in-memory `data:` URI icons. Keys are mostly per-extension,
+/// so a few hundred entries cover typical browsing; 128px PNGs reach ~80 KiB as
+/// base64, so a count cap (the previous 4096 entries) could pin >100 MiB.
+const MEM_CACHE_BUDGET_BYTES: usize = 12 * 1024 * 1024;
 
 const IID_ISHELL_ITEM_IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
 const IID_IIMAGE_LIST: GUID = GUID::from_u128(0x46eb5926_582e_4017_9fdf_e8998daa0950);
@@ -233,10 +239,79 @@ struct CachedIcon {
     accent: Option<String>,
 }
 
-static MEM_CACHE: OnceLock<Mutex<HashMap<String, CachedIcon>>> = OnceLock::new();
+/// Byte-bounded least-recently-used icon cache.
+///
+/// On overflow it evicts the oldest entries down to 3/4 of the budget, so the
+/// O(n log n) eviction pass is amortised over many inserts and a full cache
+/// never collapses into a miss storm (the old behaviour cleared everything).
+struct IconLru {
+    map: HashMap<String, (CachedIcon, u64)>,
+    bytes: usize,
+    tick: u64,
+    budget: usize,
+}
 
-fn mem_cache() -> &'static Mutex<HashMap<String, CachedIcon>> {
-    MEM_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+impl IconLru {
+    fn new(budget: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            bytes: 0,
+            tick: 0,
+            budget,
+        }
+    }
+
+    fn cost(key: &str, item: &CachedIcon) -> usize {
+        // Strings plus a rough per-entry HashMap/allocation overhead.
+        key.len() + item.uri.len() + item.accent.as_ref().map_or(0, String::len) + 96
+    }
+
+    fn get(&mut self, key: &str) -> Option<CachedIcon> {
+        self.tick += 1;
+        let tick = self.tick;
+        self.map.get_mut(key).map(|(item, stamp)| {
+            *stamp = tick;
+            item.clone()
+        })
+    }
+
+    fn insert(&mut self, key: String, item: CachedIcon) {
+        let cost = Self::cost(&key, &item);
+        if cost > self.budget / 4 {
+            return; // Never let one oversized icon flush the working set.
+        }
+        self.tick += 1;
+        if let Some((old, _)) = self.map.insert(key.clone(), (item, self.tick)) {
+            self.bytes -= Self::cost(&key, &old);
+        }
+        self.bytes += cost;
+        if self.bytes > self.budget {
+            self.evict_to(self.budget / 4 * 3);
+        }
+    }
+
+    fn evict_to(&mut self, target: usize) {
+        let mut by_age: Vec<(u64, String)> = self
+            .map
+            .iter()
+            .map(|(k, (_, stamp))| (*stamp, k.clone()))
+            .collect();
+        by_age.sort_unstable_by_key(|(stamp, _)| *stamp);
+        for (_, key) in by_age {
+            if self.bytes <= target {
+                break;
+            }
+            if let Some((item, _)) = self.map.remove(&key) {
+                self.bytes -= Self::cost(&key, &item);
+            }
+        }
+    }
+}
+
+static MEM_CACHE: OnceLock<Mutex<IconLru>> = OnceLock::new();
+
+fn mem_cache() -> &'static Mutex<IconLru> {
+    MEM_CACHE.get_or_init(|| Mutex::new(IconLru::new(MEM_CACHE_BUDGET_BYTES)))
 }
 
 fn icon_cache_dir() -> PathBuf {
@@ -263,10 +338,27 @@ fn wide_null(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
 }
 
-/// HiDPI extraction bucket: 64px for list/sidebar icons (<=24px UI frames, 3x-4x
-/// supersampled) and 128px for grid tiles & preview heroes. Never returns 16px/32px.
+/// DPI-matched Explorer icon extraction bucket: returns 16/20/24/32 for
+/// 1:1 list & sidebar icons without blurry multi-x downscaling, 48/64 for medium
+/// icons, and 128 for grid tiles & preview heroes.
 pub fn icon_bucket(size: u32) -> u32 {
-    if size <= 64 { 64 } else { 128 }
+    if size == 0 {
+        64
+    } else if size <= 16 {
+        16
+    } else if size <= 20 {
+        20
+    } else if size <= 24 {
+        24
+    } else if size <= 32 {
+        32
+    } else if size <= 48 {
+        48
+    } else if size <= 64 {
+        64
+    } else {
+        128
+    }
 }
 
 /// Normalize cache key so common file extensions share cached icons while
@@ -277,7 +369,7 @@ pub fn icon_cache_key(path: &str, is_dir: bool, size: u32) -> String {
     if trimmed.starts_with("trash://") {
         return format!("special:trash:{bucket}");
     }
-    if trimmed.starts_with("sftp://") || trimmed.starts_with("ssh://") {
+    if crate::remote::is_remote_url(trimmed) {
         return if is_dir {
             format!("special:netdir:{bucket}")
         } else {
@@ -460,16 +552,18 @@ pub fn get_icon_with_accent(
     size: u32,
 ) -> Option<(String, Option<String>)> {
     let key = icon_cache_key(path, is_dir, size);
-    if let Ok(guard) = mem_cache().lock()
+    if let Ok(mut guard) = mem_cache().lock()
         && let Some(entry) = guard.get(&key)
     {
-        return Some((entry.uri.clone(), entry.accent.clone()));
+        return Some((entry.uri, entry.accent));
     }
 
+    let target_px = icon_bucket(size);
+    let min_dim = target_px.min(48);
     let (disk_png, disk_accent) = disk_cache_paths(&key);
     if let Ok(png_bytes) = fs::read(&disk_png)
         && png_bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        && png_dimensions(&png_bytes).is_some_and(|(w, h)| w >= 48 && h >= 48)
+        && png_dimensions(&png_bytes).is_some_and(|(w, h)| w >= min_dim && h >= min_dim)
     {
         let accent = match read_accent_sidecar(&disk_accent) {
             Some(cached_accent) => cached_accent,
@@ -528,9 +622,6 @@ fn png_dimensions(png: &[u8]) -> Option<(u32, u32)> {
 
 fn insert_mem_cache(key: String, item: CachedIcon) {
     if let Ok(mut guard) = mem_cache().lock() {
-        if guard.len() >= CACHE_CAP {
-            guard.clear();
-        }
         guard.insert(key, item);
     }
 }
@@ -560,7 +651,11 @@ fn extract_via_image_factory(
         cx: target_px as i32,
         cy: target_px as i32,
     };
-    let flags = SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK;
+    let flags = if target_px <= 32 {
+        SIIGBF_ICONONLY
+    } else {
+        SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK
+    };
     let hr_img = unsafe {
         let vtbl = *(raw_factory as *const *const IShellItemImageFactoryVtbl);
         ((*vtbl).GetImage)(raw_factory, sz, flags, &mut hbm)
@@ -571,36 +666,48 @@ fn extract_via_image_factory(
 
     let encoded = hbitmap_to_png_and_accent(hbm, true);
     unsafe { DeleteObject(hbm) };
-    encoded.filter(|(bytes, _)| png_dimensions(bytes).is_some_and(|(w, h)| w >= 48 && h >= 48))
+    let min_dim = target_px.min(48);
+    encoded.filter(|(bytes, _)| {
+        png_dimensions(bytes).is_some_and(|(w, h)| w >= min_dim && h >= min_dim)
+    })
 }
 
-/// Query a high-resolution icon (`SHIL_JUMBO` 256x256 or `SHIL_EXTRALARGE` 48x48)
-/// from the Windows system image list by `sys_icon_index`.
-fn extract_from_sys_image_list(sys_icon_index: i32) -> Option<(Vec<u8>, Option<String>)> {
+/// Query a size-appropriate icon (`SHIL_SMALL` 16x16, `SHIL_LARGE` 32x32,
+/// `SHIL_EXTRALARGE` 48x48, or `SHIL_JUMBO` 256x256) from the Windows system
+/// image list by `sys_icon_index`.
+fn extract_from_sys_image_list(
+    sys_icon_index: i32,
+    target_px: u32,
+) -> Option<(Vec<u8>, Option<String>)> {
     if sys_icon_index < 0 {
         return None;
     }
 
+    let try_list = |shil: i32, min_dim: u32| -> Option<(Vec<u8>, Option<String>)> {
+        let (w, h, rgba) = get_image_list_rgba(shil, sys_icon_index)?;
+        if w < min_dim || h < min_dim {
+            return None;
+        }
+        if shil == SHIL_JUMBO && is_corner_anchored_jumbo(w, h, &rgba) {
+            return None;
+        }
+        let png = encode_rgba_png(w, h, &rgba)?;
+        Some((png, dominant_icon_hex(&rgba)))
+    };
+
+    if target_px <= 16 {
+        return try_list(SHIL_SMALL, 16)
+            .or_else(|| try_list(SHIL_LARGE, 32))
+            .or_else(|| try_list(SHIL_EXTRALARGE, 48));
+    }
+    if target_px <= 32 {
+        return try_list(SHIL_LARGE, 32)
+            .or_else(|| try_list(SHIL_EXTRALARGE, 48))
+            .or_else(|| try_list(SHIL_JUMBO, 48));
+    }
+
     // Try SHIL_JUMBO (256x256) first; reject legacy corner-anchored 48px icons inside a 256px box.
-    if let Some((w, h, rgba)) = get_image_list_rgba(SHIL_JUMBO, sys_icon_index)
-        && w >= 48
-        && h >= 48
-        && !is_corner_anchored_jumbo(w, h, &rgba)
-        && let Some(png) = encode_rgba_png(w, h, &rgba)
-    {
-        return Some((png, dominant_icon_hex(&rgba)));
-    }
-
-    // Fall back cleanly to SHIL_EXTRALARGE (48x48).
-    if let Some((w, h, rgba)) = get_image_list_rgba(SHIL_EXTRALARGE, sys_icon_index)
-        && w >= 48
-        && h >= 48
-        && let Some(png) = encode_rgba_png(w, h, &rgba)
-    {
-        return Some((png, dominant_icon_hex(&rgba)));
-    }
-
-    None
+    try_list(SHIL_JUMBO, 48).or_else(|| try_list(SHIL_EXTRALARGE, 48))
 }
 
 fn get_image_list_rgba(shil: i32, index: i32) -> Option<(u32, u32, Vec<u8>)> {
@@ -647,20 +754,25 @@ fn is_corner_anchored_jumbo(w: u32, h: u32, rgba: &[u8]) -> bool {
     true
 }
 
-fn extract_stock_icon_png(siid: u32) -> Option<(Vec<u8>, Option<String>)> {
+fn extract_stock_icon_png(siid: u32, target_px: u32) -> Option<(Vec<u8>, Option<String>)> {
     let mut sii: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
     sii.cbSize = std::mem::size_of::<SHSTOCKICONINFO>() as u32;
     let hr = unsafe { SHGetStockIconInfo(siid, SHGSI_SYSICONINDEX, &mut sii) };
     if hr == 0
-        && let Some(out) = extract_from_sys_image_list(sii.iSysImageIndex)
+        && let Some(out) = extract_from_sys_image_list(sii.iSysImageIndex, target_px)
     {
         return Some(out);
     }
 
-    // Fallback to SHGetStockIconInfo(SHGSI_ICON | SHGFI_LARGEICON) only if image list fails.
+    // Fallback to SHGetStockIconInfo(SHGSI_ICON | ...) only if image list fails.
     sii = unsafe { std::mem::zeroed() };
     sii.cbSize = std::mem::size_of::<SHSTOCKICONINFO>() as u32;
-    let hr2 = unsafe { SHGetStockIconInfo(siid, SHGSI_ICON | SHGFI_LARGEICON, &mut sii) };
+    let sz_flag = if target_px <= 20 {
+        SHGFI_SMALLICON
+    } else {
+        SHGFI_LARGEICON
+    };
+    let hr2 = unsafe { SHGetStockIconInfo(siid, SHGSI_ICON | sz_flag, &mut sii) };
     if hr2 == 0 && sii.hIcon != 0 {
         let out = hicon_to_png_and_accent(sii.hIcon);
         unsafe { DestroyIcon(sii.hIcon) };
@@ -678,23 +790,22 @@ fn extract_icon_png_and_accent(
     let target_px = icon_bucket(size);
     let trimmed = raw_path.trim();
 
-    // Virtual providers use genuine Windows Stock Shell icons at HiDPI (JUMBO / 48px+).
+    // Virtual providers use genuine Windows Stock Shell icons matched to target_px.
     if trimmed.starts_with("trash://") {
-        return extract_stock_icon_png(SIID_RECYCLER);
+        return extract_stock_icon_png(SIID_RECYCLER, target_px);
     }
-    if (trimmed.starts_with("sftp://") || trimmed.starts_with("ssh://")) && is_dir {
-        return extract_stock_icon_png(SIID_DRIVENET)
-            .or_else(|| extract_stock_icon_png(SIID_FOLDER));
+    if crate::remote::is_remote_url(trimmed) && is_dir {
+        return extract_stock_icon_png(SIID_DRIVENET, target_px)
+            .or_else(|| extract_stock_icon_png(SIID_FOLDER, target_px));
     }
     if trimmed.starts_with("archive://") && is_dir {
-        return extract_stock_icon_png(SIID_ZIPFILE)
-            .or_else(|| extract_stock_icon_png(SIID_FOLDER));
+        return extract_stock_icon_png(SIID_ZIPFILE, target_px)
+            .or_else(|| extract_stock_icon_png(SIID_FOLDER, target_px));
     }
 
     // For virtual file paths (archive/sftp), query by filename with SHGFI_USEFILEATTRIBUTES.
-    let is_virtual_file = trimmed.starts_with("archive://")
-        || trimmed.starts_with("sftp://")
-        || trimmed.starts_with("ssh://");
+    let is_virtual_file =
+        trimmed.starts_with("archive://") || crate::remote::is_remote_url(trimmed);
     let query_path = if is_virtual_file {
         trimmed
             .rsplit(['/', '\\', '!'])
@@ -748,7 +859,7 @@ fn extract_icon_png_and_accent(
         };
     }
     if ok != 0
-        && let Some(out) = extract_from_sys_image_list(sfi.iIcon)
+        && let Some(out) = extract_from_sys_image_list(sfi.iIcon, target_px)
     {
         return Some(out);
     }
@@ -759,20 +870,25 @@ fn extract_icon_png_and_accent(
         } else {
             SIID_FOLDER
         };
-        if let Some(out) = extract_stock_icon_png(fallback_siid) {
+        if let Some(out) = extract_stock_icon_png(fallback_siid, target_px) {
             return Some(out);
         }
     }
 
-    // 3. Last-resort fallback via SHGetFileInfoW(SHGFI_LARGEICON).
+    // 3. Last-resort fallback via SHGetFileInfoW.
     sfi = unsafe { std::mem::zeroed() };
+    let sz_flag = if target_px <= 20 {
+        SHGFI_SMALLICON
+    } else {
+        SHGFI_LARGEICON
+    };
     let ok_fallback = unsafe {
         SHGetFileInfoW(
             wide.as_ptr(),
             attrs,
             &mut sfi,
             std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
+            SHGFI_ICON | sz_flag | SHGFI_USEFILEATTRIBUTES,
         )
     };
     if ok_fallback == 0 || sfi.hIcon == 0 {
@@ -1072,4 +1188,91 @@ fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     crc.update(chunk_type);
     crc.update(data);
     out.extend_from_slice(&crc.finalize().to_be_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn icon(len: usize) -> CachedIcon {
+        CachedIcon {
+            uri: "x".repeat(len),
+            accent: None,
+        }
+    }
+
+    #[test]
+    fn native_exe_icons_extract_at_16px() {
+        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        for exe in [
+            "System32\\conhost.exe",
+            "System32\\notepad.exe",
+            "explorer.exe",
+        ] {
+            let path = format!("{windir}\\{exe}");
+            if !Path::new(&path).is_file() {
+                continue;
+            }
+            let (uri, _) = get_icon_with_accent(&path, false, 16)
+                .unwrap_or_else(|| panic!("no native icon for {path}"));
+            let b64 = uri
+                .strip_prefix("data:image/png;base64,")
+                .expect("PNG data URI");
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .unwrap();
+            let (w, h) = png_dimensions(&png).expect("PNG header");
+            assert!(w >= 16 && h >= 16, "{path}: {w}x{h}");
+        }
+        // Concurrent extraction (the bridge's parallel `icon.batch`) works:
+        // every thread enters its own STA apartment.
+        let me = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| assert!(get_icon_with_accent(&me, false, 16).is_some()));
+            }
+        });
+    }
+
+    #[test]
+    fn icon_lru_stays_within_byte_budget_and_evicts_least_recently_used() {
+        let mut lru = IconLru::new(10_000);
+        for i in 0..8 {
+            lru.insert(format!("k{i}"), icon(1_000));
+        }
+        assert!(lru.bytes <= 10_000);
+        // Touch k0 so it is the most recently used entry.
+        assert!(lru.get("k0").is_some());
+        // Each entry costs 1_098 bytes: k8 fits (9 entries), k9 overflows and
+        // evicts the least recently used entries down to 3/4 of the budget.
+        for i in 8..10 {
+            lru.insert(format!("k{i}"), icon(1_000));
+            assert!(lru.bytes <= 10_000, "budget exceeded: {}", lru.bytes);
+        }
+        assert!(lru.bytes <= 7_500);
+        assert!(lru.get("k0").is_some(), "recently used entry survives");
+        assert!(lru.get("k1").is_none(), "oldest untouched entry is evicted");
+        assert!(lru.get("k9").is_some(), "newest entry survives");
+        for i in 10..200 {
+            lru.insert(format!("k{i}"), icon(1_000));
+            assert!(lru.bytes <= 10_000, "budget exceeded: {}", lru.bytes);
+        }
+        let recount: usize = lru.map.iter().map(|(k, (v, _))| IconLru::cost(k, v)).sum();
+        assert_eq!(recount, lru.bytes, "byte accounting matches contents");
+    }
+
+    #[test]
+    fn icon_lru_rejects_oversized_entries_and_replaces_existing_keys() {
+        let mut lru = IconLru::new(4_000);
+        lru.insert("big".into(), icon(2_000));
+        assert!(lru.get("big").is_none(), "entry > budget/4 is not cached");
+        lru.insert("a".into(), icon(100));
+        lru.insert("a".into(), icon(300));
+        assert_eq!(lru.map.len(), 1);
+        assert_eq!(lru.get("a").unwrap().uri.len(), 300);
+        assert_eq!(lru.bytes, IconLru::cost("a", &icon(300)));
+    }
 }

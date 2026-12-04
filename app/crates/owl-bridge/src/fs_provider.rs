@@ -263,11 +263,9 @@ pub fn classify_extension(name: &str, is_dir: bool) -> (String, String, String, 
         "" => ("File", "other", "FILE"),
         other => {
             let up = other.to_ascii_uppercase();
-            let short = if up.len() > 4 {
-                up[..4].to_string()
-            } else {
-                up.clone()
-            };
+            // Up to 4 *characters*: extensions may be CJK or emoji, where a
+            // 4-byte slice would split a UTF-8 sequence and panic.
+            let short: String = up.chars().take(4).collect();
             return (ext, format!("{up} File"), "other".into(), short);
         }
     };
@@ -674,6 +672,12 @@ pub struct WatchManager {
     active: Mutex<ActiveWatchMap>,
 }
 
+impl Default for WatchManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WatchManager {
     pub fn new() -> Self {
         Self {
@@ -693,7 +697,7 @@ impl WatchManager {
         }
         if raw_path.starts_with("trash://")
             || raw_path.starts_with("archive://")
-            || raw_path.starts_with("sftp://")
+            || crate::remote::is_remote_url(&raw_path)
             || raw_path.starts_with("search://")
         {
             return;

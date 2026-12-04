@@ -1396,8 +1396,7 @@ pub fn validate_context_menu_path(raw_path: &str) -> Result<PathBuf> {
     }
     if trimmed.starts_with("trash://")
         || trimmed.starts_with("archive://")
-        || trimmed.starts_with("sftp://")
-        || trimmed.starts_with("ssh://")
+        || crate::remote::is_remote_url(trimmed)
         || trimmed.starts_with("search://")
     {
         bail!("Windows Shell context menu is only available for local paths: {trimmed}");

@@ -10,7 +10,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub const APP_DISPLAY_VERSION: &str = "0.2.00";
+pub const APP_DISPLAY_VERSION: &str = "0.2.01";
 pub const SITE_MANIFEST_URL: &str = "https://owlcommander.pages.dev/dl/latest.json";
 pub const SITE_ORIGIN: &str = "https://owlcommander.pages.dev";
 pub const UPDATE_API_URL_ENV: &str = "OWL_UPDATE_API_URL";
@@ -543,6 +543,35 @@ mod tests {
         assert!(version_newer("v0.2.1", "0.2.00"));
         assert!(version_newer("0.3.00", "0.2.09"));
         assert!(version_newer("1.0.0", "0.9.99"));
+    }
+
+    #[test]
+    fn display_version_is_v0_2_01_and_same_release_manifest_is_not_an_update() {
+        assert_eq!(APP_DISPLAY_VERSION, "0.2.01");
+        for latest in ["0.2.01", "0.2.1", "v0.2.01"] {
+            let json = format!(
+                r#"{{"version": "{latest}", "exe_url": "dl/OwlCommander-setup.exe", "zip_url": "dl/OwlCommander-portable.zip"}}"#
+            );
+            let m: SiteManifest = serde_json::from_str(&json).expect("manifest parses");
+            for mode in [InstallMode::Portable, InstallMode::Installer] {
+                let r =
+                    select_update_from_manifest(&m, APP_DISPLAY_VERSION, mode).expect("selects");
+                assert!(
+                    !r.update_available,
+                    "{latest} vs {APP_DISPLAY_VERSION} ({mode:?})"
+                );
+                assert_eq!(r.current_version, "0.2.01");
+            }
+        }
+        let older: SiteManifest = serde_json::from_str(
+            r#"{"version": "0.2.00", "exe_url": "dl/OwlCommander-setup.exe"}"#,
+        )
+        .expect("manifest parses");
+        assert!(
+            !select_update_from_manifest(&older, APP_DISPLAY_VERSION, InstallMode::Installer)
+                .expect("selects")
+                .update_available
+        );
     }
 
     #[test]

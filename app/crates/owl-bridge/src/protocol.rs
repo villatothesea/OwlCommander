@@ -209,6 +209,11 @@ pub struct RemoteBookmarkDto {
     pub user: String,
     pub remote_path: String,
     pub key_path: String,
+    /// Remote scheme (`sftp`, `ftp`, `ftps`, `ftpes`, `webdav`, `webdavs`,
+    /// `smb`). Empty in bookmarks saved before ADR 0063 — treated as `sftp`.
+    /// Passwords are never part of a bookmark.
+    #[serde(default)]
+    pub scheme: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

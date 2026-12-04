@@ -1,0 +1,2397 @@
+use crate::content_search::{self, CandidateSource as _};
+use crate::dispatcher::BridgeDispatcher;
+use crate::elevate::ElevationBroker;
+use crate::fs_provider::{WatchManager, normalize_local_path};
+use crate::mft_scan::{self, MftCache};
+use crate::ntfs_index::{self, SearchIndexService};
+use crate::protocol::{
+    RemoteBookmarkDto, RpcEvent, RpcRequest, RpcResponse, TaskUpdateDto, YaziMgrConfigDto,
+};
+use crate::remote::{RemoteScheme, RemoteTarget};
+use crate::sysmon::{self, SysMonitor};
+use crate::tailcat::TailcatManager;
+use crate::{
+    app_update, archive, fs_provider, preview, recycle, remote, shell_win, storage, tools, win_icon,
+};
+use anyhow::{Context as _, Result, bail};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{self, BufRead, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use yazi_gui_platform_windows::WindowsShellExecutor;
+
+/// Destination for unsolicited bridge push events (`watch.changed`,
+/// `task.update`, `shell.output`, `search.batch`, `drives.changed`,
+/// `search.index_progress`, `search.index_status`).
+///
+/// The stdio binary serialises events as NDJSON lines; an in-process host
+/// (e.g. an NSH `#[native_module]`) forwards them to its own event stream.
+pub trait EventSink: Send + Sync {
+    fn emit(&self, event: &str, data: Value);
+}
+
+/// NDJSON sink writing `{"event":..,"data":..}` lines to a shared writer.
+pub struct NdjsonSink<W: Write + Send> {
+    out: Arc<Mutex<W>>,
+}
+
+impl<W: Write + Send> NdjsonSink<W> {
+    pub fn new(out: Arc<Mutex<W>>) -> Self {
+        Self { out }
+    }
+}
+
+impl<W: Write + Send> EventSink for NdjsonSink<W> {
+    fn emit(&self, event: &str, data: Value) {
+        let msg = RpcEvent {
+            event: event.to_string(),
+            data,
+        };
+        if let Ok(line) = serde_json::to_string(&msg) {
+            write_line(&self.out, &line);
+        }
+    }
+}
+
+fn write_line<W: Write>(out: &Mutex<W>, line: &str) {
+    let mut out = out.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+/// Transport-agnostic backend instance.
+///
+/// Owns the single STA COM shell broker (`WindowsShellExecutor`), the
+/// `BridgeDispatcher` write authority, the directory watcher, and the drive
+/// monitor thread. Every write requested through [`Bridge::handle`] still flows
+/// `Intent → OperationPlan → DispatchRouter → executor`; this type only replaces
+/// the transport, never the dispatch path.
+pub struct Bridge {
+    shell: Arc<WindowsShellExecutor>,
+    dispatcher: Arc<BridgeDispatcher>,
+    watcher: Arc<WatchManager>,
+    dir_size_cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    sink: Arc<dyn EventSink>,
+    search_index: Arc<SearchIndexService>,
+    sysmon: SysMonitor,
+    /// UAC handle-donation worker for `$MFT` scans and the search index
+    /// (decision 0064); shared with the index as its volume-handle donor.
+    elevation: Arc<ElevationBroker>,
+    /// Last whole-volume `$MFT` snapshot for instant drill-down.
+    mft_cache: MftCache,
+    tailcat: TailcatManager,
+    shutdown: Arc<AtomicBool>,
+    drive_monitor: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl Bridge {
+    /// Start the STA broker, dispatcher, watcher and drive monitor.
+    pub fn start(sink: Arc<dyn EventSink>) -> Result<Arc<Self>> {
+        let shell =
+            Arc::new(WindowsShellExecutor::start().context("Start WindowsShellExecutor STA")?);
+        let dispatcher = Arc::new(BridgeDispatcher::new(Arc::clone(&shell)));
+        let index_sink = Arc::clone(&sink);
+        let search_index = SearchIndexService::new(
+            search_index_dir(),
+            Arc::new(move |ev, data| index_sink.emit(ev, data)),
+        );
+        let elevation = Arc::new(ElevationBroker::new());
+        let donor_broker = Arc::clone(&elevation);
+        search_index.set_donor(Arc::new(move |letter| donor_broker.open_volume(letter)));
+        let bridge = Arc::new(Self {
+            shell,
+            dispatcher,
+            watcher: Arc::new(WatchManager::new()),
+            dir_size_cancels: Mutex::new(HashMap::new()),
+            sink,
+            search_index,
+            sysmon: SysMonitor::new(),
+            elevation,
+            mft_cache: Mutex::new(None),
+            tailcat: TailcatManager::new(),
+            shutdown: Arc::new(AtomicBool::new(false)),
+            drive_monitor: Mutex::new(None),
+        });
+        let monitor = spawn_drive_monitor(&bridge);
+        *bridge
+            .drive_monitor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = monitor;
+        // Low-priority index warm-up of MFT-readable drives (decision 0061);
+        // off under `OWL_SEARCH_AUTO_INDEX=0` and in unit tests.
+        bridge.search_index.boot_warm();
+        Ok(bridge)
+    }
+
+    /// Execute one request synchronously on the calling thread.
+    pub fn handle(self: &Arc<Self>, req: &RpcRequest) -> Result<Value> {
+        handle_request(self, req)
+    }
+
+    /// Execute one request and wrap the outcome in an [`RpcResponse`].
+    ///
+    /// A panic inside a handler never escapes: it becomes an
+    /// `{"ok":false,"error":"internal panic: ..."}` response for the same id,
+    /// so the caller is answered instead of waiting forever.
+    pub fn respond(self: &Arc<Self>, req: &RpcRequest) -> RpcResponse {
+        respond_guarded(req.id, || self.handle(req))
+    }
+
+    /// Execute one request and serialise the response as one NDJSON line
+    /// (without the trailing newline), exactly as `owl-bridge.exe` writes it.
+    pub fn respond_line(self: &Arc<Self>, req: &RpcRequest) -> String {
+        response_to_line(&self.respond(req))
+    }
+
+    /// Stop background threads owned by the bridge (idempotent).
+    pub fn shutdown(&self) {
+        self.shutdown.store(true, Ordering::Relaxed);
+        // Cancel and join background index builds / warm-ups (ADR 0061).
+        self.search_index.shutdown();
+        // Kill tailcat share/forward children (ADR 0063).
+        self.tailcat.shutdown();
+        let handle = self
+            .drive_monitor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(h) = handle {
+            let _ = h.join();
+        }
+    }
+
+    fn emit_event(&self, event: &str, data: Value) {
+        self.sink.emit(event, data);
+    }
+
+    fn emit_task(&self, task: TaskUpdateDto) {
+        if let Ok(v) = serde_json::to_value(task) {
+            self.emit_event("task.update", v);
+        }
+    }
+}
+
+type IconResult = Option<(String, Option<String>)>;
+
+/// Resolve `(key, path, is_dir, size)` icon requests on up to 4 threads.
+fn icon_batch_parallel(reqs: &[(String, String, bool, u32)]) -> Vec<(String, IconResult)> {
+    let workers = reqs.len().clamp(1, 4);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let out = Mutex::new(Vec::with_capacity(reqs.len()));
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((key, path, is_dir, size)) = reqs.get(i) else {
+                        break;
+                    };
+                    let res = win_icon::get_icon_with_accent(path, *is_dir, *size);
+                    out.lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .push((key.clone(), res));
+                }
+            });
+        }
+    });
+    out.into_inner().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Persistent index cache (decision 0061). Unit tests use a private
+/// per-process directory so they never read or clobber the user's index.
+fn search_index_dir() -> std::path::PathBuf {
+    if cfg!(test) {
+        std::env::temp_dir().join(format!("owl-search-index-test-{}", std::process::id()))
+    } else {
+        ntfs_index::default_index_dir()
+    }
+}
+
+fn spawn_drive_monitor(bridge: &Arc<Bridge>) -> Option<std::thread::JoinHandle<()>> {
+    // Hold only a weak reference so dropping the last external `Arc<Bridge>`
+    // is never blocked by the monitor thread.
+    let weak = Arc::downgrade(bridge);
+    let stop = Arc::clone(&bridge.shutdown);
+    std::thread::Builder::new()
+        .name("owl-drive-monitor".into())
+        .spawn(move || {
+            let mut last_mask = fs_provider::logical_drives_bitmask();
+            let mut last_drives = fs_provider::list_windows_drives();
+            while !stop.load(Ordering::Relaxed) {
+                for _ in 0..15 {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                let mask = fs_provider::logical_drives_bitmask();
+                let next_drives = fs_provider::list_windows_drives();
+                if mask != last_mask || next_drives != last_drives {
+                    last_mask = mask;
+                    last_drives = next_drives.clone();
+                    let Some(bridge) = weak.upgrade() else { return };
+                    if let Ok(val) = serde_json::to_value(&next_drives) {
+                        bridge.emit_event("drives.changed", json!({ "drives": val }));
+                    }
+                }
+            }
+        })
+        .ok()
+}
+
+/// Text of a caught panic payload (`&str` / `String`, else a placeholder).
+pub fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "non-string panic payload".to_string()
+    }
+}
+
+/// Runs `f` for request `id`, turning `Err` and panics into error responses.
+fn respond_guarded(id: u64, f: impl FnOnce() -> Result<Value>) -> RpcResponse {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(Ok(result)) => RpcResponse {
+            id,
+            ok: true,
+            result: Some(result),
+            error: None,
+        },
+        Ok(Err(e)) => RpcResponse {
+            id,
+            ok: false,
+            result: None,
+            // `tc…` peer addresses are bearer credentials (ADR 0063).
+            error: Some(crate::tailcat::redact(&format!("{e:#}"))),
+        },
+        Err(payload) => {
+            let msg = crate::tailcat::redact(&panic_message(payload.as_ref()));
+            log::error!("owl-bridge: request {id} panicked: {msg}");
+            RpcResponse {
+                id,
+                ok: false,
+                result: None,
+                error: Some(format!("internal panic: {msg}")),
+            }
+        }
+    }
+}
+
+/// Error response line for request `id` (used by hosts' last-resort guards).
+pub fn error_line(id: u64, error: &str) -> String {
+    response_to_line(&RpcResponse {
+        id,
+        ok: false,
+        result: None,
+        error: Some(error.to_string()),
+    })
+}
+
+fn response_to_line(resp: &RpcResponse) -> String {
+    serde_json::to_string(resp).unwrap_or_else(|e| {
+        format!(
+            r#"{{"id":{},"ok":false,"error":"response serialisation failed: {}"}}"#,
+            resp.id,
+            e.to_string().replace('"', "'")
+        )
+    })
+}
+
+/// Parse one NDJSON request line shared by every transport.
+///
+/// Returns `Ok(None)` for a blank line, and `Err(line)` with the ready-to-send
+/// `{"id":0,"ok":false,...}` error response for malformed JSON.
+pub fn parse_request_line(line: &str) -> std::result::Result<Option<RpcRequest>, String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(trimmed).map(Some).map_err(|e| {
+        response_to_line(&RpcResponse {
+            id: 0,
+            ok: false,
+            result: None,
+            error: Some(format!("Malformed JSON request: {e}")),
+        })
+    })
+}
+
+/// Run the NDJSON stdin/stdout transport used by `owl-bridge.exe`.
+pub fn run_stdio() -> Result<()> {
+    let stdout = Arc::new(Mutex::new(io::stdout()));
+    let bridge = Bridge::start(Arc::new(NdjsonSink::new(Arc::clone(&stdout))))?;
+
+    let stdin = io::stdin();
+    let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else { break };
+        let req = match parse_request_line(&line) {
+            Ok(Some(req)) => req,
+            Ok(None) => continue,
+            Err(error_line) => {
+                write_line(&stdout, &error_line);
+                continue;
+            }
+        };
+
+        workers.retain(|h| !h.is_finished());
+
+        // Run each request on a lightweight worker thread so long scans/shell
+        // commands never stall fast directory listings or cancellation requests.
+        let bridge_bg = Arc::clone(&bridge);
+        let out_bg = Arc::clone(&stdout);
+        workers.push(std::thread::spawn(move || {
+            write_line(&out_bg, &bridge_bg.respond_line(&req));
+        }));
+    }
+    bridge.shutdown();
+    for h in workers {
+        let _ = h.join();
+    }
+    Ok(())
+}
+
+fn str_param(p: &Value, key: &str) -> Result<String> {
+    p.get(key)
+        .and_then(|v| v.as_str())
+        .map(String::from)
+        .with_context(|| format!("Missing string parameter '{key}'"))
+}
+
+/// `{scheme, host, port, user, remotePath, keyPath}` → target (scheme defaults to sftp).
+fn remote_target_param(p: &Value) -> Result<RemoteTarget> {
+    let scheme_raw = str_opt(p, "scheme").unwrap_or_else(|| "sftp".into());
+    let scheme = RemoteScheme::parse(&scheme_raw)
+        .with_context(|| format!("Unsupported remote scheme: {scheme_raw}"))?;
+    let host = str_param(p, "host")?;
+    let user = str_opt(p, "user").unwrap_or_default();
+    if user.trim().is_empty() && scheme == RemoteScheme::Sftp {
+        bail!("SFTP requires a user name");
+    }
+    let port = p.get("port").and_then(Value::as_u64).unwrap_or(0);
+    let port = u16::try_from(port).context("Port out of range")?;
+    let path = str_opt(p, "remotePath").unwrap_or_else(|| "/".into());
+    let mut t = RemoteTarget::new(scheme, &user, &host, port, &path);
+    t.key_path = str_opt(p, "keyPath").filter(|k| !k.trim().is_empty());
+    Ok(t)
+}
+
+/// URL the pane opens for a target (UNC for SMB).
+fn remote_open_url(t: &RemoteTarget) -> Result<String> {
+    if t.scheme == RemoteScheme::Smb {
+        remote::smb_unc(t)
+    } else {
+        Ok(remote::format_remote_url(t))
+    }
+}
+
+fn str_opt(p: &Value, key: &str) -> Option<String> {
+    p.get(key).and_then(|v| v.as_str()).map(String::from)
+}
+
+fn str_vec(p: &Value, key: &str) -> Vec<String> {
+    p.get(key)
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Throttled `search.progress` reporter for one search / dupes task (ADR 0066).
+fn search_progress_for(
+    state: &Arc<Bridge>,
+    task_id: &str,
+    phase: &'static str,
+) -> Arc<crate::search_progress::SearchProgress> {
+    let sink = Arc::clone(state);
+    Arc::new(crate::search_progress::SearchProgress::new(
+        task_id,
+        phase,
+        crate::search_progress::SEARCH_PROGRESS_INTERVAL_MS,
+        Box::new(move |data| sink.emit_event(crate::search_progress::SEARCH_PROGRESS_EVENT, data)),
+    ))
+}
+
+/// Sends the final `done: true` progress event when the request scope ends.
+struct FinishOnDrop(Arc<crate::search_progress::SearchProgress>);
+
+impl Drop for FinishOnDrop {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
+}
+
+fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
+    let p = &req.params;
+    match req.method.as_str() {
+        "bridge.ping" => Ok(json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "pid": std::process::id(),
+            "arch": std::env::consts::ARCH,
+            "os": std::env::consts::OS,
+            "staBroker": "active",
+            "systemColorMode": if shell_win::windows_prefers_dark() { "dark" } else { "light" },
+            "cwd": std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()),
+            "home": std::env::var("USERPROFILE").ok(),
+            "configDir": storage::config_dir().to_string_lossy(),
+            "yaziTomlPath": storage::yazi_toml_path().to_string_lossy(),
+            "keymapPath": storage::keymap_toml_path().to_string_lossy(),
+        })),
+        "system.theme" => Ok(json!({
+            "mode": if shell_win::windows_prefers_dark() { "dark" } else { "light" },
+        })),
+
+        // --- Navigation & Providers ---
+        "fs.drives" => Ok(serde_json::to_value(fs_provider::list_windows_drives())?),
+        "fs.places" => Ok(serde_json::to_value(fs_provider::list_system_places())?),
+        "fs.dirSize" => {
+            let scope = str_opt(p, "scope").unwrap_or_else(|| "folder".to_string());
+            let mut raw_paths = str_vec(p, "paths");
+            if raw_paths.is_empty()
+                && let Some(single) = str_opt(p, "path")
+            {
+                raw_paths.push(single);
+            }
+            let max_entries = p
+                .get("maxEntries")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(500_000)
+                .clamp(1_000, 1_000_000);
+            let cancel = Arc::new(AtomicBool::new(false));
+            if let Ok(mut guard) = state.dir_size_cancels.lock()
+                && let Some(prev) = guard.insert(scope, Arc::clone(&cancel))
+            {
+                prev.store(true, Ordering::Relaxed);
+            }
+            let local_paths: Vec<std::path::PathBuf> = raw_paths
+                .into_iter()
+                .filter(|s| {
+                    let t = s.trim();
+                    !t.is_empty()
+                        && !t.starts_with("trash://")
+                        && !t.starts_with("archive://")
+                        && !remote::is_remote_url(t)
+                        && !t.starts_with("search://")
+                })
+                .map(|s| normalize_local_path(&s))
+                .collect();
+            let out = fs_provider::compute_paths_size(&local_paths, &cancel, max_entries);
+            Ok(json!({
+                "bytes": out.bytes,
+                "files": out.files,
+                "truncated": out.truncated,
+                "cancelled": out.cancelled,
+            }))
+        }
+        "fs.list" => {
+            let path = str_param(p, "path")?;
+            let res = if path.starts_with("trash://") {
+                recycle::list_recycle_bin()?
+            } else if path.starts_with("archive://") {
+                archive::list_archive_dir(&path)?
+            } else if remote::is_remote_url(&path) {
+                remote::list_remote_dir(&path, str_opt(p, "keyPath"))?
+            } else if let Some(unc) = remote::smb_url_to_unc(&path) {
+                fs_provider::list_local_dir(&unc, state.shell.as_ref())?
+            } else {
+                fs_provider::list_local_dir(&path, state.shell.as_ref())?
+            };
+            Ok(serde_json::to_value(res)?)
+        }
+        "fs.subdirs" => {
+            let path = str_param(p, "path")?;
+            let dirs = fs_provider::list_subdirs(&path)?;
+            let items: Vec<Value> = dirs
+                .into_iter()
+                .map(|(name, full)| json!({ "name": name, "path": full }))
+                .collect();
+            Ok(json!({ "items": items }))
+        }
+        "fs.watch" => {
+            let pane_id = str_param(p, "paneId")?;
+            let path = str_param(p, "path")?;
+            let state_ev = Arc::clone(state);
+            state.watcher.watch_pane(
+                pane_id,
+                path,
+                Arc::new(move |ev, data| {
+                    // Keep fast-scan (non-elevated) indexes fresh for watched folders.
+                    if ev == "watch.changed"
+                        && let Some(dir) = data.get("path").and_then(|v| v.as_str())
+                    {
+                        state_ev.search_index.refresh_dir(dir);
+                    }
+                    state_ev.emit_event(ev, data)
+                }),
+            );
+            Ok(json!({ "watching": true }))
+        }
+
+        // --- Recycle Bin ---
+        "trash.restore" => {
+            let bin_paths = str_vec(p, "binPaths");
+            let count = recycle::restore_items(&bin_paths)?;
+            Ok(json!({ "restored": count }))
+        }
+        "trash.purge" => {
+            let bin_paths = str_vec(p, "binPaths");
+            let confirmed = p
+                .get("confirmed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !confirmed {
+                bail!("Purging items from Recycle Bin requires explicit confirmation");
+            }
+            let sources: Vec<String> = bin_paths
+                .into_iter()
+                .map(|bp| format!("trash://{bp}"))
+                .collect();
+            let task_id = state.dispatcher.dispatch_delete(&sources, true, true)?;
+            Ok(json!({ "taskId": task_id, "purged": sources.len() }))
+        }
+        "trash.empty" => {
+            let confirmed = p
+                .get("confirmed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !confirmed {
+                bail!("Emptying Recycle Bin requires explicit confirmation");
+            }
+            recycle::empty_recycle_bin()?;
+            Ok(json!({ "emptied": true }))
+        }
+
+        // --- Dispatched File Operations ---
+        "ops.checkConflicts" => {
+            let sources = str_vec(p, "sources");
+            let dest_dir = str_param(p, "destDir")?;
+            let conflicts = state.dispatcher.check_conflicts(&sources, &dest_dir)?;
+            Ok(serde_json::to_value(conflicts)?)
+        }
+        "ops.copy" | "ops.move" => {
+            let is_move = req.method == "ops.move";
+            let sources = str_vec(p, "sources");
+            let dest_dir = str_param(p, "destDir")?;
+            let conflict_policy = str_opt(p, "conflictPolicy").unwrap_or_else(|| "rename".into());
+            let task_key = format!("op-{}", req.id);
+            state.emit_task(TaskUpdateDto {
+                id: task_key.clone(),
+                title: format!(
+                    "{} {} item(s)",
+                    if is_move { "Moving" } else { "Copying" },
+                    sources.len()
+                ),
+                detail: dest_dir.clone(),
+                progress: 25,
+                speed: "IFileOperation".into(),
+                eta: "working".into(),
+                status: "running".into(),
+            });
+            let res = state.dispatcher.dispatch_copy_or_move(
+                is_move,
+                &sources,
+                &dest_dir,
+                &conflict_policy,
+            );
+            match res {
+                Ok((task_id, count)) => {
+                    state.emit_task(TaskUpdateDto {
+                        id: task_key,
+                        title: format!(
+                            "{} {count} item(s)",
+                            if is_move { "Moved" } else { "Copied" }
+                        ),
+                        detail: dest_dir,
+                        progress: 100,
+                        speed: "Done".into(),
+                        eta: "0s".into(),
+                        status: "done".into(),
+                    });
+                    let (u, r) = state.dispatcher.undo_redo_counts();
+                    Ok(
+                        json!({ "taskId": task_id, "count": count, "canUndo": u > 0, "canRedo": r > 0 }),
+                    )
+                }
+                Err(e) => {
+                    state.emit_task(TaskUpdateDto {
+                        id: task_key,
+                        title: format!("{} failed", if is_move { "Move" } else { "Copy" }),
+                        detail: e.to_string(),
+                        progress: 100,
+                        speed: "Error".into(),
+                        eta: "—".into(),
+                        status: "failed".into(),
+                    });
+                    Err(e)
+                }
+            }
+        }
+        "ops.rename" => {
+            let source = str_param(p, "source")?;
+            let new_name = str_param(p, "newName")?;
+            let task_id = state.dispatcher.dispatch_rename(&source, &new_name)?;
+            let (u, r) = state.dispatcher.undo_redo_counts();
+            Ok(json!({ "taskId": task_id, "canUndo": u > 0, "canRedo": r > 0 }))
+        }
+        "ops.bulkRename" => {
+            let pairs = p
+                .get("pairs")
+                .and_then(|v| v.as_array())
+                .context("Missing 'pairs' array")?;
+            let mut renamed = 0usize;
+            for item in pairs {
+                let src = item.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                let dst = item.get("newName").and_then(|v| v.as_str()).unwrap_or("");
+                if !src.is_empty() && !dst.is_empty() {
+                    state.dispatcher.dispatch_rename(src, dst)?;
+                    renamed += 1;
+                }
+            }
+            let (u, r) = state.dispatcher.undo_redo_counts();
+            Ok(json!({ "renamed": renamed, "canUndo": u > 0, "canRedo": r > 0 }))
+        }
+        "ops.delete" => {
+            let sources = str_vec(p, "sources");
+            let permanent = p
+                .get("permanent")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let confirmed = p
+                .get("confirmed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let task_id = state
+                .dispatcher
+                .dispatch_delete(&sources, permanent, confirmed)?;
+            Ok(json!({ "taskId": task_id, "count": sources.len(), "permanent": permanent }))
+        }
+        "ops.create" => {
+            let dir_path = str_param(p, "dirPath")?;
+            let names = str_vec(p, "names");
+            let is_folder = p.get("isFolder").and_then(|v| v.as_bool()).unwrap_or(false);
+            let created = state
+                .dispatcher
+                .create_items(&dir_path, &names, is_folder)?;
+            let (u, r) = state.dispatcher.undo_redo_counts();
+            Ok(json!({ "created": created, "canUndo": u > 0, "canRedo": r > 0 }))
+        }
+        "ops.link" => {
+            let source = str_param(p, "source")?;
+            let dest_dir = str_param(p, "destDir")?;
+            let link_name = str_param(p, "linkName")?;
+            let kind = str_opt(p, "kind").unwrap_or_else(|| "symlink".into());
+            let task_id = state
+                .dispatcher
+                .dispatch_link(&source, &dest_dir, &link_name, &kind)?;
+            let (u, r) = state.dispatcher.undo_redo_counts();
+            Ok(json!({ "taskId": task_id, "canUndo": u > 0, "canRedo": r > 0 }))
+        }
+        "ops.undo" => {
+            let msg = state.dispatcher.undo()?;
+            let (u, r) = state.dispatcher.undo_redo_counts();
+            Ok(json!({ "message": msg, "canUndo": u > 0, "canRedo": r > 0 }))
+        }
+        "ops.redo" => {
+            let msg = state.dispatcher.redo()?;
+            let (u, r) = state.dispatcher.undo_redo_counts();
+            Ok(json!({ "message": msg, "canUndo": u > 0, "canRedo": r > 0 }))
+        }
+        "task.cancel" => {
+            let task_id = str_param(p, "taskId")?;
+            let cancelled = state.dispatcher.cancel_task(&task_id);
+            Ok(json!({ "cancelled": cancelled }))
+        }
+
+        // --- Archives ---
+        "archive.pack" => {
+            let sources: Vec<_> = str_vec(p, "sources")
+                .into_iter()
+                .map(|s| normalize_local_path(&s))
+                .collect();
+            let output_path = normalize_local_path(&str_param(p, "outputPath")?);
+            let format = str_opt(p, "format").unwrap_or_else(|| "ZIP".into());
+            let count = archive::pack_files(&sources, &output_path, &format)?;
+            Ok(json!({ "packed": count, "outputPath": output_path.to_string_lossy() }))
+        }
+        "archive.extract" => {
+            let archive_path = normalize_local_path(&str_param(p, "archivePath")?);
+            let dest_dir = normalize_local_path(&str_param(p, "destDir")?);
+            let count = archive::extract_zip(&archive_path, &dest_dir)?;
+            Ok(json!({ "extracted": count, "destDir": dest_dir.to_string_lossy() }))
+        }
+
+        // --- Previews & Editor ---
+        "preview.read" => {
+            let path = str_param(p, "path")?;
+            let limit_kb = p.get("limitKb").and_then(|v| v.as_u64()).unwrap_or(256) as usize;
+            let include_full = p
+                .get("includeFullText")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let res = preview::read_preview(&path, limit_kb, include_full)?;
+            Ok(serde_json::to_value(res)?)
+        }
+        "preview.save" => {
+            let path = str_param(p, "path")?;
+            let content = str_param(p, "content")?;
+            let bytes = preview::save_text_file(&path, &content)?;
+            Ok(json!({ "saved": true, "bytes": bytes }))
+        }
+
+        // --- Native Shell & OS Clipboard & Icon Branding ---
+        "shell.open" => {
+            shell_win::shell_open(&str_param(p, "path")?)?;
+            Ok(json!({ "opened": true }))
+        }
+        "shell.reveal" => {
+            shell_win::reveal_in_explorer(&str_param(p, "path")?)?;
+            Ok(json!({ "revealed": true }))
+        }
+        "shell.properties" => {
+            shell_win::show_properties(&str_param(p, "path")?)?;
+            Ok(json!({ "opened": true }))
+        }
+        "shell.contextMenu" => {
+            shell_win::show_shell_context_menu(&str_param(p, "path")?)?;
+            Ok(json!({ "opened": true }))
+        }
+        "update.check" => {
+            let info = app_update::check_for_update()?;
+            Ok(serde_json::to_value(info)?)
+        }
+        "update.apply" => {
+            let res = app_update::apply_update()?;
+            Ok(serde_json::to_value(res)?)
+        }
+        "shell.openWithList" => {
+            let apps = shell_win::list_open_with_apps(&str_param(p, "path")?);
+            Ok(serde_json::to_value(apps)?)
+        }
+        "shell.openWithInvoke" => {
+            let path = str_param(p, "path")?;
+            let prog_id = str_opt(p, "progId");
+            let invoke_name = str_opt(p, "invokeName").unwrap_or_default();
+            let make_default = p
+                .get("makeDefault")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if p.get("systemDialog")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                shell_win::open_with_system_dialog(&path)?;
+            } else {
+                shell_win::invoke_open_with(&path, prog_id.as_deref(), &invoke_name, make_default)?;
+            }
+            Ok(json!({ "invoked": true }))
+        }
+        "shell.openTerminal" => {
+            let dir = str_param(p, "dir")?;
+            let kind = str_opt(p, "kind").unwrap_or_else(|| "powershell".into());
+            shell_win::open_terminal_at(&dir, &kind)?;
+            Ok(json!({ "opened": true }))
+        }
+        "shell.ejectDrive" => {
+            let path = str_param(p, "path")?;
+            shell_win::eject_drive(&path)?;
+            Ok(json!({ "ejected": true }))
+        }
+        "clipboard.setFiles" => {
+            shell_win::set_clipboard_files(&str_vec(p, "paths"))?;
+            Ok(json!({ "ok": true }))
+        }
+        "clipboard.getFiles" => {
+            let paths = shell_win::get_clipboard_files();
+            Ok(json!({ "paths": paths }))
+        }
+        "clipboard.setText" => {
+            shell_win::set_clipboard_text(&str_param(p, "text")?)?;
+            Ok(json!({ "ok": true }))
+        }
+        "window.applyIcon" => {
+            let ico_path = str_param(p, "icoPath")?;
+            let title = str_opt(p, "titleContains").unwrap_or_else(|| "OwlCommander".into());
+            let matched = shell_win::apply_window_icon(&ico_path, &title)?;
+            Ok(json!({ "matched": matched }))
+        }
+
+        // --- Remote providers (ADR 0052 / 0063) ---
+        "remote.test" => {
+            let target = remote_target_param(p)?;
+            let password = str_opt(p, "password");
+            let msg = remote::test_connection(&target, password.as_deref())?;
+            Ok(json!({ "message": msg, "url": remote_open_url(&target)? }))
+        }
+        "remote.connect" => {
+            // Password is kept in the in-process session store only.
+            let target = remote_target_param(p)?;
+            let password = str_opt(p, "password").unwrap_or_default();
+            let url = if target.scheme == RemoteScheme::Smb {
+                remote::smb_connect(&target, &password)?
+            } else {
+                if target.scheme.uses_curl() {
+                    remote::remember_password(&target, &password);
+                }
+                if let Err(e) = remote::test_connection(&target, None) {
+                    remote::forget_password(&target);
+                    return Err(e);
+                }
+                remote::format_remote_url(&target)
+            };
+            Ok(json!({ "url": url, "scheme": target.scheme.name() }))
+        }
+        "remote.disconnect" => {
+            let url = str_param(p, "url")?;
+            let target = remote::parse_remote_url(&url)?;
+            let forgot = remote::forget_password(&target);
+            if target.scheme == RemoteScheme::Smb {
+                remote::smb_disconnect(&target)?;
+            }
+            Ok(json!({ "disconnected": true, "forgotPassword": forgot }))
+        }
+        "remote.schemes" => Ok(json!(
+            RemoteScheme::ALL
+                .iter()
+                .map(|s| json!({ "scheme": s.name(), "defaultPort": s.default_port() }))
+                .collect::<Vec<_>>()
+        )),
+
+        // --- tailcat peer transfer (ADR 0054 / 0063) ---
+        "tailcat.status" => Ok(state.tailcat.status()),
+        "tailcat.sessions" => Ok(state.tailcat.sessions()),
+        "tailcat.share_start" => {
+            let dir = str_param(p, "dir")?;
+            let rw = p.get("readWrite").and_then(Value::as_bool).unwrap_or(false);
+            state.tailcat.share_start(&dir, rw)
+        }
+        "tailcat.share_stop" => {
+            let id = p.get("id").and_then(Value::as_u64).context("Missing id")?;
+            Ok(json!({ "stopped": state.tailcat.share_stop(id) }))
+        }
+        "tailcat.connect" => {
+            let address = str_param(p, "address")?;
+            state.tailcat.connect(&address)
+        }
+        "tailcat.disconnect" => {
+            let id = p.get("id").and_then(Value::as_u64).context("Missing id")?;
+            Ok(json!({ "disconnected": state.tailcat.disconnect(id) }))
+        }
+        "remote.bookmarks.list" => Ok(serde_json::to_value(storage::load_remote_bookmarks())?),
+        "remote.bookmarks.save" => {
+            let bookmarks: Vec<RemoteBookmarkDto> =
+                serde_json::from_value(p.get("bookmarks").cloned().unwrap_or_else(|| json!([])))?;
+            storage::save_remote_bookmarks(&bookmarks)?;
+            Ok(json!({ "saved": bookmarks.len() }))
+        }
+
+        // --- Tools ---
+        "checksums.compute" => {
+            let paths = str_vec(p, "paths");
+            let algo = str_opt(p, "algo").unwrap_or_else(|| "SHA-256".into());
+            let write_dir = str_opt(p, "writeManifestDir");
+            let task_id = format!("chk-{}", req.id);
+            let cancel = state.dispatcher.register_cancel(&task_id);
+            let res = tools::compute_checksums(&paths, &algo, write_dir.as_deref(), &cancel);
+            state.dispatcher.unregister_cancel(&task_id);
+            let (rows, manifest_path) = res?;
+            Ok(json!({ "rows": rows, "manifestPath": manifest_path }))
+        }
+        "checksums.verify" => {
+            let manifest = str_param(p, "manifestPath")?;
+            let algo = str_opt(p, "algo");
+            let task_id = format!("ver-{}", req.id);
+            let cancel = state.dispatcher.register_cancel(&task_id);
+            let res = tools::verify_checksum_manifest(&manifest, algo.as_deref(), &cancel);
+            state.dispatcher.unregister_cancel(&task_id);
+            let rows = res?;
+            Ok(json!({ "rows": rows }))
+        }
+        "sync.compare" => {
+            let left = str_param(p, "leftDir")?;
+            let right = str_param(p, "rightDir")?;
+            let rows = tools::compare_directories(&left, &right)?;
+            Ok(json!({ "rows": rows }))
+        }
+        "sync.execute" => {
+            let actions = p
+                .get("actions")
+                .and_then(|v| v.as_array())
+                .context("Missing 'actions' array")?;
+            let mut synced = 0usize;
+            for act in actions {
+                let src = act.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                let dst_dir = act.get("destDir").and_then(|v| v.as_str()).unwrap_or("");
+                if !src.is_empty() && !dst_dir.is_empty() {
+                    let _ = std::fs::create_dir_all(normalize_local_path(dst_dir));
+                    state.dispatcher.dispatch_copy_or_move(
+                        false,
+                        &[src.to_string()],
+                        dst_dir,
+                        "replace",
+                    )?;
+                    synced += 1;
+                }
+            }
+            Ok(json!({ "synced": synced }))
+        }
+        "diff.compare" => {
+            let left = str_param(p, "leftPath")?;
+            let right = str_param(p, "rightPath")?;
+            let lines = tools::diff_files(&left, &right)?;
+            Ok(json!({ "lines": lines }))
+        }
+        "split.split" => {
+            let source = str_param(p, "sourcePath")?;
+            let part_bytes = p
+                .get("partSizeBytes")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(10 * 1024 * 1024);
+            let parts = tools::split_file(&source, part_bytes)?;
+            Ok(json!({ "parts": parts }))
+        }
+        "split.combine" => {
+            let first = str_param(p, "firstPartPath")?;
+            let (output_path, parts_count, crc_ok) = tools::combine_files(&first)?;
+            Ok(json!({ "outputPath": output_path, "partsCount": parts_count, "crcOk": crc_ok }))
+        }
+        "search.run" => {
+            let mut roots = str_vec(p, "roots");
+            if roots.is_empty()
+                && let Some(single) = str_opt(p, "root")
+            {
+                roots.push(single);
+            }
+            if roots.is_empty() {
+                bail!("Missing 'root' or 'roots' parameter");
+            }
+            let query = str_opt(p, "query").unwrap_or_default();
+            let search_content = p
+                .get("searchContent")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let use_regex = p.get("useRegex").and_then(|v| v.as_bool()).unwrap_or(false);
+            let case_sensitive = p
+                .get("caseSensitive")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let extensions = str_vec(p, "extensions");
+            let min_size_bytes = p.get("minSizeBytes").and_then(|v| v.as_u64());
+            let max_size_bytes = p.get("maxSizeBytes").and_then(|v| v.as_u64());
+            let modified_within_days = p.get("modifiedWithinDays").and_then(|v| v.as_u64());
+            let max_hits = p.get("maxHits").and_then(|v| v.as_u64()).unwrap_or(200) as usize;
+            let task_id = str_opt(p, "taskId").unwrap_or_else(|| format!("search-{}", req.id));
+            let cancel = state.dispatcher.register_cancel(&task_id);
+            let progress = search_progress_for(
+                state,
+                &task_id,
+                if search_content { "content" } else { "walk" },
+            );
+            let opts = tools::SearchOptions {
+                roots,
+                query,
+                search_content,
+                use_regex,
+                case_sensitive,
+                extensions,
+                min_size_bytes,
+                max_size_bytes,
+                modified_within_days,
+                max_hits,
+                progress: Some(Arc::clone(&progress)),
+            };
+            // The final `done` event goes out however this request ends.
+            let _progress_done = FinishOnDrop(Arc::clone(&progress));
+            let use_index = p.get("useIndex").and_then(|v| v.as_bool()).unwrap_or(true);
+            if search_content {
+                // Content: index candidates on a worker pool when every root
+                // is covered, else the byte-scanning walk (ADR 0061 addendum).
+                let started = std::time::Instant::now();
+                let cands = if use_index {
+                    state.search_index.content_candidates(&opts, &cancel)
+                } else {
+                    None
+                };
+                let (res, source, mode) = match &cands {
+                    Some(c) => (
+                        content_search::search_candidates(&opts, c, &cancel),
+                        "index",
+                        Some(c.mode.clone()),
+                    ),
+                    None => (content_search::search_walk(&opts, &cancel), "walk", None),
+                };
+                state.dispatcher.unregister_cancel(&task_id);
+                let (hits, truncated) = res?;
+                let warming = cands.is_none() && use_index && state.search_index.warm(&opts.roots);
+                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                return Ok(json!({
+                    "hits": hits,
+                    "truncated": truncated,
+                    "taskId": task_id,
+                    "source": source,
+                    "indexMode": mode,
+                    "candidates": cands.as_ref().map(|c| c.len()),
+                    "warming": warming,
+                    "elapsedMs": (elapsed_ms * 100.0).round() / 100.0,
+                }));
+            }
+            if use_index && let Some(indexed) = state.search_index.try_search(&opts, &cancel) {
+                state.dispatcher.unregister_cancel(&task_id);
+                let r = indexed?;
+                return Ok(json!({
+                    "hits": r.hits,
+                    "truncated": r.truncated,
+                    "taskId": task_id,
+                    "source": "index",
+                    "indexMode": r.mode,
+                    "elapsedMs": (r.elapsed_ms * 100.0).round() / 100.0,
+                }));
+            }
+            let started = std::time::Instant::now();
+            let res = tools::search_files_advanced(&opts, &cancel);
+            state.dispatcher.unregister_cancel(&task_id);
+            let (hits, truncated) = res?;
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            state.search_index.record_query(elapsed_ms, "walk");
+            // Unindexed scope: warm it in the background so the next
+            // keystrokes are answered from the index.
+            let warming = use_index && state.search_index.warm(&opts.roots);
+            Ok(json!({
+                "hits": hits,
+                "truncated": truncated,
+                "taskId": task_id,
+                "source": "walk",
+                "warming": warming,
+                "elapsedMs": (elapsed_ms * 100.0).round() / 100.0,
+            }))
+        }
+        "search.index_status" => Ok(state.search_index.status()),
+        "search.warm" => {
+            let roots = str_vec(p, "roots");
+            let started = state.search_index.warm(&roots);
+            Ok(json!({
+                "started": started,
+                "status": state.search_index.status(),
+            }))
+        }
+
+        // --- System modules (decision 0062): read-only probes ---
+        "sys.telemetry" => Ok(state.sysmon.telemetry()),
+        "sys.processes" => state.sysmon.processes(),
+        "sys.kill_process" => {
+            let pid = p
+                .get("pid")
+                .and_then(|v| v.as_u64())
+                .context("Missing numeric parameter 'pid'")? as u32;
+            let name = str_opt(p, "expectedName").or_else(|| str_opt(p, "name"));
+            let confirmed = p
+                .get("confirmed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if p.get("tree").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let mut out = sysmon::kill_process_tree(pid, name.as_deref(), confirmed)?;
+                out["pid"] = json!(pid);
+                out["tree"] = json!(true);
+                return Ok(out);
+            }
+            let killed = sysmon::kill_process(pid, name.as_deref(), confirmed)?;
+            Ok(json!({ "killed": true, "pid": pid, "name": killed }))
+        }
+        "sys.disk_scan_start" => {
+            let root = str_param(p, "root")?;
+            let scan_id = str_opt(p, "scanId").unwrap_or_else(|| format!("disk-scan-{}", req.id));
+            let mut opts = sysmon::DiskScanOptions::default();
+            if let Some(d) = p.get("maxDepth").and_then(|v| v.as_u64()) {
+                opts.max_depth = (d as usize).clamp(1, 12);
+            }
+            if let Some(c) = p.get("maxChildren").and_then(|v| v.as_u64()) {
+                opts.max_children = (c as usize).clamp(4, 200);
+            }
+            let method = match str_opt(p, "method").as_deref() {
+                Some("fast") | Some("fast-scan") => mft_scan::ScanMethod::Fast,
+                _ => mft_scan::ScanMethod::Auto,
+            };
+            let use_cache = p.get("useCache").and_then(|v| v.as_bool()).unwrap_or(false);
+            let cancel = state.dispatcher.register_cancel(&scan_id);
+            let sid = scan_id.clone();
+            // DumpingGround's `openVolume` (ADR 0069): when the volume is
+            // refused and the UI asked for it (`autoElevate`, a drive-root
+            // Scan the user started), start the elevated worker on demand,
+            // which shows the UAC prompt once, then take its donated handle.
+            // Declining falls back to the directory walk.
+            let auto_elevate = p
+                .get("autoElevate")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let elevate_ms = std::sync::atomic::AtomicU64::new(0);
+            let donate = |letter: char| {
+                if auto_elevate && !state.elevation.connected() {
+                    let t = std::time::Instant::now();
+                    let started = state.elevation.start_worker();
+                    elevate_ms.store(
+                        t.elapsed().as_millis() as u64,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                    started?;
+                }
+                state.elevation.open_volume(letter)
+            };
+            // A whole-drive scan reads the `$MFT`: keep index warm-ups off it.
+            let _fg = (!use_cache && mft_scan::drive_root_letter(&root).is_some())
+                .then(|| state.search_index.begin_foreground_scan());
+            let res = mft_scan::run_disk_scan(
+                &root,
+                &opts,
+                method,
+                use_cache,
+                &state.mft_cache,
+                &donate,
+                &cancel,
+                &|mut ev| {
+                    ev["scanId"] = json!(sid);
+                    state.emit_event("sys.disk_scan_progress", ev);
+                },
+            );
+            state.dispatcher.unregister_cancel(&scan_id);
+            let mut out = res?;
+            out["scanId"] = json!(scan_id);
+            if !out["timings"].is_object() {
+                out["timings"] = json!({});
+            }
+            out["timings"]["elevateMs"] =
+                json!(elevate_ms.load(std::sync::atomic::Ordering::Relaxed));
+            // Cost of the JSON the reply becomes on the wire (measured on a
+            // copy; the real write happens in the transport).
+            let t_ser = std::time::Instant::now();
+            let bytes = serde_json::to_vec(&out).map(|v| v.len()).unwrap_or(0);
+            out["timings"]["ipcSerializeMs"] = json!(t_ser.elapsed().as_millis() as u64);
+            out["timings"]["replyBytes"] = json!(bytes);
+            Ok(out)
+        }
+        "sys.elevation_status" => Ok(state.elevation.status()),
+        "sys.elevate_worker" => state.elevation.start_worker(),
+        "sys.elevate_stop" => {
+            state.elevation.stop();
+            Ok(state.elevation.status())
+        }
+        "sys.relaunch_elevated" => {
+            let exe = str_opt(p, "exePath");
+            let pid = p.get("appPid").and_then(|v| v.as_u64()).map(|v| v as u32);
+            crate::elevate::relaunch_elevated(exe.as_deref(), pid)
+        }
+        "sys.disk_scan_cancel" => {
+            let scan_id = str_param(p, "scanId")?;
+            Ok(json!({ "cancelled": state.dispatcher.cancel_task(&scan_id) }))
+        }
+        "search.reindex" => {
+            let roots: Vec<String> = str_vec(p, "roots")
+                .into_iter()
+                .filter(|r| fs_provider::normalize_local_path(r).is_dir())
+                .collect();
+            if !str_vec(p, "roots").is_empty() && roots.is_empty() {
+                bail!("No readable local roots to index");
+            }
+            let task_id =
+                str_opt(p, "taskId").unwrap_or_else(|| format!("search-index-{}", req.id));
+            let cancel = state.dispatcher.register_cancel(&task_id);
+            let disp = Arc::clone(&state.dispatcher);
+            let tid = task_id.clone();
+            let started = state.search_index.start_reindex(
+                roots,
+                cancel,
+                Box::new(move || disp.unregister_cancel(&tid)),
+            );
+            Ok(json!({
+                "started": started,
+                "alreadyRunning": !started,
+                "taskId": task_id,
+                "status": state.search_index.status(),
+            }))
+        }
+        "dupes.find" => {
+            let root = str_param(p, "root")?;
+            let by_name = p.get("byName").and_then(|v| v.as_bool()).unwrap_or(false);
+            let by_size = p.get("bySize").and_then(|v| v.as_bool()).unwrap_or(true);
+            let by_content = p.get("byContent").and_then(|v| v.as_bool()).unwrap_or(true);
+            let task_id = str_opt(p, "taskId").unwrap_or_else(|| format!("dupes-{}", req.id));
+            let cancel = state.dispatcher.register_cancel(&task_id);
+            let progress = search_progress_for(state, &task_id, "walk");
+            let _progress_done = FinishOnDrop(Arc::clone(&progress));
+            let res = tools::find_duplicates(
+                &root,
+                by_name,
+                by_size,
+                by_content,
+                &cancel,
+                Some(&progress),
+            );
+            state.dispatcher.unregister_cancel(&task_id);
+            let hits = res?;
+            Ok(json!({ "hits": hits, "taskId": task_id }))
+        }
+        "shell.exec" => {
+            let command = str_param(p, "command")?;
+            let cwd = str_param(p, "cwd")?;
+            let selected = str_vec(p, "selectedPaths");
+            let run_id = str_opt(p, "runId").unwrap_or_else(|| format!("sh-{}", req.id));
+            let state_ev = Arc::clone(state);
+            let (exit_code, lines) = tools::run_shell_command(
+                &command,
+                &cwd,
+                &selected,
+                run_id,
+                Arc::new(move |ev, data| state_ev.emit_event(ev, data)),
+            )?;
+            Ok(json!({ "exitCode": exit_code, "lines": lines }))
+        }
+
+        // --- Persistence & Config & Environment Probes ---
+        "icon.get" => {
+            let path = str_param(p, "path")?;
+            let is_dir = p.get("isDir").and_then(|v| v.as_bool()).unwrap_or(false);
+            let size = p.get("size").and_then(|v| v.as_u64()).unwrap_or(64) as u32;
+            let (uri, accent) = match win_icon::get_icon_with_accent(&path, is_dir, size) {
+                Some((u, a)) => (Some(u), a),
+                None => (None, None),
+            };
+            Ok(json!({ "uri": uri, "accent": accent }))
+        }
+        "icon.batch" => {
+            let items = p
+                .get("items")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let reqs: Vec<(String, String, bool, u32)> = items
+                .iter()
+                .filter_map(|item| {
+                    let path = item.get("path").and_then(|v| v.as_str())?;
+                    let is_dir = item.get("isDir").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let size = item.get("size").and_then(|v| v.as_u64()).unwrap_or(64) as u32;
+                    let key = item
+                        .get("key")
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                        .unwrap_or_else(|| path.to_string());
+                    Some((key, path.to_string(), is_dir, size))
+                })
+                .collect();
+            // Shell extraction is 5-50 ms per uncached `.exe`; spread it over
+            // a few threads (each enters its own STA in `win_icon`).
+            let results = icon_batch_parallel(&reqs);
+            let mut map = serde_json::Map::new();
+            let mut accents = serde_json::Map::new();
+            for (key, res) in results {
+                if let Some((uri, accent)) = res {
+                    map.insert(key.clone(), Value::String(uri));
+                    if let Some(hex) = accent {
+                        accents.insert(key, Value::String(hex));
+                    }
+                }
+            }
+            Ok(json!({ "icons": Value::Object(map), "accents": Value::Object(accents) }))
+        }
+        "deps.check" => {
+            let items = tools::probe_dependencies();
+            Ok(json!({ "items": items }))
+        }
+        "config.openDir" => {
+            let dir = storage::config_dir();
+            shell_win::shell_open(&dir.to_string_lossy())?;
+            Ok(json!({ "opened": true, "path": dir.to_string_lossy() }))
+        }
+        "config.openKeymap" => {
+            let path = storage::ensure_keymap_toml()?;
+            let reveal = p.get("reveal").and_then(|v| v.as_bool()).unwrap_or(false);
+            if reveal {
+                shell_win::reveal_in_explorer(&path.to_string_lossy())?;
+            } else {
+                shell_win::shell_open(&path.to_string_lossy())?;
+            }
+            Ok(json!({ "opened": true, "path": path.to_string_lossy() }))
+        }
+        "config.importLegacy" => {
+            let custom = str_opt(p, "path").map(std::path::PathBuf::from);
+            let force = p.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let payload = storage::import_legacy_config(custom.as_deref(), force)?;
+            Ok(serde_json::to_value(payload)?)
+        }
+        "config.yazi.load" => {
+            storage::auto_import_legacy_if_needed();
+            let cfg = storage::load_yazi_mgr_config();
+            Ok(serde_json::to_value(cfg)?)
+        }
+        "config.yazi.save" => {
+            let cfg: YaziMgrConfigDto = serde_json::from_value(p.clone())?;
+            let path = storage::save_yazi_mgr_config(&cfg)?;
+            Ok(json!({ "saved": true, "path": path }))
+        }
+        "storage.load" => {
+            let key = str_param(p, "key")?;
+            if key == "settings" || key == "session" || key == "searches" {
+                storage::auto_import_legacy_if_needed();
+            }
+            let file = format!("{key}.json");
+            let val = storage::load_json(&file).unwrap_or(Value::Null);
+            Ok(json!({ "value": val }))
+        }
+        "storage.save" => {
+            let key = str_param(p, "key")?;
+            let file = format!("{key}.json");
+            let val = p.get("value").cloned().unwrap_or(Value::Null);
+            let saved_path = storage::save_json(&file, &val)?;
+            Ok(json!({ "saved": true, "path": saved_path }))
+        }
+
+        other => bail!("Unknown RPC method: {other}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::AtomicBool;
+
+    #[derive(Default)]
+    struct CollectSink(Mutex<Vec<(String, Value)>>);
+
+    impl EventSink for CollectSink {
+        fn emit(&self, event: &str, data: Value) {
+            self.0.lock().unwrap().push((event.to_string(), data));
+        }
+    }
+
+    fn rpc(id: u64, method: &str, params: Value) -> RpcRequest {
+        RpcRequest {
+            id,
+            method: method.to_string(),
+            params,
+        }
+    }
+
+    #[test]
+    fn in_process_bridge_handles_requests_without_stdio_and_reports_errors() {
+        let sink = Arc::new(CollectSink::default());
+        let bridge = Bridge::start(sink.clone()).expect("start in-process bridge");
+
+        let ping = bridge
+            .handle(&rpc(1, "bridge.ping", Value::Null))
+            .expect("ping");
+        let ping_line: Value =
+            serde_json::from_str(&bridge.respond_line(&rpc(9, "bridge.ping", Value::Null)))
+                .expect("respond_line is JSON");
+        assert_eq!(ping_line["id"], 9);
+        assert_eq!(ping_line["ok"], true);
+        assert_eq!(ping["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(ping["staBroker"], "active");
+
+        let unknown = bridge.respond(&rpc(2, "no.such.method", Value::Null));
+        assert_eq!(unknown.id, 2);
+        assert!(!unknown.ok);
+        assert!(unknown.error.unwrap().contains("Unknown RPC method"));
+
+        let missing = bridge.respond(&rpc(3, "fs.list", json!({})));
+        assert!(!missing.ok, "missing required params must fail, not panic");
+
+        // A copy through the in-process API still goes through the dispatcher
+        // and pushes task.update events to the host-provided sink.
+        let dir = temp_fixture("inproc");
+        let src = dir.join("a.txt");
+        fs::write(&src, "x").expect("write src");
+        let dest = dir.join("dest");
+        fs::create_dir_all(&dest).expect("mkdir dest");
+        let copied = bridge.respond(&rpc(
+            4,
+            "ops.copy",
+            json!({
+                "sources": [src.to_string_lossy()],
+                "destDir": dest.to_string_lossy(),
+                "conflictPolicy": "rename",
+            }),
+        ));
+        assert!(copied.ok, "copy failed: {:?}", copied.error);
+        assert!(dest.join("a.txt").exists());
+        let events = sink.0.lock().unwrap();
+        assert!(
+            events.iter().any(|(ev, _)| ev == "task.update"),
+            "expected task.update events via sink, got {events:?}"
+        );
+        drop(events);
+
+        bridge.shutdown();
+        bridge.shutdown(); // idempotent
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn request_lines_parse_blank_malformed_and_valid_input_like_the_sidecar() {
+        assert!(matches!(parse_request_line("   "), Ok(None)));
+        let err = parse_request_line("{not json").unwrap_err();
+        let v: Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(v["id"], 0);
+        assert_eq!(v["ok"], false);
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Malformed JSON request")
+        );
+        let req = parse_request_line(r#"{"id":7,"method":"bridge.ping"}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!(req.id, 7);
+        assert_eq!(req.params, Value::Null);
+    }
+
+    #[test]
+    fn handler_panics_become_error_responses_for_the_same_id() {
+        let resp = respond_guarded(42, || {
+            let s = String::from("扫描.txt");
+            let _ = &s[..4]; // the classify_extension bug class
+            Ok(Value::Null)
+        });
+        assert_eq!(resp.id, 42);
+        assert!(!resp.ok);
+        let err = resp.error.unwrap();
+        assert!(err.starts_with("internal panic: "), "{err}");
+        assert!(err.contains("char boundary"), "{err}");
+
+        let ok = respond_guarded(1, || Ok(json!({ "x": 1 })));
+        assert!(ok.ok && ok.result.unwrap()["x"] == 1);
+        let failed = respond_guarded(2, || bail!("nope"));
+        assert_eq!(failed.error.as_deref(), Some("nope"));
+
+        let line: Value = serde_json::from_str(&error_line(7, "boom \"quoted\"")).unwrap();
+        assert_eq!(line["id"], 7);
+        assert_eq!(line["ok"], false);
+        assert_eq!(line["error"], "boom \"quoted\"");
+    }
+
+    #[test]
+    fn ndjson_sink_writes_one_event_object_per_line() {
+        let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let sink = NdjsonSink::new(Arc::clone(&buf));
+        sink.emit("watch.changed", json!({ "rev": 1 }));
+        sink.emit("drives.changed", json!({ "drives": [] }));
+        let text = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        let first: Value = serde_json::from_str(lines[0]).unwrap();
+        assert_eq!(first["event"], "watch.changed");
+        assert_eq!(first["data"]["rev"], 1);
+    }
+
+    fn temp_fixture(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("owl-bridge-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp fixture");
+        dir
+    }
+
+    #[test]
+    fn dispatcher_plans_and_executes_local_create_rename_copy_and_undo() {
+        let dir = temp_fixture("ops");
+        let shell = Arc::new(WindowsShellExecutor::start().expect("start STA shell"));
+        let disp = BridgeDispatcher::new(Arc::clone(&shell));
+
+        let created = disp
+            .create_items(&dir.to_string_lossy(), &["alpha.txt".into()], false)
+            .expect("create alpha");
+        assert_eq!(created, vec!["alpha.txt"]);
+        let alpha = dir.join("alpha.txt");
+        fs::write(&alpha, "hello owl").expect("write alpha");
+
+        disp.dispatch_rename(&alpha.to_string_lossy(), "beta.txt")
+            .expect("rename via IFileOperation");
+        let beta = dir.join("beta.txt");
+        assert!(beta.exists() && !alpha.exists());
+
+        let msg = disp.undo().expect("undo rename");
+        assert!(msg.contains("Undid rename"));
+        assert!(alpha.exists() && !beta.exists());
+
+        let sub = dir.join("dest");
+        fs::create_dir_all(&sub).expect("create dest");
+        let (_tid, count) = disp
+            .dispatch_copy_or_move(
+                false,
+                &[alpha.to_string_lossy().into_owned()],
+                &sub.to_string_lossy(),
+                "rename",
+            )
+            .expect("copy via IFileOperation");
+        assert_eq!(count, 1);
+        assert!(sub.join("alpha.txt").exists());
+
+        // Conflict detection sees existing destination file
+        let conflicts = disp
+            .check_conflicts(
+                &[alpha.to_string_lossy().into_owned()],
+                &sub.to_string_lossy(),
+            )
+            .expect("check conflicts");
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].name, "alpha.txt");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn permanent_delete_requires_confirmation_and_archive_rejects_delete() {
+        let dir = temp_fixture("safety");
+        let f = dir.join("secret.txt");
+        fs::write(&f, "data").expect("write file");
+        let shell = Arc::new(WindowsShellExecutor::start().expect("start STA shell"));
+        let disp = BridgeDispatcher::new(Arc::clone(&shell));
+
+        // Unconfirmed permanent delete MUST fail
+        let err = disp
+            .dispatch_delete(&[f.to_string_lossy().into_owned()], true, false)
+            .unwrap_err();
+        assert!(err.to_string().contains("confirmation"));
+        assert!(f.exists());
+
+        // Read-only archive MUST reject delete
+        let arc_err = disp
+            .dispatch_delete(&["archive://C:/fake.zip!/a.txt".into()], false, false)
+            .unwrap_err();
+        assert!(arc_err.to_string().contains("read-only"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_pack_browse_preview_and_extract_round_trip() {
+        let dir = temp_fixture("zip");
+        let src_file = dir.join("hello.txt");
+        fs::write(&src_file, "OwlCommander ZIP test\nline 2\n").expect("write source");
+        let zip_path = dir.join("bundle.zip");
+
+        let packed = archive::pack_files(&[src_file], &zip_path, "ZIP").expect("pack zip");
+        assert_eq!(packed, 1);
+
+        let url = archive::archive_url(&zip_path, "");
+        let listed = archive::list_archive_dir(&url).expect("list zip");
+        assert_eq!(listed.provider, "archive");
+        assert_eq!(listed.delete_capability, "unsupported");
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].name, "hello.txt");
+
+        let entry_url = archive::archive_url(&zip_path, "hello.txt");
+        let prev = preview::read_preview(&entry_url, 64, true).expect("preview zip entry");
+        assert_eq!(prev.kind, "text");
+        assert!(prev.full_text.unwrap().contains("OwlCommander ZIP test"));
+
+        let out_dir = dir.join("extracted");
+        let n = archive::extract_zip(&zip_path, &out_dir).expect("extract zip");
+        assert_eq!(n, 1);
+        assert_eq!(
+            fs::read_to_string(out_dir.join("hello.txt")).expect("read extracted"),
+            "OwlCommander ZIP test\nline 2\n"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checksums_diff_split_combine_search_and_dupes_work_on_real_files() {
+        let dir = temp_fixture("tools");
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        let dup = dir.join("a_copy.txt");
+        fs::write(&a, "line1\nline2\nline3\n").expect("write a");
+        fs::write(&b, "line1\nline2_mod\nline3\n").expect("write b");
+        fs::write(&dup, "line1\nline2\nline3\n").expect("write dup");
+
+        let cancel = AtomicBool::new(false);
+
+        // Checksums + verify
+        let (rows, manifest) = tools::compute_checksums(
+            &[a.to_string_lossy().into_owned()],
+            "SHA-256",
+            Some(&dir.to_string_lossy()),
+            &cancel,
+        )
+        .expect("compute sha256");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].hash.len(), 64);
+        let ver = tools::verify_checksum_manifest(&manifest.expect("manifest"), None, &cancel)
+            .expect("verify manifest");
+        assert_eq!(ver.len(), 1);
+        assert_eq!(ver[0].status, "ok");
+
+        // Diff
+        let diff = tools::diff_files(&a.to_string_lossy(), &b.to_string_lossy()).expect("diff");
+        assert!(diff.iter().any(|l| l.kind == "del" && l.left == "line2"));
+        assert!(
+            diff.iter()
+                .any(|l| l.kind == "add" && l.right == "line2_mod")
+        );
+
+        // Split & Combine
+        let big = dir.join("payload.bin");
+        fs::write(&big, vec![42u8; 150_000]).expect("write big");
+        let parts = tools::split_file(&big.to_string_lossy(), 64 * 1024).expect("split");
+        assert!(parts.len() >= 3); // .001, .002, .003, .crc
+        fs::remove_file(&big).expect("remove original before combine");
+        let (combined_path, count, crc_ok) = tools::combine_files(&parts[0]).expect("combine");
+        assert!(count >= 2);
+        assert!(crc_ok);
+        assert_eq!(fs::metadata(combined_path).expect("meta").len(), 150_000);
+
+        // Search
+        let (hits, _) = tools::search_files(
+            &dir.to_string_lossy(),
+            "line2_mod",
+            true,
+            false,
+            50,
+            &cancel,
+        )
+        .expect("content search");
+        assert!(hits.iter().any(|h| h.name == "b.txt"));
+
+        // Duplicates
+        let dupes =
+            tools::find_duplicates(&dir.to_string_lossy(), false, true, true, &cancel, None)
+                .expect("find dupes");
+        assert!(dupes.len() >= 2);
+
+        // Shell template expansion
+        let expanded =
+            tools::expand_shell_template("echo $0 $@", &["C:\\a.txt".into(), "C:\\b.txt".into()]);
+        assert_eq!(expanded, "echo \"C:\\a.txt\" \"C:\\a.txt\" \"C:\\b.txt\"");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deps_probe_returns_structured_entries_and_version_is_bumped() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.2.1");
+        let items = tools::probe_dependencies();
+        assert_eq!(items.len(), 3);
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["pdftoppm", "ffmpeg", "openssh"]);
+        for item in &items {
+            assert!(!item.name.is_empty());
+            assert!(!item.purpose.is_empty());
+            assert!(!item.hint.is_empty());
+        }
+    }
+
+    fn assert_hidpi_png_uri(uri: &str, min_px: u32, label: &str) {
+        use base64::Engine as _;
+        let b64 = uri
+            .strip_prefix("data:image/png;base64,")
+            .unwrap_or_else(|| panic!("{label}: missing PNG data URI prefix"));
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap_or_else(|e| panic!("{label}: invalid base64 PNG: {e}"));
+        assert!(
+            bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "{label}: invalid PNG header"
+        );
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        assert!(
+            w >= min_px && h >= min_px,
+            "{label}: expected >= {min_px}x{min_px}, got {w}x{h}"
+        );
+    }
+
+    #[test]
+    fn native_shell_icon_extracts_valid_png_data_uris() {
+        let dir_uri = win_icon::get_icon_data_uri("C:\\Windows", true, 64)
+            .expect("Windows directory shell icon");
+        assert_hidpi_png_uri(&dir_uri, 48, "C:\\Windows (64px bucket)");
+
+        let dir_large_uri = win_icon::get_icon_data_uri("C:\\Windows", true, 128)
+            .expect("Windows directory 128px shell icon");
+        assert_hidpi_png_uri(&dir_large_uri, 64, "C:\\Windows (128px bucket)");
+
+        let txt_uri = win_icon::get_icon_data_uri("sample.txt", false, 64)
+            .expect("text file extension shell icon");
+        assert_hidpi_png_uri(&txt_uri, 48, "sample.txt extension fallback");
+
+        let trash_uri = win_icon::get_icon_data_uri("trash://", true, 64)
+            .expect("recycle bin stock shell icon");
+        assert_hidpi_png_uri(&trash_uri, 48, "trash:// stock icon");
+
+        let dir_16_uri = win_icon::get_icon_data_uri("C:\\Windows", true, 16)
+            .expect("Windows directory 16px shell icon");
+        assert_hidpi_png_uri(&dir_16_uri, 16, "C:\\Windows (16px 1:1 bucket)");
+
+        assert_eq!(win_icon::icon_bucket(16), 16);
+        assert_eq!(win_icon::icon_bucket(20), 20);
+        assert_eq!(win_icon::icon_bucket(24), 24);
+        assert_eq!(win_icon::icon_bucket(32), 32);
+        assert_eq!(win_icon::icon_bucket(48), 48);
+        assert_eq!(win_icon::icon_bucket(64), 64);
+        assert_eq!(win_icon::icon_bucket(128), 128);
+    }
+
+    #[test]
+    fn dir_size_recursive_computes_nested_bytes_and_respects_cancel() {
+        let dir = temp_fixture("dirsize");
+        let sub = dir.join("nested");
+        fs::create_dir_all(&sub).expect("create nested dir");
+        fs::write(dir.join("a.bin"), vec![1u8; 1024]).expect("write a.bin");
+        fs::write(sub.join("b.bin"), vec![2u8; 2048]).expect("write b.bin");
+
+        let cancel = AtomicBool::new(false);
+        let out = fs_provider::compute_paths_size(std::slice::from_ref(&dir), &cancel, 50_000);
+        assert!(!out.cancelled);
+        assert!(!out.truncated);
+        assert_eq!(out.files, 2);
+        assert_eq!(out.bytes, 3072);
+
+        let cancel_now = AtomicBool::new(true);
+        let cancelled =
+            fs_provider::compute_paths_size(std::slice::from_ref(&dir), &cancel_now, 50_000);
+        assert!(cancelled.cancelled);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_drive_classification_and_open_with_enumeration_work() {
+        assert_eq!(fs_provider::classify_win_drive_type(2), "removable");
+        assert_eq!(fs_provider::classify_win_drive_type(3), "fixed");
+        assert_eq!(fs_provider::classify_win_drive_type(4), "remote");
+        assert_eq!(fs_provider::classify_win_drive_type(5), "cdrom");
+        assert_eq!(fs_provider::classify_win_drive_type(6), "ramdisk");
+
+        let drives = fs_provider::list_windows_drives();
+        assert!(!drives.is_empty(), "Expected at least one Windows drive");
+        for d in &drives {
+            assert!(
+                matches!(
+                    d.drive_type.as_str(),
+                    "fixed" | "removable" | "cdrom" | "remote" | "ramdisk"
+                ),
+                "Unexpected drive_type: {}",
+                d.drive_type
+            );
+        }
+
+        let handlers = shell_win::list_open_with_apps("sample.txt");
+        assert!(
+            !handlers.is_empty(),
+            "Expected Windows SHAssocEnumHandlers to return handlers for .txt"
+        );
+        assert!(
+            handlers
+                .iter()
+                .any(|h| !h.name.is_empty() && !h.invoke_name.is_empty()),
+            "Expected populated handler UI & invoke names"
+        );
+    }
+
+    #[test]
+    fn dominant_icon_hex_extracts_saturated_brand_color_and_ignores_neutrals() {
+        // 4x4 icon: mostly neutral white/gray background + 6 Android-green (#3ddc84) pixels
+        let mut rgba = Vec::with_capacity(16 * 4);
+        for i in 0..16 {
+            if i < 6 {
+                rgba.extend_from_slice(&[0x3d, 0xdc, 0x84, 255]);
+            } else if i < 10 {
+                rgba.extend_from_slice(&[250, 250, 250, 255]); // white bg
+            } else if i < 13 {
+                rgba.extend_from_slice(&[128, 128, 128, 255]); // neutral gray
+            } else {
+                rgba.extend_from_slice(&[255, 0, 0, 32]); // nearly transparent (alpha < 96)
+            }
+        }
+        let hex = win_icon::dominant_icon_hex(&rgba).expect("expected saturated green accent");
+        assert_eq!(hex, "#3ddc84");
+
+        // Monochrome gray icon must return None
+        let mut gray = Vec::with_capacity(16 * 4);
+        for _ in 0..16 {
+            gray.extend_from_slice(&[110, 112, 114, 255]);
+        }
+        assert_eq!(win_icon::dominant_icon_hex(&gray), None);
+    }
+
+    #[test]
+    fn classify_extension_handles_multibyte_extensions_without_panicking() {
+        for (name, tag) in [
+            ("报告.测试扩展名", "测试扩展"),
+            ("截图.扫", "扫"),
+            ("x.ab扫cd", "AB扫C"),
+            ("party.🦉🎉🦉🎉🦉", "🦉🎉🦉🎉"),
+            ("data.ünïcödé", "üNïC"),
+            ("archive.backup", "BACK"),
+        ] {
+            let (ext, label, cat, short) = fs_provider::classify_extension(name, false);
+            assert_eq!(short, tag, "tag for {name}");
+            assert!(short.chars().count() <= 4);
+            assert_eq!(cat, "other");
+            assert!(
+                !ext.is_empty() && label.ends_with(" File"),
+                "{name}: {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn classify_extension_maps_curated_iconic_file_types() {
+        assert_eq!(
+            fs_provider::classify_extension("app.apk", false),
+            (
+                "apk".into(),
+                "Android Package".into(),
+                "app".into(),
+                "APK".into()
+            )
+        );
+        assert_eq!(
+            fs_provider::classify_extension("WizTree64.exe", false),
+            (
+                "exe".into(),
+                "Application".into(),
+                "app".into(),
+                "EXE".into()
+            )
+        );
+        assert_eq!(
+            fs_provider::classify_extension("report.docx", false),
+            (
+                "docx".into(),
+                "Word Document".into(),
+                "doc".into(),
+                "DOCX".into()
+            )
+        );
+        assert_eq!(
+            fs_provider::classify_extension("budget.xlsx", false),
+            (
+                "xlsx".into(),
+                "Excel Spreadsheet".into(),
+                "sheet".into(),
+                "XLSX".into()
+            )
+        );
+        assert_eq!(
+            fs_provider::classify_extension("deck.pptx", false),
+            (
+                "pptx".into(),
+                "PowerPoint Deck".into(),
+                "slide".into(),
+                "PPTX".into()
+            )
+        );
+        assert_eq!(
+            fs_provider::classify_extension("clip.mp4", false),
+            (
+                "mp4".into(),
+                "MP4 Video".into(),
+                "video".into(),
+                "MP4".into()
+            )
+        );
+        assert_eq!(
+            fs_provider::classify_extension("win11.iso", false),
+            (
+                "iso".into(),
+                "ISO Disk Image".into(),
+                "disc".into(),
+                "ISO".into()
+            )
+        );
+        assert_eq!(
+            fs_provider::classify_extension("logo.svg", false),
+            (
+                "svg".into(),
+                "SVG Vector".into(),
+                "design".into(),
+                "SVG".into()
+            )
+        );
+        assert_eq!(
+            fs_provider::classify_extension("font.woff2", false),
+            (
+                "woff2".into(),
+                "Web Font 2".into(),
+                "font".into(),
+                "WOFF2".into()
+            )
+        );
+    }
+
+    #[test]
+    fn fast_parallel_search_handles_tokens_unicode_gitignored_and_cancel() {
+        let dir = temp_fixture("fast-search");
+        // Simulate a git repository with .gitignore + ignored directory + node_modules junk
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join(".git").join("dumping_ground_git.txt"), "skip me").unwrap();
+        fs::write(dir.join(".gitignore"), "*.bak\nignored_dir/\n").unwrap();
+        fs::create_dir_all(dir.join("ignored_dir")).unwrap();
+        fs::create_dir_all(dir.join("node_modules").join("pkg")).unwrap();
+        fs::write(
+            dir.join("node_modules")
+                .join("pkg")
+                .join("dumping_ground.js"),
+            "skip me",
+        )
+        .unwrap();
+
+        fs::write(dir.join("dumping ground.txt"), "a").unwrap();
+        fs::write(dir.join("ignored_dir").join("dumping_ground.md"), "b").unwrap();
+        fs::write(dir.join("DumpingGround.log"), "0123456789").unwrap();
+        fs::write(dir.join("secret_米米.bak"), "cjk").unwrap();
+        fs::write(dir.join("über_notes.txt"), "unicode").unwrap();
+
+        let root_s = dir.to_string_lossy().to_string();
+        let cancel = AtomicBool::new(false);
+
+        // 1. Multi-word token matching finds space, underscore, and CamelCase variants (including gitignored!)
+        let (hits, truncated) = tools::search_files_advanced(
+            &tools::SearchOptions {
+                roots: vec![root_s.clone()],
+                query: "dumping ground".into(),
+                max_hits: 100,
+                ..Default::default()
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert!(!truncated);
+        let mut names: Vec<String> = hits.into_iter().map(|h| h.name).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![
+                "DumpingGround.log",
+                "dumping ground.txt",
+                "dumping_ground.md"
+            ]
+        );
+
+        // 2. CJK and Unicode case-folding work even on .gitignored *.bak files
+        let (cjk_hits, _) = tools::search_files_advanced(
+            &tools::SearchOptions {
+                roots: vec![root_s.clone()],
+                query: "米米".into(),
+                max_hits: 50,
+                ..Default::default()
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(cjk_hits.len(), 1);
+        assert_eq!(cjk_hits[0].name, "secret_米米.bak");
+
+        let (uni_hits, _) = tools::search_files_advanced(
+            &tools::SearchOptions {
+                roots: vec![root_s.clone()],
+                query: "ÜBER".into(),
+                max_hits: 50,
+                ..Default::default()
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(uni_hits.len(), 1);
+        assert_eq!(uni_hits[0].name, "über_notes.txt");
+
+        // 3. Size filter applied cleanly after filename match
+        let (sized_hits, _) = tools::search_files_advanced(
+            &tools::SearchOptions {
+                roots: vec![root_s.clone()],
+                query: "dumping ground".into(),
+                min_size_bytes: Some(5),
+                max_hits: 50,
+                ..Default::default()
+            },
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(sized_hits.len(), 1);
+        assert_eq!(sized_hits[0].name, "DumpingGround.log");
+
+        // 4. Cancellation flag via BridgeDispatcher aborts search immediately
+        let shell = Arc::new(WindowsShellExecutor::start().expect("start STA shell"));
+        let disp = BridgeDispatcher::new(shell);
+        let task_cancel = disp.register_cancel("search-cancel-test");
+        assert!(disp.cancel_task("search-cancel-test"));
+        assert!(task_cancel.load(Ordering::Relaxed));
+        let (cancelled_hits, _) = tools::search_files_advanced(
+            &tools::SearchOptions {
+                roots: vec![root_s],
+                query: "dumping ground".into(),
+                max_hits: 50,
+                ..Default::default()
+            },
+            &task_cancel,
+        )
+        .unwrap();
+        assert!(cancelled_hits.is_empty());
+        disp.unregister_cancel("search-cancel-test");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_run_and_dupes_stream_throttled_progress_and_a_final_done_event() {
+        let sink = Arc::new(CollectSink::default());
+        let bridge = Bridge::start(sink.clone()).expect("start bridge");
+        let dir = temp_fixture("search-progress");
+        for d in 0..3 {
+            let sub = dir.join(format!("d{d}"));
+            fs::create_dir_all(&sub).unwrap();
+            for f in 0..4 {
+                fs::write(sub.join(format!("f{f}.txt")), format!("needle {d}-{f}")).unwrap();
+            }
+        }
+        let root = dir.to_string_lossy().into_owned();
+        let res = bridge
+            .handle(&rpc(
+                1,
+                "search.run",
+                json!({ "root": root, "query": "needle", "searchContent": true, "useIndex": false, "taskId": "prog-1" }),
+            ))
+            .expect("content search");
+        assert_eq!(res["hits"].as_array().unwrap().len(), 12);
+        let events: Vec<Value> = sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(ev, d)| ev == "search.progress" && d["taskId"] == "prog-1")
+            .map(|(_, d)| d.clone())
+            .collect();
+        assert!(!events.is_empty());
+        let last = events.last().unwrap();
+        assert_eq!(last["done"], true, "the request ends with a done event");
+        assert_eq!(last["phase"], "content");
+        assert_eq!(last["files"], 12);
+        assert_eq!(last["dirs"], 3);
+        assert_eq!(last["hits"], 12);
+        assert_eq!(events.iter().filter(|e| e["done"] == true).count(), 1);
+        // Throttled: far fewer events than files.
+        assert!(events.len() <= 3, "{} events", events.len());
+
+        bridge
+            .handle(&rpc(
+                2,
+                "dupes.find",
+                json!({ "root": root, "taskId": "prog-2" }),
+            ))
+            .expect("dupes");
+        let dupes_done: Vec<Value> = sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(ev, d)| {
+                ev == "search.progress" && d["taskId"] == "prog-2" && d["done"] == true
+            })
+            .map(|(_, d)| d.clone())
+            .collect();
+        assert_eq!(dupes_done.len(), 1);
+        assert!(dupes_done[0]["files"].as_u64().unwrap() >= 12);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_index_rpcs_reindex_report_status_and_accelerate_search_run() {
+        let sink = Arc::new(CollectSink::default());
+        let bridge = Bridge::start(sink.clone()).expect("start bridge");
+        let dir = temp_fixture("index-rpc");
+        fs::create_dir_all(dir.join("nested")).unwrap();
+        fs::write(dir.join("nested").join("Owl Index 指南.md"), b"x").unwrap();
+        let root = dir.to_string_lossy().into_owned();
+
+        let status = bridge
+            .handle(&rpc(1, "search.index_status", Value::Null))
+            .expect("index status");
+        assert!(status["indexDir"].as_str().is_some());
+        assert!(matches!(status["state"].as_str(), Some("empty" | "ready")));
+
+        // Before the scope is indexed, search.run walks and says so.
+        let walked = bridge
+            .handle(&rpc(
+                2,
+                "search.run",
+                json!({ "root": root, "query": "指南" }),
+            ))
+            .expect("walk search");
+        assert_eq!(walked["source"], "walk");
+        assert_eq!(walked["hits"].as_array().unwrap().len(), 1);
+
+        let started = bridge
+            .handle(&rpc(
+                3,
+                "search.reindex",
+                json!({ "roots": [root], "taskId": "index-rpc-test" }),
+            ))
+            .expect("reindex");
+        assert_eq!(started["started"], true);
+        assert_eq!(started["taskId"], "index-rpc-test");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let ready = loop {
+            let st = bridge
+                .handle(&rpc(4, "search.index_status", Value::Null))
+                .expect("status");
+            if st["building"] == false || std::time::Instant::now() > deadline {
+                break st;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(ready["state"], "ready");
+        assert_eq!(ready["mode"], "fast-scan");
+        assert!(ready["entries"].as_u64().unwrap() >= 2);
+
+        // Now the same scope is answered from the index (multi-token, CJK).
+        let indexed = bridge
+            .handle(&rpc(
+                5,
+                "search.run",
+                json!({ "root": root, "query": "owl 指南", "taskId": "q1" }),
+            ))
+            .expect("indexed search");
+        assert_eq!(indexed["source"], "index");
+        assert_eq!(indexed["indexMode"], "fast-scan");
+        assert!(indexed["elapsedMs"].as_f64().unwrap() < 270.0);
+        assert_eq!(indexed["hits"][0]["name"], "Owl Index 指南.md");
+        // Opting out forces the walker.
+        let forced = bridge
+            .handle(&rpc(
+                6,
+                "search.run",
+                json!({ "root": root, "query": "指南", "useIndex": false }),
+            ))
+            .expect("forced walk");
+        assert_eq!(forced["source"], "walk");
+        let last = bridge
+            .handle(&rpc(7, "search.index_status", Value::Null))
+            .unwrap();
+        assert_eq!(last["lastQuerySource"], "walk");
+
+        // Unreadable roots are rejected instead of silently indexing nothing.
+        assert!(
+            bridge
+                .handle(&rpc(
+                    8,
+                    "search.reindex",
+                    json!({ "roots": [dir.join("missing").to_string_lossy()] }),
+                ))
+                .is_err()
+        );
+        let events = sink.0.lock().unwrap();
+        assert!(events.iter().any(|(e, _)| e == "search.index_status"));
+        drop(events);
+
+        bridge.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(search_index_dir());
+    }
+
+    #[test]
+    fn sys_module_rpcs_scan_then_delete_through_dispatcher() {
+        let sink = Arc::new(CollectSink::default());
+        let bridge = Bridge::start(sink.clone()).expect("start bridge");
+        let dir = temp_fixture("sys-rpc");
+        fs::create_dir_all(dir.join("junk")).unwrap();
+        fs::write(dir.join("junk").join("huge.tmp"), vec![0u8; 50_000]).unwrap();
+        fs::write(dir.join("keep.txt"), b"keep").unwrap();
+        let root = dir.to_string_lossy().into_owned();
+
+        let tel = bridge
+            .handle(&rpc(1, "sys.telemetry", Value::Null))
+            .expect("telemetry");
+        assert!(tel["memTotalBytes"].as_u64().unwrap() > 0);
+        let procs = bridge
+            .handle(&rpc(2, "sys.processes", Value::Null))
+            .expect("processes");
+        assert!(
+            procs["processes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["pid"] == std::process::id())
+        );
+        // Unconfirmed kill is refused at the RPC boundary.
+        assert!(
+            bridge
+                .handle(&rpc(3, "sys.kill_process", json!({ "pid": 4 })))
+                .is_err()
+        );
+
+        let scan = bridge
+            .handle(&rpc(
+                4,
+                "sys.disk_scan_start",
+                json!({ "root": root, "scanId": "scan-rpc" }),
+            ))
+            .expect("disk scan");
+        assert_eq!(scan["scanId"], "scan-rpc");
+        assert_eq!(scan["totalBytes"], 50_004);
+        let junk = &scan["tree"]["children"][0];
+        assert_eq!(junk["name"], "junk");
+        let huge = junk["children"][0]["path"].as_str().unwrap().to_string();
+        assert!(huge.ends_with("junk\\huge.tmp"));
+        assert!(
+            sink.0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(e, d)| e == "sys.disk_scan_progress" && d["scanId"] == "scan-rpc")
+        );
+        // Cancelling an unknown / finished scan is a clean no-op.
+        let c = bridge
+            .handle(&rpc(
+                5,
+                "sys.disk_scan_cancel",
+                json!({ "scanId": "scan-rpc" }),
+            ))
+            .unwrap();
+        assert_eq!(c["cancelled"], false);
+
+        // Treemap delete routes through ops.delete (BridgeDispatcher):
+        // permanent delete without confirmation is refused, confirmed succeeds.
+        assert!(
+            bridge
+                .handle(&rpc(
+                    6,
+                    "ops.delete",
+                    json!({ "sources": [huge], "permanent": true, "confirmed": false }),
+                ))
+                .is_err()
+        );
+        assert!(std::path::Path::new(&huge).exists());
+        bridge
+            .handle(&rpc(
+                7,
+                "ops.delete",
+                json!({ "sources": [huge], "permanent": true, "confirmed": true }),
+            ))
+            .expect("confirmed permanent delete via dispatcher");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::path::Path::new(&huge).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!std::path::Path::new(&huge).exists());
+        assert!(dir.join("keep.txt").exists());
+
+        bridge.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_and_tailcat_rpcs_validate_input_and_redact_errors() {
+        let sink = Arc::new(CollectSink::default());
+        let bridge = Bridge::start(sink.clone()).expect("start bridge");
+
+        let schemes = bridge
+            .handle(&rpc(1, "remote.schemes", Value::Null))
+            .expect("schemes");
+        let schemes = schemes.as_array().unwrap();
+        assert_eq!(schemes.len(), 7);
+        assert!(
+            schemes
+                .iter()
+                .any(|s| s["scheme"] == "ftps" && s["defaultPort"] == 990)
+        );
+
+        let bad_scheme = bridge.respond(&rpc(
+            2,
+            "remote.test",
+            json!({ "scheme": "gopher", "host": "h" }),
+        ));
+        assert!(
+            bad_scheme
+                .error
+                .unwrap()
+                .contains("Unsupported remote scheme")
+        );
+        let no_user = bridge.respond(&rpc(3, "remote.test", json!({ "host": "h" })));
+        assert!(no_user.error.unwrap().contains("requires a user"));
+
+        // Session-only password is dropped by remote.disconnect.
+        let target = RemoteTarget::new(RemoteScheme::WebDavS, "eve", "dav.invalid", 0, "/");
+        remote::remember_password(&target, "pw");
+        let dis = bridge
+            .handle(&rpc(
+                4,
+                "remote.disconnect",
+                json!({ "url": "webdavs://eve@dav.invalid/x" }),
+            ))
+            .expect("disconnect");
+        assert_eq!(dis["forgotPassword"], true);
+        assert_eq!(remote::session_password(&target), None);
+
+        // Remote writes go through the dispatcher: a remote location has no
+        // recycle bin, so a recycle request is refused at planning time and a
+        // permanent delete still needs explicit confirmation.
+        for url in [
+            "ftp://u@h.invalid/pub/a.txt",
+            "webdavs://u@h.invalid/dav/a.txt",
+        ] {
+            let recycle = bridge.respond(&rpc(
+                10,
+                "ops.delete",
+                json!({ "sources": [url], "permanent": false }),
+            ));
+            assert!(!recycle.ok, "remote recycle must be refused: {url}");
+            let unconfirmed = bridge.respond(&rpc(
+                11,
+                "ops.delete",
+                json!({ "sources": [url], "permanent": true, "confirmed": false }),
+            ));
+            assert!(
+                unconfirmed
+                    .error
+                    .unwrap()
+                    .contains("requires explicit confirmation"),
+                "{url}"
+            );
+        }
+        let bad_rename = bridge.respond(&rpc(
+            12,
+            "ops.rename",
+            json!({ "source": "ftp://u@h.invalid/", "newName": "x" }),
+        ));
+        assert!(!bad_rename.ok, "renaming the remote root is refused");
+
+        // Remote URLs never reach the local size walker.
+        let size = bridge
+            .handle(&rpc(
+                5,
+                "fs.dirSize",
+                json!({ "paths": ["ftp://h.invalid/pub"] }),
+            ))
+            .expect("dirSize");
+        assert_eq!(size["bytes"], 0);
+
+        let status = bridge
+            .handle(&rpc(6, "tailcat.status", Value::Null))
+            .expect("tailcat status");
+        assert!(status["available"].is_boolean());
+        assert!(status["sessions"]["shares"].as_array().unwrap().is_empty());
+        let bad_peer = bridge.respond(&rpc(7, "tailcat.connect", json!({ "address": "x" })));
+        assert!(!bad_peer.ok);
+        let stop = bridge
+            .handle(&rpc(8, "tailcat.share_stop", json!({ "id": 999 })))
+            .expect("stop unknown");
+        assert_eq!(stop["stopped"], false);
+
+        // Error responses never echo a bearer address.
+        let leaked = respond_guarded(9, || {
+            bail!("dial tcAbCdEf0123456789_secret-bearer-token: refused")
+        });
+        let err = leaked.error.unwrap();
+        assert!(!err.contains("secret-bearer-token"), "{err}");
+        assert!(err.contains("[redacted]"));
+
+        bridge.shutdown();
+    }
+}

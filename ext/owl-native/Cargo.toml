@@ -1,0 +1,21 @@
+# In-process OwlCommander backend for the NSH runner (decisions 0059/0060).
+#
+# This crate is built by `nsh` inside its own generated workspace from
+# crates.io, NOT by the repository's offline/locked workspace: the root
+# `.cargo/config.toml` replaces crates.io with `.cargo/vendor`, which has no
+# `nsh-*` crates. Build it only through `scripts/package-windows.ps1`, which
+# stages it outside this repository.
+[package]
+name = "owl-native"
+version = "0.2.1"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+nsh-core = "=0.8.0"
+serde_json = "1"
+log = "0.4"
+owl-bridge = { path = "../../app/crates/owl-bridge" }

@@ -32,7 +32,8 @@ pub enum UndoAction {
     DeleteCreated { created: Vec<PathBuf> },
 }
 
-/// Provider capability oracle covering `file://`, `trash://`, `archive://`, and `sftp://`.
+/// Provider capability oracle covering `file://`, `trash://`, `archive://`, and
+/// every remote VFS scheme (`sftp`/`ftp`/`ftps`/`ftpes`/`webdav`/`webdavs`).
 struct BridgeCapabilities {
     windows_shell: Arc<WindowsShellExecutor>,
 }
@@ -42,7 +43,7 @@ impl LocationCapabilities for BridgeCapabilities {
         let s = location.as_str();
         if s.starts_with("file://") {
             self.windows_shell.delete_capability(location)
-        } else if s.starts_with("trash://") || s.starts_with("sftp://") {
+        } else if s.starts_with("trash://") || remote::is_remote_url(s) {
             DeleteCapability::Permanent { supported: true }
         } else if s.starts_with("archive://") {
             DeleteCapability::Unsupported {
@@ -66,7 +67,7 @@ impl OperationCapabilities for BridgeCapabilities {
     }
 }
 
-/// VFS write executor for non-local providers (`trash://` and `sftp://`).
+/// VFS write executor for non-local providers (`trash://` and remote URLs).
 /// Never calls Windows `IFileOperation`.
 struct BridgeVfsExecutor;
 
@@ -98,7 +99,7 @@ impl VfsOperationExecutor for BridgeVfsExecutor {
                 )),
             };
         }
-        if scheme_str.starts_with("sftp://") {
+        if remote::is_remote_url(scheme_str) {
             return match plan.kind {
                 OperationKind::PermanentDelete => {
                     for src in &plan.sources {
@@ -116,7 +117,7 @@ impl VfsOperationExecutor for BridgeVfsExecutor {
                         .map_err(|e| VfsExecutionError(e.to_string()))
                 }
                 _ => Err(VfsExecutionError(format!(
-                    "SFTP VFS operation {:?} not supported directly",
+                    "Remote VFS operation {:?} not supported directly",
                     plan.kind
                 ))),
             };
@@ -344,9 +345,8 @@ impl BridgeDispatcher {
             bail!("Invalid target name: {new_name}");
         }
         let src_loc = to_location(source)?;
-        let dst_loc = if source.starts_with("sftp://") {
-            let (base, _) = source.rsplit_once('/').unwrap_or((source, ""));
-            Location::parse(format!("{base}/{clean}"))
+        let dst_loc = if remote::is_remote_url(source) {
+            Location::parse(remote::sibling_url(source, clean)?)
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?
         } else {
             let src_path = normalize_local_path(source);
