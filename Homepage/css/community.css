@@ -62,7 +62,7 @@ svg.owl.blink .lid{transform:scaleY(1)}
 .star-sect .star-intro { margin: -8px 0 24px; color: #b9b4a8; }
 
 /* ---------- changelog timeline ---------- */
-.cl-wrap { max-width: 780px; }
+.cl-wrap { max-width: 1120px; }
 .tl { list-style: none; margin: 0; padding: 0 0 0 26px; position: relative; }
 .tl::before {
   content: ""; position: absolute; left: 7px; top: 14px; bottom: 14px; width: 2px;

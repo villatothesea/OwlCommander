@@ -13,12 +13,13 @@ The app checks `https://owlcommander.pages.dev/dl/latest.json` on startup (and v
 
 ## Features
 
-- Dual-pane and split-pane local browsing with workspace tabs, drag-to-reorder tabs, tab pinning/coloring, Details/Tree/Grid views, and inline F2 stem rename
-- Fast multi-threaded parallel file name & content search (`Ctrl+F`) with debounced typing, multi-word token queries, duplicate file detection, size/date filters, and deduplicated clickable `RECENT:` history
-- Explorer integration: Recycle Bin browse/restore/empty, Shift+Delete permanent confirmation, Win32 STA COM shell context menus (`IContextMenu`), drag & drop, clipboard ops, and undo
-- Previews & Quick Look (`Space`): rendered/source Markdown, syntax/text preview, image inspection, inline text editor, checksum generator (`SHA-256` / `MD5`), split/combine, file diff, and batch rename/create
-- ZIP archive virtual browsing & extraction, plus SFTP / tailcat peer browsing (optional `tailcat.exe` downloaded on demand)
-- 7 curated Base Surface themes + custom HSL/RGB color palette, Square or Rounded corners, configurable `Places` / `File` / `Apps` sidebar cards, optional Owl mascot, and 8 UI languages (English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch, Français)
+- Dual-pane and split-pane local browsing with workspace tabs, drag-to-reorder tabs, tab pinning/coloring, persistent inline tab rename, Details/Tree/Grid views, and inline F2 stem rename
+- Instant NTFS `$MFT` file-name search across all drives (`Ctrl+F`) plus live-progress file-content search, multi-word token queries, duplicate file detection, size/date filters, and deduplicated clickable `RECENT:` history
+- Explorer integration: Recycle Bin browse/restore/empty, Shift+Delete permanent confirmation, Win32 STA COM shell context menus (`IContextMenu`), bidirectional OLE drag & drop (Explorer, Telegram, WeChat, browsers), clipboard parity (`Preferred DropEffect`, virtual `.zip` paste), marquee selection, and undo
+- Built-in system tools in any pane: Process/Task Manager tree with process Inspector, `$MFT`-fast heat-coloured Disk Scanner treemap, and live CPU/RAM/disk/network telemetry in the status bar
+- Previews & Quick Look (`Space`): rendered/source Markdown, syntax/text preview, WIC large-image (> 6 MB) & extended-format downsampled preview, direct image preview inside `archive://`, inline text editor, checksum manifests (`SHA-256` / `MD5`), split/combine, file diff, directory sync, and multi-rename
+- Remote & peer transfer: browse and copy/move across SFTP, FTP/FTPS/FTPES, WebDAV(S), SMB, `OwlPeer` (`owlpeer://`, Ed25519 + ChaCha20-Poly1305 direct TCP or self-hosted token-gated relay), and `tailcat` peer shares, plus ZIP/TAR archive virtual browsing, packing, and extraction
+- 7 curated Base Surface themes + custom HSL/RGB color palette, Square or Rounded corners (5–12 px radius stepper), unified Quick Access collapsible sidebar with free custom groups & lock-aware Safe Eject for removable drives, Owl Companion 2.0, and 8 UI languages (English, 简体中文, 繁體中文, 日本語, 한국어, Español, Deutsch, Français)
 
 ## Build & Verify
 
@@ -38,10 +39,12 @@ nsh package app-nsh --target windows -o app-nsh\.nsh\out
 ## Layout
 
 - `app-nsh/` — Native Shell desktop frontend (`App.tsx`, `src/`, `App.test.tsx`, `nsh.json`)
-- `app/crates/owl-bridge/` — Rust native bridge executable (local VFS, Windows shell COM, parallel search, archives, SFTP, self-updater)
+- `ext/owl-native/` — in-process NSH native module embedding `owl-bridge` directly into `OwlCommander.exe`
+- `app/crates/owl-bridge/` — Rust system bridge (local VFS, Windows shell COM & OLE, NTFS `$MFT` search & disk scan, archives, SFTP/FTP/WebDAV/SMB/OwlPeer/`tailcat`, self-updater, and headless `--host` / `--peer` CLI)
 - `app/crates/yazi-gui-*` — shared Rust engine, platform, dispatcher, bridge, and storage crates
+- `relay/` — optional self-hosted, token-gated Cloudflare Workers / Pages E2EE relay for `OwlPeer` (`relay/owl-relay`, `relay/owl-relay-pages`)
 - `Homepage/` & `web-demo/` — product landing page and live WebAssembly tour
-- `docs/` — architecture and decision records (`docs/decisions/`)
+- `docs/` — architecture, user guides, and decision records (`docs/decisions/`)
 - `vendor/{yazi,gpui-component,zed}` — pinned upstream audit/reference sources (`UPSTREAM_LOCK.json`)
 
 ## License
