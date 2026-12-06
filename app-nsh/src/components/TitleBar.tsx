@@ -8,7 +8,17 @@ import {
   Text,
   View,
 } from "nsh";
-import type { ViewRef } from "nsh";
+import type { InputRef, ViewRef } from "nsh";
+import process from "process";
+import { measureView } from "../measureView";
+
+const IS_OWL_DEV_BUILD = (() => {
+  try {
+    return process.env?.OWL_DEV === "1";
+  } catch {
+    return false;
+  }
+})();
 import {
   ContextMenu,
   Input,
@@ -19,6 +29,7 @@ import {
 } from "nsh/base";
 import { currentWindow, titleBar as nshTitleBarArea } from "nsh/desktop";
 import type { Display } from "nsh/desktop";
+import { compactInlineInputWidth } from "../dockGroups";
 import { SvgIcon, type IconName } from "../icons";
 import { t, tf } from "../lang";
 import {
@@ -187,8 +198,7 @@ function TitleActionBtn(props: {
 export function TitleBar() {
   let titlePerchRef: ViewRef | null = null;
   const measureTitlePerch = () => {
-    titlePerchRef
-      ?.measure()
+    measureView(titlePerchRef)
       .then((m) => {
         if (m) {
           registerOwlPerch("titlebar", {
@@ -318,8 +328,7 @@ export function TitleBar() {
     });
     // Refine measured bounds asynchronously if any ref is mounted
     const myRef = tabRefs.get(tabId);
-    myRef
-      ?.measure()
+    measureView(myRef)
       .then((m) => {
         if (!m || m.bounds.size.width <= 0) return;
         const cur = activeDrag();
@@ -739,6 +748,14 @@ export function TitleBar() {
                         value={editingTabDraft()}
                         autoFocus
                         selectTextOnFocus
+                        ref={(r: InputRef) => {
+                          const txt = editingTabDraft();
+                          queueMicrotask(() => {
+                            try {
+                              r?.setSelection(0, txt.length);
+                            } catch {}
+                          });
+                        }}
                         onChange={(e) => editingTabDraft.set(e.value)}
                         onSubmit={(e) => commitInlineTabRename(tab().id, e.text)}
                         onKeyDown={(e) => {
@@ -753,8 +770,11 @@ export function TitleBar() {
                         }}
                         onBlur={() => commitInlineTabRename(tab().id)}
                         style={{
-                          flex: 1,
-                          minWidth: 56,
+                          flexGrow: 0,
+                          flexShrink: 0,
+                          width: compactInlineInputWidth(editingTabDraft(), 12, 28, 168),
+                          minWidth: 28,
+                          maxWidth: 168,
                           height: 20,
                           paddingLeft: 4,
                           paddingRight: 4,
@@ -1150,6 +1170,37 @@ export function TitleBar() {
           flexShrink: 0,
         }}
       >
+        <If when={IS_OWL_DEV_BUILD}>
+          <View
+            testID="titlebar-dev-badge"
+            tooltip={tip("Development hot-reload session (OWL_DEV=1)")}
+            style={{
+              height: 18,
+              paddingHorizontal: 6,
+              borderRadius: uiRadius(4),
+              backgroundColor: "#facc15",
+              borderWidth: 1,
+              borderColor: "#eab308",
+              alignItems: "center",
+              justifyContent: "center",
+              marginRight: 4,
+              flexShrink: 0,
+            }}
+          >
+            <Text
+              style={{
+                color: "#111111",
+                fontFamily: FONT_SANS,
+                fontSize: 10,
+                fontWeight: 800,
+                letterSpacing: 0.6,
+              }}
+            >
+              DEV
+            </Text>
+          </View>
+        </If>
+
         <TitleActionBtn
           testID="titlebar-owl-button"
           icon="owlLogo"

@@ -1,4 +1,4 @@
-import { Image, Scroll, signal, Text, View } from "nsh";
+import { effect, Image, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import {
@@ -33,8 +33,58 @@ import {
   connectRemote,
   connectToPeer,
   copyPeerAddress,
+  connectPairedHost,
+  copyPeerOffer,
+  disconnectPairedHost,
+  owlPeerError,
+  owlPeerStatusLabel,
+  owlPeerStatusTone,
+  pairWithOffer,
+  peerConnectingIds,
+  peerHostAutoStart,
+  peerHostBusy,
+  peerHostStatus,
+  peerOffer,
+  peerPairBusy,
+  peerPairedHosts,
+  refreshOwlPeer,
+  removePairedHost,
+  renamePairedHost,
+  revokePeerClient,
+  setPeerHostAutoStart,
+  startPeerHost,
+  stopPeerHost,
+  allowPeerFirewall,
+  peerFirewallBusy,
+  peerRelayUseSystemProxy,
+  setPeerRelayUseSystemProxy,
+  peerRelays,
+  addPeerRelay,
+  removePeerRelay,
+  clearPeerRelayToken,
+  probePeerRelays,
+  peerRelayProbeResults,
+  peerRelayProbeBusy,
+  tailcatShareDir,
+  tailcatShareStable,
+  tailcatShareAllow,
+  tailcatPeerAddress,
+  tailcatClientKey,
+  peerShareReadWrite,
+  rotatePeerShareAddress,
+  copyTailcatClientKey,
+  startOwlPeerPolling,
   copyTextToClipboard,
   createDockGroup,
+  addPathToDockBlock,
+  deleteDockGroup,
+  dockGroupBlockId,
+  releaseLockersAndEject,
+  dismissDataMigrationOffer,
+  runDataMigration,
+  setDataMigrationCaches,
+  renameDockGroup,
+  rescanDriveLockers,
   type DockGroupKind,
   createMockArchive,
   currentPath,
@@ -65,11 +115,23 @@ import {
   remoteBookmarks,
   saveEditedSnippet,
   saveRemoteBookmark,
+  schedulePersistSettings,
   selectEntry,
   sortedEntries,
   startPeerShare,
   stopPeerShare,
+  chooseShareFolder,
+  peerCopiedKey,
+  effectiveTailcatRegion,
+  peerShareKeyWarning,
+  TAILCAT_REGIONS,
   tailcatAvailable,
+  tailcatDiagnostics,
+  tailcatHints,
+  tailcatRegion,
+  tailcatRegionName,
+  tailcatSuggestedRegion,
+  tailcatTransportLabel,
   tokens,
   trashSelected,
   uiRadius,
@@ -214,13 +276,17 @@ function ModalBtn(props: {
   primary?: boolean;
   danger?: boolean;
   testID?: string;
+  /** Copy buttons: true for a moment after a successful copy ("✓ Copied"). */
+  flash?: () => boolean;
   onPress: () => void;
 }) {
+  const flashing = () => props.flash?.() ?? false;
   return (
     <View
       testID={props.testID}
       onPress={props.onPress}
       role="button"
+      accessibilityValue={props.flash ? { text: flashing() ? "copied" : "idle" } : undefined}
       tooltip={tip(t(props.tooltip ?? props.label))}
       hoverStyle={{ opacity: 0.9 }}
       style={{
@@ -228,13 +294,15 @@ function ModalBtn(props: {
         borderRadius: uiRadius(5),
         paddingLeft: 12,
         paddingRight: 12,
-        backgroundColor: props.danger
-          ? tokens().danger
-          : props.primary
-            ? tokens().primaryBtn
-            : tokens().raised,
-        borderWidth: props.primary || props.danger ? 0 : 1,
-        borderColor: tokens().borderStrong,
+        backgroundColor: flashing()
+          ? tokens().emeraldSoft
+          : props.danger
+            ? tokens().danger
+            : props.primary
+              ? tokens().primaryBtn
+              : tokens().raised,
+        borderWidth: flashing() ? 1 : props.primary || props.danger ? 0 : 1,
+        borderColor: flashing() ? tokens().emerald : tokens().borderStrong,
         alignItems: "center",
         justifyContent: "center",
         cursor: "pointer",
@@ -242,18 +310,20 @@ function ModalBtn(props: {
     >
       <Text
         style={{
-          color: props.danger
-            ? "#ffffff"
-            : props.primary
-              ? tokens().primaryBtnFg
-              : tokens().text,
+          color: flashing()
+            ? tokens().emerald
+            : props.danger
+              ? "#ffffff"
+              : props.primary
+                ? tokens().primaryBtnFg
+                : tokens().text,
           fontFamily: FONT_SANS,
           fontSize: 12,
-          fontWeight: props.primary || props.danger ? 600 : 400,
+          fontWeight: flashing() || props.primary || props.danger ? 600 : 400,
           textAlignVertical: "center",
         }}
       >
-        {t(props.label)}
+        {flashing() ? `✓ ${t("Copied")}` : t(props.label)}
       </Text>
     </View>
   );
@@ -544,9 +614,15 @@ function RemoteSftpDialog() {
   const testStatus = signal<{ ok: boolean; msg: string } | null>(null);
   const testing = signal(false);
   const connecting = signal(false);
-  const shareDir = signal("");
-  const shareRw = signal(false);
-  const peerAddress = signal("");
+  // Last-used values as form defaults only (nothing starts by itself).
+  const shareDir = signal(tailcatShareDir());
+  // Read-only unless chosen for this share (never remembered).
+  const shareRw = peerShareReadWrite;
+  const shareStable = signal(tailcatShareStable());
+  const shareAllow = signal(tailcatShareAllow());
+  const peerAddress = signal(tailcatPeerAddress());
+  /** Legacy tailcat quick share sub-section (ADR 0063), shown below OwlPeer. */
+  const legacyOpen = signal(true);
 
   const isSftp = () => scheme() === "sftp";
   const schemeLabel = () =>
@@ -633,7 +709,17 @@ function RemoteSftpDialog() {
     tab.set("peer");
     if (!shareDir()) shareDir.set(currentPath(activePaneState()));
     refreshTailcatStatus();
+    refreshOwlPeer();
+    startOwlPeerPolling();
   };
+  // Opened as `{ kind: "remoteSftp", tab: "peer" }` (command palette): start on Peer Transfer.
+  let wasOpen = false;
+  effect(() => {
+    const d = activeDialog();
+    const open = d?.kind === "remoteSftp";
+    if (open && !wasOpen && d.tab === "peer") showPeer();
+    wasOpen = open;
+  });
 
   return (
     <ModalFrame
@@ -703,9 +789,9 @@ function RemoteSftpDialog() {
             onPress={() => tab.set("server")}
           />
           <ChipBtn
-            label="Peer Transfer"
+            label="OwlPeer"
             testID="remote-tab-peer"
-            tooltip="Share a folder with, or connect to, another OwlCommander via tailcat"
+            tooltip="Host this PC or connect to a paired OwlCommander (direct or relay)"
             active={() => tab() === "peer"}
             onPress={showPeer}
           />
@@ -899,7 +985,44 @@ function RemoteSftpDialog() {
         </If>
 
         <If when={tab() === "peer"}>
-          <View testID="peer-transfer" style={{ gap: 12 }}>
+          <Scroll
+            testID="owlpeer-scroll"
+            onScroll={() => clearActiveTooltip()}
+            onWheel={() => clearActiveTooltip()}
+            style={{ height: 470 }}
+          >
+          <View testID="peer-transfer" style={{ gap: 12, paddingRight: 4 }}>
+            <OwlPeerPanel />
+
+            <View
+              testID="owlpeer-legacy-toggle"
+              accessibilityValue={{ text: legacyOpen() ? "expanded" : "collapsed" }}
+              onPress={() => legacyOpen.set(!legacyOpen())}
+              role="button"
+              tooltip={tip(t("Show or hide the legacy tailcat quick share"))}
+              hoverStyle={{ backgroundColor: tokens().hover }}
+              style={{
+                height: 26,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingLeft: 4,
+                borderRadius: uiRadius(5),
+                cursor: "pointer",
+              }}
+            >
+              <SvgIcon
+                name={legacyOpen() ? "chevronDown" : "chevronRight"}
+                size={12}
+                color={tokens().muted}
+              />
+              <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
+                {t("LEGACY QUICK SHARE (TAILCAT)")}
+              </Text>
+            </View>
+
+            <If when={legacyOpen()}>
+            <View style={{ gap: 12 }}>
             <If when={tailcatAvailable() === false}>
               <View
                 style={{
@@ -916,6 +1039,26 @@ function RemoteSftpDialog() {
               </View>
             </If>
 
+            <If
+              when={
+                tailcatHints(tailcatDiagnostics(), peerShare(), peerConnections(), tailcatSuggestedRegion())
+                  .length > 0
+              }
+            >
+              <View testID="peer-diag" style={{ gap: 4 }}>
+                <Each
+                  of={tailcatHints(
+                    tailcatDiagnostics(),
+                    peerShare(),
+                    peerConnections(),
+                    tailcatSuggestedRegion(),
+                  )}
+                  key={(h) => h}
+                >
+                  {(h) => <Text style={{ color: tokens().amber, fontSize: 11 }}>{h()}</Text>}
+                </Each>
+              </View>
+            </If>
             <View
               style={{
                 gap: 8,
@@ -935,6 +1078,16 @@ function RemoteSftpDialog() {
                   value={() => shareDir()}
                   mono
                   onChange={(v) => shareDir.set(v)}
+                />
+                <ModalBtn
+                  testID="peer-share-choose"
+                  label="Choose Folder…"
+                  tooltip="Pick the folder to share in the Windows folder dialog"
+                  onPress={() => {
+                    chooseShareFolder(shareDir()).then((p) => {
+                      if (p) shareDir.set(p);
+                    });
+                  }}
                 />
                 <ModalBtn
                   label="Use Current Folder"
@@ -957,14 +1110,31 @@ function RemoteSftpDialog() {
                   active={() => shareRw()}
                   onPress={() => shareRw.set(true)}
                 />
+                <ChipBtn
+                  label="Same address"
+                  testID="peer-share-stable"
+                  tooltip="Keep the same tc… address every time you start (saved key)"
+                  active={() => shareStable()}
+                  onPress={() => shareStable.set(!shareStable())}
+                />
                 <View style={{ flex: 1 }} />
+                <If when={!peerShare() && shareStable()}>
+                  <ModalBtn
+                    testID="peer-share-new-address"
+                    label="New address"
+                    tooltip="Forget this folder's saved key: the old address stops working"
+                    onPress={() => {
+                      rotatePeerShareAddress(shareDir());
+                    }}
+                  />
+                </If>
                 <If when={!peerShare()}>
                   <ModalBtn
                     testID="peer-share-start"
                     label={peerShareBusy() ? t("Starting...") : t("Start Sharing")}
                     primary
                     onPress={() => {
-                      startPeerShare(shareDir(), shareRw());
+                      startPeerShare(shareDir(), shareRw(), shareStable(), shareAllow());
                     }}
                   />
                 </If>
@@ -979,6 +1149,95 @@ function RemoteSftpDialog() {
                   />
                 </If>
               </View>
+              <If when={!peerShare()}>
+                {/* Relay region (ADR 0063 addendum, field test): never a blind
+                    auto-pick; the default is the region nearest this PC. */}
+                <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <Text style={{ color: tokens().muted, fontSize: 11 }}>{t("Relay region")}</Text>
+                  <Each of={TAILCAT_REGIONS} key={(r) => r.code}>
+                    {(r) => (
+                      <ChipBtn
+                        label={r().name}
+                        testID={`peer-share-region-${r().code}`}
+                        tooltip={
+                          r().code === tailcatSuggestedRegion()
+                            ? "Nearest to this PC (from its time zone)"
+                            : "Both PCs meet on this relay when no direct path exists"
+                        }
+                        active={() => effectiveTailcatRegion() === r().code}
+                        onPress={() => {
+                          tailcatRegion.set(r().code);
+                          schedulePersistSettings();
+                        }}
+                      />
+                    )}
+                  </Each>
+                  <ChipBtn
+                    label="Auto (tailcat picks)"
+                    testID="peer-share-region-auto"
+                    tooltip="tailcat measures once; it may pick a far-away relay"
+                    active={() => effectiveTailcatRegion() === "auto"}
+                    onPress={() => {
+                      tailcatRegion.set("auto");
+                      schedulePersistSettings();
+                    }}
+                  />
+                </View>
+                <If when={shareStable()}>
+                  <Text style={{ color: tokens().faint, fontSize: 11 }}>
+                    {t("A saved address keeps the region it was made with; New address applies the chosen region.")}
+                  </Text>
+                </If>
+                <FieldBox
+                  label="Allowed clients (optional)"
+                  testID="peer-share-allow"
+                  value={() => shareAllow()}
+                  placeholder="nodekey:…, nodekey:…  (empty: anyone with the address)"
+                  mono
+                  onChange={(v) => shareAllow.set(v)}
+                />
+                <If when={Boolean(peerShareKeyWarning())}>
+                  <View
+                    testID="peer-share-keywarn"
+                    style={{
+                      gap: 6,
+                      padding: 8,
+                      borderRadius: uiRadius(5),
+                      borderWidth: 1,
+                      borderColor: tokens().amber,
+                    }}
+                  >
+                    <Text style={{ color: tokens().amber, fontSize: 11, fontWeight: 600 }}>
+                      {tf("{n} key file(s) in this folder would be shared:", {
+                        n: peerShareKeyWarning()?.files.length ?? 0,
+                      })}
+                    </Text>
+                    <Text
+                      testID="peer-share-keywarn-files"
+                      style={{ color: tokens().text, fontFamily: FONT_MONO, fontSize: 10 }}
+                    >
+                      {(peerShareKeyWarning()?.files ?? []).join("\n") +
+                        (peerShareKeyWarning()?.truncated ? "\n…" : "")}
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
+                      <ModalBtn
+                        testID="peer-share-keywarn-cancel"
+                        label="Cancel"
+                        onPress={() => peerShareKeyWarning.set(null)}
+                      />
+                      <ModalBtn
+                        testID="peer-share-anyway"
+                        label="Share anyway"
+                        danger
+                        tooltip="Anyone who can open this share can read these files"
+                        onPress={() => {
+                          startPeerShare(shareDir(), shareRw(), shareStable(), shareAllow(), true);
+                        }}
+                      />
+                    </View>
+                  </View>
+                </If>
+              </If>
               <If when={Boolean(peerShare())}>
                 <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
                   <Text
@@ -997,7 +1256,10 @@ function RemoteSftpDialog() {
                     testID="peer-share-copy"
                     label="Copy Address"
                     tooltip="Copy the tc… address; anyone holding it can open this share"
-                    onPress={copyPeerAddress}
+                    flash={() => peerCopiedKey() === "address"}
+                    onPress={() => {
+                      copyPeerAddress();
+                    }}
                   />
                 </View>
                 <Text style={{ color: tokens().faint, fontSize: 11 }}>
@@ -1005,6 +1267,29 @@ function RemoteSftpDialog() {
                     dir: peerShare()?.dir ?? "",
                     mode: peerShare()?.readWrite ? t("read-write") : t("read-only"),
                   })}
+                </Text>
+                <Text
+                  testID="peer-share-access"
+                  style={{
+                    color: (peerShare()?.allow?.length ?? 0) > 0 ? tokens().emerald : tokens().amber,
+                    fontSize: 11,
+                  }}
+                >
+                  {(peerShare()?.allow?.length ?? 0) > 0
+                    ? tf("Only {n} listed client key(s) can connect.", {
+                        n: peerShare()?.allow?.length ?? 0,
+                      })
+                    : peerShare()?.stable
+                      ? t("Anyone with this address can connect until you press New address: it is a standing password.")
+                      : t("Anyone with this address can connect while the share runs.")}
+                </Text>
+                <Text testID="peer-share-region" style={{ color: tokens().faint, fontSize: 11 }}>
+                  {tf("Relay region: {region}", {
+                    region: peerShare()?.region?.name ?? t("unknown"),
+                  })}
+                </Text>
+                <Text testID="peer-share-lifetime" style={{ color: tokens().faint, fontSize: 11 }}>
+                  {t("Runs until you press Stop or close OwlCommander; closing this dialog keeps it.")}
                 </Text>
               </If>
             </View>
@@ -1018,9 +1303,28 @@ function RemoteSftpDialog() {
                 borderColor: tokens().border,
               }}
             >
-              <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
-                {t("CONNECT TO A PEER")}
-              </Text>
+              <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+                <Text style={{ flex: 1, color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
+                  {t("CONNECT TO A PEER")}
+                </Text>
+                <ModalBtn
+                  testID="peer-client-key-copy"
+                  label="Copy This PC's Key"
+                  tooltip="Send this key to a sharer who limits access to listed clients"
+                  flash={() => peerCopiedKey() === "clientKey"}
+                  onPress={() => {
+                    copyTailcatClientKey();
+                  }}
+                />
+              </View>
+              <If when={tailcatClientKey() !== null}>
+                <Text
+                  testID="peer-client-key"
+                  style={{ numberOfLines: 1, color: tokens().faint, fontFamily: FONT_MONO, fontSize: 10 }}
+                >
+                  {tailcatClientKey() ?? ""}
+                </Text>
+              </If>
               <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
                 <FieldBox
                   label="Peer Address"
@@ -1040,6 +1344,11 @@ function RemoteSftpDialog() {
                   }}
                 />
               </View>
+              <If when={peerConnectBusy()}>
+                <Text testID="peer-connect-wait" style={{ color: tokens().faint, fontSize: 11 }}>
+                  {t("The first connection through a relay can take 15–30 s. This is normal.")}
+                </Text>
+              </If>
               <If when={Boolean(peerError())}>
                 <Text testID="peer-error" style={{ color: tokens().danger, fontSize: 11 }}>
                   {peerError() ?? ""}
@@ -1058,6 +1367,21 @@ function RemoteSftpDialog() {
                     >
                       {p().url}
                     </Text>
+                    <Text
+                      testID={`peer-transport-${p().id}`}
+                      tooltip={tip(
+                        p().transport?.kind === "direct"
+                          ? t("Direct path between the two PCs")
+                          : t("No direct path: traffic goes through a DERP relay at ~28 KB/s at best and as low as 2.8 KB/s; large transfers are not practical"),
+                      )}
+                      style={{
+                        color: p().transport?.kind === "direct" ? tokens().emerald : tokens().amber,
+                        fontSize: 11,
+                        fontWeight: 600,
+                      }}
+                    >
+                      {tailcatTransportLabel(p())}
+                    </Text>
                     <ModalBtn
                       label="Open"
                       tooltip="Open this peer in the other pane"
@@ -1075,8 +1399,666 @@ function RemoteSftpDialog() {
                 )}
               </Each>
             </View>
+            </View>
+            </If>
+          </View>
+          </Scroll>
+        </If>
+      </View>
+    </ModalFrame>
+  );
+}
+
+// 3b. OwlPeer Direct & Relay (ADR 0079): host this PC, pair with an offer,
+//     and connect to paired hosts (owlpeer://<hostId>/).
+function OwlPeerPill(props: {
+  testID: string;
+  label: () => string;
+  tone: () => "ok" | "violet" | "warn" | "danger" | "off";
+  tooltip: string;
+}) {
+  const colors = () => {
+    const tk = tokens();
+    switch (props.tone()) {
+      case "ok":
+        return { bg: tk.emeraldSoft, bd: tk.emeraldBorder, fg: tk.emerald };
+      case "violet":
+        return { bg: tk.violetSoft, bd: tk.violetBorder, fg: tk.violet };
+      case "warn":
+        return { bg: tk.amberSoft, bd: tk.amberBorder, fg: tk.amber };
+      case "danger":
+        return { bg: tk.roseSoft, bd: tk.roseBorder, fg: tk.danger };
+      default:
+        return { bg: tk.neutralPillBg, bd: tk.neutralPillBorder, fg: tk.faint };
+    }
+  };
+  return (
+    <View
+      testID={props.testID}
+      tooltip={tip(t(props.tooltip))}
+      style={{
+        height: 22,
+        paddingLeft: 8,
+        paddingRight: 8,
+        borderRadius: uiRadius(5),
+        backgroundColor: colors().bg,
+        borderWidth: 1,
+        borderColor: colors().bd,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text
+        style={{
+          color: colors().fg,
+          fontFamily: FONT_MONO,
+          fontSize: 10,
+          fontWeight: 700,
+          textAlignVertical: "center",
+        }}
+      >
+        {props.label()}
+      </Text>
+    </View>
+  );
+}
+
+function OwlPeerPanel() {
+  const offerInput = signal("");
+  const running = () => Boolean(peerHostStatus()?.running);
+  const directLabel = () => {
+    const st = peerHostStatus();
+    return st?.running && st.port
+      ? tf("Direct · :{port}", { port: st.port })
+      : t("Direct · Off");
+  };
+  const relayLabel = () => {
+    const state = peerHostStatus()?.relayState ?? "off";
+    const word =
+      state === "online"
+        ? t("Online")
+        : state === "connecting"
+          ? t("Connecting...")
+          : state === "error"
+            ? t("Error")
+            : state === "unreachable"
+              ? t("Unreachable")
+              : state === "tokenRequired"
+                ? t("Token required")
+                : state === "notConfigured" || peerRelays().length === 0
+                  ? t("Not configured")
+                  : t("Off");
+    return tf("Relay · {state}", { state: word });
+  };
+  const relayTone = () => {
+    const state = peerHostStatus()?.relayState ?? "off";
+    return state === "online"
+      ? ("violet" as const)
+      : state === "connecting" || state === "tokenRequired"
+        ? ("warn" as const)
+        : state === "error" || state === "unreachable"
+          ? ("danger" as const)
+          : ("off" as const);
+  };
+  const firewallBlocked = () => running() && peerHostStatus()?.firewall === "blocked";
+  const relayEndpointWord = (state: string) =>
+    state === "online"
+      ? t("Online")
+      : state === "connecting"
+        ? t("Connecting...")
+        : state === "unreachable"
+          ? t("Unreachable")
+          : state === "error"
+            ? t("Error")
+            : state === "standby"
+              ? t("Standby")
+              : state === "shared"
+                ? t("Reachable (same room)")
+                : state === "tokenRequired"
+                  ? t("Token required")
+                  : t("Off");
+  /** Shown while the relay is retrying: the last failure, so "connecting" is never silent. */
+  const relayRetryNote = () => {
+    const st = peerHostStatus();
+    if (!st?.running || st.relayState !== "connecting" || !st.relayLastError) return "";
+    return tf("Retrying in the background. Last error: {error}", { error: st.relayLastError });
+  };
+  const cardStyle = () => ({
+    gap: 8,
+    padding: 10,
+    borderRadius: uiRadius(5),
+    borderWidth: 1,
+    borderColor: tokens().border,
+  });
+  const relayUrlInput = signal("");
+  const relayTokenInput = signal("");
+  const relayMsg = signal<{ ok: boolean; text: string } | null>(null);
+  const probeFor = (url: string) => peerRelayProbeResults().find((r) => r.url === url);
+  const verdictWord = (url: string) => {
+    const r = probeFor(url);
+    if (!r) return "";
+    switch (r.verdict ?? (r.ok ? "reachable" : "error")) {
+      case "reachable":
+        return t("Reachable");
+      case "blocked":
+        return t("Blocked from this network");
+      case "notRelay":
+        return t("Not an OwlPeer relay (not deployed?)");
+      case "tokenRequired":
+        return t("Token required");
+      case "tokenRejected":
+        return t("Token rejected");
+      case "notConfigured":
+        return t("Relay not configured by its operator");
+      default:
+        return r.error ?? t("Error");
+    }
+  };
+  const saveRelay = () => {
+    addPeerRelay(relayUrlInput(), relayTokenInput()).then((err) => {
+      if (err) relayMsg.set({ ok: false, text: err });
+      else {
+        relayUrlInput.set("");
+        relayTokenInput.set("");
+        relayMsg.set({ ok: true, text: t("Relay saved") });
+      }
+    });
+  };
+  const sectionTitle = (text: string) => (
+    <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>{t(text)}</Text>
+  );
+
+  return (
+    <View testID="owlpeer-panel" style={{ gap: 12 }}>
+      <View style={cardStyle()}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {sectionTitle("THIS PC AS HOST")}
+          <View style={{ flex: 1 }} />
+          <ChipBtn
+            label="System proxy"
+            testID="owlpeer-proxy"
+            tooltip="Reach the relay through the Windows / HTTPS_PROXY proxy when one is set"
+            active={() => peerRelayUseSystemProxy()}
+            onPress={() => {
+              setPeerRelayUseSystemProxy(!peerRelayUseSystemProxy());
+            }}
+          />
+          <ChipBtn
+            label="Auto-start"
+            testID="owlpeer-autostart"
+            tooltip="Start the host whenever OwlCommander launches"
+            active={() => peerHostAutoStart()}
+            onPress={() => {
+              setPeerHostAutoStart(!peerHostAutoStart());
+            }}
+          />
+          <If when={!running()}>
+            <ModalBtn
+              testID="owlpeer-host-start"
+              label={peerHostBusy() ? t("Starting...") : t("Start Host")}
+              primary
+              tooltip="Accept paired OwlCommander clients (direct TCP + E2EE relay)"
+              onPress={() => {
+                startPeerHost();
+              }}
+            />
+          </If>
+          <If when={running()}>
+            <ModalBtn
+              testID="owlpeer-host-stop"
+              label="Stop Host"
+              danger
+              tooltip="Stop accepting OwlPeer connections"
+              onPress={() => {
+                stopPeerHost();
+              }}
+            />
+          </If>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <OwlPeerPill
+            testID="owlpeer-pill-direct"
+            label={directLabel}
+            tone={() => (running() && peerHostStatus()?.port ? "ok" : "off")}
+            tooltip="Direct TCP listener (LAN / Tailscale / port forward)"
+          />
+          <OwlPeerPill
+            testID="owlpeer-pill-relay"
+            label={relayLabel}
+            tone={relayTone}
+            tooltip="End-to-end encrypted relay for peers behind NAT"
+          />
+          <Text
+            testID="owlpeer-host-id"
+            style={{
+              flex: 1,
+              numberOfLines: 1,
+              color: tokens().faint,
+              fontFamily: FONT_MONO,
+              fontSize: 11,
+              textAlign: "right",
+            }}
+          >
+            {peerHostStatus()?.hostId ?? ""}
+          </Text>
+        </View>
+        <If when={running() && (peerHostStatus()?.directAddrs.length ?? 0) > 0}>
+          <Text
+            testID="owlpeer-direct-addrs"
+            style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}
+          >
+            {(peerHostStatus()?.directAddrs ?? []).join("  ·  ")}
+          </Text>
+        </If>
+        <If when={firewallBlocked()}>
+          <View
+            testID="owlpeer-firewall-blocked"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              padding: 8,
+              borderRadius: uiRadius(5),
+              borderWidth: 1,
+              borderColor: tokens().amberBorder,
+              backgroundColor: tokens().amberSoft,
+            }}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: tokens().amber, fontSize: 12, fontWeight: 700 }}>
+                {t("Direct is blocked by Windows Firewall")}
+              </Text>
+              <Text
+                testID="owlpeer-firewall-detail"
+                style={{ color: tokens().muted, fontSize: 10, numberOfLines: 2 }}
+              >
+                {`${peerHostStatus()?.firewallDetail ?? ""} — ${t("The relay still works without this.")}`}
+              </Text>
+            </View>
+            <ModalBtn
+              testID="owlpeer-firewall-allow"
+              label={peerFirewallBusy() ? t("Waiting for UAC...") : t("Allow Direct (UAC)")}
+              primary
+              tooltip="Add an inbound rule for OwlCommander on this TCP port (asks for administrator approval)"
+              onPress={() => {
+                allowPeerFirewall();
+              }}
+            />
           </View>
         </If>
+        <If when={running() && (peerHostStatus()?.relays?.length ?? 0) > 0}>
+          <View testID="owlpeer-relay-endpoints" style={{ gap: 2 }}>
+            <Each of={peerHostStatus()?.relays ?? []} key={(r) => r.url}>
+              {(r) => (
+                <Text
+                  style={{
+                    numberOfLines: 2,
+                    fontFamily: FONT_MONO,
+                    fontSize: 10,
+                    color:
+                      r().state === "online"
+                        ? tokens().violet
+                        : r().state === "unreachable" || r().state === "error"
+                          ? tokens().danger
+                          : tokens().faint,
+                  }}
+                >
+                  {`${r().url} · ${relayEndpointWord(r().state)}${
+                    r().viaProxy ? ` · ${tf("via proxy {proxy}", { proxy: r().viaProxy ?? "" })}` : ""
+                  }${r().error ? ` · ${r().error}` : ""}`}
+                </Text>
+              )}
+            </Each>
+          </View>
+        </If>
+        <If when={peerHostStatus()?.relayState === "unreachable"}>
+          <Text testID="owlpeer-relay-unreachable" style={{ color: tokens().danger, fontSize: 11 }}>
+            {t("Relay unreachable from this network")}
+          </Text>
+        </If>
+        <If when={Boolean(peerHostStatus()?.relayError) && peerHostStatus()?.relayState !== "unreachable"}>
+          <Text testID="owlpeer-relay-error" style={{ color: tokens().danger, fontSize: 11 }}>
+            {peerHostStatus()?.relayError ?? ""}
+          </Text>
+        </If>
+        <If when={relayRetryNote() !== ""}>
+          <Text testID="owlpeer-relay-retry" style={{ color: tokens().amber, fontSize: 11 }}>
+            {relayRetryNote()}
+          </Text>
+        </If>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text
+            testID="owlpeer-offer-uri"
+            style={{
+              flex: 1,
+              numberOfLines: 1,
+              color: peerOffer() ? tokens().emerald : tokens().faint,
+              fontFamily: FONT_MONO,
+              fontSize: 11,
+            }}
+          >
+            {peerOffer()?.uri ??
+              (running()
+                ? t("Copy a single-use pairing offer (valid 10 minutes)")
+                : t("Start the host to create a pairing offer"))}
+          </Text>
+          <ModalBtn
+            testID="owlpeer-offer-copy"
+            label="Copy Pairing Offer"
+            tooltip="Create a single-use offer (10 min) and copy it; treat it like a password"
+            flash={() => peerCopiedKey() === "offer"}
+            onPress={() => {
+              copyPeerOffer();
+            }}
+          />
+        </View>
+        <If when={(peerHostStatus()?.authorized.length ?? 0) > 0}>
+          <View style={{ gap: 4 }}>
+            {sectionTitle("AUTHORIZED PEERS")}
+            <Each of={peerHostStatus()?.authorized ?? []} key={(a) => a.pub}>
+              {(a, i) => (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text style={{ color: tokens().text, fontSize: 12, fontWeight: 600 }}>
+                    {a().name}
+                  </Text>
+                  <Text
+                    style={{
+                      flex: 1,
+                      numberOfLines: 1,
+                      color: tokens().faint,
+                      fontFamily: FONT_MONO,
+                      fontSize: 10,
+                    }}
+                  >
+                    {a().pub}
+                  </Text>
+                  <ModalBtn
+                    testID={`owlpeer-revoke-${i()}`}
+                    label="Revoke"
+                    tooltip="Remove this client's key; it must pair again"
+                    onPress={() => {
+                      revokePeerClient(a().pub);
+                    }}
+                  />
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+      </View>
+
+      <View testID="owlpeer-relays" style={cardStyle()}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          {sectionTitle("RELAYS")}
+          <View style={{ flex: 1 }} />
+          <If when={peerRelays().length > 0}>
+            <ModalBtn
+              testID="owlpeer-relay-test"
+              label={peerRelayProbeBusy() ? t("Testing...") : t("Test relays")}
+              tooltip="Check from this PC which relay endpoints are reachable"
+              onPress={() => {
+                probePeerRelays();
+              }}
+            />
+          </If>
+        </View>
+        <If when={peerRelays().length === 0}>
+          <Text testID="owlpeer-relays-empty" style={{ color: tokens().faint, fontSize: 11 }}>
+            {t("No relay configured: OwlPeer uses direct connections only. Add a relay you run yourself (token-protected).")}
+          </Text>
+        </If>
+        <Each of={peerRelays()} key={(r) => r.url}>
+          {(r, i) => (
+            <View
+              testID={`owlpeer-relay-${i()}`}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <Text
+                style={{
+                  flex: 1,
+                  numberOfLines: 1,
+                  color: tokens().text,
+                  fontFamily: FONT_MONO,
+                  fontSize: 11,
+                }}
+              >
+                {r().url}
+              </Text>
+              <Text
+                testID={`owlpeer-relay-token-${i()}`}
+                style={{ color: r().token ? tokens().emerald : tokens().amber, fontSize: 11 }}
+              >
+                {r().token ? t("Token saved") : t("No token")}
+              </Text>
+              <If when={verdictWord(r().url) !== ""}>
+                <Text
+                  testID={`owlpeer-relay-verdict-${i()}`}
+                  style={{
+                    numberOfLines: 1,
+                    color: probeFor(r().url)?.ok ? tokens().emerald : tokens().danger,
+                    fontSize: 11,
+                  }}
+                >
+                  {verdictWord(r().url)}
+                </Text>
+              </If>
+              <If when={Boolean(r().token)}>
+                <ModalBtn
+                  testID={`owlpeer-relay-clear-${i()}`}
+                  label="Clear Token"
+                  tooltip="Delete this relay's token from this PC"
+                  onPress={() => {
+                    clearPeerRelayToken(r().url);
+                  }}
+                />
+              </If>
+              <ModalBtn
+                testID={`owlpeer-relay-remove-${i()}`}
+                label="Remove"
+                tooltip="Stop using this relay on this PC"
+                onPress={() => {
+                  removePeerRelay(r().url);
+                }}
+              />
+            </View>
+          )}
+        </Each>
+        <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
+          <FieldBox
+            label="Relay URL"
+            testID="owlpeer-relay-url"
+            value={() => relayUrlInput()}
+            placeholder="wss://relay.example.com"
+            mono
+            onChange={(v) => relayUrlInput.set(v)}
+          />
+          <FieldBox
+            label="Relay token"
+            testID="owlpeer-relay-token"
+            value={() => relayTokenInput()}
+            masked
+            mono
+            onChange={(v) => relayTokenInput.set(v)}
+          />
+          <ModalBtn
+            testID="owlpeer-relay-add"
+            label="Save Relay"
+            primary
+            tooltip="Use this relay (an empty token keeps the saved one)"
+            onPress={saveRelay}
+          />
+        </View>
+        <Text style={{ color: tokens().faint, fontSize: 11 }}>
+          {t("The token stays on this PC: pairing offers carry only the relay URL, so every PC that uses the relay needs the token.")}
+        </Text>
+        <If when={relayMsg() !== null}>
+          <Text
+            testID="owlpeer-relay-msg"
+            style={{ color: relayMsg()?.ok ? tokens().emerald : tokens().danger, fontSize: 11 }}
+          >
+            {relayMsg()?.text ?? ""}
+          </Text>
+        </If>
+      </View>
+
+      <View style={cardStyle()}>
+        {sectionTitle("PAIR WITH A HOST")}
+        <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
+          <FieldBox
+            label="Pairing Offer"
+            testID="owlpeer-offer-input"
+            value={() => offerInput()}
+            placeholder="owlpeer://offer?…"
+            mono
+            onChange={(v) => offerInput.set(v)}
+          />
+          <ModalBtn
+            testID="owlpeer-pair"
+            label={peerPairBusy() ? t("Pairing...") : t("Pair")}
+            primary
+            tooltip="Trust this host's key and save it under REMOTE"
+            onPress={() => {
+              pairWithOffer(offerInput()).then((host) => {
+                if (host) offerInput.set("");
+              });
+            }}
+          />
+        </View>
+        <If when={Boolean(owlPeerError())}>
+          <Text testID="owlpeer-error" style={{ color: tokens().danger, fontSize: 11 }}>
+            {owlPeerError() ?? ""}
+          </Text>
+        </If>
+        <If when={peerPairedHosts().length === 0}>
+          <Text style={{ color: tokens().faint, fontSize: 11 }}>
+            {t("No paired hosts yet. Paste an offer from another OwlCommander.")}
+          </Text>
+        </If>
+        <Each of={peerPairedHosts()} key={(h) => h.hostId}>
+          {(h) => (
+            <View
+              testID={`owlpeer-paired-${h().hostId}`}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+            >
+              <View
+                testID={`owlpeer-paired-status-${h().hostId}`}
+                style={{
+                  height: 18,
+                  paddingLeft: 5,
+                  paddingRight: 5,
+                  borderRadius: uiRadius(5),
+                  backgroundColor: owlPeerStatusTone(h().status).bg,
+                  borderWidth: 1,
+                  borderColor: owlPeerStatusTone(h().status).border,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text
+                  style={{
+                    color: owlPeerStatusTone(h().status).fg,
+                    fontFamily: FONT_MONO,
+                    fontSize: 10,
+                    fontWeight: 600,
+                  }}
+                >
+                  {owlPeerStatusLabel(h().status)}
+                </Text>
+              </View>
+              <View style={{ flex: 1, gap: 1 }}>
+                <Text
+                  style={{ numberOfLines: 1, color: tokens().text, fontSize: 12, fontWeight: 600 }}
+                >
+                  {h().name}
+                </Text>
+                <Text
+                  style={{
+                    numberOfLines: 1,
+                    color: h().lastError ? tokens().danger : tokens().faint,
+                    fontFamily: FONT_MONO,
+                    fontSize: 10,
+                  }}
+                >
+                  {h().lastError ?? (h().via ? `${h().hostId} · ${h().via}` : h().hostId)}
+                </Text>
+              </View>
+              <ModalBtn
+                testID={`owlpeer-connect-${h().hostId}`}
+                label={
+                  peerConnectingIds().includes(h().hostId) ? t("Connecting...") : t("Connect")
+                }
+                primary
+                tooltip="Open this host's drives in the active pane"
+                onPress={() => {
+                  connectPairedHost(h().hostId).then((ok) => {
+                    if (ok) activeDialog.set(null);
+                  });
+                }}
+              />
+              <ModalBtn
+                testID={`owlpeer-disconnect-${h().hostId}`}
+                label="Disconnect"
+                tooltip="Close the encrypted session to this host"
+                onPress={() => {
+                  disconnectPairedHost(h().hostId);
+                }}
+              />
+              <ModalBtn
+                testID={`owlpeer-remove-${h().hostId}`}
+                label="Remove"
+                tooltip="Forget this host (pair again to reconnect)"
+                onPress={() => {
+                  removePairedHost(h().hostId);
+                }}
+              />
+            </View>
+          )}
+        </Each>
+      </View>
+    </View>
+  );
+}
+
+// 3c. Rename a paired OwlPeer host (LeftDock REMOTE context menu).
+function RenamePairedHostDialog() {
+  const data = () => {
+    const d = activeDialog();
+    return d?.kind === "renamePairedHost" ? d : null;
+  };
+  const draft = signal("");
+  effect(() => {
+    const d = data();
+    if (d) draft.set(d.name);
+  });
+  const close = () => activeDialog.set(null);
+  const submit = () => {
+    const d = data();
+    if (!d) return;
+    renamePairedHost(d.hostId, draft()).then((ok) => {
+      if (ok) close();
+    });
+  };
+  return (
+    <ModalFrame
+      open={() => Boolean(data())}
+      title={() => t("Rename Paired Host")}
+      icon="rename"
+      width={380}
+      onClose={close}
+      footer={
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <ModalBtn label="Cancel" onPress={close} />
+          <ModalBtn label="Rename" primary testID="owlpeer-rename-ok" onPress={submit} />
+        </View>
+      }
+    >
+      <View style={{ padding: 14 }}>
+        <FieldBox
+          label="Host Name"
+          testID="owlpeer-rename-input"
+          value={() => draft()}
+          onChange={(v) => draft.set(v)}
+        />
       </View>
     </ModalFrame>
   );
@@ -3000,8 +3982,16 @@ function NewDockGroupDialog() {
           <ModalBtn
             label="Create Group"
             primary
+            testID="dock-group-create"
             onPress={() => {
-              if (data()) createDockGroup(kind(), groupName(), color());
+              const d = data();
+              if (d) {
+                const id = createDockGroup(kind(), groupName(), color());
+                // Opened from "Add to Quick Access → New group…": put the item in it.
+                if (id && d.addPath) {
+                  addPathToDockBlock(dockGroupBlockId(kind(), id), d.addPath, d.addEntry ?? {});
+                }
+              }
               close();
             }}
           />
@@ -3048,6 +4038,7 @@ function NewDockGroupDialog() {
         </View>
         <FieldBox
           label="Group Name"
+          testID="dock-group-name"
           value={() => groupName()}
           onChange={(v) => groupName.set(v)}
         />
@@ -3064,6 +4055,321 @@ function NewDockGroupDialog() {
             />
           </View>
         </View>
+      </View>
+    </ModalFrame>
+  );
+}
+
+// 18b. Rename / Delete a Quick Access free group (ADR 0075 §6)
+function RenameDockGroupDialog() {
+  const data = () => {
+    const d = activeDialog();
+    return d?.kind === "renameDockGroup" ? d : null;
+  };
+  const draft = signal("");
+  effect(() => {
+    const d = data();
+    if (d) draft.set(d.label);
+  });
+  const close = () => activeDialog.set(null);
+  return (
+    <ModalFrame
+      open={() => Boolean(data())}
+      title={() => t("Rename Group")}
+      icon="rename"
+      width={380}
+      onClose={close}
+      footer={
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <ModalBtn label="Cancel" onPress={close} />
+          <ModalBtn
+            label="Rename"
+            primary
+            testID="dock-group-rename-ok"
+            onPress={() => {
+              const d = data();
+              if (d && renameDockGroup(d.blockId, draft())) close();
+            }}
+          />
+        </View>
+      }
+    >
+      <View style={{ padding: 14 }}>
+        <FieldBox
+          label="Group Name"
+          testID="dock-group-rename-input"
+          value={() => draft()}
+          onChange={(v) => draft.set(v)}
+        />
+      </View>
+    </ModalFrame>
+  );
+}
+
+function DeleteDockGroupDialog() {
+  const data = () => {
+    const d = activeDialog();
+    return d?.kind === "deleteDockGroup" ? d : null;
+  };
+  const close = () => activeDialog.set(null);
+  return (
+    <ModalFrame
+      open={() => Boolean(data())}
+      title={() => t("Delete Group?")}
+      icon="trash"
+      iconColor={() => tokens().danger}
+      width={400}
+      onClose={close}
+      footer={
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <ModalBtn label="Cancel" onPress={close} />
+          <ModalBtn
+            label="Delete Group"
+            danger
+            testID="dock-group-delete-ok"
+            onPress={() => {
+              const d = data();
+              close();
+              if (d) deleteDockGroup(d.blockId);
+            }}
+          />
+        </View>
+      }
+    >
+      <View style={{ padding: 14 }}>
+        <Text style={{ color: tokens().text, fontSize: 12 }}>
+          {tf("Delete \"{label}\" and its {n} shortcut(s)? Files on disk are not touched.", {
+            label: data()?.label ?? "",
+            n: data()?.count ?? 0,
+          })}
+        </Text>
+      </View>
+    </ModalFrame>
+  );
+}
+
+// 18c. Lock-aware Safe Eject (roadmap v0.2.02 item 4, ADR 0075 §7)
+/** Portable edition: copy per-user data into Data\ (ADR 0078). */
+function DataMigrationDialog() {
+  const data = () => {
+    const d = activeDialog();
+    return d?.kind === "dataMigration" ? d : null;
+  };
+  const report = () => data()?.report ?? null;
+  const row = (label: string, value: string, testID?: string) => (
+    <View style={{ flexDirection: "row", gap: 8 }}>
+      <Text style={{ width: 120, color: tokens().muted, fontSize: 11 }}>{t(label)}</Text>
+      <Text testID={testID} style={{ flex: 1, color: tokens().text, fontFamily: FONT_MONO, fontSize: 11 }}>
+        {value}
+      </Text>
+    </View>
+  );
+  return (
+    <ModalFrame
+      open={() => Boolean(data())}
+      title={() => (report() ? t("Data migration report") : t("Move your data next to OwlCommander.exe?"))}
+      icon="download"
+      iconColor={() => tokens().accent}
+      width={560}
+      onClose={() => (report() ? activeDialog.set(null) : dismissDataMigrationOffer())}
+      footer={
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <If
+            when={report()}
+            else={
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                <ModalBtn label="Not now" testID="data-migration-dismiss" onPress={dismissDataMigrationOffer} />
+                <ModalBtn
+                  label={data()?.busy ? "Working..." : "Copy Now"}
+                  primary
+                  testID="data-migration-run"
+                  onPress={runDataMigration}
+                />
+              </View>
+            }
+          >
+            <ModalBtn label="Done" primary testID="data-migration-done" onPress={() => activeDialog.set(null)} />
+          </If>
+        </View>
+      }
+    >
+      <View testID="data-migration-dialog" style={{ padding: 14, gap: 10 }}>
+        <If
+          when={report()}
+          else={
+            <View style={{ gap: 10 }}>
+              <Text style={{ color: tokens().muted, fontSize: 12 }}>
+                {t("This portable copy keeps settings and caches in Data\\ beside the exe. Settings from the per-user folders can be copied there; the originals stay where they are.")}
+              </Text>
+              {row("From", data()?.info.legacyConfigDir ?? "")}
+              {row("Caches from", data()?.info.legacyCacheDir ?? "")}
+              {row("To", data()?.info.configDir ?? "", "data-migration-target")}
+              <View
+                testID="data-migration-caches"
+                role="checkbox"
+                accessibilityState={{ checked: Boolean(data()?.includeCaches) }}
+                accessibilityValue={{ text: data()?.includeCaches ? "on" : "off" }}
+                onPress={() => setDataMigrationCaches(!data()?.includeCaches)}
+                style={{ flexDirection: "row", alignItems: "center", gap: 8, cursor: "pointer" }}
+              >
+                <SvgIcon name={data()?.includeCaches ? "check" : "close"} size={14} color={tokens().accent} />
+                <Text style={{ color: tokens().text, fontSize: 12 }}>
+                  {t("Also copy the search index and icon cache (can be rebuilt)")}
+                </Text>
+              </View>
+            </View>
+          }
+        >
+          <View style={{ gap: 8 }}>
+            <Text testID="data-migration-summary" style={{ color: tokens().text, fontSize: 12, fontWeight: 600 }}>
+              {tf("{copied} copied · {skipped} kept · {failed} failed", {
+                copied: report()?.copied.length ?? 0,
+                skipped: report()?.skipped.length ?? 0,
+                failed: report()?.failed.length ?? 0,
+              })}
+            </Text>
+            <If when={(report()?.replaced.length ?? 0) > 0}>
+              <Text style={{ color: tokens().muted, fontSize: 11 }}>
+                {tf("{n} default file(s) were backed up to Data\\pre-migration\\ and replaced.", {
+                  n: report()?.replaced.length ?? 0,
+                })}
+              </Text>
+            </If>
+            <Each of={report()?.failed ?? []} key={(f) => f.rel}>
+              {(f) => (
+                <Text style={{ color: tokens().danger, fontSize: 11, fontFamily: FONT_MONO }}>
+                  {`${f().rel}: ${f().error}`}
+                </Text>
+              )}
+            </Each>
+            <Text style={{ color: tokens().muted, fontSize: 11 }}>
+              {t("The originals were not removed. Delete them yourself once everything looks right:")}
+            </Text>
+            <Each of={report()?.sources ?? []} key={(p) => p}>
+              {(p) => <Text style={{ color: tokens().text, fontSize: 11, fontFamily: FONT_MONO }}>{p()}</Text>}
+            </Each>
+          </View>
+        </If>
+        <If when={data()?.error}>
+          <Text testID="data-migration-error" style={{ color: tokens().danger, fontSize: 11 }}>
+            {data()?.error ?? ""}
+          </Text>
+        </If>
+      </View>
+    </ModalFrame>
+  );
+}
+
+function SafeEjectDialog() {
+  const data = () => {
+    const d = activeDialog();
+    return d?.kind === "safeEject" ? d : null;
+  };
+  const lockers = () => data()?.report?.lockers ?? [];
+  const closable = () => lockers().filter((l) => !l.protected);
+  const close = () => activeDialog.set(null);
+  return (
+    <ModalFrame
+      open={() => Boolean(data())}
+      title={() => tf("{drive} is in use", { drive: data()?.label ?? "" })}
+      icon="alert"
+      iconColor={() => tokens().amber}
+      width={520}
+      onClose={close}
+      footer={
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <ModalBtn label="Cancel" testID="safe-eject-cancel" onPress={close} />
+          <ModalBtn label="Refresh" testID="safe-eject-refresh" onPress={rescanDriveLockers} />
+          <If when={closable().length > 0}>
+            <ModalBtn
+              label={data()?.confirmForce ? "Confirm: End & Eject" : "End Processes & Eject"}
+              danger
+              testID="safe-eject-force"
+              tooltip="Ends the listed processes without asking them; unsaved work is lost"
+              onPress={() => releaseLockersAndEject(true)}
+            />
+          </If>
+          <ModalBtn
+            label={closable().length > 0 ? "Close Apps & Eject" : "Eject"}
+            primary
+            testID="safe-eject-release"
+            tooltip="Asks the apps to close (they may save first), then ejects"
+            onPress={() => releaseLockersAndEject(false)}
+          />
+        </View>
+      }
+    >
+      <View testID="safe-eject-dialog" style={{ padding: 14, gap: 10 }}>
+        <Text style={{ color: tokens().muted, fontSize: 12 }}>
+          {lockers().length > 0
+            ? tf("{n} program(s) hold files on this drive. Close them to eject safely.", { n: lockers().length })
+            : t("No program holds files on this drive now. Eject again.")}
+        </Text>
+        <If when={data()?.busy}>
+          <Text style={{ color: tokens().muted, fontSize: 11 }}>{t("Working...")}</Text>
+        </If>
+        <If when={data()?.error}>
+          <Text testID="safe-eject-error" style={{ color: tokens().danger, fontSize: 11 }}>
+            {data()?.error ?? ""}
+          </Text>
+        </If>
+        <If when={data()?.confirmForce}>
+          <Text testID="safe-eject-force-warning" style={{ color: tokens().danger, fontSize: 11, fontWeight: 600 }}>
+            {t("Ending processes discards their unsaved work. Press again to confirm.")}
+          </Text>
+        </If>
+        <Scroll style={{ maxHeight: 260 }} contentStyle={{ gap: 6 }}>
+          <Each of={lockers()} key={(l) => String(l.pid)}>
+            {(l) => (
+              <View
+                testID={`safe-eject-locker-${l().pid}`}
+                style={{
+                  padding: 8,
+                  gap: 3,
+                  borderRadius: uiRadius(5),
+                  borderWidth: 1,
+                  borderColor: tokens().border,
+                  backgroundColor: tokens().surface,
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Text style={{ flex: 1, color: tokens().text, fontSize: 12, fontWeight: 600 }}>
+                    {`${l().name} (${l().pid})`}
+                  </Text>
+                  <If when={l().protected}>
+                    <Text style={{ color: tokens().amber, fontSize: 10, fontWeight: 700 }}>
+                      {t("PROTECTED")}
+                    </Text>
+                  </If>
+                  <If when={l().runsFromVolume}>
+                    <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
+                      {t("RUNS FROM DRIVE")}
+                    </Text>
+                  </If>
+                </View>
+                <Each of={l().files} key={(f) => f}>
+                  {(f) => (
+                    <Text style={{ numberOfLines: 1, color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>
+                      {f()}
+                    </Text>
+                  )}
+                </Each>
+                <If when={l().fileCount > l().files.length}>
+                  <Text style={{ color: tokens().faint, fontSize: 11 }}>
+                    {tf("+{n} more", { n: l().fileCount - l().files.length })}
+                  </Text>
+                </If>
+              </View>
+            )}
+          </Each>
+        </Scroll>
+        <If when={(data()?.report?.uninspected ?? 0) > 0}>
+          <Text style={{ color: tokens().faint, fontSize: 11 }}>
+            {tf("{n} process(es) could not be inspected without administrator rights.", {
+              n: data()?.report?.uninspected ?? 0,
+            })}
+          </Text>
+        </If>
       </View>
     </ModalFrame>
   );
@@ -3140,6 +4446,11 @@ export function ToolDialogsLayer() {
       <OpenWithDialog />
       <DuplicateFinderDialog />
       <NewDockGroupDialog />
+      <RenameDockGroupDialog />
+      <RenamePairedHostDialog />
+      <DeleteDockGroupDialog />
+      <SafeEjectDialog />
+      <DataMigrationDialog />
       <ConfirmCloseBusyTabDialog />
     </View>
   );

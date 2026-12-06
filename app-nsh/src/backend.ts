@@ -60,6 +60,76 @@ export interface PreviewResult {
   message?: string;
 }
 
+export interface VolumeLockerDto {
+  pid: number;
+  name: string;
+  exePath?: string | null;
+  files: string[];
+  fileCount: number;
+  runsFromVolume: boolean;
+  protected: boolean;
+}
+
+export interface LockReportDto {
+  root: string;
+  lockers: VolumeLockerDto[];
+  uninspected: number;
+}
+
+/** `data.layout` (ADR 0078). */
+export interface DataLayoutDto {
+  mode: "portable" | "per-user";
+  reason: string;
+  configDir: string;
+  cacheDir: string;
+  exeDir: string;
+  legacyConfigDir: string;
+  legacyCacheDir: string;
+  legacyExists: boolean;
+  migration: { offered: boolean; completed: boolean; dismissed: boolean; lastRun?: string | null };
+  offerMigration: boolean;
+}
+
+/** `data.migrate`: what was copied, kept, replaced (backed up) or failed. */
+export interface DataMigrationReportDto {
+  copied: { rel: string; bytes: number }[];
+  skipped: { rel: string; reason: string }[];
+  failed: { rel: string; error: string }[];
+  replaced: string[];
+  bytes: number;
+  sources: string[];
+  target: string;
+  completed: boolean;
+}
+
+/** `clipboard.info` (ADR 0076 §5). */
+export interface ClipboardInfoDto {
+  sequence: number;
+  paths: string[];
+  effect: "copy" | "move";
+  hasVirtual: boolean;
+  virtualNames: string[];
+}
+
+/** `clipboard.materializeVirtual`: staged top-level paths in the bridge temp area. */
+export interface MaterializeReportDto {
+  stagingDir: string;
+  paths: string[];
+  skipped: string[];
+}
+
+/** `dnd.dragOut`: what the drop target accepted. */
+export interface DragOutOutcomeDto {
+  effect: "none" | "copy" | "link" | "move";
+  started: boolean;
+}
+
+export interface EjectOutcomeDto {
+  ejected: boolean;
+  message: string;
+  lockers?: LockReportDto | null;
+}
+
 export interface ConflictItemDto {
   name: string;
   sourcePath: string;
@@ -371,6 +441,37 @@ export interface TailcatShareDto {
   dir: string;
   readWrite: boolean;
   running?: boolean;
+  /** Saved key: the same address on every Start (until "New address"). */
+  stable?: boolean;
+  /** Client nodekeys allowed to connect; empty = anyone with the address. */
+  allow?: string[];
+  /** DERP relay region baked into the share's key. */
+  region?: TailcatRegionDto | null;
+  /** Unix seconds. */
+  startedAt?: number;
+}
+
+export interface TailcatRegionDto {
+  code: string;
+  name: string;
+}
+
+/** Path of a tailcat forward, from its magicsock log (ADR 0063 addendum). */
+export interface TailcatTransportDto {
+  kind: "direct" | "derp" | "unknown";
+  region: TailcatRegionDto | null;
+  /** Direct UDP path, when there is one. */
+  path: string | null;
+  /** The "direct" path is in the TUN fake-IP range: it goes through a proxy. */
+  proxied?: boolean;
+}
+
+/** Read-only network hints (the app never reads or writes proxy configuration). */
+export interface TailcatDiagnosticsDto {
+  /** Proxy environment variable names set for the app (removed for tailcat). */
+  proxyEnv: string[];
+  /** An up adapter in 198.18.0.0/15: traffic appears to go through a TUN proxy. */
+  tunProxy: boolean;
 }
 
 export interface TailcatPeerDto {
@@ -378,6 +479,17 @@ export interface TailcatPeerDto {
   port: number;
   url: string;
   running?: boolean;
+  transport?: TailcatTransportDto;
+  /** Time until the peer's SSH banner (a cold DERP dial: 13–21 s). */
+  dialMs?: number;
+  startedAt?: number;
+}
+
+/** Share preflight: a root holding the app's keys is refused; key-like files warn. */
+export interface TailcatShareCheckDto {
+  blocked: string | null;
+  keyFiles: string[];
+  truncated: boolean;
 }
 
 export interface TailcatStatusDto {
@@ -385,6 +497,141 @@ export interface TailcatStatusDto {
   path: string | null;
   searched: string[];
   sessions: { shares: TailcatShareDto[]; peers: TailcatPeerDto[] };
+  /** With a `dir` param: that folder has a saved stable-address key. */
+  stableKey?: boolean;
+  /** Relay region nearest this PC (from its time zone). */
+  suggestedRegion?: string;
+  diagnostics?: TailcatDiagnosticsDto;
+}
+
+// --- OwlPeer (ADR 0079) ---
+
+export interface PeerAuthorizedDto {
+  pub: string;
+  name: string;
+  /** Unix seconds. */
+  addedAt: number;
+}
+
+export type PeerRelayState =
+  | "off"
+  | "standby"
+  | "connecting"
+  | "online"
+  /** Same relay room as the online endpoint: reachable without a second registration. */
+  | "shared"
+  | "unreachable"
+  /** The relay needs this PC's token (missing or rejected); no retry until it changes. */
+  | "tokenRequired"
+  /** Host summary only: no relay configured on this PC. */
+  | "notConfigured"
+  | "error";
+
+/** A relay this PC uses. The token is local: never in an offer. */
+export interface PeerRelayEntry {
+  url: string;
+  token: string;
+}
+
+/** One configured relay endpoint (failover order). */
+export interface PeerRelayEndpointDto {
+  url: string;
+  state: PeerRelayState;
+  error: string | null;
+  lastError: string | null;
+  lastErrorAt: number | null;
+  onlineSince: number | null;
+  /** `host:port (source)` when tunnelled through an HTTP proxy. */
+  viaProxy: string | null;
+  failures: number;
+  /** Clients that can reach this URL reach the host (online or shared). */
+  reachable?: boolean;
+  /** For "shared": the endpoint whose registration this one reaches. */
+  sharedWith?: string | null;
+  checkedAt?: number | null;
+}
+
+/** Windows Firewall verdict for the direct listener. */
+export type PeerFirewallState = "allowed" | "blocked" | "unknown";
+
+export interface PeerRelayProbeDto {
+  url: string;
+  ok: boolean;
+  stage: string;
+  error: string | null;
+  ms: number;
+  viaProxy?: string | null;
+  unreachable?: boolean;
+  /** blocked = this network cannot reach it; notRelay = answers, but no relay deployed there. */
+  verdict?:
+    | "reachable"
+    | "blocked"
+    | "notRelay"
+    | "tokenRequired"
+    | "tokenRejected"
+    | "notConfigured"
+    | "error";
+  hasToken?: boolean;
+}
+
+export interface PeerHostStatusDto {
+  running: boolean;
+  hostId: string;
+  publicKey: string;
+  name: string;
+  port: number | null;
+  /** `ip:port` endpoints. */
+  directAddrs: string[];
+  /** Endpoint in use (or the first configured). */
+  relayUrl: string;
+  relayUrls?: string[];
+  relayEnabled: boolean;
+  relayState: PeerRelayState;
+  /** Current problem when not online. */
+  relayError: string | null;
+  /** Most recent failure, kept after recovery. */
+  relayLastError?: string | null;
+  relayLastErrorAt?: number | null;
+  relays?: PeerRelayEndpointDto[];
+  relayProxy?: { enabled: boolean; system: string | null; env: string | null; pac: string | null };
+  firewall?: PeerFirewallState;
+  firewallDetail?: string;
+  firewallChecking?: boolean;
+  firewallProgram?: string;
+  autoStart: boolean;
+  shareRoot: string | null;
+  authorized: PeerAuthorizedDto[];
+  activeSessions: number;
+}
+
+export interface PeerOfferDto {
+  uri: string;
+  expiresAt: number;
+}
+
+export type PeerLinkStatus = "direct" | "relay" | "offline";
+
+export interface PeerPairedHostDto {
+  hostId: string;
+  name: string;
+  pub: string;
+  direct: string[];
+  relay: string;
+  relays?: string[];
+  addedAt: number;
+  status: PeerLinkStatus;
+  via: string | null;
+  lastError: string | null;
+}
+
+export interface PeerHostStartParams {
+  port?: number;
+  relayUrl?: string;
+  relayUrls?: string[];
+  relays?: PeerRelayEntry[];
+  useSystemProxy?: boolean;
+  relay?: boolean;
+  shareRoot?: string | null;
 }
 
 export interface TaskUpdateDto {
@@ -1006,6 +1253,21 @@ export class OwlBackendClient {
     return this.call<{ opened: boolean; path: string }>("config.openDir");
   }
 
+  /** Portable vs per-user data layout and the one-time migration offer (ADR 0078). */
+  dataLayout() {
+    return this.call<DataLayoutDto>("data.layout");
+  }
+
+  /** Copy-first migration of per-user data into portable `Data\` (bridge-side writes). */
+  migrateData(includeCaches: boolean) {
+    return this.call<DataMigrationReportDto>("data.migrate", { includeCaches });
+  }
+
+  /** Never offer the migration again (Settings can still run it). */
+  dismissDataMigration() {
+    return this.call<{ ok: boolean }>("data.dismissMigration");
+  }
+
   openKeymap(reveal = false) {
     return this.call<{ opened: boolean; path: string }>("config.openKeymap", {
       reveal,
@@ -1231,12 +1493,42 @@ export class OwlBackendClient {
     return this.call("shell.openTerminal", { dir, kind });
   }
 
+  /** Lock-aware eject (ADR 0075 §7): an in-use volume returns its lockers instead. */
   ejectDrive(path: string) {
-    return this.call("shell.ejectDrive", { path });
+    return this.call<EjectOutcomeDto>("shell.ejectDrive", { path });
   }
 
-  setClipboardFiles(paths: string[]) {
-    return this.call("clipboard.setFiles", { paths });
+  driveLockers(path: string) {
+    return this.call<LockReportDto>("drive.lockers", { path });
+  }
+
+  /** Graceful close (Restart Manager); `force` ends processes and needs `confirmed`. */
+  releaseDriveLockers(pids: number[], force: boolean, confirmed: boolean) {
+    return this.call<{ closed: number[]; failed: [number, string][] }>("drive.releaseLockers", {
+      pids,
+      force,
+      confirmed,
+    });
+  }
+
+  /** CF_HDROP + `Preferred DropEffect` (Cut = move); resolves the clipboard sequence after the write (ADR 0076). */
+  setClipboardFiles(paths: string[], effect: "copy" | "move" = "copy") {
+    return this.call<{ ok: boolean; sequence?: number }>("clipboard.setFiles", { paths, effect });
+  }
+
+  /** System clipboard snapshot: sequence number, CF_HDROP paths, drop effect and virtual files. */
+  clipboardInfo() {
+    return this.call<ClipboardInfoDto>("clipboard.info");
+  }
+
+  /** Stage virtual clipboard files (FileGroupDescriptorW/FileContents) in the bridge's temp area. */
+  materializeVirtualClipboard() {
+    return this.call<MaterializeReportDto>("clipboard.materializeVirtual");
+  }
+
+  /** Hand a drag that left the window to Windows (`DoDragDrop`, COPY|LINK only) on the OLE STA broker. */
+  dragOut(paths: string[]) {
+    return this.call<DragOutOutcomeDto>("dnd.dragOut", { paths });
   }
 
   getClipboardFiles() {
@@ -1247,11 +1539,30 @@ export class OwlBackendClient {
     return this.call("clipboard.setText", { text });
   }
 
+  /** Native "Choose Folder" dialog; `path` is absolute, null on Cancel. */
+  shellPickFolder(initial?: string, title?: string) {
+    return this.call<{ path: string | null }>("shell.pickFolder", { initial, title });
+  }
+
+  /**
+   * Arms the one-shot startup transition guard (ADR 0073): the window's
+   * startup maximize runs without DWM's second (maximize) animation. Only
+   * meaningful in-process, where the bridge shares the window's process.
+   */
+  armStartupWindowGuard() {
+    return this.call<{ status: string }>("window.armStartupGuard", {});
+  }
+
   applyWindowIcon(icoPath: string, titleContains = "OwlCommander") {
     return this.call<{ matched: number }>("window.applyIcon", {
       icoPath,
       titleContains,
     });
+  }
+
+  /** Whether the OS pointer currently sits over another application's window above us. */
+  cursorOverOtherWindow() {
+    return this.call<{ overOther: boolean }>("window.cursorOverOther", {});
   }
 
   testRemote(params: RemoteConnectParams) {
@@ -1271,12 +1582,40 @@ export class OwlBackendClient {
     );
   }
 
-  tailcatStatus() {
-    return this.call<TailcatStatusDto>("tailcat.status");
+  tailcatStatus(dir?: string) {
+    return this.call<TailcatStatusDto>("tailcat.status", dir ? { dir } : {});
   }
 
-  tailcatShareStart(dir: string, readWrite: boolean) {
-    return this.call<TailcatShareDto>("tailcat.share_start", { dir, readWrite });
+  /** Read-only unless `readWrite`; `allow` = client nodekeys (empty = anyone with the address). */
+  /** `region`: nyc|sfo|fra|tok, or "auto" (tailcat's own pick) — for a new key only. */
+  tailcatShareStart(
+    dir: string,
+    readWrite: boolean,
+    stable = false,
+    allow: string[] = [],
+    region = "auto",
+  ) {
+    return this.call<TailcatShareDto>("tailcat.share_start", {
+      dir,
+      readWrite,
+      stable,
+      allow,
+      region,
+    });
+  }
+
+  tailcatShareCheck(dir: string) {
+    return this.call<TailcatShareCheckDto>("tailcat.share_check", { dir });
+  }
+
+  /** This PC's tailcat client key (public part), created on first use. */
+  tailcatClientKey() {
+    return this.call<{ publicKey: string }>("tailcat.client_key");
+  }
+
+  /** Forget `dir`'s saved stable-address key (refused while that share runs). */
+  tailcatShareNewAddress(dir: string) {
+    return this.call<{ rotated: boolean }>("tailcat.share_new_address", { dir });
   }
 
   tailcatShareStop(id: number) {
@@ -1289,6 +1628,87 @@ export class OwlBackendClient {
 
   tailcatDisconnect(id: number) {
     return this.call<{ disconnected: boolean }>("tailcat.disconnect", { id });
+  }
+
+  peerHostStatus() {
+    return this.call<PeerHostStatusDto>("peer.host.status");
+  }
+
+  peerHostStart(params: PeerHostStartParams = {}) {
+    return this.call<PeerHostStatusDto>("peer.host.start", params);
+  }
+
+  peerHostStop() {
+    return this.call<PeerHostStatusDto>("peer.host.stop");
+  }
+
+  peerHostOffer(name?: string) {
+    return this.call<PeerOfferDto>("peer.host.offer", name ? { name } : {});
+  }
+
+  peerHostRevoke(pub: string) {
+    return this.call<{ revoked: boolean }>("peer.host.revoke", { pub });
+  }
+
+  peerHostAutostart(enabled: boolean) {
+    return this.call<{ autoStart: boolean }>("peer.host.autostart", { enabled });
+  }
+
+  peerFirewallCheck() {
+    return this.call<PeerHostStatusDto>("peer.firewall.check");
+  }
+
+  /** Shows the UAC prompt; only from an explicit click. */
+  peerFirewallAllow() {
+    return this.call<PeerHostStatusDto>("peer.firewall.allow");
+  }
+
+  peerRelayProbe(
+    params: { hostId?: string; relayUrl?: string; relayUrls?: string[]; relays?: PeerRelayEntry[] } = {},
+  ) {
+    return this.call<{ results: PeerRelayProbeDto[] }>("peer.relay.probe", params);
+  }
+
+  peerRelayConfig(params: {
+    useSystemProxy?: boolean;
+    relayUrl?: string;
+    relayUrls?: string[];
+    relays?: PeerRelayEntry[];
+  }) {
+    return this.call<{
+      relayUrls: string[];
+      relays: { url: string; hasToken: boolean }[];
+      useSystemProxy: boolean;
+    }>(
+      "peer.relay.config",
+      params,
+    );
+  }
+
+  peerPairedList() {
+    return this.call<PeerPairedHostDto[]>("peer.paired.list");
+  }
+
+  peerPair(offer: string) {
+    return this.call<PeerPairedHostDto>("peer.paired.pair", { offer });
+  }
+
+  peerConnect(hostId: string) {
+    return this.call<PeerPairedHostDto & { url: string }>("peer.paired.connect", {
+      hostId,
+    });
+  }
+
+  peerDisconnect(hostId: string) {
+    return this.call<{ disconnected: boolean }>("peer.paired.disconnect", { hostId });
+  }
+
+  peerRemove(hostId: string) {
+    return this.call<{ removed: boolean }>("peer.paired.remove", { hostId });
+  }
+
+  peerRename(hostId: string, name: string) {
+    return this.call<PeerPairedHostDto>("peer.paired.rename", { hostId, name });
   }
 
   listRemoteBookmarks() {

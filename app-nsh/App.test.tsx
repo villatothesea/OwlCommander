@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { DOUBLE_CLICK_WAIT_MS } from "./src/inputSelection";
 import {
   candidateBridgePaths,
   IN_PROCESS_BRIDGE_PATH,
@@ -94,6 +95,8 @@ import {
   diskScanTimingLine,
   elevationStatus as elevationStatusSig,
   shouldAutoElevate,
+  shouldArmStartupGuard,
+  activeDialog,
   graftDiskScanChildren,
   middleTruncatePath,
   searchProgressView,
@@ -371,7 +374,7 @@ test("renders OwlCommander layout with the unified LeftDock (Places + file + app
 
   await app.press("About");
   const aboutTexts = app.texts();
-  expect(aboutTexts.some((t) => t.includes("Version 0.2.01"))).toBe(true);
+  expect(aboutTexts.some((t) => t.includes("Version 0.2.02"))).toBe(true);
   expect(aboutTexts).toContain("Open Data Folder");
   expect(aboutTexts).toContain("Copy Diagnostics");
   expect(aboutTexts).toContain("Import Legacy Config");
@@ -1147,6 +1150,10 @@ test("fixes Settings Corner style toggle, widened date columns, right-click high
   await app.submit("id:tab-rename-input-ws-1");
   expect(app.shows("id:tab-rename-input-ws-1")).toBe(false);
   expect(app.texts()).toContain("Workspace Alpha");
+
+  // Adding a new pane must not overwrite a manually renamed workspace tab title.
+  await app.press("Add Pane");
+  expect(app.shows("id:workspace-tab-ws-1 >> text:Workspace Alpha")).toBe(true);
 });
 
 test("supports single Preview header, inline file/folder stem rename, system menu wiring, and Base Surface vs Accent separation with QuairMatrix ColorPalette", async () => {
@@ -1319,6 +1326,8 @@ test("unified LeftDock: 36px header without tabs, inset borderless-dock section 
   for (const sec of ["pinned", "locations", "drives", "remote"]) {
     expect(app.accessibility(`id:leftdock-${sec}-header`)?.value).toBe("expanded");
     await app.press(`id:leftdock-${sec}-header`);
+    // Renamable (free-group) headers wait out the double-click window first.
+    await app.wait(DOUBLE_CLICK_WAIT_MS + 40);
     expect(app.accessibility(`id:leftdock-${sec}-header`)?.value).toBe("collapsed");
   }
   expect(app.shows("id:leftdock-pinned-body")).toBe(false);
@@ -1327,6 +1336,7 @@ test("unified LeftDock: 36px header without tabs, inset borderless-dock section 
   expect(collapsedPinned.height).toBeLessThan(pinnedCard.height);
   for (const sec of ["pinned", "locations", "drives", "remote"]) {
     await app.press(`id:leftdock-${sec}-header`);
+    await app.wait(DOUBLE_CLICK_WAIT_MS + 40);
     expect(app.accessibility(`id:leftdock-${sec}-header`)?.value).toBe("expanded");
   }
   expect(app.shows("id:leftdock-pinned-body")).toBe(true);
@@ -1341,15 +1351,21 @@ test("unified LeftDock: 36px header without tabs, inset borderless-dock section 
   expect(app.accessibility("id:rail-icon-PROJECT CONFIGS")?.value).toBeDefined();
   expect(app.accessibility("id:rail-header-PROJECT CONFIGS")?.value).toBe("expanded");
   await app.press("id:rail-header-PROJECT CONFIGS");
+  await app.wait(DOUBLE_CLICK_WAIT_MS + 40); // a renamable header waits out a possible double-click
   expect(app.accessibility("id:rail-header-PROJECT CONFIGS")?.value).toBe("collapsed");
+  await app.wait(600); // past the double-click interval: the next press is a new single click
   await app.press("id:rail-header-PROJECT CONFIGS");
+  await app.wait(DOUBLE_CLICK_WAIT_MS + 40);
   expect(app.accessibility("id:rail-header-PROJECT CONFIGS")?.value).toBe("expanded");
 
   expect(app.shows("id:rail-icon-UTILITIES")).toBe(true);
   expect(app.accessibility("id:rail-icon-UTILITIES")?.value).toBeDefined();
   await app.press("id:rail-header-UTILITIES");
+  await app.wait(DOUBLE_CLICK_WAIT_MS + 40); // a renamable header waits out a possible double-click
   expect(app.accessibility("id:rail-header-UTILITIES")?.value).toBe("collapsed");
+  await app.wait(600); // past the double-click interval: the next press is a new single click
   await app.press("id:rail-header-UTILITIES");
+  await app.wait(DOUBLE_CLICK_WAIT_MS + 40);
   expect(app.accessibility("id:rail-header-UTILITIES")?.value).toBe("expanded");
 
   // 3b. Header "collapse all" folds every block (Places and groups) and restores them
@@ -1385,17 +1401,25 @@ test("unified LeftDock: 36px header without tabs, inset borderless-dock section 
 test("LeftDock block order: default, migration of pre-0065 settings, move and drop-slot helpers", () => {
   // Default: Places sections, then file groups, then app groups.
   expect(defaultDockOrder(["a", "b"], ["x"])).toEqual([
-    "pinned", "locations", "drives", "remote", "file:a", "file:b", "apps:x",
+    "locations", "drives", "removable", "remote", "file:a", "file:b", "apps:x",
+  ]);
+  // ADR 0075: the "Pinned" free group (the former PINNED block) keeps the top spot.
+  expect(defaultDockOrder(["fg-pinned", "a"], ["x"])).toEqual([
+    "file:fg-pinned", "locations", "drives", "removable", "remote", "file:a", "apps:x",
+  ]);
+  // Saved pre-0075 orders map the legacy "pinned" block onto that group.
+  expect(resolveDockOrder(["drives", "pinned", "locations"], ["fg-pinned", "a"], [])).toEqual([
+    "drives", "removable", "remote", "file:a", "file:fg-pinned", "locations",
   ]);
   // Pre-0065 settings have no order at all -> defaults.
   expect(resolveDockOrder(undefined, ["a"], ["x"])).toEqual(defaultDockOrder(["a"], ["x"]));
   // Saved order wins; unknown / duplicate ids drop; missing blocks follow their default predecessor.
   expect(resolveDockOrder(["apps:x", "drives", "ghost", "drives"], ["a", "b"], ["x"])).toEqual([
-    "pinned", "locations", "apps:x", "drives", "remote", "file:a", "file:b",
+    "locations", "apps:x", "drives", "removable", "remote", "file:a", "file:b",
   ]);
   // A new file group lands right below the last file group, even after app groups were moved up.
   expect(resolveDockOrder(["apps:x", "file:a", "pinned", "locations", "drives", "remote"], ["a", "n"], ["x"])).toEqual([
-    "apps:x", "file:a", "file:n", "pinned", "locations", "drives", "remote",
+    "apps:x", "file:a", "file:n", "locations", "drives", "removable", "remote",
   ]);
 
   // moveDockBlock: slots are counted with the block still in place (as the drop line shows them).
@@ -1472,7 +1496,7 @@ test("unified LeftDock shows Places, file and app groups together on one right-e
 
   // Places sections, file groups and app groups are all blocks of the same scroll.
   const blocks = String(app.accessibility("id:left-dock-blocks")?.value).split(",");
-  expect(blocks.slice(0, 4)).toEqual(["pinned", "locations", "drives", "remote"]);
+  expect(blocks.slice(0, 5)).toEqual(["file:fg-pinned", "locations", "drives", "removable", "remote"]);
   expect(blocks).toContain("file:fg-cfg");
   expect(blocks).toContain("apps:grp-dev");
   expect(blocks.indexOf("file:fg-cfg")).toBeLessThan(blocks.indexOf("apps:grp-dev"));
@@ -1514,28 +1538,28 @@ test("unified LeftDock shows Places, file and app groups together on one right-e
 test("LeftDock blocks drag up/down by their header with a drop line, and the order sticks", async () => {
   const app = await open("./App.tsx", { width: 1440, height: 1200, platform: "windows" });
   const order = () => String(app.accessibility("id:left-dock-blocks")?.value).split(",");
-  expect(order().slice(0, 4)).toEqual(["pinned", "locations", "drives", "remote"]);
+  expect(order().slice(0, 4)).toEqual(["file:fg-pinned", "locations", "drives", "removable"]);
 
   // A < 4px wiggle stays a click (toggles collapse): no drag, no reorder.
   await app.drag("id:leftdock-drives-header", { x: 0, y: 2 }, { hold: 20 });
-  expect(order().slice(0, 4)).toEqual(["pinned", "locations", "drives", "remote"]);
-  expect(app.shows("id:leftdock-drop-top-pinned")).toBe(false);
+  expect(order().slice(0, 4)).toEqual(["file:fg-pinned", "locations", "drives", "removable"]);
+  expect(app.shows("id:leftdock-drop-top-file:fg-pinned")).toBe(false);
   if (app.accessibility("id:leftdock-drives-header")?.value === "collapsed") {
     await app.press("id:leftdock-drives-header");
   }
   expect(app.accessibility("id:leftdock-drives-header")?.value).toBe("expanded");
 
   // Drag DRIVES above PINNED: the block follows the pointer and an accent line marks the slot.
-  const pinnedBox = app.layout("id:leftdock-block-pinned")!;
+  const pinnedBox = app.layout("id:leftdock-block-file:fg-pinned")!;
   const drivesBox = app.layout("id:leftdock-block-drives")!;
   const up = -Math.round(drivesBox.y - pinnedBox.y + 10);
   await app.dragAndHold("id:leftdock-drives-header", { x: 0, y: up }, { hold: 20 });
   expect(app.accessibility("id:leftdock-block-drives")?.value).toBe("dragging");
-  expect(app.shows("id:leftdock-drop-top-pinned")).toBe(true);
+  expect(app.shows("id:leftdock-drop-top-file:fg-pinned")).toBe(true);
   await app.drop();
-  expect(app.shows("id:leftdock-drop-top-pinned")).toBe(false);
+  expect(app.shows("id:leftdock-drop-top-file:fg-pinned")).toBe(false);
   expect(app.accessibility("id:leftdock-block-drives")?.value).toBe("idle");
-  expect(order().slice(0, 4)).toEqual(["drives", "pinned", "locations", "remote"]);
+  expect(order().slice(0, 4)).toEqual(["drives", "file:fg-pinned", "locations", "removable"]);
   expect(app.layout("id:leftdock-drives-section")!.y).toBeLessThan(app.layout("id:leftdock-pinned-section")!.y);
   // The drag release did not toggle the section.
   expect(app.accessibility("id:leftdock-drives-header")?.value).toBe("expanded");
@@ -1550,11 +1574,11 @@ test("LeftDock blocks drag up/down by their header with a drop line, and the ord
   // And down: PINNED to the bottom (drop line under the last block).
   const lastId = order()[order().length - 1];
   const lastBox = app.layout(`id:leftdock-block-${lastId}`)!;
-  const pinBox = app.layout("id:leftdock-block-pinned")!;
+  const pinBox = app.layout("id:leftdock-block-file:fg-pinned")!;
   await app.dragAndHold("id:leftdock-pinned-header", { x: 0, y: Math.round(lastBox.y + lastBox.height - pinBox.y) }, { hold: 20 });
   expect(app.shows(`id:leftdock-drop-bottom-${lastId}`)).toBe(true);
   await app.drop();
-  expect(order()[order().length - 1]).toBe("pinned");
+  expect(order()[order().length - 1]).toBe("file:fg-pinned");
   // A plain click still collapses (the drag guard expired).
   await app.press("id:leftdock-remote-header");
   expect(app.accessibility("id:leftdock-remote-header")?.value).toBe("collapsed");
@@ -1565,29 +1589,29 @@ test("context menus add files, programs and folders to the unified LeftDock grou
   const app = await open("./App.tsx", { width: 1440, height: 1200, platform: "windows" });
   const count = (hdr: string) => String(app.accessibility(`id:${hdr}-count`)?.value);
 
-  // File -> topmost file group (PROJECT CONFIGS), with the old File/Apps-tab wording gone.
+  // ADR 0075: one cascading "Add to Quick Access" submenu lists every free group.
   expect(count("rail-header-PROJECT CONFIGS")).toBe("3");
   await app.rightClick("id:center-panes-container >> text:Cargo.lock");
-  expect(app.texts()).toContain("Add to Quick Access Files");
+  expect(app.texts()).toContain("Add to Quick Access");
   expect(app.texts()).not.toContain("Send to File Dock");
-  expect(app.texts()).not.toContain("Send to Apps Dock");
-  // Not a program: no app-group entry.
-  expect(app.texts()).not.toContain("Add to Quick Access Apps");
-  await app.press("Add to Quick Access Files");
+  expect(app.texts()).not.toContain("Add to Quick Access Files");
+  await app.press("id:ctx-add-to-quick-access");
+  for (const g of ["file:fg-pinned", "file:fg-cfg", "file:fg-src", "apps:grp-dev"]) {
+    expect(app.shows(`id:ctx-add-to-group-${g}`)).toBe(true);
+  }
+  await app.press("id:ctx-add-to-group-file:fg-cfg");
   expect(count("rail-header-PROJECT CONFIGS")).toBe("4");
   expect(app.shows("id:rail-body-PROJECT CONFIGS >> text:Cargo.lock")).toBe(true);
   // Adding it again is a no-op (toast only).
   await app.rightClick("id:center-panes-container >> text:Cargo.lock");
-  await app.press("Add to Quick Access Files");
+  await app.press("id:ctx-add-to-quick-access");
+  await app.press("id:ctx-add-to-group-file:fg-cfg");
   expect(count("rail-header-PROJECT CONFIGS")).toBe("4");
 
-  // "Topmost" follows the user's order: move KEY SOURCES above PROJECT CONFIGS, then add.
-  const cfgBox = app.layout("id:leftdock-block-file:fg-cfg")!;
-  const srcBox = app.layout("id:leftdock-block-file:fg-src")!;
-  await app.drag("id:rail-header-KEY SOURCES", { x: 0, y: -Math.round(srcBox.y - cfgBox.y + 10) }, { hold: 20 });
-  expect(count("rail-header-KEY SOURCES")).toBe("3");
+  // The exact group is the user's pick, whatever the order: a file into KEY SOURCES.
   await app.rightClick("id:center-panes-container >> text:UPSTREAM_LOCK.json");
-  await app.press("Add to Quick Access Files");
+  await app.press("id:ctx-add-to-quick-access");
+  await app.press("id:ctx-add-to-group-file:fg-src");
   expect(count("rail-header-KEY SOURCES")).toBe("4");
 
   // Group header menu: add the selected file to that specific group.
@@ -1597,18 +1621,20 @@ test("context menus add files, programs and folders to the unified LeftDock grou
   await app.press("Add Selected File Here");
   expect(count("rail-header-RELEASES & DOCS")).toBe("3");
 
-  // Folder -> pinned (PINNED section).
+  // A folder can go to any group too — here the Pinned group (the former PINNED block).
   const pinnedBefore = Number(count("leftdock-pinned-header"));
   await app.rightClick("id:center-panes-container >> text:scripts");
   expect(app.texts()).not.toContain("Pin to Places");
-  await app.press("Pin to Quick Access");
+  await app.press("id:ctx-add-to-quick-access");
+  await app.press("id:ctx-add-to-group-file:fg-pinned");
   expect(Number(count("leftdock-pinned-header"))).toBe(pinnedBefore + 1);
 
-  // Program / shortcut -> topmost app group (UTILITIES).
+  // Program / shortcut -> an app group (UTILITIES).
   expect(count("rail-header-UTILITIES")).toBe("3");
   await app.press("id:leftdock-place-loc-desktop");
   await app.rightClick("id:center-panes-container >> text:OwlCommander.lnk");
-  await app.press("Add to Quick Access Apps");
+  await app.press("id:ctx-add-to-quick-access");
+  await app.press("id:ctx-add-to-group-apps:grp-dev");
   expect(count("rail-header-UTILITIES")).toBe("4");
   expect(app.shows("id:rail-body-UTILITIES >> text:OwlCommander")).toBe(true);
 });
@@ -1778,14 +1804,14 @@ test("eliminates pane flash on active/switched tab click, centers PathBar pills/
   expect(clampTooltipDelayMs(Number.NaN)).toBe(500);
 });
 
-test("lays out Theme Palette Surface Tone buttons in a non-overlapping 2x2 grid, bumps version to 0.2.01, and wires self-update UI", async () => {
-  expect(APP_VERSION).toBe("0.2.01");
+test("lays out Theme Palette Surface Tone buttons in a non-overlapping 2x2 grid, bumps version to 0.2.02, and wires self-update UI", async () => {
+  expect(APP_VERSION).toBe("0.2.02");
   const mockCheck = await checkForUpdates(false);
   expect(mockCheck).not.toBeNull();
-  expect(mockCheck!.currentVersion).toBe("0.2.01");
+  expect(mockCheck!.currentVersion).toBe("0.2.02");
   expect(mockCheck!.installerUrl).toContain("OwlCommander-setup.exe");
   expect(mockCheck!.portableZipUrl).toContain("OwlCommander-portable.zip");
-  expect(updateInfo()?.latestVersion).toBe("0.2.01");
+  expect(updateInfo()?.latestVersion).toBe("0.2.02");
 
   const app = await open("./App.tsx", {
     width: 1440,
@@ -1824,12 +1850,12 @@ test("lays out Theme Palette Surface Tone buttons in a non-overlapping 2x2 grid,
   expect(bDefault.y + bDefault.height).toBeLessThan(bSoft.y);
   await app.keyboard.press("Escape");
 
-  // 2. Settings -> About displays 0.2.01 and real Check for Updates flow
+  // 2. Settings -> About displays 0.2.02 and real Check for Updates flow
   await app.press("id:titlebar-owl-button");
-  expect(app.texts().some((txt) => txt.includes("Version 0.2.01"))).toBe(true);
+  expect(app.texts().some((txt) => txt.includes("Version 0.2.02"))).toBe(true);
   await app.press("id:settings-check-updates-btn");
   expect(app.shows("id:settings-update-status-text")).toBe(true);
-  expect(app.texts().some((txt) => txt.includes("0.2.01 is up to date"))).toBe(true);
+  expect(app.texts().some((txt) => txt.includes("0.2.02 is up to date"))).toBe(true);
   await app.keyboard.press("Escape");
 });
 
@@ -1943,7 +1969,7 @@ test("reliably toggles Quick Look via Space after pointer-clicking different fil
 
 test("v0.2.01 batch 1: unified 5px radius, invariant workspace tab widths, compact multi-pane columns, icon fallback, and command wiring matrix", async () => {
   // 1. Version
-  expect(APP_VERSION).toBe("0.2.01");
+  expect(APP_VERSION).toBe("0.2.02");
 
   // 2. Unified radius helper: Rounded -> 5px everywhere, Square -> 0px
   roundedCorners.set(true);
@@ -2216,7 +2242,7 @@ function makeMockNativeBridge(opts: { startOk?: boolean; pingOk?: boolean; refus
           emit(
             opts.pingOk === false
               ? { id: req.id, ok: false, error: "not ready" }
-              : { id: req.id, ok: true, result: { version: "0.2.01", pid: 1, cwd: "C:\Users\demo" } },
+              : { id: req.id, ok: true, result: { version: "0.2.02", pid: 1, cwd: "C:\Users\demo" } },
           );
         } else if (req.method === "fs.list") {
           emit({
@@ -2302,7 +2328,7 @@ test("in-process owl-native transport: connects before spawning, round-trips cal
   expect(typeof mock.log.sent[0].id).toBe("number");
 
   const pong = await client.ping();
-  expect(pong.version).toBe("0.2.01");
+  expect(pong.version).toBe("0.2.02");
   const listing = await client.listDir("C:\Users\demo");
   expect(listing.path).toBe("C:\Users\demo");
   expect(listing.entries.map((e: { name: string }) => e.name)).toEqual(["a.txt"]);
@@ -3457,7 +3483,7 @@ test("sidebar is titled Quick Access (no developer 'LeftDock' wording) in every 
   expect(texts).toContain("Quick Access");
   expect(texts.some((tx: string) => tx.includes("LeftDock"))).toBe(false);
   await app.rightClick("id:center-panes-container >> text:docs");
-  expect(app.texts()).toContain("Pin to Quick Access");
+  expect(app.texts()).toContain("Add to Quick Access");
   expect(app.texts().some((tx: string) => tx.includes("LeftDock"))).toBe(false);
 });
 
@@ -3815,4 +3841,20 @@ test("Disk Scanner Up from the scanned root moves one folder up in one click and
   expect(app.accessibility("id:treemap-camera-pane-1")?.description).toBe("exit:Projects");
   // No re-scan left running behind the kept map
   expect(app.shows("id:disk-scan-loading-overlay-pane-1")).toBe(false);
+});
+
+test("startup transition guard (ADR 0073) is armed only for the in-process single-exe bridge", () => {
+  // The guard hooks NSH's UI thread, so it must share the window's process.
+  expect(shouldArmStartupGuard("in-process")).toBe(true);
+  expect(shouldArmStartupGuard("subprocess")).toBe(false);
+  expect(shouldArmStartupGuard("mock")).toBe(false);
+});
+
+test("command palette: Peer Transfer (tailcat) opens the remote dialog on its Peer tab", () => {
+  expect(PALETTE_COMMAND_IDS).toContain("peer-transfer");
+  expect(runPaletteCommand("peer-transfer")).toBe(true);
+  expect(activeDialog()).toEqual({ kind: "remoteSftp", tab: "peer" });
+  expect(runPaletteCommand("remote-sftp")).toBe(true);
+  expect(activeDialog()).toEqual({ kind: "remoteSftp" });
+  activeDialog.set(null);
 });

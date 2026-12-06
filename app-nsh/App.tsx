@@ -9,6 +9,7 @@ import { FilePane } from "./src/components/FilePane";
 import { LeftDock } from "./src/components/LeftDock";
 import {
   CommandPaletteOverlay,
+  FileDragGhostOverlay,
   KeymapHelpOverlay,
   MultiSearchOverlay,
   NewItemOverlay,
@@ -41,6 +42,7 @@ import {
   bottomDockTab,
   commandPaletteOpen,
   copyOrCutSelection,
+  createFolderInline,
   cycleActivePane,
   endDrag,
   flushPersistSettings,
@@ -467,8 +469,7 @@ function OwlCommanderApp() {
     "mod+v": () => pasteToActivePane(),
     "mod+z": () => undoEdit(),
     "mod+y": () => redoEdit(),
-    "mod+shift+n": () =>
-      newItemModal.set({ kind: "folder", initialValue: "new-folder" }),
+    "mod+shift+n": () => createFolderInline(),
     "up": () => moveSelectionBy(-1),
     "down": () => moveSelectionBy(1),
     "left": () => treeHandleArrow("left"),
@@ -786,6 +787,7 @@ function OwlCommanderApp() {
       <NewItemOverlay />
       <ToolDialogsLayer />
       <CursorTooltipOverlay />
+      <FileDragGhostOverlay />
       <ToastLayer />
     </View>
   );

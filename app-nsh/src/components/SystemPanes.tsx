@@ -2,7 +2,7 @@
 // Manager (Tree / List) and Disk Scanner (Tree / Treemap / Split, $MFT). Every write (treemap recycle/delete) goes through
 // `deleteDiskScanNode` -> `backend.deleteItems` -> `ops.delete` (dispatcher).
 import { computed, createAnimatedValue, Easing, effect, List, Scroll, signal, Text, View } from "nsh";
-import { Input, Menu, MenuItem } from "nsh/base";
+import { ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { DiskScanNodeDto, DiskScanResultDto, ProcessDto } from "../backend";
 import type { DriveItem } from "../mockFs";
 import { ShellIcon, SvgIcon, type IconName } from "../icons";
@@ -60,6 +60,14 @@ import {
   revealProcessLocation,
   selectTaskProcess,
   setPaneViewMode,
+  addPaneRelative,
+  closePane,
+  currentPath,
+  equalizePanes,
+  getPaneState,
+  MAX_PANES,
+  paneCount,
+  PANE_VIEW_MODES,
   startDiskScan,
   taskSelectedPids,
   tokens,
@@ -415,6 +423,7 @@ export function SystemPane(props: { paneId: () => string }) {
           />
         </If>
         <ModeSegments paneId={props.paneId} />
+        <SystemPaneMenu paneId={props.paneId} />
       </View>
       <If
         when={paneViewMode(props.paneId()) === "tasks"}
@@ -423,6 +432,112 @@ export function SystemPane(props: { paneId: () => string }) {
         <TaskManagerView paneId={props.paneId} />
       </If>
     </View>
+  );
+}
+
+// --- Pane context menu (roadmap v0.2.02 item 5) ----------------------------
+
+function paneMenuItemStyle() {
+  return {
+    height: 28,
+    borderRadius: uiRadius(5),
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: 8,
+    paddingLeft: 8,
+    paddingRight: 8,
+    cursor: "pointer" as const,
+  };
+}
+
+/**
+ * The right-click pane menu of a Task Manager / Disk Scanner pane: switch the
+ * pane's module, split it, or close it — the same pane actions Files panes
+ * offer on their blank area. The trigger is the free space of the header.
+ */
+function SystemPaneMenu(props: { paneId: () => string }) {
+  const path = () => currentPath(getPaneState(props.paneId()));
+  const sep = () => (
+    <MenuSeparator
+      style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+    />
+  );
+  return (
+    <ContextMenu
+      popupStyle={{
+        width: 220,
+        padding: 4,
+        borderRadius: uiRadius(5),
+        backgroundColor: tokens().raised,
+        borderWidth: 1,
+        borderColor: tokens().borderStrong,
+        boxShadow: "0 12px 32px rgba(0,0,0,0.28)",
+        gap: 1,
+      }}
+      trigger={
+        <View
+          testID={`system-pane-menu-trigger-${props.paneId()}`}
+          style={{ flex: 1, alignSelf: "stretch", minWidth: 8 }}
+        />
+      }
+    >
+      <Each of={PANE_VIEW_MODES} key={(m) => m}>
+        {(mode) => (
+          <MenuItem
+            testID={`system-pane-menu-mode-${mode()}-${props.paneId()}`}
+            disabled={paneViewMode(props.paneId()) === mode()}
+            onSelect={() => setPaneViewMode(props.paneId(), mode())}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={paneMenuItemStyle()}
+          >
+            <SvgIcon name={MODE_META[mode()].icon} size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t(MODE_META[mode()].label)}
+            </Text>
+          </MenuItem>
+        )}
+      </Each>
+      {sep()}
+      <MenuItem
+        testID={`system-pane-menu-split-right-${props.paneId()}`}
+        disabled={paneCount() >= MAX_PANES}
+        onSelect={() => addPaneRelative("right", path(), props.paneId())}
+        hoverStyle={{ backgroundColor: tokens().hover }}
+        style={paneMenuItemStyle()}
+      >
+        <SvgIcon name="splitRight" size={15} color={tokens().blue} />
+        <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Add Pane Right")}</Text>
+      </MenuItem>
+      <MenuItem
+        disabled={paneCount() >= MAX_PANES}
+        onSelect={() => addPaneRelative("down", path(), props.paneId())}
+        hoverStyle={{ backgroundColor: tokens().hover }}
+        style={paneMenuItemStyle()}
+      >
+        <SvgIcon name="splitDown" size={15} color={tokens().blue} />
+        <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Add Pane Below")}</Text>
+      </MenuItem>
+      <MenuItem
+        onSelect={equalizePanes}
+        hoverStyle={{ backgroundColor: tokens().hover }}
+        style={paneMenuItemStyle()}
+      >
+        <SvgIcon name="layoutEqualize" size={15} color={tokens().iconFg} />
+        <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Equalize Panes")}</Text>
+      </MenuItem>
+      {sep()}
+      <MenuItem
+        testID={`system-pane-menu-close-${props.paneId()}`}
+        disabled={paneCount() <= 1}
+        destructive
+        onSelect={() => closePane(props.paneId())}
+        hoverStyle={{ backgroundColor: tokens().dangerSoft }}
+        style={paneMenuItemStyle()}
+      >
+        <SvgIcon name="paneClose" size={15} color={tokens().danger} />
+        <Text style={{ flex: 1, color: tokens().danger, fontSize: 12 }}>{t("Close Pane")}</Text>
+      </MenuItem>
+    </ContextMenu>
   );
 }
 

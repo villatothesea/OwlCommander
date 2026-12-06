@@ -15,6 +15,7 @@ import {
   activePaneId,
   activePaneState,
   activePreview,
+  backendLive,
   activeSansFont,
   activeSelectedEntry,
   cardSurfaceStyle,
@@ -72,6 +73,9 @@ export function PreviewPane() {
             >
               {(entry) => {
                 const fullEntryPath = () => entryFullPath(path(), entry());
+                /** Why the preview is reduced or missing (bridge `message`; mock fixture fallback). */
+                const previewMessage = () =>
+                  activePreview()?.message ?? (backendLive() ? undefined : entry().previewMessage);
                 return (
                   <View
                     testID="preview-cards"
@@ -301,6 +305,19 @@ export function PreviewPane() {
                                             : t("Press Space for Quick Look"))}
                                       </Text>
                                     </View>
+                                    <If when={Boolean(previewMessage())}>
+                                      <Text
+                                        testID="preview-message"
+                                        style={{
+                                          color: tokens().muted,
+                                          fontFamily: activeSansFont(),
+                                          fontSize: 11,
+                                          textAlign: "center",
+                                        }}
+                                      >
+                                        {previewMessage()}
+                                      </Text>
+                                    </If>
                                   </View>
                                 }
                               >
@@ -400,6 +417,19 @@ export function PreviewPane() {
                                   }}
                                 >
                                   {activePreview()!.dims!}
+                                </Text>
+                              </If>
+                              <If when={Boolean(previewMessage())}>
+                                <Text
+                                  testID="preview-message"
+                                  style={{
+                                    color: tokens().muted,
+                                    fontFamily: activeSansFont(),
+                                    fontSize: 11,
+                                    textAlign: "center",
+                                  }}
+                                >
+                                  {previewMessage()}
                                 </Text>
                               </If>
                             </View>

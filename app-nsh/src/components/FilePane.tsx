@@ -1,4 +1,5 @@
-import { Image, keymap, List, Overlay, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, Image, keymap, List, Overlay, PanResponder, Scroll, signal, Text, View, windowSize } from "nsh";
+import { measureView } from "../measureView";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import {
   ContextMenu,
@@ -8,6 +9,8 @@ import {
   MenuSeparator,
   Submenu,
 } from "nsh/base";
+import { backend } from "../backend";
+import { scheduleSelection, SETTLE_BLUR_MS } from "../inputSelection";
 import { EntryIcon, ShellIcon, SvgIcon } from "../icons";
 import { PaneModeMenu, SystemPane } from "./SystemPanes";
 import { t, tf } from "../lang";
@@ -38,6 +41,7 @@ import {
   contextMenuItems,
   copyOrCutSelection,
   copyTextToClipboard,
+  createFolderInline,
   currentPath,
   density,
   dirs,
@@ -66,6 +70,7 @@ import {
   DEFAULT_COL_TYPE_W,
   isCompactPaneColumns,
   navigatePane,
+  clearAddressError,
   newItemModal,
   openEntry,
   openPathInOtherPane,
@@ -77,6 +82,8 @@ import {
   paneCount,
   pasteToActivePane,
   addEntryToLeftDock,
+  addPathToDockBlock,
+  freeDockGroups,
   isLaunchableEntryName,
   pushToast,
   quickLookOpen,
@@ -111,8 +118,31 @@ import {
   updateInlineRenameDraft,
   updatePane,
   yaziLinemode,
+  fileDrag,
+  fileDragEffect,
+  finishFileDrag,
+  startOutboundDrag,
+  dropDestination,
+  dropExternalFiles,
+  refreshActivePreview,
   type SortKey,
 } from "../state";
+import {
+  applyMarquee,
+  autoScrollStep,
+  FILE_DRAG_THRESHOLD_PX,
+  GRID_CARD_H,
+  GRID_GAP,
+  GRID_PAD,
+  gridCellsInBand,
+  gridColumns,
+  itemIndexAt,
+  outsideWindow,
+  pointInRect,
+  rectFromPoints,
+  rowsInBand,
+  type Rect,
+} from "../fileDrag";
 import {
   badgePaletteForEntry,
   FONT_MONO,
@@ -370,7 +400,9 @@ function isRenamingEntry(
 
 function InlineRenameInput(props: { testID: string; centered?: boolean }) {
   let inputRef: InputRef | null = null;
-  let initializedSelection = false;
+  let userEdited = false;
+  let cancelSelection: (() => void) | null = null;
+  const mountedAt = Date.now();
   keymap.bind(
     "escape",
     () => {
@@ -378,13 +410,17 @@ function InlineRenameInput(props: { testID: string; centered?: boolean }) {
     },
     { when: "always", overFocused: true },
   );
-  const applyStemSelection = () => {
+  // Files: the stem (Explorer's rule); folders: the whole name.
+  const nameRange = (): [number, number] | null => {
     const cur = inlineRename();
-    if (!cur || !inputRef) return;
-    const end = renameSelectionEnd(cur.name, cur.isFolder);
-    try {
-      inputRef.setSelection(0, end);
-    } catch {}
+    return cur ? [0, renameSelectionEnd(cur.name, cur.isFolder)] : null;
+  };
+  // `selectTextOnFocus` highlights the whole name natively as the focus
+  // arrives (what workspace tabs rely on); the keeper then narrows a file's
+  // selection to its stem once the platform applies it.
+  const selectName = () => {
+    cancelSelection?.();
+    cancelSelection = scheduleSelection(() => inputRef, nameRange, () => userEdited);
   };
   return (
     <View
@@ -398,22 +434,22 @@ function InlineRenameInput(props: { testID: string; centered?: boolean }) {
         testID={props.testID}
         ref={(r: InputRef) => {
           inputRef = r;
-          if (!initializedSelection) {
-            initializedSelection = true;
-            queueMicrotask(() => {
-              try {
-                r.focus();
-              } catch {}
-              applyStemSelection();
-            });
-          }
+          queueMicrotask(() => {
+            try {
+              r.focus();
+            } catch {}
+          });
+          selectName();
         }}
         value={inlineRename()?.draft ?? ""}
         autoFocus
-        onFocus={() => {
-          queueMicrotask(() => applyStemSelection());
+        selectTextOnFocus
+        onFocus={() => selectName()}
+        onChange={(e) => {
+          userEdited = true;
+          cancelSelection?.();
+          updateInlineRenameDraft(e.value);
         }}
-        onChange={(e) => updateInlineRenameDraft(e.value)}
         onSubmit={(e) => commitInlineRename(e.text)}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
@@ -425,7 +461,19 @@ function InlineRenameInput(props: { testID: string; centered?: boolean }) {
             cancelInlineRename();
           }
         }}
-        onBlur={() => commitInlineRename()}
+        onBlur={() => {
+          // The platform settling the focus right after mount (a closing
+          // context menu, the row re-rendering) is not the user leaving:
+          // take the focus back and keep the name selected.
+          if (!userEdited && Date.now() - mountedAt < SETTLE_BLUR_MS) {
+            try {
+              inputRef?.focus();
+            } catch {}
+            selectName();
+            return;
+          }
+          commitInlineRename();
+        }}
         style={{
           width: "100%",
           minWidth: 48,
@@ -744,47 +792,68 @@ function EntryRowContextMenu(props: {
           </Text>
         </MenuItem>
       </If>
-      <If when={props.entry().kind === "folder" && menuVerbEnabled("pin-places")}>
-        <MenuItem
-          onSelect={() => addEntryToLeftDock(targetDir(), props.entry())}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="pin" size={15} color={tokens().blue} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Pin to Quick Access")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={props.entry().kind === "file" && menuVerbEnabled("send-file-dock")}>
-        <MenuItem
-          onSelect={() => addEntryToLeftDock(fullPath(), props.entry(), "file")}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="pin" size={15} color={tokens().emerald} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Add to Quick Access Files")}
-          </Text>
-        </MenuItem>
-      </If>
+      {/* Add to Quick Access ▸ <free group> (roadmap v0.2.02 item 3): files, folders and
+          programs alike go to the exact group the user picks, or to a new one. */}
       <If
         when={
-          props.entry().kind === "file" &&
-          isLaunchableEntryName(props.entry().name) &&
+          menuVerbEnabled("pin-places") ||
+          menuVerbEnabled("send-file-dock") ||
           menuVerbEnabled("send-apps-dock")
         }
       >
-        <MenuItem
-          onSelect={() => addEntryToLeftDock(fullPath(), props.entry(), "apps")}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
+        <Submenu
+          offset={4}
+          trigger={
+            <View
+              testID="ctx-add-to-quick-access"
+              hoverStyle={{ backgroundColor: tokens().hover }}
+              style={ctxItemStyle()}
+            >
+              <SvgIcon name="pin" size={15} color={tokens().blue} />
+              <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+                {t("Add to Quick Access")}
+              </Text>
+              <SvgIcon name="chevronRight" size={12} color={tokens().muted} />
+            </View>
+          }
         >
-          <SvgIcon name="plusBare" size={15} color={tokens().violet} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Add to Quick Access Apps")}
-          </Text>
-        </MenuItem>
+          <Each of={freeDockGroups()} key={(g) => g.blockId}>
+            {(g) => (
+              <MenuItem
+                testID={`ctx-add-to-group-${g().blockId}`}
+                onSelect={() => addPathToDockBlock(g().blockId, fullPath(), props.entry())}
+                hoverStyle={{ backgroundColor: tokens().hover }}
+                style={ctxItemStyle()}
+              >
+                <SvgIcon
+                  name={g().icon ?? (g().kind === "apps" ? "terminal" : "fileText")}
+                  size={15}
+                  color={g().color ?? tokens().iconFg}
+                />
+                <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{g().label}</Text>
+              </MenuItem>
+            )}
+          </Each>
+          <MenuSeparator
+            style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+          />
+          <MenuItem
+            testID="ctx-add-to-new-group"
+            onSelect={() =>
+              activeDialog.set({
+                kind: "newDockGroup",
+                groupKind: isLaunchableEntryName(props.entry().name) ? "apps" : "file",
+                addPath: fullPath(),
+                addEntry: props.entry(),
+              })
+            }
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="plusBare" size={15} color={tokens().accent} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("New group...")}</Text>
+          </MenuItem>
+        </Submenu>
       </If>
       <If when={menuVerbEnabled("copy")}>
         <MenuItem
@@ -846,9 +915,7 @@ function EntryRowContextMenu(props: {
       </If>
       <If when={menuVerbEnabled("new-folder")}>
         <MenuItem
-          onSelect={() =>
-            newItemModal.set({ kind: "folder", initialValue: "new-folder" })
-          }
+          onSelect={() => createFolderInline(props.paneId())}
           hoverStyle={{ backgroundColor: tokens().hover }}
           style={ctxItemStyle()}
         >
@@ -1017,6 +1084,139 @@ export function FilePane(props: { paneId: () => string }) {
   );
 }
 
+// --- Drop zones shared by every pane (ADR 0076) ---------------------------
+
+/** Space kept below the last row so a band can always start on blank list space. */
+const MARQUEE_STRIP_PX = 40;
+
+export type PaneDropZone = {
+  /** The pane's list viewport in window coordinates (measured). */
+  box: Rect | null;
+  measure: () => void;
+  mode: () => "details" | "grid" | "tree";
+  rowH: () => number;
+  scrollY: () => number;
+  entries: () => FsEntry[];
+};
+
+const paneDropZones = new Map<string, PaneDropZone>();
+let fileDragJustEnded = 0;
+
+/** Drops a pane's zone from the registry if it is still the registered one. */
+export function unregisterPaneDropZone(zone: PaneDropZone) {
+  for (const [id, z] of paneDropZones) {
+    if (z === zone) paneDropZones.delete(id);
+  }
+}
+
+/** Registers (or moves) a pane's zone under `id`, one key per zone. */
+export function registerPaneDropZone(id: string, zone: PaneDropZone) {
+  if (paneDropZones.get(id) === zone) return;
+  unregisterPaneDropZone(zone);
+  paneDropZones.set(id, zone);
+}
+
+/** Re-measures every live pane's drop zone; a failing one never stops the others. */
+export function remeasureDropZones() {
+  const live = new Set(allPaneIds());
+  for (const [id, z] of [...paneDropZones]) {
+    if (!live.has(id)) continue;
+    try {
+      z.measure();
+    } catch {
+      z.box = null;
+    }
+  }
+}
+
+/** Test hook: the pane ids with a registered drop zone. */
+export function registeredDropZoneIds(): string[] {
+  return [...paneDropZones.keys()];
+}
+
+/** The pane (and folder row, if any) under a window point. */
+function hitDropTarget(
+  x: number,
+  y: number,
+  drag: { sourcePaneId: string; names: string[] } | null,
+): { paneId: string; dir: string; folderName?: string } | null {
+  const live = new Set(allPaneIds());
+  for (const [paneId, z] of paneDropZones) {
+    const b = z.box;
+    if (!live.has(paneId) || !b || !pointInRect(x, y, b)) continue;
+    const list = z.entries();
+    const idx = itemIndexAt(z.mode(), x - b.x, y - b.y + z.scrollY(), {
+      rowH: z.rowH(),
+      width: b.w,
+      count: list.length,
+    });
+    const e = idx === null ? null : list[idx];
+    const dir = currentPath(getPaneState(paneId));
+    const dragged = Boolean(
+      e && drag && drag.sourcePaneId === paneId && drag.names.includes(e.name),
+    );
+    if (e && e.kind === "folder" && !dragged) return { paneId, dir, folderName: e.name };
+    return { paneId, dir };
+  }
+  return null;
+}
+
+let foreignCheckBusy = false;
+let lastForeignCheckAt = 0;
+
+/** Pointer moved during a row drag: retarget, or hand the drag to Windows once it leaves the window or enters another app. */
+function moveFileDrag(
+  x: number,
+  y: number,
+  modifiers?: { control?: boolean; shift?: boolean },
+) {
+  const d = fileDrag();
+  if (!d) return;
+  const nextMods = modifiers
+    ? { control: Boolean(modifiers.control), shift: Boolean(modifiers.shift) }
+    : d.modifiers;
+  const outside = outsideWindow(x, y, windowSize());
+  if (d.outbound) {
+    // Windows owns a live outbound drag; the mock can come back in.
+    if (backendLive() || outside) return;
+  }
+  if (outside) {
+    fileDrag.set({ ...d, x, y, modifiers: nextMods });
+    startOutboundDrag();
+    return;
+  }
+  if (backendLive() && !foreignCheckBusy && Date.now() - lastForeignCheckAt >= 24) {
+    foreignCheckBusy = true;
+    lastForeignCheckAt = Date.now();
+    backend
+      .cursorOverOtherWindow()
+      .then((res) => {
+        const cur = fileDrag();
+        if (res?.overOther && cur && !cur.outbound) {
+          startOutboundDrag();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        foreignCheckBusy = false;
+      });
+  }
+  const target = hitDropTarget(x, y, d);
+  const effect = target
+    ? fileDragEffect(
+        d.sourceDir,
+        dropDestination(target.paneId, target.folderName),
+        nextMods,
+        Boolean(target.folderName),
+      )
+    : nextMods.control
+      ? "copy"
+      : nextMods.shift
+        ? "move"
+        : d.effect;
+  fileDrag.set({ ...d, x, y, modifiers: nextMods, target, effect, outbound: false });
+}
+
 function FilesPaneBody(props: { paneId: () => string }) {
   const draftPath = signal("");
   let panePerchRef: ViewRef | null = null;
@@ -1024,8 +1224,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
   const isActive = () => activePaneId() === props.paneId();
   const measurePanePerch = () => {
     if (!isActive()) return;
-    panePerchRef
-      ?.measure()
+    measureView(panePerchRef)
       .then((m) => {
         if (m && isActive()) {
           registerOwlPerch("pane", {
@@ -1056,6 +1255,267 @@ function FilesPaneBody(props: { paneId: () => string }) {
   };
   const rowH = () =>
     density() === "compact" ? 24 : density() === "comfy" ? 34 : 28;
+
+  // --- Drag-drop zone, row drag and marquee (ADR 0076) ---
+  let zoneRef: ViewRef | null = null;
+  let scrollerRef: { scrollTo(o: { x?: number; y?: number; animated?: boolean }): void } | null =
+    null;
+  const scrollTop = signal(0);
+  const externalOver = signal(false);
+  const marquee = signal<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+    base: string[];
+    additive: boolean;
+  } | null>(null);
+  const zone: PaneDropZone = {
+    box: null,
+    measure: () => measureZone(),
+    mode: () => pane().viewMode as "details" | "grid" | "tree",
+    rowH: () => rowH(),
+    scrollY: () => scrollTop(),
+    entries: () => entries(),
+  };
+  let zoneDisposed = false;
+  const measureZone = () => {
+    if (zoneDisposed) return;
+    const id = props.paneId();
+    // One body can show different panes (single mode): keep one key per zone.
+    registerPaneDropZone(id, zone);
+    measureView(zoneRef).then((m) => {
+      if (zoneDisposed) return;
+      zone.box = m
+        ? { x: m.pagePosition.x, y: m.pagePosition.y, w: m.bounds.size.width, h: m.bounds.size.height }
+        : null;
+    });
+  };
+  // Pane ids repeat across workspace tabs, and only the active tab's panes
+  // are mounted: a pane that goes away must leave the registry, or the next
+  // row drag would measure its disposed view (ADR 0076, addendum 3).
+  cleanup(() => {
+    zoneDisposed = true;
+    zone.box = null;
+    unregisterPaneDropZone(zone);
+  });
+  // Inline rename (F2, New Folder) scrolls its row into view, so a new
+  // folder sorted below the fold still shows its selected name.
+  const revealIndex = (idx: number) => {
+    const b = zone.box;
+    if (!b || b.h <= 0 || pane().viewMode === "tree") return;
+    let top: number;
+    let bottom: number;
+    if (pane().viewMode === "grid") {
+      const row = Math.floor(idx / gridColumns(b.w));
+      top = GRID_PAD + row * (GRID_CARD_H + GRID_GAP);
+      bottom = top + GRID_CARD_H;
+    } else {
+      top = idx * rowH();
+      bottom = top + rowH();
+    }
+    const st = scrollTop();
+    const next = top < st ? top : bottom > st + b.h ? bottom - b.h : st;
+    if (next === st) return;
+    scrollerRef?.scrollTo({ y: next, animated: false });
+    scrollTop.set(next);
+  };
+  effect(() => {
+    const cur = inlineRename();
+    if (!cur || cur.paneId !== props.paneId()) return;
+    if (cur.dirPath.toLowerCase() !== path().toLowerCase()) return;
+    const idx = entries().findIndex((e) => e.name === cur.name);
+    if (idx >= 0) queueMicrotask(() => revealIndex(idx));
+  });
+  const dropHere = () => {
+    if (externalOver()) return true;
+    const tgt = fileDrag()?.target;
+    return Boolean(tgt && tgt.paneId === props.paneId() && !tgt.folderName);
+  };
+  let lastPointer = { x: 0, y: 0 };
+  let autoScrollTimer: ReturnType<typeof setInterval> | null = null;
+  let pressedRowName: string | null = null;
+  const rowDrag = (entry: () => FsEntry) =>
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onStartShouldSetPanResponderCapture: () => {
+        pressedRowName = entry().name;
+        return false;
+      },
+      onMoveShouldSetPanResponderCapture: (_e: unknown, g: { dx: number; dy: number }) =>
+        Math.hypot(g.dx, g.dy) >= FILE_DRAG_THRESHOLD_PX &&
+        !isRenamingEntry(props.paneId(), path(), entryFullPath(path(), entry()), entry().name),
+      onMoveShouldSetPanResponder: (_e: unknown, g: { dx: number; dy: number }) =>
+        Math.hypot(g.dx, g.dy) >= FILE_DRAG_THRESHOLD_PX &&
+        !isRenamingEntry(props.paneId(), path(), entryFullPath(path(), entry()), entry().name),
+      onPanResponderGrant: (
+        e: { modifiers?: { control: boolean; shift: boolean } },
+        g: { moveX: number; moveY: number },
+      ) => {
+        clearActiveTooltip();
+        const name = entry().name;
+        if (!selectedSet().has(name)) selectEntry(props.paneId(), name);
+        const modifiers = {
+          control: Boolean(e?.modifiers?.control),
+          shift: Boolean(e?.modifiers?.shift),
+        };
+        fileDrag.set({
+          sourcePaneId: props.paneId(),
+          sourceDir: path(),
+          names: getPaneState(props.paneId()).selectedNames.slice(),
+          x: g.moveX,
+          y: g.moveY,
+          modifiers,
+          target: null,
+          effect: fileDragEffect(path(), path(), modifiers),
+          outbound: false,
+        });
+        remeasureDropZones();
+      },
+      onPanResponderMove: (
+        e: { modifiers?: { control?: boolean; shift?: boolean } },
+        g: { moveX: number; moveY: number },
+      ) => moveFileDrag(g.moveX, g.moveY, e?.modifiers),
+      onPanResponderRelease: () => {
+        pressedRowName = null;
+        fileDragJustEnded = Date.now();
+        finishFileDrag(true);
+      },
+      onPanResponderTerminate: () => {
+        pressedRowName = null;
+        fileDragJustEnded = Date.now();
+        finishFileDrag(false);
+      },
+      onPanResponderTerminationRequest: () => false,
+    }).panHandlers;
+  const toContent = (x: number, y: number) => {
+    const b = zone.box ?? { x: 0, y: 0, w: 0, h: 0 };
+    return { x: x - b.x, y: y - b.y + scrollTop() };
+  };
+  const marqueeBand = () => {
+    const m = marquee();
+    return m ? rectFromPoints(m.x0, m.y0, m.x1, m.y1) : null;
+  };
+  const applyBand = () => {
+    const m = marquee();
+    const band = marqueeBand();
+    if (!m || !band) return;
+    const list = entries();
+    const idx =
+      pane().viewMode === "grid"
+        ? gridCellsInBand(band, zone.box?.w ?? 0, list.length)
+        : rowsInBand(band, rowH(), list.length);
+    const covered = idx.map((i) => list[i].name);
+    const next = applyMarquee(m.base, covered, m.additive);
+    const cur = pane().selectedNames;
+    if (next.length === cur.length && next.every((n, i) => n === cur[i])) return;
+    updatePane(props.paneId(), (p) => ({
+      ...p,
+      selectedNames: next,
+      anchorName: covered[0] ?? p.anchorName,
+    }));
+  };
+  const contentHeight = () => {
+    const n = entries().length;
+    if (pane().viewMode === "grid") {
+      const cols = gridColumns(zone.box?.w ?? 0);
+      return 2 * GRID_PAD + Math.ceil(n / cols) * (GRID_CARD_H + GRID_GAP);
+    }
+    return n * rowH() + MARQUEE_STRIP_PX;
+  };
+  const stopAutoScroll = () => {
+    if (autoScrollTimer !== null) clearInterval(autoScrollTimer);
+    autoScrollTimer = null;
+  };
+  const autoScrollTick = () => {
+    const b = zone.box;
+    const m = marquee();
+    if (!b || !m) return stopAutoScroll();
+    const step = autoScrollStep(lastPointer.y, b.y, b.h);
+    const max = Math.max(0, contentHeight() - b.h);
+    const next = Math.max(0, Math.min(max, scrollTop() + step));
+    if (step === 0 || next === scrollTop()) return stopAutoScroll();
+    scrollerRef?.scrollTo({ y: next, animated: false });
+    scrollTop.set(next);
+    const p = toContent(lastPointer.x, lastPointer.y);
+    marquee.set({ ...m, x1: p.x, y1: p.y });
+    applyBand();
+  };
+  const pointerStartedOnRow = (x0: number, y0: number) => {
+    if (pressedRowName !== null) return true;
+    const b = zone.box;
+    if (!b || !pointInRect(x0, y0, b)) return false;
+    return (
+      itemIndexAt(
+        pane().viewMode as "details" | "grid" | "tree",
+        x0 - b.x,
+        y0 - b.y + scrollTop(),
+        {
+          rowH: rowH(),
+          width: b.w,
+          count: entries().length,
+        },
+      ) !== null
+    );
+  };
+  const marqueePan = PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onStartShouldSetPanResponderCapture: () => {
+      pressedRowName = null;
+      return false;
+    },
+    onMoveShouldSetPanResponder: (_e: unknown, g: { x0: number; y0: number; dx: number; dy: number }) =>
+      pane().viewMode !== "tree" &&
+      fileDrag() === null &&
+      !pointerStartedOnRow(g.x0, g.y0) &&
+      Math.hypot(g.dx, g.dy) >= FILE_DRAG_THRESHOLD_PX,
+    onPanResponderGrant: (
+      e: { modifiers?: { control: boolean } },
+      g: { x0: number; y0: number; moveX: number; moveY: number },
+    ) => {
+      clearActiveTooltip();
+      activePaneId.set(props.paneId());
+      measureZone();
+      const additive = Boolean(e?.modifiers?.control);
+      const p0 = toContent(g.x0, g.y0);
+      const p1 = toContent(g.moveX, g.moveY);
+      lastPointer = { x: g.moveX, y: g.moveY };
+      marquee.set({
+        x0: p0.x,
+        y0: p0.y,
+        x1: p1.x,
+        y1: p1.y,
+        base: additive ? pane().selectedNames.slice() : [],
+        additive,
+      });
+      applyBand();
+    },
+    onPanResponderMove: (_e: unknown, g: { moveX: number; moveY: number }) => {
+      const m = marquee();
+      if (!m) return;
+      lastPointer = { x: g.moveX, y: g.moveY };
+      const p = toContent(g.moveX, g.moveY);
+      marquee.set({ ...m, x1: p.x, y1: p.y });
+      applyBand();
+      const b = zone.box;
+      if (b && autoScrollStep(g.moveY, b.y, b.h) !== 0 && autoScrollTimer === null) {
+        autoScrollTimer = setInterval(autoScrollTick, 40);
+      }
+    },
+    onPanResponderRelease: () => {
+      stopAutoScroll();
+      pressedRowName = null;
+      fileDragJustEnded = Date.now();
+      marquee.set(null);
+      refreshActivePreview();
+    },
+    onPanResponderTerminate: () => {
+      stopAutoScroll();
+      pressedRowName = null;
+      marquee.set(null);
+    },
+    onPanResponderTerminationRequest: () => false,
+  }).panHandlers;
   const segs = () => pathSegments(path());
 
   const isCutEntry = (entry: FsEntry) => {
@@ -1076,6 +1536,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
     entry: FsEntry,
   ) => {
     clearActiveTooltip();
+    // A row drag or a band that just ended swallows the press it produced.
+    if (fileDrag() !== null || Date.now() - fileDragJustEnded < 250) return;
     if (isRenamingEntry(props.paneId(), path(), entryFullPath(path(), entry), entry.name)) {
       return;
     }
@@ -1664,6 +2126,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
 
               {/* Click blank path space to edit address inline */}
               <View
+                testID={`pathbar-edit-${props.paneId()}`}
                 tooltip={tip(t("Click to edit path directly (Ctrl+L)"))}
                 onPress={() => {
                   draftPath.set(path());
@@ -1671,6 +2134,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
                   updatePane(props.paneId(), (p) => ({
                     ...p,
                     editingAddress: true,
+                    addressError: null,
                   }));
                 }}
                 style={{ flex: 1, minWidth: 8, height: "100%", cursor: "text" }}
@@ -2132,16 +2596,20 @@ function FilesPaneBody(props: { paneId: () => string }) {
               paddingLeft: 8,
               paddingRight: 8,
               borderWidth: 1,
-              borderColor: tokens().accent,
+              borderColor: pane().addressError ? tokens().danger : tokens().accent,
               backgroundColor: tokens().bg,
               justifyContent: "center",
             }}
           >
             <Input
+              testID={`pathbar-input-${props.paneId()}`}
               value={draftPath()}
               autoFocus
               selectTextOnFocus
-              onChange={(e) => draftPath.set(e.value)}
+              onChange={(e) => {
+                draftPath.set(e.value);
+                clearAddressError(props.paneId());
+              }}
               onSubmit={(e) => navigatePane(props.paneId(), e.text)}
               onKeyPress={(e) => {
                 if (e.key === "Escape") {
@@ -2166,6 +2634,38 @@ function FilesPaneBody(props: { paneId: () => string }) {
                 backgroundColor: "transparent",
               }}
             />
+          </View>
+        </If>
+        <If when={pane().addressError}>
+          <View
+            testID={`pathbar-error-${props.paneId()}`}
+            role="button"
+            accessibilityLabel={pane().addressError ?? ""}
+            onPress={() => clearAddressError(props.paneId())}
+            style={{
+              height: 22,
+              maxWidth: 260,
+              flexShrink: 0,
+              flexDirection: "row",
+              alignItems: "center",
+              paddingLeft: 8,
+              paddingRight: 8,
+              borderRadius: uiRadius(5),
+              borderWidth: 1,
+              borderColor: tokens().danger,
+            }}
+          >
+            <Text
+              style={{
+                numberOfLines: 1,
+                color: tokens().danger,
+                fontFamily: activeSansFont(),
+                fontSize: 11,
+                fontWeight: 600,
+              }}
+            >
+              {tf("Not found: {reason}", { reason: pane().addressError ?? "" })}
+            </Text>
           </View>
         </If>
       </View>
@@ -2745,6 +3245,29 @@ function FilesPaneBody(props: { paneId: () => string }) {
               </View>
             </If>
 
+            <View
+              testID={`file-list-${props.paneId()}`}
+              ref={(r) => {
+                zoneRef = r;
+              }}
+              {...marqueePan}
+              onLayout={() => measureZone()}
+              onFileDragEnter={() => {
+                externalOver.set(true);
+                measureZone();
+              }}
+              onFileDragLeave={() => externalOver.set(false)}
+              onFileDrop={(e) => {
+                externalOver.set(false);
+                const folder =
+                  e.pagePosition && zone.box
+                    ? hitDropTarget(e.pagePosition.x, e.pagePosition.y, null)?.folderName
+                    : undefined;
+                dropExternalFiles(props.paneId(), e.uris, folder);
+              }}
+              accessibilityValue={{ text: marquee() ? "marquee" : dropHere() ? "drop-target" : "idle" }}
+              style={{ flex: 1, minHeight: 0 }}
+            >
             <If
               when={entries().length === 0}
               else={
@@ -2757,10 +3280,11 @@ function FilesPaneBody(props: { paneId: () => string }) {
                         <List
                           each={entries()}
                           keyExtractor={(entry) => entryRowKey(path(), entry)}
-                          onScroll={() => clearActiveTooltip(280)}
+                          ref={(r) => { scrollerRef = r; }}
+                          onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
                           onWheel={() => clearActiveTooltip(280)}
                           style={{ flex: 1 }}
-                          contentStyle={{ paddingBottom: 12 }}
+                          contentStyle={{ paddingBottom: MARQUEE_STRIP_PX }}
                         >
                           {(entryAccessor, index) => {
                             const selected = () =>
@@ -2790,6 +3314,16 @@ function FilesPaneBody(props: { paneId: () => string }) {
 
                             const rowTipKey = () =>
                               `row:${props.paneId()}:${entryPath()}`;
+                            const dropRowHere = () => {
+                              const d = fileDrag();
+                              return Boolean(
+                                d &&
+                                  !d.outbound &&
+                                  d.target &&
+                                  d.target.paneId === props.paneId() &&
+                                  d.target.folderName === entryAccessor().name,
+                              );
+                            };
 
                             return (
                               <EntryRowContextMenu
@@ -2824,6 +3358,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                     )
                                   }
                                   onMouseLeave={() => leaveCursorTip(rowTipKey())}
+                                  {...rowDrag(entryAccessor)}
                                   onPress={(e) =>
                                     handleRowPress(e, entryAccessor())
                                   }
@@ -2840,15 +3375,24 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                     borderRadius: uiRadius(5),
                                     flexDirection: "row",
                                     alignItems: "center",
-                                    backgroundColor: activeSel()
+                                    backgroundColor: dropRowHere()
                                       ? tokens().sel
-                                      : selected()
-                                        ? tokens().selInactive
-                                        : rowStripes() && index() % 2 === 1
-                                          ? tokens().bandBg
-                                          : "transparent",
-                                    borderBottomWidth: showPaneGridLines() ? 1 : 0,
-                                    borderColor: tokens().gridLine,
+                                      : activeSel()
+                                        ? tokens().sel
+                                        : selected()
+                                          ? tokens().selInactive
+                                          : rowStripes() && index() % 2 === 1
+                                            ? tokens().bandBg
+                                            : "transparent",
+                                    borderWidth: dropRowHere() ? 1 : 0,
+                                    borderBottomWidth: dropRowHere()
+                                      ? 1
+                                      : showPaneGridLines()
+                                        ? 1
+                                        : 0,
+                                    borderColor: dropRowHere()
+                                      ? tokens().accent
+                                      : tokens().gridLine,
                                     cursor: "pointer",
                                   }}
                                 >
@@ -3539,7 +4083,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
                 >
                   {/* Modern Rounded Grid Cards View (HiDPI 128px icons) */}
                   <Scroll
-                    onScroll={() => clearActiveTooltip(280)}
+                    ref={(r) => { scrollerRef = r; }}
+                    onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
                     onWheel={() => clearActiveTooltip(280)}
                     style={{ flex: 1 }}
                     contentStyle={{
@@ -3571,6 +4116,16 @@ function FilesPaneBody(props: { paneId: () => string }) {
                           );
                         const cardOpacity = () =>
                           isCutEntry(entry()) ? 0.5 : entry().hidden ? 0.55 : 1;
+                        const dropCardHere = () => {
+                          const d = fileDrag();
+                          return Boolean(
+                            d &&
+                              !d.outbound &&
+                              d.target &&
+                              d.target.paneId === props.paneId() &&
+                              d.target.folderName === entry().name,
+                          );
+                        };
 
                         return (
                           <EntryRowContextMenu paneId={props.paneId} entry={entry}>
@@ -3604,6 +4159,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
                               onMouseLeave={() =>
                                 leaveCursorTip(`grid:${props.paneId()}:${entry().name}`)
                               }
+                              {...rowDrag(entry)}
                               onPress={(e) => handleRowPress(e, entry())}
                               role="button"
                               hoverStyle={{
@@ -3619,14 +4175,16 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                 height: 122,
                                 borderRadius: uiRadius(5),
                                 justifyContent: "space-between",
-                                backgroundColor: selected()
-                                  ? isActive()
-                                    ? tokens().sel
-                                    : tokens().selInactive
-                                  : tokens().raised,
-                                borderWidth: 1,
+                                backgroundColor: dropCardHere()
+                                  ? tokens().sel
+                                  : selected()
+                                    ? isActive()
+                                      ? tokens().sel
+                                      : tokens().selInactive
+                                    : tokens().raised,
+                                borderWidth: dropCardHere() ? 2 : 1,
                                 borderColor:
-                                  selected() && isActive()
+                                  dropCardHere() || (selected() && isActive())
                                     ? tokens().accent
                                     : tokens().border,
                                 overflow: "hidden",
@@ -3779,6 +4337,38 @@ function FilesPaneBody(props: { paneId: () => string }) {
                 </Text>
               </View>
             </If>
+            <If when={dropHere()}>
+              <View
+                testID={`file-drop-target-${props.paneId()}`}
+                style={{
+                  position: "absolute",
+                  left: 2,
+                  top: 2,
+                  right: 2,
+                  bottom: 2,
+                  borderWidth: 2,
+                  borderColor: tokens().accent,
+                  borderRadius: uiRadius(6),
+                }}
+              />
+            </If>
+            <If when={marqueeBand() !== null}>
+              <View
+                testID={`marquee-${props.paneId()}`}
+                style={{
+                  position: "absolute",
+                  left: marqueeBand()?.x ?? 0,
+                  top: (marqueeBand()?.y ?? 0) - scrollTop(),
+                  width: marqueeBand()?.w ?? 0,
+                  height: marqueeBand()?.h ?? 0,
+                  backgroundColor: tokens().sel,
+                  opacity: 0.55,
+                  borderWidth: 1,
+                  borderColor: tokens().accent,
+                }}
+              />
+            </If>
+            </View>
           </View>
         }
       >
@@ -3814,9 +4404,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
           style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
         />
         <MenuItem
-          onSelect={() =>
-            newItemModal.set({ kind: "folder", initialValue: "new-folder" })
-          }
+          onSelect={() => createFolderInline(props.paneId())}
           hoverStyle={{ backgroundColor: tokens().hover }}
           style={ctxItemStyle()}
         >

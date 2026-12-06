@@ -55,6 +55,8 @@ export interface FsEntry {
   permissions?: string;
   snippet?: string[];
   dims?: string;
+  /** Mock stand-in for the bridge's `PreviewResult.message` (no bridge in mock mode). */
+  previewMessage?: string;
   isSymlink?: boolean;
 }
 
@@ -75,6 +77,10 @@ export interface DriveItem {
   totalGb: number;
   freeLabel: string;
   driveType?: "fixed" | "removable" | "cdrom" | "remote" | "ramdisk";
+  /** Physical media from the bus probe (ADR 0075 §7): drives the Removable block pill. */
+  media?: "usb" | "hdd" | "ssd" | "sd" | "cd" | null;
+  /** True for removable media, including USB/SD-bus disks Windows reports as fixed. */
+  removable?: boolean;
 }
 
 export interface AppShortcut {
@@ -84,12 +90,18 @@ export interface AppShortcut {
   icon: IconName;
   color: string;
   missing?: boolean;
+  /** A folder added to an app group: opening navigates instead of launching. */
+  isDir?: boolean;
 }
 
 export interface AppGroup {
   id: string;
   label: string;
   color?: string;
+  /** Header icon (Solar glyph name); default per kind. */
+  icon?: IconName;
+  /** Item order: alphabetical (default) or the user's drag order. */
+  sort?: "alpha" | "manual";
   items: AppShortcut[];
 }
 
@@ -973,6 +985,21 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
       tag: "PNG",
       dims: "1920 × 1080 px · RGBA",
     },
+    {
+      id: "pic-3",
+      name: "andromeda-3392x5056.png",
+      kind: "file",
+      sizeBytes: 9856000,
+      sizeLabel: "9.4 MB",
+      modified: "Nov 12",
+      modifiedOrder: 80,
+      type: "PNG Image",
+      extCategory: "image",
+      tag: "PNG",
+      dims: "3392 × 5056 px · PNG",
+      previewMessage:
+        "Image exceeds the 6.0 MB inline preview cap — showing a 1374×2048 preview of the 3392×5056 original",
+    },
   ],
 
   "C:\\Users\\demo\\Music": [
@@ -1175,7 +1202,12 @@ export const INITIAL_DIRS: Record<string, FsEntry[]> = {
 export interface PinnedFileItem {
   id: string;
   label: string;
+  /** Containing folder (files) or the folder itself (legacy pinned folders). */
   dirPath: string;
+  /** Explicit full target path; wins over `dirPath\label` when set. */
+  path?: string;
+  /** What double-click does: open the file, enter the folder or launch the program. */
+  kind?: "file" | "folder" | "app";
   extCategory: ExtCategory;
   tag: string;
   sizeLabel: string;
@@ -1185,6 +1217,10 @@ export interface PinnedFileGroup {
   id: string;
   label: string;
   color?: string;
+  /** Header icon (Solar glyph name); default per kind. */
+  icon?: IconName;
+  /** Item order: alphabetical (default) or the user's drag order. */
+  sort?: "alpha" | "manual";
   items: PinnedFileItem[];
 }
 
@@ -1205,6 +1241,22 @@ export const SYSTEM_LOCATIONS: PlaceItem[] = [
 ];
 
 export const PINNED_FILE_GROUPS: PinnedFileGroup[] = [
+  {
+    // The former fixed PINNED block, now an ordinary free group (ADR 0075 §6).
+    id: "fg-pinned",
+    label: "Pinned",
+    icon: "pin",
+    items: PINNED_PLACES.map((p) => ({
+      id: p.id,
+      label: p.label,
+      dirPath: p.path,
+      path: p.path,
+      kind: "folder" as const,
+      extCategory: "folder" as const,
+      tag: "DIR",
+      sizeLabel: "",
+    })),
+  },
   {
     id: "fg-cfg",
     label: "Project Configs",
@@ -1257,7 +1309,7 @@ export const VFS_LOCATIONS: PlaceItem[] = [
 export const DRIVES: DriveItem[] = [
   { id: "drv-c", label: "System (C:)", path: "C:\\Users\\demo\\Desktop", usedGb: 364, totalGb: 512, freeLabel: "148/512 GB", driveType: "fixed" },
   { id: "drv-d", label: "Projects (D:)", path: "D:\\Projects\\OwlCommander", usedGb: 469, totalGb: 512, freeLabel: "43/512 GB", driveType: "fixed" },
-  { id: "drv-e", label: "USB Drive (E:)", path: "D:\\Projects\\OwlCommander\\docs", usedGb: 18, totalGb: 64, freeLabel: "46/64 GB", driveType: "removable" },
+  { id: "drv-e", label: "USB Drive (E:)", path: "D:\\Projects\\OwlCommander\\docs", usedGb: 18, totalGb: 64, freeLabel: "46/64 GB", driveType: "removable", media: "usb", removable: true },
 ];
 
 export const APP_GROUPS: AppGroup[] = [
@@ -1321,7 +1373,17 @@ export function detectProvider(path: string): ProviderKind {
 
 // --- Remote schemes (ADR 0063) ---
 
-export type RemoteScheme = "sftp" | "ftp" | "ftps" | "ftpes" | "webdav" | "webdavs" | "smb";
+/** `owlpeer` (ADR 0079) is browsed like any remote URL but is not offered in
+ *  the server dialog's protocol list (`REMOTE_SCHEMES`): hosts are paired. */
+export type RemoteScheme =
+  | "sftp"
+  | "ftp"
+  | "ftps"
+  | "ftpes"
+  | "webdav"
+  | "webdavs"
+  | "smb"
+  | "owlpeer";
 
 export const REMOTE_SCHEMES: { scheme: RemoteScheme; label: string; defaultPort: number }[] = [
   { scheme: "sftp", label: "SFTP", defaultPort: 22 },
@@ -1345,6 +1407,7 @@ const SCHEME_ALIASES: Record<string, RemoteScheme> = {
   davs: "webdavs",
   smb: "smb",
   cifs: "smb",
+  owlpeer: "owlpeer",
 };
 
 export function defaultRemotePort(scheme: RemoteScheme): number {
@@ -1368,6 +1431,7 @@ export function isRemoteUrl(path: string): boolean {
 /** Display label of a location's remote scheme ("SFTP", "FTPES", "WebDAV", …). */
 export function remoteSchemeLabel(path: string): string {
   const s = remoteSchemeOf(path);
+  if (s === "owlpeer") return "OwlPeer";
   return REMOTE_SCHEMES.find((x) => x.scheme === s)?.label ?? "SFTP";
 }
 
@@ -1446,7 +1510,163 @@ export const MOCK_TAILCAT = {
   shareAddress: "tc7Kq2mVx9PzR4sLw8NbT3yHf6Ju1Dc5Ea0Gk",
   forwardPort: 50123,
   peerUrl: "sftp://tailcat@127.0.0.1:50123/",
+  /** This PC's client key (public part) in mock mode. */
+  clientKey: "nodekey:5e1f00d7c0ffee0123456789abcdef0123456789abcdef0123456789abcdef",
+  /** The app's key folder (a share root may not contain it). */
+  keyDir: "D:\\Programs\\OwlCommander\\Data\\tailcat",
+  /** Mock key-like files per (lower-case) share root. */
+  keyFiles: {
+    "d:\\projects\\keys": [".ssh\\id_ed25519", "deploy.private.json"],
+  } as Record<string, string[]>,
+  /** Mock forwards go through DERP Tokyo after a cold 15 s dial. */
+  transport: { kind: "derp" as const, region: { code: "tok", name: "Tokyo" }, path: null },
+  dialMs: 15_400,
+  diagnostics: { proxyEnv: [] as string[], tunProxy: false },
+  /** What the mock "Choose Folder" dialog returns. */
+  pickedFolder: "D:\\Projects\\OwlCommander\\docs",
 };
+
+// --- OwlPeer (ADR 0079) ---
+
+/** `owl_` + 12..24 URL-safe chars (the bridge uses 16). */
+export const OWLPEER_HOST_ID_RE = /^owl_[A-Za-z0-9_-]{12,24}$/;
+
+export function isOwlPeerHostId(raw: string): boolean {
+  return OWLPEER_HOST_ID_RE.test(raw.trim());
+}
+
+/** Pane URL of a paired host's root (its drives). */
+export function owlPeerUrl(hostId: string): string {
+  return `owlpeer://${hostId}/`;
+}
+
+/** Host id of an `owlpeer://<id>/...` location, else null (offers excluded). */
+export function owlPeerHostOf(path: string): string | null {
+  const m = /^owlpeer:\/\/([^/?#]+)/i.exec(path.trim());
+  if (!m || !isOwlPeerHostId(m[1])) return null;
+  return m[1];
+}
+
+export interface OwlPeerOffer {
+  id: string;
+  pub: string;
+  direct: string[];
+  relay: string;
+  token: string;
+  name: string;
+}
+
+function decodeQueryPart(raw: string): string {
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, " "));
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Parses a pairing invite
+ * `owlpeer://offer?v=1&id=..&pub=..&direct=ip:port,..&relay=..&token=..&name=..`.
+ * Returns null unless it names a valid host id, a public key and a token.
+ */
+export function parseOwlPeerOffer(raw: string): OwlPeerOffer | null {
+  const m = /^owlpeer:\/\/offer\/?\?(.*)$/i.exec(raw.trim());
+  if (!m) return null;
+  const q: Record<string, string> = {};
+  for (const part of m[1].split("&")) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    const k = eq >= 0 ? part.slice(0, eq) : part;
+    q[decodeQueryPart(k)] = eq >= 0 ? decodeQueryPart(part.slice(eq + 1)) : "";
+  }
+  const id = q.id ?? "";
+  if (!isOwlPeerHostId(id) || !q.pub || !q.token) return null;
+  return {
+    id,
+    pub: q.pub,
+    direct: (q.direct ?? "").split(",").map((d) => d.trim()).filter(Boolean),
+    relay: q.relay ?? "",
+    token: q.token,
+    name: q.name || id,
+  };
+}
+
+/** Deterministic stand-ins for OwlPeer in mock mode (`nsh test`, web demo). */
+export const MOCK_OWLPEER = {
+  /** This PC's host identity. */
+  hostId: "owl_ThisPcMock0001",
+  publicKey: "m0ckThisPcEd25519PublicKeyBase64urlAAAAAAAA",
+  hostName: "This PC",
+  port: 19427,
+  directAddrs: ["192.168.1.5:19427", "100.64.0.2:19427"],
+  offerToken: "m0ckOneTimeToken7f3a",
+  /** A second machine whose offer pairs in mock mode and whose drives browse. */
+  remoteHostId: "owl_MockHost0Peer",
+  remoteName: "Studio PC",
+  remoteOffer:
+    "owlpeer://offer?v=1&id=owl_MockHost0Peer&pub=m0ckStudioEd25519PublicKeyBase64urlBBBBBBBB" +
+    "&direct=192.168.1.20:19427,100.64.0.9:19427&relay=wss%3A%2F%2Frelay.example.net" +
+    "&token=m0ckStudioToken55&name=Studio%20PC",
+};
+
+/** Mock offer URI for this PC's host: relay URLs only, never a relay token. */
+export function mockOwlPeerOffer(relayUrls: string[] = [], name = MOCK_OWLPEER.hostName): string {
+  const relay = relayUrls.length > 0 ? `&relay=${encodeURIComponent(relayUrls[0])}` : "";
+  return (
+    `owlpeer://offer?v=1&id=${MOCK_OWLPEER.hostId}&pub=${MOCK_OWLPEER.publicKey}` +
+    `&direct=${MOCK_OWLPEER.directAddrs.join(",")}${relay}` +
+    `&token=${MOCK_OWLPEER.offerToken}&name=${encodeURIComponent(name)}`
+  );
+}
+
+/** Mock listing of a paired host: drives at `/`, a small tree under `D:`. */
+export function mockOwlPeerListings(hostId: string): Record<string, FsEntry[]> {
+  const root = owlPeerUrl(hostId);
+  const dir = (parent: string, name: string, modifiedOrder: number): FsEntry => ({
+    id: `${parent.replace(/\/+$/, "")}/${name}`,
+    name,
+    kind: "folder",
+    sizeBytes: 0,
+    sizeLabel: "—",
+    modified: "Today 09:30",
+    modifiedOrder,
+    type: "Remote Dir",
+    extCategory: "folder",
+    tag: "DIR",
+  });
+  const file = (
+    parent: string,
+    name: string,
+    sizeBytes: number,
+    sizeLabel: string,
+    type: string,
+    extCategory: FsEntry["extCategory"],
+    tag: string,
+  ): FsEntry => ({
+    id: `${parent.replace(/\/+$/, "")}/${name}`,
+    name,
+    kind: "file",
+    sizeBytes,
+    sizeLabel,
+    modified: "Today 09:24",
+    modifiedOrder: 96,
+    type,
+    extCategory,
+    tag,
+  });
+  const c = `${root}C:`;
+  const d = `${root}D:`;
+  const work = `${d}/Work`;
+  return {
+    [root]: [dir(root, "C:", 100), dir(root, "D:", 99)],
+    [c]: [dir(c, "Users", 100)],
+    [d]: [
+      dir(d, "Work", 100),
+      file(d, "studio-notes.txt", 2048, "2.0 KB", "Text", "doc", "TXT"),
+    ],
+    [work]: [file(work, "render-plan.md", 4096, "4.0 KB", "Markdown", "doc", "MD")],
+  };
+}
 
 export function isTailcatAddress(raw: string): boolean {
   return /^tc[A-Za-z0-9._~+/=-]{16,4094}$/.test(raw.trim());

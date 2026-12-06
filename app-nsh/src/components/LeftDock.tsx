@@ -1,6 +1,7 @@
-import { PanResponder, Scroll, signal, Text, View } from "nsh";
-import type { JSX, TouchProps, ViewRef } from "nsh";
-import { Collapsible, ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
+import { createAnimatedValue, Easing, effect, PanResponder, Scroll, signal, Text, View } from "nsh";
+import { measureView } from "../measureView";
+import type { InputRef, JSX, TouchProps, ViewRef } from "nsh";
+import { Collapsible, ContextMenu, Input, MenuItem, MenuSeparator, Submenu } from "nsh/base";
 import {
   EntryIcon,
   ShellIcon,
@@ -8,6 +9,7 @@ import {
   type IconName,
 } from "../icons";
 import { t, tf } from "../lang";
+import { DOUBLE_CLICK_WAIT_MS, scheduleSelection, SETTLE_BLUR_MS } from "../inputSelection";
 import {
   activeDialog,
   activePaneId,
@@ -29,10 +31,27 @@ import {
   navigatePane,
   openPathInOtherPane,
   pinnedFileGroups,
-  pinnedPlaces,
+  dockSelectedItem,
+  fixedDrives,
+  hiddenSystemPlaces,
+  hideSystemPlace,
+  removableDrives,
+  removeDockItem,
+  connectPairedHost,
+  disconnectPairedHost,
+  owlPeerStatusLabel,
+  owlPeerStatusTone,
+  peerPairedHosts,
+  removePairedHost,
+  reorderDockItem,
+  restoreSystemPlaces,
+  setDockGroupIcon,
+  sortDockGroupAlphabetically,
+  visibleSystemPlaces,
   pinFolderToPlaces,
   quickLookOpen,
   registerOwlPerch,
+  renameDockGroup,
   reorderDockBlock,
   selectEntry,
   setAllDockSectionsCollapsed,
@@ -41,12 +60,19 @@ import {
   toggleDockSectionCollapsed,
   tokens,
   uiRadius,
-  unpinPlace,
   vfsLocations,
   type DockGroupKind,
 } from "../state";
 import { FONT_MONO, FONT_SANS } from "../theme";
 import { ColorPalette } from "./ColorPalette";
+import {
+  compactInlineInputWidth,
+  DOCK_GROUP_ICON_CHOICES,
+  dockItemPath,
+  driveMediaPill,
+  sortDockItems,
+} from "../dockGroups";
+import { owlPeerUrl, type DriveItem } from "../mockFs";
 import { clearActiveTooltip, tip } from "./Tip";
 
 /**
@@ -104,6 +130,12 @@ function DockRow(props: {
   badge?: () => string | undefined;
   badgeTone?: () => { bg: string; border: string; fg: string } | undefined;
   onRemove?: () => void;
+  /** Built-in rows (LOCATIONS) can only be hidden, never deleted. */
+  onHide?: () => void;
+  /** Extra context-menu rows (e.g. OwlPeer Connect / Rename), after Copy Path. */
+  extraMenu?: () => JSX.Element;
+  /** Overrides the "Copy Path" row (label + what it copies). */
+  copyRow?: { label: string; text: () => string; toast: string };
   onPress: () => void;
 }) {
   const isActive = () => props.active?.() ?? false;
@@ -247,15 +279,32 @@ function DockRow(props: {
         style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
       />
       <MenuItem
+        testID={props.copyRow && props.testID ? `${props.testID}-copy` : undefined}
         onSelect={() =>
-          copyTextToClipboard(props.targetPath ?? props.label, "Copied path")
+          props.copyRow
+            ? copyTextToClipboard(props.copyRow.text(), props.copyRow.toast)
+            : copyTextToClipboard(props.targetPath ?? props.label, "Copied path")
         }
         hoverStyle={{ backgroundColor: tokens().hover }}
         style={dockCtxRowStyle()}
       >
         <SvgIcon name="copyPath" size={15} color={tokens().iconFg} />
-        <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Copy Path")}</Text>
+        <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+          {t(props.copyRow?.label ?? "Copy Path")}
+        </Text>
       </MenuItem>
+      {props.extraMenu ? props.extraMenu() : null}
+      <If when={Boolean(props.onHide)}>
+        <MenuItem
+          testID={props.testID ? `${props.testID}-hide` : undefined}
+          onSelect={() => props.onHide?.()}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="eyeOff" size={15} color={tokens().muted} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Hide")}</Text>
+        </MenuItem>
+      </If>
       <If when={Boolean(props.onRemove)}>
         <MenuItem
           destructive
@@ -323,6 +372,25 @@ function NewGroupFooterButton() {
   );
 }
 
+const editingGroupId = signal<string | null>(null);
+const editingGroupDraft = signal<string>("");
+
+function startInlineGroupRename(blockId: string, currentLabel: string) {
+  editingGroupDraft.set(currentLabel);
+  editingGroupId.set(blockId);
+}
+
+function commitInlineGroupRename(blockId: string, rawText?: string) {
+  if (editingGroupId() !== blockId) return;
+  const trimmed = (rawText ?? editingGroupDraft()).trim();
+  editingGroupId.set(null);
+  if (trimmed) renameDockGroup(blockId, trimmed);
+}
+
+function cancelInlineGroupRename(blockId: string) {
+  if (editingGroupId() === blockId) editingGroupId.set(null);
+}
+
 /** Bordered sidebar section card with equal 4px padding, untinted header, and colored leading icon. */
 function RailSection(props: {
   label: string;
@@ -340,6 +408,8 @@ function RailSection(props: {
   menuExtra?: JSX.Element;
   /** Stable key in `collapsedDockSections` ("pinned", "file:<group id>", ...). */
   collapseKey: string;
+  /** Enables inline double-click / context-menu rename for free groups. */
+  onStartRename?: () => void;
   /** Drag-reorder controller; the header is the block's drag handle. */
   drag?: DockDragApi;
   children: JSX.Element | JSX.Element[];
@@ -347,25 +417,63 @@ function RailSection(props: {
   const isEmpty = () => Number(props.count()) === 0;
   const collapsed = () => collapsedDockSections()[props.collapseKey] === true;
   const open = () => !collapsed() && !isEmpty();
+  const isRenaming = () => Boolean(props.onStartRename) && editingGroupId() === props.collapseKey;
 
-  const headerID = props.headerTestID ?? `rail-header-${props.label}`;
+  const headerID = () => props.headerTestID ?? `rail-header-${props.label}`;
   const panHandlers = props.drag?.handlers(props.collapseKey) ?? {};
+  let groupInputRef: InputRef | null = null;
+  let groupUserEdited = false;
+  let groupMountedAt = 0;
+  let cancelGroupSelection: (() => void) | null = null;
+  // The whole title, like a workspace tab rename; retried until the user types.
+  const scheduleSelectGroupDraft = () => {
+    cancelGroupSelection?.();
+    cancelGroupSelection = scheduleSelection(
+      () => groupInputRef,
+      () => (isRenaming() ? [0, editingGroupDraft().length] : null),
+      () => groupUserEdited,
+    );
+  };
+  // Click 1 of a double-click must not collapse the block it is about to
+  // rename (the reflow moved the header and broke the rename's focus): a
+  // renamable header waits out the double-click window before toggling.
+  let pendingToggle: ReturnType<typeof setTimeout> | null = null;
+  const cancelPendingToggle = () => {
+    if (pendingToggle !== null) clearTimeout(pendingToggle);
+    pendingToggle = null;
+  };
   const headerBar = (
     <View
-      testID={headerID}
+      testID={headerID()}
       {...panHandlers}
       accessibilityValue={{ text: collapsed() ? "collapsed" : "expanded" }}
       accessibilityState={{ expanded: !collapsed() }}
-      onPress={() => {
+      onPress={(e: { clickCount?: number }) => {
         clearActiveTooltip();
         if (props.drag?.consumePress()) return;
+        if (isRenaming()) return;
+        if (props.onStartRename && (e?.clickCount ?? 1) >= 2) {
+          cancelPendingToggle();
+          props.onStartRename();
+          return;
+        }
+        if (props.onStartRename) {
+          cancelPendingToggle();
+          pendingToggle = setTimeout(() => {
+            pendingToggle = null;
+            if (!isRenaming()) toggleDockSectionCollapsed(props.collapseKey);
+          }, DOUBLE_CLICK_WAIT_MS);
+          return;
+        }
         toggleDockSectionCollapsed(props.collapseKey);
       }}
       role="button"
       tooltip={tip(
-        collapsed()
-          ? t("Expand section · drag to reorder")
-          : t("Collapse section · drag to reorder"),
+        props.onStartRename
+          ? t("Double-click to rename · drag to reorder")
+          : collapsed()
+            ? t("Expand section · drag to reorder")
+            : t("Collapse section · drag to reorder"),
       )}
       hoverStyle={{ backgroundColor: tokens().hover }}
       style={{
@@ -417,23 +525,90 @@ function RailSection(props: {
         >
           <SvgIcon name={props.icon} size={13} color={props.iconColor()} />
         </View>
-        <Text
-          style={{
-            numberOfLines: 1,
-            color: tokens().text,
-            fontFamily: FONT_SANS,
-            fontSize: 11,
-            fontWeight: 600,
-            textAlignVertical: "center",
-          }}
+        <If
+          when={isRenaming()}
+          else={
+            <Text
+              style={{
+                numberOfLines: 1,
+                color: tokens().text,
+                fontFamily: FONT_SANS,
+                fontSize: 11,
+                fontWeight: 600,
+                textAlignVertical: "center",
+              }}
+            >
+              {props.label}
+            </Text>
+          }
         >
-          {props.label}
-        </Text>
+          <Input
+            testID={`dock-group-inline-input-${props.collapseKey}`}
+            value={editingGroupDraft()}
+            autoFocus
+            selectTextOnFocus
+            ref={(r: InputRef) => {
+              groupInputRef = r;
+              groupUserEdited = false;
+              groupMountedAt = Date.now();
+              queueMicrotask(() => {
+                try {
+                  r?.focus();
+                } catch {}
+              });
+              scheduleSelectGroupDraft();
+            }}
+            onFocus={() => scheduleSelectGroupDraft()}
+            onChange={(e) => {
+              groupUserEdited = true;
+              cancelGroupSelection?.();
+              editingGroupDraft.set(e.value);
+            }}
+            onSubmit={(e) => commitInlineGroupRename(props.collapseKey, e.text)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") cancelInlineGroupRename(props.collapseKey);
+            }}
+            onKeyPress={(e) => {
+              if (e.key.toLowerCase() === "escape") cancelInlineGroupRename(props.collapseKey);
+            }}
+            onBlur={() => {
+              // A blur while the focus settles right after mount is not the user leaving.
+              if (!groupUserEdited && Date.now() - groupMountedAt < SETTLE_BLUR_MS) {
+                try {
+                  groupInputRef?.focus();
+                } catch {}
+                scheduleSelectGroupDraft();
+                return;
+              }
+              commitInlineGroupRename(props.collapseKey);
+            }}
+            style={{
+              flexGrow: 0,
+              flexShrink: 1,
+              width: compactInlineInputWidth(editingGroupDraft(), 11, 36, 152),
+              minWidth: 36,
+              maxWidth: "100%",
+              height: 18,
+              paddingLeft: 4,
+              paddingRight: 4,
+              paddingTop: 0,
+              paddingBottom: 0,
+              borderRadius: uiRadius(5),
+              backgroundColor: tokens().bg,
+              borderWidth: 1,
+              borderColor: tokens().accent,
+              color: tokens().text,
+              fontFamily: FONT_SANS,
+              fontSize: 11,
+              fontWeight: 600,
+            }}
+          />
+        </If>
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         {props.headerRight}
         <View
-          testID={`${headerID}-count`}
+          testID={`${headerID()}-count`}
           accessibilityValue={{ text: String(props.count()) }}
           style={{
             height: 17,
@@ -585,11 +760,41 @@ export function dockDropSlot(
   return k <= from ? k : k + 1;
 }
 
+/** Vertical gap between LeftDock blocks (the `gap: 4` of `left-dock-blocks`). */
+export const DOCK_BLOCK_GAP = 4;
+/** Make-room slide duration; the same as the workspace-tab reorder (TitleBar). */
+export const DOCK_BLOCK_SLIDE_MS = 165;
+
+/**
+ * While block `dragged` hovers insertion `slot` (counted with it still in
+ * place, as `dockDropSlot` returns it), the `translateY` neighbour `id` takes
+ * to make room: blocks between the drop slot and the dragged block's origin
+ * slide by the dragged block's full height plus the gap — down when it moves
+ * up, up when it moves down. 0 for the dragged block, untouched blocks and
+ * no-op slots. Pure; exported for tests.
+ */
+export function dockBlockShiftTarget(
+  order: readonly string[],
+  boxes: ReadonlyMap<string, { y: number; h: number }>,
+  dragged: string,
+  slot: number,
+  id: string,
+): number {
+  if (id === dragged) return 0;
+  const from = order.indexOf(dragged);
+  const i = order.indexOf(id);
+  const box = boxes.get(dragged);
+  if (from < 0 || i < 0 || !box) return 0;
+  const step = box.h + DOCK_BLOCK_GAP;
+  if (slot < from && i >= slot && i < from) return step;
+  if (slot > from + 1 && i > from && i < slot) return -step;
+  return 0;
+}
+
 export function LeftDock() {
   let drivesPerchRef: ViewRef | null = null;
   const measureDrivesPerch = () => {
-    drivesPerchRef
-      ?.measure()
+    measureView(drivesPerchRef)
       .then((m) => {
         if (m) {
           registerOwlPerch("drives", {
@@ -667,63 +872,6 @@ export function LeftDock() {
   const fileGroup = (id: string) => pinnedFileGroups().find((g) => g.id === id);
   const appGroup = (id: string) => appGroups().find((g) => g.id === id);
 
-  const renderPinned = () => (
-            <RailSection
-              label={t("PINNED")}
-              drag={dragApi}
-              collapseKey="pinned"
-              icon="pin"
-              iconColor={() => customSectionColor("pinned") ?? tokens().amber}
-              count={() => pinnedPlaces().length}
-              sectionTestID="leftdock-pinned-section"
-              headerTestID="leftdock-pinned-header"
-              bodyTestID="leftdock-pinned-body"
-              iconTestID="leftdock-pinned-icon"
-              customColor={() => customSectionColor("pinned")}
-              onColorChange={(c) => setDockGroupColor("section", "pinned", c)}
-              headerRight={
-                <View
-                  testID="leftdock-pin-current"
-                  onPress={() => pinFolderToPlaces(activePath())}
-                  role="button"
-                  tooltip={tip(t("Pin current active folder"))}
-                  hoverStyle={{ backgroundColor: tokens().hover }}
-                  style={{
-                    width: 18,
-                    height: 18,
-                    borderRadius: uiRadius(5),
-                    alignItems: "center",
-                    justifyContent: "center",
-                    cursor: "pointer",
-                  }}
-                >
-                  <SvgIcon
-                    name="plusBare"
-                    size={12}
-                    color={customSectionColor("pinned") ?? tokens().faint}
-                  />
-                </View>
-              }
-            >
-              <Each of={pinnedPlaces()} key={(item) => item.id}>
-                {(item) => (
-                  <DockRow
-                    testID={`leftdock-pin-${item().id}`}
-                    shellPath={item().path}
-                    shellIsDir={true}
-                    icon="folder"
-                    label={item().label}
-                    tooltip={tf("Open pinned folder: {path}", { path: item().path })}
-                    targetPath={item().path}
-                    active={() => activePath() === item().path}
-                    onRemove={() => unpinPlace(item().id)}
-                    onPress={() => navigatePane(activePaneId(), item().path)}
-                  />
-                )}
-              </Each>
-            </RailSection>
-  );
-
   const renderLocations = () => (
             <RailSection
               label={t("LOCATIONS")}
@@ -731,14 +879,32 @@ export function LeftDock() {
               collapseKey="locations"
               icon="folder"
               iconColor={() => customSectionColor("locations") ?? tokens().blue}
-              count={() => systemPlaces().length}
+              count={() => visibleSystemPlaces().length}
               sectionTestID="leftdock-locations-section"
               headerTestID="leftdock-locations-header"
               iconTestID="leftdock-locations-icon"
               customColor={() => customSectionColor("locations")}
               onColorChange={(c) => setDockGroupColor("section", "locations", c)}
+              menuExtra={
+                <If when={hiddenSystemPlaces().length > 0}>
+                  <MenuItem
+                    testID="leftdock-locations-restore"
+                    onSelect={restoreSystemPlaces}
+                    hoverStyle={{ backgroundColor: tokens().hover }}
+                    style={dockCtxRowStyle()}
+                  >
+                    <SvgIcon name="eye" size={15} color={tokens().accent} />
+                    <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+                      {tf("Restore hidden locations ({n})", { n: hiddenSystemPlaces().length })}
+                    </Text>
+                  </MenuItem>
+                  <MenuSeparator
+                    style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+                  />
+                </If>
+              }
             >
-              <Each of={systemPlaces()} key={(item) => item.id}>
+              <Each of={visibleSystemPlaces()} key={(item) => item.id}>
                 {(item) => (
                   <DockRow
                     testID={`leftdock-place-${item().id}`}
@@ -752,12 +918,203 @@ export function LeftDock() {
                     badge={() =>
                       item().path === "trash://" ? String(trashCount()) : item().badge
                     }
+                    onHide={() => hideSystemPlace(item().id)}
                     onPress={() => navigatePane(activePaneId(), item().path)}
                   />
                 )}
               </Each>
             </RailSection>
   );
+
+  /** One drive row (DRIVES and REMOVABLE share it; `pill` = right-side media tag). */
+  const renderDriveRow = (drv: () => DriveItem, sectionKey: string, removable: boolean) => {
+    const freeGb = () => Math.max(0, drv().totalGb - drv().usedGb);
+    const pct = () => Math.round((drv().usedGb / Math.max(1, drv().totalGb)) * 100);
+    const hot = () => pct() >= 85;
+    const barColor = () =>
+      hot() ? tokens().danger : customSectionColor(sectionKey) ?? tokens().faint;
+    const isActiveDrive = () => activePath() === drv().path;
+    const pill = () =>
+      removable ? driveMediaPill(drv()) : drv().driveType === "remote" ? "NET" : null;
+    return (
+      <ContextMenu
+        popupStyle={dockCtxPopupStyle()}
+        trigger={
+          <View
+            testID={`leftdock-drive-${drv().id}`}
+            onPress={() => navigatePane(activePaneId(), drv().path)}
+            role="button"
+            tooltip={tip(
+              tf("Open {drive} · {free} GB free of {total} GB ({used} GB / {pct}% used)", { drive: drv().label, free: freeGb(), total: drv().totalGb, used: drv().usedGb, pct: pct() }),
+            )}
+            hoverStyle={{ backgroundColor: isActiveDrive() ? tokens().sel : tokens().hover }}
+            style={{
+              height: 42,
+              borderRadius: uiRadius(5),
+              paddingLeft: 6,
+              paddingRight: DOCK_ROW_PAD_X,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              backgroundColor: isActiveDrive() ? tokens().sel : "transparent",
+              cursor: "pointer",
+            }}
+          >
+            <ShellIcon
+              path={drv().path}
+              isDir={true}
+              size={16}
+              fallbackIcon="hdd"
+              fallbackColor={isActiveDrive() ? tokens().text : tokens().muted}
+            />
+            <View style={{ flex: 1, minWidth: 0, justifyContent: "center" }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 6,
+                }}
+              >
+                <Text
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    numberOfLines: 1,
+                    color: tokens().text,
+                    fontFamily: FONT_SANS,
+                    fontSize: 12,
+                    fontWeight: 400,
+                  }}
+                >
+                  {drv().label}
+                </Text>
+                <Text
+                  testID={`leftdock-drive-size-${drv().id}`}
+                  style={{
+                    numberOfLines: 1,
+                    flexShrink: 0,
+                    color: tokens().faint,
+                    fontFamily: FONT_MONO,
+                    fontSize: 11,
+                  }}
+                >
+                  {`${freeGb()}/${drv().totalGb} GB`}
+                </Text>
+                <If when={pill()}>
+                  {/* Same pill as REMOTE's SSH / ZIP badges. */}
+                  <View
+                    testID={`leftdock-drive-pill-${drv().id}`}
+                    accessibilityValue={{ text: pill() ?? "" }}
+                    style={{
+                      height: 18,
+                      borderRadius: uiRadius(5),
+                      paddingLeft: 5,
+                      paddingRight: 5,
+                      backgroundColor: tokens().neutralPillBg,
+                      borderWidth: 1,
+                      borderColor: tokens().neutralPillBorder,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: tokens().faint,
+                        fontFamily: FONT_MONO,
+                        fontSize: 10,
+                        fontWeight: 600,
+                        textAlignVertical: "center",
+                      }}
+                    >
+                      {pill() ?? ""}
+                    </Text>
+                  </View>
+                </If>
+              </View>
+              <View
+                style={{
+                  marginTop: 4,
+                  height: 3,
+                  borderRadius: uiRadius(2),
+                  width: "100%",
+                  backgroundColor: tokens().border,
+                  overflow: "hidden",
+                }}
+              >
+                <View
+                  style={{
+                    height: 3,
+                    borderRadius: uiRadius(2),
+                    width: `${pct()}%`,
+                    backgroundColor: barColor(),
+                  }}
+                />
+              </View>
+            </View>
+          </View>
+        }
+      >
+        <MenuItem
+          onSelect={() => navigatePane(activePaneId(), drv().path)}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="open" size={15} color={tokens().accent} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+            {t("Open Drive in Active Pane")}
+          </Text>
+        </MenuItem>
+        <MenuItem
+          onSelect={() => openPathInOtherPane(drv().path)}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="splitRight" size={15} color={tokens().iconFg} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+            {t("Open Drive in Other Pane")}
+          </Text>
+        </MenuItem>
+        <MenuItem
+          onSelect={() => addWorkspaceTab(drv().path)}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="plus" size={15} color={tokens().blue} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+            {t("Open in New Tab")}
+          </Text>
+        </MenuItem>
+        <MenuItem
+          onSelect={() => copyTextToClipboard(drv().path, "Copied drive path")}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="copyPath" size={15} color={tokens().iconFg} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+            {t("Copy Path")}
+          </Text>
+        </MenuItem>
+        <If when={removable}>
+          <MenuSeparator
+            style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+          />
+          <MenuItem
+            testID={`leftdock-drive-eject-${drv().id}`}
+            onSelect={() => ejectDriveByPath(drv().path, drv().label)}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={dockCtxRowStyle()}
+          >
+            <SvgIcon name="up" size={15} color={tokens().amber} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12, fontWeight: 600 }}>
+              {t("Safe Eject")}
+            </Text>
+          </MenuItem>
+        </If>
+      </ContextMenu>
+    );
+  };
 
   const renderDrives = () => (
             <RailSection
@@ -766,7 +1123,7 @@ export function LeftDock() {
               collapseKey="drives"
               icon="hdd"
               iconColor={() => customSectionColor("drives") ?? tokens().emerald}
-              count={() => drives().length}
+              count={() => fixedDrives().length}
               sectionTestID="leftdock-drives-section"
               headerTestID="leftdock-drives-header"
               iconTestID="leftdock-drives-icon"
@@ -787,233 +1144,36 @@ export function LeftDock() {
               }
             >
               <View style={{ width: "100%", gap: 4 }}>
-                <Each of={drives()} key={(drv) => drv.id}>
-                  {(drv) => {
-                    const freeGb = () => Math.max(0, drv().totalGb - drv().usedGb);
-                    const pct = () =>
-                      Math.round((drv().usedGb / Math.max(1, drv().totalGb)) * 100);
-                    const hot = () => pct() >= 85;
-                    const barColor = () =>
-                      hot()
-                        ? tokens().danger
-                        : customSectionColor("drives") ?? tokens().faint;
-                    const isActiveDrive = () => activePath() === drv().path;
-                    return (
-                      <ContextMenu
-                        popupStyle={dockCtxPopupStyle()}
-                        trigger={
-                          <View
-                            testID={`leftdock-drive-${drv().id}`}
-                            onPress={() => navigatePane(activePaneId(), drv().path)}
-                            role="button"
-                            tooltip={tip(
-                              tf("Open {drive} · {free} GB free of {total} GB ({used} GB / {pct}% used)", { drive: drv().label, free: freeGb(), total: drv().totalGb, used: drv().usedGb, pct: pct() }),
-                            )}
-                            hoverStyle={{
-                              backgroundColor: isActiveDrive()
-                                ? tokens().sel
-                                : tokens().hover,
-                            }}
-                            style={{
-                              height: 42,
-                              borderRadius: uiRadius(5),
-                              paddingLeft: 6,
-                              paddingRight: DOCK_ROW_PAD_X,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              gap: 8,
-                              backgroundColor: isActiveDrive()
-                                ? tokens().sel
-                                : "transparent",
-                              cursor: "pointer",
-                            }}
-                          >
-                            <ShellIcon
-                              path={drv().path}
-                              isDir={true}
-                              size={16}
-                              fallbackIcon="hdd"
-                              fallbackColor={
-                                isActiveDrive() ? tokens().text : tokens().muted
-                              }
-                            />
-                            <View
-                              style={{
-                                flex: 1,
-                                minWidth: 0,
-                                justifyContent: "center",
-                              }}
-                            >
-                              <View
-                                style={{
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: 6,
-                                }}
-                              >
-                                <View
-                                  style={{
-                                    flexDirection: "row",
-                                    alignItems: "center",
-                                    gap: 5,
-                                    flex: 1,
-                                    minWidth: 0,
-                                  }}
-                                >
-                                  <Text
-                                    style={{
-                                      numberOfLines: 1,
-                                      color: tokens().text,
-                                      fontFamily: FONT_SANS,
-                                      fontSize: 12,
-                                      fontWeight: 400,
-                                    }}
-                                  >
-                                    {drv().label}
-                                  </Text>
-                                  <If
-                                    when={
-                                      drv().driveType === "removable" ||
-                                      drv().driveType === "cdrom" ||
-                                      drv().driveType === "remote"
-                                    }
-                                  >
-                                    <View
-                                      style={{
-                                        height: 15,
-                                        borderRadius: uiRadius(5),
-                                        paddingLeft: 4,
-                                        paddingRight: 4,
-                                        backgroundColor: tokens().neutralPillBg,
-                                        borderWidth: 1,
-                                        borderColor: tokens().neutralPillBorder,
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        flexShrink: 0,
-                                      }}
-                                    >
-                                      <Text
-                                        style={{
-                                          color: tokens().muted,
-                                          fontFamily: FONT_MONO,
-                                          fontSize: 9,
-                                          fontWeight: 700,
-                                          textAlignVertical: "center",
-                                        }}
-                                      >
-                                        {drv().driveType === "removable"
-                                          ? "USB"
-                                          : drv().driveType === "cdrom"
-                                            ? "CD"
-                                            : "NET"}
-                                      </Text>
-                                    </View>
-                                  </If>
-                                </View>
-                                <Text
-                                  testID={`leftdock-drive-size-${drv().id}`}
-                                  style={{
-                                    numberOfLines: 1,
-                                    flexShrink: 0,
-                                    color: tokens().faint,
-                                    fontFamily: FONT_MONO,
-                                    fontSize: 11,
-                                  }}
-                                >
-                                  {`${freeGb()}/${drv().totalGb} GB`}
-                                </Text>
-                              </View>
-
-                              <View
-                                style={{
-                                  marginTop: 4,
-                                  height: 3,
-                                  borderRadius: uiRadius(2),
-                                  width: "100%",
-                                  backgroundColor: tokens().border,
-                                  overflow: "hidden",
-                                }}
-                              >
-                                <View
-                                  style={{
-                                    height: 3,
-                                    borderRadius: uiRadius(2),
-                                    width: `${pct()}%`,
-                                    backgroundColor: barColor(),
-                                  }}
-                                />
-                              </View>
-                            </View>
-                          </View>
-                        }
-                      >
-                        <MenuItem
-                          onSelect={() => navigatePane(activePaneId(), drv().path)}
-                          hoverStyle={{ backgroundColor: tokens().hover }}
-                          style={dockCtxRowStyle()}
-                        >
-                          <SvgIcon name="open" size={15} color={tokens().accent} />
-                          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                            {t("Open Drive in Active Pane")}
-                          </Text>
-                        </MenuItem>
-                        <MenuItem
-                          onSelect={() => openPathInOtherPane(drv().path)}
-                          hoverStyle={{ backgroundColor: tokens().hover }}
-                          style={dockCtxRowStyle()}
-                        >
-                          <SvgIcon name="splitRight" size={15} color={tokens().iconFg} />
-                          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                            {t("Open Drive in Other Pane")}
-                          </Text>
-                        </MenuItem>
-                        <MenuItem
-                          onSelect={() => addWorkspaceTab(drv().path)}
-                          hoverStyle={{ backgroundColor: tokens().hover }}
-                          style={dockCtxRowStyle()}
-                        >
-                          <SvgIcon name="plus" size={15} color={tokens().blue} />
-                          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                            {t("Open in New Tab")}
-                          </Text>
-                        </MenuItem>
-                        <MenuItem
-                          onSelect={() => copyTextToClipboard(drv().path, "Copied drive path")}
-                          hoverStyle={{ backgroundColor: tokens().hover }}
-                          style={dockCtxRowStyle()}
-                        >
-                          <SvgIcon name="copyPath" size={15} color={tokens().iconFg} />
-                          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                            {t("Copy Path")}
-                          </Text>
-                        </MenuItem>
-                        <If
-                          when={
-                            drv().driveType === "removable" ||
-                            drv().driveType === "cdrom"
-                          }
-                        >
-                          <MenuSeparator
-                            style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
-                          />
-                          <MenuItem
-                            onSelect={() => ejectDriveByPath(drv().path, drv().label)}
-                            hoverStyle={{ backgroundColor: tokens().hover }}
-                            style={dockCtxRowStyle()}
-                          >
-                            <SvgIcon name="up" size={15} color={tokens().amber} />
-                            <Text style={{ flex: 1, color: tokens().text, fontSize: 12, fontWeight: 600 }}>
-                              {t("Eject")}
-                            </Text>
-                          </MenuItem>
-                        </If>
-                      </ContextMenu>
-                    );
-                  }}
+                <Each of={fixedDrives()} key={(drv) => drv.id}>
+                  {(drv) => renderDriveRow(drv, "drives", false)}
                 </Each>
               </View>
             </RailSection>
+  );
+
+  /** Removable media, directly under DRIVES; the whole block hides when empty. */
+  const renderRemovable = () => (
+    <If when={removableDrives().length > 0}>
+            <RailSection
+              label={t("REMOVABLE")}
+              drag={dragApi}
+              collapseKey="removable"
+              icon="download"
+              iconColor={() => customSectionColor("removable") ?? tokens().amber}
+              count={() => removableDrives().length}
+              sectionTestID="leftdock-removable-section"
+              headerTestID="leftdock-removable-header"
+              iconTestID="leftdock-removable-icon"
+              customColor={() => customSectionColor("removable")}
+              onColorChange={(c) => setDockGroupColor("section", "removable", c)}
+            >
+              <View style={{ width: "100%", gap: 4 }}>
+                <Each of={removableDrives()} key={(drv) => drv.id}>
+                  {(drv) => renderDriveRow(drv, "removable", true)}
+                </Each>
+              </View>
+            </RailSection>
+    </If>
   );
 
   const renderRemote = () => (
@@ -1023,7 +1183,7 @@ export function LeftDock() {
               collapseKey="remote"
               icon="remote"
               iconColor={() => customSectionColor("remote") ?? tokens().violet}
-              count={() => vfsLocations().length}
+              count={() => vfsLocations().length + peerPairedHosts().length}
               sectionTestID="leftdock-remote-section"
               headerTestID="leftdock-remote-header"
               iconTestID="leftdock-remote-icon"
@@ -1069,126 +1229,510 @@ export function LeftDock() {
                   />
                 )}
               </Each>
+              <Each of={peerPairedHosts()} key={(h) => h.hostId}>
+                {(h) => {
+                  const url = () => owlPeerUrl(h().hostId);
+                  const menuRow = (
+                    suffix: string,
+                    icon: IconName,
+                    label: string,
+                    run: () => void,
+                    danger = false,
+                  ) => (
+                    <MenuItem
+                      testID={`leftdock-remote-owlpeer-${h().hostId}-${suffix}`}
+                      destructive={danger}
+                      onSelect={run}
+                      hoverStyle={{
+                        backgroundColor: danger ? tokens().dangerSoft : tokens().hover,
+                      }}
+                      style={dockCtxRowStyle()}
+                    >
+                      <SvgIcon
+                        name={icon}
+                        size={15}
+                        color={danger ? tokens().danger : tokens().iconFg}
+                      />
+                      <Text
+                        style={{
+                          flex: 1,
+                          color: danger ? tokens().danger : tokens().text,
+                          fontSize: 12,
+                        }}
+                      >
+                        {t(label)}
+                      </Text>
+                    </MenuItem>
+                  );
+                  return (
+                    <DockRow
+                      testID={`leftdock-remote-owlpeer-${h().hostId}`}
+                      icon="remote"
+                      iconColor={owlPeerStatusTone(h().status).fg}
+                      label={h().name}
+                      tooltip={tf("Browse {label} ({path})", { label: h().name, path: url() })}
+                      targetPath={url()}
+                      active={() => activePath().startsWith(url())}
+                      badge={() => owlPeerStatusLabel(h().status)}
+                      badgeTone={() => owlPeerStatusTone(h().status)}
+                      copyRow={{
+                        label: "Copy Host ID",
+                        text: () => h().hostId,
+                        toast: "Copied host ID",
+                      }}
+                      extraMenu={() => (
+                        <>
+                          <MenuSeparator
+                            style={{
+                              height: 1,
+                              backgroundColor: tokens().border,
+                              marginTop: 2,
+                              marginBottom: 2,
+                            }}
+                          />
+                          {menuRow("connect", "remote", "Connect", () => {
+                            connectPairedHost(h().hostId);
+                          })}
+                          {menuRow("disconnect", "close", "Disconnect", () => {
+                            disconnectPairedHost(h().hostId);
+                          })}
+                          {menuRow("rename", "rename", "Rename", () =>
+                            activeDialog.set({
+                              kind: "renamePairedHost",
+                              hostId: h().hostId,
+                              name: h().name,
+                            }),
+                          )}
+                          {menuRow(
+                            "remove",
+                            "trash",
+                            "Remove",
+                            () => {
+                              removePairedHost(h().hostId);
+                            },
+                            true,
+                          )}
+                        </>
+                      )}
+                      onPress={() => {
+                        connectPairedHost(h().hostId);
+                      }}
+                    />
+                  );
+                }}
+              </Each>
             </RailSection>
   );
 
+  // ---- free groups (roadmap v0.2.02 item 3): select / open / remove / reorder ----
+
+  const itemBoxes = new Map<string, Map<string, { y: number; h: number }>>();
+  const itemDrag = signal<{ blockId: string; id: string; dy: number; slot: number } | null>(null);
+  let itemSnapshot: { order: string[]; boxes: Map<string, { y: number; h: number }> } | null = null;
+  let itemDragJustEnded = false;
+  const trackItemDrag = (blockId: string, order: string[], id: string, dy: number) => {
+    if (!itemSnapshot) {
+      itemSnapshot = { order, boxes: new Map(itemBoxes.get(blockId) ?? []) };
+    }
+    itemDrag.set({
+      blockId,
+      id,
+      dy,
+      slot: dockDropSlot(itemSnapshot.order, itemSnapshot.boxes, id, dy),
+    });
+  };
+  const finishItemDrag = (commit: boolean) => {
+    const d = itemDrag();
+    itemSnapshot = null;
+    itemDrag.set(null);
+    itemDragJustEnded = true;
+    setTimeout(() => {
+      itemDragJustEnded = false;
+    }, 0);
+    if (commit && d) {
+      const from = (dockGroupItemIds(d.blockId)).indexOf(d.id);
+      if (d.slot !== from && d.slot !== from + 1) reorderDockItem(d.blockId, d.id, d.slot);
+    }
+  };
+  const dockGroupItemIds = (blockId: string): string[] => {
+    const gid = blockId.slice(5);
+    if (blockId.startsWith("file:")) {
+      const g = fileGroup(gid);
+      return g ? sortDockItems(g.items, g.sort).map((x) => x.id) : [];
+    }
+    const g = appGroup(gid);
+    return g ? sortDockItems(g.items, g.sort).map((x) => x.id) : [];
+  };
+
+  /** Header right-click rows of a free group: Rename, Delete, sort, icon. */
+  const freeGroupMenu = (blockId: string, label: () => string, count: () => number, manual: () => boolean) => (
+    <>
+      <AddSelectedHereItem kind={blockId.startsWith("file:") ? "file" : "apps"} groupId={blockId.slice(5)} />
+      <MenuItem
+        testID={`leftdock-group-rename-${blockId}`}
+        onSelect={() => startInlineGroupRename(blockId, label())}
+        hoverStyle={{ backgroundColor: tokens().hover }}
+        style={dockCtxRowStyle()}
+      >
+        <SvgIcon name="rename" size={15} color={tokens().iconFg} />
+        <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Rename Group")}</Text>
+      </MenuItem>
+      <If when={manual()}>
+        <MenuItem
+          testID={`leftdock-group-sort-${blockId}`}
+          onSelect={() => sortDockGroupAlphabetically(blockId)}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="sort" size={15} color={tokens().iconFg} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Sort A → Z")}</Text>
+        </MenuItem>
+      </If>
+      <Submenu
+        offset={4}
+        trigger={
+          <View
+            testID={`leftdock-group-icon-${blockId}`}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={dockCtxRowStyle()}
+          >
+            <SvgIcon name="palette" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Group Icon")}</Text>
+            <SvgIcon name="chevronRight" size={12} color={tokens().muted} />
+          </View>
+        }
+      >
+        {/* Mounted only while the submenu is open: the glyph grid costs nothing until then. */}
+        <View style={{ width: 216, flexDirection: "row", flexWrap: "wrap", gap: 2, padding: 2 }}>
+          <Each of={DOCK_GROUP_ICON_CHOICES as IconName[]} key={(n) => n}>
+            {(name) => (
+              <MenuItem
+                testID={`leftdock-group-icon-${blockId}-${name()}`}
+                onSelect={() => setDockGroupIcon(blockId, name())}
+                hoverStyle={{ backgroundColor: tokens().hover }}
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: uiRadius(5),
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                <SvgIcon name={name()} size={14} color={tokens().iconFg} />
+              </MenuItem>
+            )}
+          </Each>
+        </View>
+      </Submenu>
+      <MenuItem
+        destructive
+        testID={`leftdock-group-delete-${blockId}`}
+        onSelect={() =>
+          activeDialog.set({ kind: "deleteDockGroup", blockId, label: label(), count: count() })
+        }
+        hoverStyle={{ backgroundColor: tokens().dangerSoft }}
+        style={dockCtxRowStyle()}
+      >
+        <SvgIcon name="trash" size={15} color={tokens().danger} />
+        <Text style={{ flex: 1, color: tokens().danger, fontSize: 12 }}>{t("Delete Group")}</Text>
+      </MenuItem>
+      <MenuSeparator
+        style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+      />
+    </>
+  );
+
+  /**
+   * A free-group row: single click selects, double click opens (enters a
+   * folder, opens a file, launches a program), right click → Remove; drag
+   * vertically to reorder (the group then keeps the manual order).
+   */
+  const FreeItemRow = (props: {
+    blockId: string;
+    order: () => string[];
+    id: string;
+    testID: string;
+    label: () => string;
+    path: () => string;
+    kind: () => "file" | "folder" | "app";
+    icon: () => JSX.Element;
+    trailing?: () => string;
+    onReveal?: () => void;
+  }) => {
+    const key = `${props.blockId}/${props.id}`;
+    const selected = () => dockSelectedItem() === key;
+    const dragging = () => itemDrag()?.id === props.id && itemDrag()?.blockId === props.blockId;
+    const shiftTarget = () => {
+      const d = itemDrag();
+      if (!d || d.blockId !== props.blockId || !itemSnapshot) return 0;
+      return dockBlockShiftTarget(itemSnapshot.order, itemSnapshot.boxes, d.id, d.slot, props.id);
+    };
+    const shiftY = createAnimatedValue(0);
+    let lastShift = 0;
+    effect(() => {
+      const next = shiftTarget();
+      if (!itemDrag()) {
+        if (lastShift !== 0) {
+          lastShift = 0;
+          shiftY.set(0);
+        }
+        return;
+      }
+      if (next !== lastShift) {
+        lastShift = next;
+        void shiftY.timing(next, { duration: DOCK_BLOCK_SLIDE_MS, easing: Easing.out(Easing.cubic) });
+      }
+    });
+    const open = () => {
+      const p = props.path();
+      if (props.kind() === "folder") navigatePane(activePaneId(), p);
+      else launchAppShortcut(p, props.label());
+    };
+    const pan = PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_e: unknown, g: { dx: number; dy: number }) =>
+        Math.abs(g.dy) >= DOCK_DRAG_THRESHOLD_PX && Math.abs(g.dy) >= Math.abs(g.dx),
+      onPanResponderGrant: (_e: unknown, g: { dy: number }) => {
+        clearActiveTooltip();
+        trackItemDrag(props.blockId, props.order(), props.id, g.dy);
+      },
+      onPanResponderMove: (_e: unknown, g: { dy: number }) =>
+        trackItemDrag(props.blockId, props.order(), props.id, g.dy),
+      onPanResponderRelease: () => finishItemDrag(true),
+      onPanResponderTerminate: () => finishItemDrag(false),
+    }).panHandlers;
+    return (
+      <ContextMenu
+        popupStyle={dockCtxPopupStyle()}
+        trigger={
+          <View
+            testID={props.testID}
+            {...pan}
+            accessibilityValue={{
+              text: dragging() ? "dragging" : selected() ? "selected" : shiftTarget() !== 0 ? `shift:${shiftTarget()}` : "idle",
+            }}
+            onLayout={(e) => {
+              let m = itemBoxes.get(props.blockId);
+              if (!m) {
+                m = new Map();
+                itemBoxes.set(props.blockId, m);
+              }
+              m.set(props.id, { y: e.bounds.origin.y, h: e.bounds.size.height });
+            }}
+            onPress={(e: { clickCount?: number }) => {
+              clearActiveTooltip();
+              if (itemDrag() !== null || itemDragJustEnded) return;
+              dockSelectedItem.set(key);
+              if ((e?.clickCount ?? 1) >= 2) open();
+            }}
+            role="button"
+            tooltip={tip(tf("{path} · double-click to open", { path: props.path() }))}
+            hoverStyle={{ backgroundColor: selected() ? tokens().sel : tokens().hover }}
+            style={{
+              height: 28,
+              borderRadius: uiRadius(5),
+              flexDirection: "row",
+              alignItems: "center",
+              paddingLeft: 6,
+              paddingRight: DOCK_ROW_PAD_X,
+              gap: 8,
+              cursor: "pointer",
+              backgroundColor: selected() ? tokens().sel : "transparent",
+              zIndex: dragging() ? 10 : 0,
+              opacity: dragging() ? 0.85 : 1,
+              transform: [{ translateY: dragging() ? itemDrag()!.dy : shiftY }],
+            }}
+          >
+            {props.icon()}
+            <Text
+              style={{
+                numberOfLines: 1,
+                flex: 1,
+                color: tokens().text,
+                fontFamily: FONT_SANS,
+                fontSize: 12,
+                fontWeight: 400,
+              }}
+            >
+              {props.label()}
+            </Text>
+            <If when={props.trailing?.()}>
+              <Text
+                testID={`${props.testID}-size`}
+                style={{ flexShrink: 0, color: tokens().faint, fontFamily: FONT_MONO, fontSize: 11 }}
+              >
+                {props.trailing?.() ?? ""}
+              </Text>
+            </If>
+          </View>
+        }
+      >
+        <MenuItem
+          testID={`${props.testID}-open`}
+          onSelect={open}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="open" size={15} color={tokens().accent} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12, fontWeight: 600 }}>
+            {props.kind() === "folder" ? t("Open in Active Pane") : props.kind() === "app" ? t("Launch") : t("Open")}
+          </Text>
+        </MenuItem>
+        <If when={props.kind() === "folder"}>
+          <MenuItem
+            onSelect={() => openPathInOtherPane(props.path())}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={dockCtxRowStyle()}
+          >
+            <SvgIcon name="splitRight" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Open in Other Pane")}</Text>
+          </MenuItem>
+        </If>
+        <If when={Boolean(props.onReveal)}>
+          <MenuItem
+            onSelect={() => props.onReveal?.()}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={dockCtxRowStyle()}
+          >
+            <SvgIcon name="folder" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Reveal in Active Pane")}</Text>
+          </MenuItem>
+        </If>
+        <If when={props.kind() === "file"}>
+          <MenuItem
+            onSelect={() => {
+              props.onReveal?.();
+              quickLookOpen.set(true);
+            }}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={dockCtxRowStyle()}
+          >
+            <SvgIcon name="quickLook" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Quick Look")}</Text>
+          </MenuItem>
+        </If>
+        <MenuItem
+          onSelect={() => copyTextToClipboard(props.path(), "Copied path")}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="copyPath" size={15} color={tokens().iconFg} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("Copy Path")}</Text>
+        </MenuItem>
+        <MenuSeparator
+          style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+        />
+        <MenuItem
+          destructive
+          testID={`${props.testID}-remove`}
+          onSelect={() => removeDockItem(props.blockId, props.id)}
+          hoverStyle={{ backgroundColor: tokens().dangerSoft }}
+          style={dockCtxRowStyle()}
+        >
+          <SvgIcon name="close" size={15} color={tokens().danger} />
+          <Text style={{ flex: 1, color: tokens().danger, fontSize: 12 }}>{t("Remove from Group")}</Text>
+        </MenuItem>
+      </ContextMenu>
+    );
+  };
+
   const renderFileGroup = (gid: string) => {
     const grp = () => fileGroup(gid)!;
+    const blockId = `file:${gid}`;
+    const items = () => sortDockItems(grp().items, grp().sort);
     return (
       <If when={Boolean(fileGroup(gid))}>
                 <RailSection
                   label={grp().label.toUpperCase()}
                   drag={dragApi}
-                  collapseKey={`file:${gid}`}
-                  icon="fileText"
-                  iconColor={() => grp().color ?? tokens().accent}
-                  count={() => grp().items.length}
-                  customColor={() => grp().color}
-                  onColorChange={(c) => setDockGroupColor("file", gid, c)}
-                  menuExtra={<AddSelectedHereItem kind="file" groupId={gid} />}
-                >
-                  <Each of={grp().items} key={(item) => item.id}>
-                    {(item) => (
-                      <ContextMenu
-                        popupStyle={dockCtxPopupStyle()}
-                        trigger={
+                  collapseKey={blockId}
+                  onStartRename={() => startInlineGroupRename(blockId, grp().label)}
+                  icon={grp().icon ?? (gid === "fg-pinned" ? "pin" : "fileText")}
+                  iconColor={() =>
+                    grp().color ?? (gid === "fg-pinned" ? customSectionColor("pinned") ?? tokens().amber : tokens().accent)
+                  }
+                  {...(gid === "fg-pinned"
+                    ? {
+                        // The former PINNED block keeps its ids and its "pin current folder" button.
+                        sectionTestID: "leftdock-pinned-section",
+                        headerTestID: "leftdock-pinned-header",
+                        bodyTestID: "leftdock-pinned-body",
+                        iconTestID: "leftdock-pinned-icon",
+                        headerRight: (
                           <View
-                            testID={`leftdock-file-${item().id}`}
-                            onPress={() => {
-                              navigatePane(activePaneId(), item().dirPath);
-                              selectEntry(activePaneId(), item().label);
-                            }}
+                            testID="leftdock-pin-current"
+                            onPress={() => pinFolderToPlaces(activePath())}
                             role="button"
-                            tooltip={tip(tf("Jump to {label} in {path}", { label: item().label, path: item().dirPath }))}
+                            tooltip={tip(t("Pin current active folder"))}
                             hoverStyle={{ backgroundColor: tokens().hover }}
                             style={{
-                              height: 28,
+                              width: 18,
+                              height: 18,
                               borderRadius: uiRadius(5),
-                              flexDirection: "row",
                               alignItems: "center",
-                              paddingLeft: 6,
-                              paddingRight: DOCK_ROW_PAD_X,
-                              gap: 8,
+                              justifyContent: "center",
                               cursor: "pointer",
                             }}
                           >
+                            <SvgIcon name="plusBare" size={12} color={grp().color ?? tokens().faint} />
+                          </View>
+                        ),
+                      }
+                    : {})}
+                  count={() => grp().items.length}
+                  customColor={() => grp().color}
+                  onColorChange={(c) => setDockGroupColor("file", gid, c)}
+                  menuExtra={freeGroupMenu(
+                    blockId,
+                    () => grp().label,
+                    () => grp().items.length,
+                    () => grp().sort === "manual",
+                  )}
+                >
+                  <Each of={items()} key={(item) => item.id}>
+                    {(item) => (
+                      <FreeItemRow
+                        blockId={blockId}
+                        order={() => items().map((x) => x.id)}
+                        id={item().id}
+                        testID={`leftdock-file-${item().id}`}
+                        label={() => item().label}
+                        path={() => dockItemPath(item())}
+                        kind={() => item().kind ?? "file"}
+                        trailing={() => (item().kind === "folder" ? "" : item().sizeLabel)}
+                        onReveal={
+                          item().kind === "folder"
+                            ? undefined
+                            : () => {
+                                const p = dockItemPath(item());
+                                const cut = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"));
+                                const dir = cut > 0 ? p.slice(0, cut) : item().dirPath;
+                                navigatePane(activePaneId(), /^[A-Za-z]:$/.test(dir) ? `${dir}\\` : dir);
+                                selectEntry(activePaneId(), item().label);
+                              }
+                        }
+                        icon={() =>
+                          item().kind === "folder" ? (
+                            <ShellIcon
+                              path={dockItemPath(item())}
+                              isDir={true}
+                              size={16}
+                              fallbackIcon="folder"
+                              fallbackColor={tokens().muted}
+                            />
+                          ) : (
                             <EntryIcon
                               kind="file"
                               extCategory={item().extCategory}
                               tag={item().tag}
-                              fullPath={`${item().dirPath}\\${item().label}`}
+                              fullPath={dockItemPath(item())}
                               size={16}
                               tokens={tokens()}
                             />
-                            <Text
-                              style={{
-                                numberOfLines: 1,
-                                flex: 1,
-                                color: tokens().text,
-                                fontFamily: FONT_SANS,
-                                fontSize: 12,
-                                fontWeight: 400,
-                              }}
-                            >
-                              {item().label}
-                            </Text>
-                            <Text
-                              testID={`leftdock-file-${item().id}-size`}
-                              style={{
-                                flexShrink: 0,
-                                color: tokens().faint,
-                                fontFamily: FONT_MONO,
-                                fontSize: 11,
-                              }}
-                            >
-                              {item().sizeLabel}
-                            </Text>
-                          </View>
+                          )
                         }
-                      >
-                        <MenuItem
-                          onSelect={() => {
-                            navigatePane(activePaneId(), item().dirPath);
-                            selectEntry(activePaneId(), item().label);
-                          }}
-                          hoverStyle={{ backgroundColor: tokens().hover }}
-                          style={dockCtxRowStyle()}
-                        >
-                          <SvgIcon name="open" size={15} color={tokens().accent} />
-                          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                            {t("Reveal in Active Pane")}
-                          </Text>
-                        </MenuItem>
-                        <MenuItem
-                          onSelect={() => {
-                            navigatePane(activePaneId(), item().dirPath);
-                            selectEntry(activePaneId(), item().label);
-                            quickLookOpen.set(true);
-                          }}
-                          hoverStyle={{ backgroundColor: tokens().hover }}
-                          style={dockCtxRowStyle()}
-                        >
-                          <SvgIcon name="quickLook" size={15} color={tokens().iconFg} />
-                          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                            {t("Quick Look")}
-                          </Text>
-                        </MenuItem>
-                        <MenuItem
-                          onSelect={() =>
-                            copyTextToClipboard(
-                              `${item().dirPath}\\${item().label}`,
-                              "Copied file path",
-                            )
-                          }
-                          hoverStyle={{ backgroundColor: tokens().hover }}
-                          style={dockCtxRowStyle()}
-                        >
-                          <SvgIcon name="copyPath" size={15} color={tokens().iconFg} />
-                          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                            {t("Copy Path")}
-                          </Text>
-                        </MenuItem>
-                      </ContextMenu>
+                      />
                     )}
                   </Each>
                 </RailSection>
@@ -1198,30 +1742,46 @@ export function LeftDock() {
 
   const renderAppGroup = (gid: string) => {
     const grp = () => appGroup(gid)!;
+    const blockId = `apps:${gid}`;
+    const items = () => sortDockItems(grp().items, grp().sort);
     return (
       <If when={Boolean(appGroup(gid))}>
         <RailSection
           label={grp().label.toUpperCase()}
           drag={dragApi}
-          collapseKey={`apps:${gid}`}
-          icon="terminal"
+          collapseKey={blockId}
+          onStartRename={() => startInlineGroupRename(blockId, grp().label)}
+          icon={grp().icon ?? "terminal"}
           iconColor={() => grp().color ?? tokens().accent}
           count={() => grp().items.length}
           customColor={() => grp().color}
           onColorChange={(c) => setDockGroupColor("apps", gid, c)}
-          menuExtra={<AddSelectedHereItem kind="apps" groupId={gid} />}
+          menuExtra={freeGroupMenu(
+            blockId,
+            () => grp().label,
+            () => grp().items.length,
+            () => grp().sort === "manual",
+          )}
         >
-          <Each of={grp().items} key={(app) => app.id}>
+          <Each of={items()} key={(app) => app.id}>
             {(app) => (
-              <DockRow
+              <FreeItemRow
+                blockId={blockId}
+                order={() => items().map((x) => x.id)}
+                id={app().id}
                 testID={`leftdock-app-${app().id}`}
-                shellPath={app().target}
-                shellIsDir={false}
-                icon={app().icon}
-                label={app().label}
-                tooltip={tf("Launch {label} ({path})", { label: app().label, path: app().target })}
-                targetPath={app().target}
-                onPress={() => launchAppShortcut(app().target, app().label)}
+                label={() => app().label}
+                path={() => app().target}
+                kind={() => (app().isDir ? "folder" : "app")}
+                icon={() => (
+                  <ShellIcon
+                    path={app().target}
+                    isDir={Boolean(app().isDir)}
+                    size={16}
+                    fallbackIcon={app().isDir ? "folder" : app().icon}
+                    fallbackColor={tokens().muted}
+                  />
+                )}
               />
             )}
           </Each>
@@ -1231,9 +1791,9 @@ export function LeftDock() {
   };
 
   const renderBlock = (id: string) => {
-    if (id === "pinned") return renderPinned();
     if (id === "locations") return renderLocations();
     if (id === "drives") return renderDrives();
+    if (id === "removable") return renderRemovable();
     if (id === "remote") return renderRemote();
     if (id.startsWith("file:")) return renderFileGroup(id.slice(5));
     return renderAppGroup(id.slice(5));
@@ -1351,10 +1911,47 @@ export function LeftDock() {
           <Each of={leftDockBlocks()} key={(id) => id}>
             {(id) => {
               const dragging = () => drag()?.id === id();
+              /** Make-room offset while another block is dragged (plan 2026-12-04). */
+              const shiftTarget = () => {
+                const d = drag();
+                if (!d || !dragSnapshot) return 0;
+                return dockBlockShiftTarget(
+                  dragSnapshot.order,
+                  dragSnapshot.boxes,
+                  d.id,
+                  d.slot,
+                  id(),
+                );
+              };
+              const shiftY = createAnimatedValue(0);
+              let lastShift = 0;
+              effect(() => {
+                const d = drag();
+                const next = shiftTarget();
+                if (!d) {
+                  // Drop or cancel: the committed order already lays the block
+                  // out where it slid to, so snapping back to 0 is seamless.
+                  if (lastShift !== 0) {
+                    lastShift = 0;
+                    shiftY.set(0);
+                  }
+                  return;
+                }
+                if (next !== lastShift) {
+                  lastShift = next;
+                  // `timing` applies the value at once under reduce-motion.
+                  void shiftY.timing(next, {
+                    duration: DOCK_BLOCK_SLIDE_MS,
+                    easing: Easing.out(Easing.cubic),
+                  });
+                }
+              });
               return (
                 <View
                   testID={`leftdock-block-${id()}`}
-                  accessibilityValue={{ text: dragging() ? "dragging" : "idle" }}
+                  accessibilityValue={{
+                    text: dragging() ? "dragging" : shiftTarget() !== 0 ? `shift:${shiftTarget()}` : "idle",
+                  }}
                   onLayout={(e) =>
                     blockBoxes.set(id(), { y: e.bounds.origin.y, h: e.bounds.size.height })
                   }
@@ -1363,7 +1960,7 @@ export function LeftDock() {
                     width: "100%",
                     zIndex: dragging() ? 10 : 0,
                     opacity: dragging() ? 0.85 : 1,
-                    transform: [{ translateY: dragging() ? drag()!.dy : 0 }],
+                    transform: [{ translateY: dragging() ? drag()!.dy : shiftY }],
                   }}
                 >
                   {renderBlock(id())}

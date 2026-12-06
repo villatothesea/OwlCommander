@@ -19,6 +19,7 @@ import {
   commandPaletteOpen,
   copyOrCutSelection,
   copyTextToClipboard,
+  createFolderInline,
   createLinkInActivePane,
   currentPath,
   entryFullPath,
@@ -258,9 +259,7 @@ export function Toolbar() {
         <GroupBtn
           icon="newFolder"
           label="New Folder (Ctrl+Shift+N)"
-          onPress={() =>
-            newItemModal.set({ kind: "folder", initialValue: "new-folder" })
-          }
+          onPress={() => createFolderInline()}
         />
         <Menu
           placement="bottom"

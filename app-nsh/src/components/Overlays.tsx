@@ -1,10 +1,11 @@
 import { Image, Overlay, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
-import { Command, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
+import { Command, ContextMenu, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { backend, type SearchHitDto, type SearchProgressDto } from "../backend";
 import { EntryIcon, OwlCompanion, ShellIcon, SvgIcon, type IconName } from "../icons";
 import { LANGS, lang, langNativeName, t, tf } from "../lang";
-import { buildRemoteUrl, detectProvider, joinPath } from "../mockFs";
+import { buildRemoteUrl, detectProvider, joinPath, leafName } from "../mockFs";
+import { dropRefusal } from "../fileDrag";
 import {
   isMarkdownFile,
   MarkdownModeToggle,
@@ -39,6 +40,7 @@ import {
   contextMenuItems,
   copyOrCutSelection,
   copyTextToClipboard,
+  createFolderInline,
   crossPaneDragMode,
   currentPath,
   currentVariantKey,
@@ -55,10 +57,12 @@ import {
   dismissOwlBubble,
   doubleClickOpen,
   drives,
+  dropDestination,
   entryFullPath,
   equalizePanes,
   exportThemeJson,
   fileBadgeStyle,
+  fileDrag,
   folderIconStyle,
   foldersFirst,
   followSystemColor,
@@ -112,7 +116,7 @@ import {
   paneClickMode,
   paneMode,
   pasteToActivePane,
-  pinnedPlaces,
+  dockFolderShortcuts,
   pinPreview,
   previewByteLimitKb,
   probeDependencies,
@@ -180,14 +184,38 @@ import {
   yaziSortReverse,
   type SettingsPage,
   type YaziSortBy,
+  dataLayout,
+  openDataMigration,
+  connectPairedHost,
+  copyPeerOffer,
+  peerHostStatus,
+  peerPairedHosts,
+  startPeerHost,
 } from "../state";
 import {
   computeOwlBubbleLayout,
+  OWL_EMOTION_LABEL,
   OWL_FOOT,
   OWL_H,
   OWL_W,
 } from "../owlCompanion";
-import { clickOwl } from "../state";
+import {
+  clickOwl,
+  owlColorful,
+  owlEmotion,
+  owlMoodEnabled,
+  owlPaletteFor,
+  owlQuips,
+  owlRainbowMode,
+  setOwlHovered,
+} from "../state";
+import {
+  OwlMenuItems,
+  owlMenuPopupStyle,
+  OwlParticleLayer,
+  OwlPlumagePicker,
+  OwlStudioCard,
+} from "./OwlCompanionUI";
 import {
   CJK_FONT_OPTIONS,
   EDITABLE_TOKEN_GROUPS,
@@ -281,6 +309,9 @@ export const PALETTE_COMMAND_IDS = [
 "bulk-rename",
 "shell-cmd",
 "remote-sftp",
+"peer-transfer",
+"owlpeer-start-host",
+"owlpeer-copy-offer",
 "pane-tasks",
 "pane-diskscan",
 "pane-files",
@@ -297,6 +328,10 @@ export function runPaletteCommand(id: string): boolean {
   }
   if (id.startsWith("go:")) {
     navigatePane(activePaneId(), id.slice(3));
+    return true;
+  }
+  if (id.startsWith("owlpeer:")) {
+    connectPairedHost(id.slice("owlpeer:".length));
     return true;
   }
   switch (id) {
@@ -317,6 +352,19 @@ export function runPaletteCommand(id: string): boolean {
       break;
     case "remote-sftp":
       activeDialog.set({ kind: "remoteSftp" });
+      break;
+    case "peer-transfer":
+      activeDialog.set({ kind: "remoteSftp", tab: "peer" });
+      break;
+    case "owlpeer-start-host":
+      startPeerHost();
+      break;
+    case "owlpeer-copy-offer":
+      if (peerHostStatus()?.running) {
+        copyPeerOffer();
+      } else {
+        startPeerHost().then(() => copyPeerOffer());
+      }
       break;
     case "add-pane-r":
       addPaneRelative("right");
@@ -363,7 +411,7 @@ export function runPaletteCommand(id: string): boolean {
       settingsOpen.set(true);
       break;
     case "new-folder":
-      newItemModal.set({ kind: "folder", initialValue: "new-folder" });
+      createFolderInline();
       break;
     case "find-dupes":
       activeDialog.set({ kind: "duplicateFinder" });
@@ -421,6 +469,9 @@ export function CommandPaletteOverlay() {
       { id: "bulk-rename", label: t("Open Bulk Rename"), group: t("Tools") },
       { id: "shell-cmd", label: t("Run Shell Command (:)"), group: t("Tools") },
       { id: "remote-sftp", label: t("Connect Remote SFTP..."), group: t("Tools") },
+      { id: "peer-transfer", label: t("OwlPeer Direct & Relay..."), group: t("Tools") },
+      { id: "owlpeer-start-host", label: t("OwlPeer: Start Host on This PC"), group: t("Tools") },
+      { id: "owlpeer-copy-offer", label: t("OwlPeer: Copy Pairing Offer"), group: t("Tools") },
       { id: "pane-files", label: t("Pane: Files"), group: t("Pane") },
       { id: "pane-tasks", label: t("Pane: Task Manager"), group: t("Pane") },
       { id: "pane-diskscan", label: t("Pane: Disk Scanner"), group: t("Pane") },
@@ -442,7 +493,7 @@ export function CommandPaletteOverlay() {
         group: t("Drives"),
       });
     }
-    for (const pin of pinnedPlaces()) {
+    for (const pin of dockFolderShortcuts()) {
       items.push({
         id: `go:${pin.path}`,
         label: tf("Go to {label} ({path})", { label: pin.label, path: pin.path }),
@@ -454,6 +505,13 @@ export function CommandPaletteOverlay() {
       items.push({
         id: `go:${url}`,
         label: tf("Connect Remote: {label}", { label: bm.label }),
+        group: t("Remote"),
+      });
+    }
+    for (const host of peerPairedHosts()) {
+      items.push({
+        id: `owlpeer:${host.hostId}`,
+        label: tf("Connect OwlPeer: {label}", { label: host.name }),
         group: t("Remote"),
       });
     }
@@ -858,12 +916,21 @@ const KEYBINDING_ROWS: {
   { id: "shell", action: "Shell command", category: "Tools", win: ":", yazi: ";", tc: "Ctrl+O" },
 ];
 
-const OSS_ATTRIBUTIONS = [
-  { name: "gpui-component", license: "Apache-2.0", role: "Original OwlCommander UI architecture & design system" },
-  { name: "Yazi", license: "MIT", role: "VFS architecture, yazi.toml [mgr] & keymap conventions" },
+/** Settings → About: the shipped v0.2.x stack (roadmap v0.2.02 item 8). */
+export const OSS_ATTRIBUTIONS = [
+  { name: "Native Shell (nsh)", license: "Apache-2.0", role: "TSX UI runtime, native window host and test driver (nsh-core 0.8)" },
+  { name: "Yazi", license: "MIT", role: "Frozen engine source: VFS, providers and keymap conventions" },
   { name: "HelixMono", license: "OFL-1.1", role: "Monospace tabular typography for sizes, dates & code" },
-  { name: "Solar Icons", license: "CC BY 4.0", role: "Monochrome UI toolbar, navigation & dialog glyphs" },
-  { name: "Windows Shell COM", license: "Win32 API", role: "STA IFileOperation, SHGetFileInfoW & Recycle Bin broker" },
+  { name: "Solar Icons", license: "CC BY 4.0", role: "Toolbar, navigation, dialog and Quick Access glyphs (480 Design)" },
+  { name: "flate2 / crc32fast", license: "MIT / Apache-2.0", role: "ZIP / tar.gz packing, archive browsing and PNG encoding" },
+  { name: "ignore / walkdir / regex", license: "MIT / Unlicense", role: "Name and content search, directory walks and filters" },
+  { name: "RustCrypto sha2 / sha1 / md-5", license: "MIT / Apache-2.0", role: "Checksums and duplicate-file hashing" },
+  { name: "windows / serde / chrono / base64", license: "MIT / Apache-2.0", role: "Win32 bindings, bridge protocol, timestamps and data URIs" },
+  { name: "tailcat", license: "External", role: "Optional peer-transfer helper, run as a separate process" },
+  { name: "ring", license: "Apache-2.0 AND ISC", role: "OwlPeer Ed25519 identity, X25519, HKDF and ChaCha20-Poly1305 E2EE" },
+  { name: "tokio / rustls / tokio-rustls / rustls-native-certs", license: "MIT / Apache-2.0 / ISC", role: "OwlPeer async transport and TLS 1.3 to the relay edge" },
+  { name: "Windows Shell COM & $MFT", license: "Win32 API", role: "STA IFileOperation, Recycle Bin, WIC image decoding and NTFS index" },
+  { name: "OpenSSH / curl (System32)", license: "System", role: "SFTP, FTP(S) and WebDAV transports run as system tools" },
 ];
 
 export function SettingsDialogOverlay() {
@@ -1086,6 +1153,520 @@ export function SettingsDialogOverlay() {
             </Each>
           </View>
 
+          {/* 3. Menus */}
+          <If when={settingsPage() === "menus"}>
+            <View testID="settings-menus-page" style={{ flex: 1, minWidth: 0, minHeight: 0, gap: 0 }}>
+              <View
+                testID="settings-menus-header"
+                style={{
+                  flexShrink: 0,
+                  paddingLeft: 20,
+                  paddingRight: 20,
+                  paddingTop: 16,
+                  paddingBottom: 14,
+                  gap: 4,
+                  backgroundColor: tokens().surface,
+                  borderBottomWidth: 1,
+                  borderColor: tokens().border,
+                }}
+              >
+                <Text
+                  style={{
+                    color: tokens().text,
+                    fontFamily: activeSansFont(),
+                    fontSize: uiFs(16),
+                    fontWeight: 700,
+                  }}
+                >
+                  {t("Menus")}
+                </Text>
+                <Text
+                  style={{
+                    color: tokens().muted,
+                    fontFamily: activeSansFont(),
+                    fontSize: uiFs(12),
+                  }}
+                >
+                  {t("Choose and order context-menu items, insert separators, and preview the live right-click menu.")}
+                </Text>
+              </View>
+
+              <SectionHeader label={t("SOURCE")} />
+              <SettingRow
+                title={t("Use Windows native shell menu")}
+                desc={t("Show Windows Explorer shell verbs instead of the customizable app-native context menu")}
+                control={
+                  <SwitchControl
+                    checked={() => showSystemShellMenu()}
+                    tooltip={t("Toggle Windows native shell menu")}
+                    onChange={(v) => showSystemShellMenu.set(v)}
+                  />
+                }
+              />
+
+              <SectionHeader
+                label={tf("CUSTOM CONTEXT MENU SCHEME ({n} ITEMS)", { n: contextMenuItems().length })}
+                right={
+                  <ActionBtn
+                    small
+                    label={t("Reset Defaults")}
+                    tooltip={t("Restore default context menu item list & order")}
+                    onPress={resetContextMenuItems}
+                  />
+                }
+              />
+
+              <View
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  flexDirection: "row",
+                  opacity: 1,
+                }}
+              >
+                {/* Item list table: the header row stays, only the rows scroll */}
+                <View
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 0,
+                    borderRightWidth: 1,
+                    borderColor: tokens().border,
+                  }}
+                >
+                  <View
+                    testID="settings-menus-table-header"
+                    style={{
+                      flexShrink: 0,
+                      height: 28,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      paddingLeft: 14,
+                      paddingRight: 10,
+                      backgroundColor: tokens().headerBg,
+                      borderBottomWidth: 1,
+                      borderColor: tokens().border,
+                    }}
+                  >
+                    <Text style={{ width: 34, color: tokens().muted, fontFamily: activeMonoFont(), fontSize: 11, fontWeight: 700 }}>
+                      #
+                    </Text>
+                    <Text style={{ flex: 1, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
+                      {t("Item")}
+                    </Text>
+                    <Text style={{ width: 82, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
+                      {t("Category")}
+                    </Text>
+                    <Text style={{ width: 102, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
+                      {t("Shows for")}
+                    </Text>
+                    <Text style={{ width: 132, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700, textAlign: "right" }}>
+                      {t("Order / On")}
+                    </Text>
+                  </View>
+
+                  <Scroll
+                    testID="settings-menus-items-scroll"
+                    onScroll={() => clearActiveTooltip()}
+                    onWheel={() => clearActiveTooltip()}
+                    style={{ flex: 1, minHeight: 0 }}
+                    contentStyle={{ padding: 0, gap: 0 }}
+                  >
+                  <Each of={contextMenuItems()} key={(it) => it.id}>
+                    {(it, idx) => {
+                      const isSep = () => it().kind === "separator";
+                      const canUp = () => idx() > 0;
+                      const canDown = () =>
+                        idx() < contextMenuItems().length - 1;
+                      return (
+                        <View
+                          style={{
+                            height: 32,
+                            flexDirection: "row",
+                            alignItems: "center",
+                            paddingLeft: 14,
+                            paddingRight: 10,
+                            borderBottomWidth: 1,
+                            borderColor: tokens().gridLine,
+                            backgroundColor: tokens().bg,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              width: 34,
+                              color: tokens().muted,
+                              fontFamily: activeMonoFont(),
+                              fontSize: 11,
+                              textAlignVertical: "center",
+                            }}
+                          >
+                            {idx() + 1}
+                          </Text>
+                          <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
+                            <If
+                              when={isSep()}
+                              else={
+                                <Text
+                                  style={{
+                                    numberOfLines: 1,
+                                    color: it().enabled ? tokens().text : tokens().faint,
+                                    fontFamily: activeSansFont(),
+                                    fontSize: 12,
+                                    textAlignVertical: "center",
+                                  }}
+                                >
+                                  {t(it().label)}
+                                </Text>
+                              }
+                            >
+                              <View
+                                style={{
+                                  width: 72,
+                                  height: 1,
+                                  backgroundColor: tokens().borderStrong,
+                                }}
+                              />
+                            </If>
+                          </View>
+                          <Text
+                            style={{
+                              width: 82,
+                              color: tokens().muted,
+                              fontFamily: activeSansFont(),
+                              fontSize: 11,
+                              textAlignVertical: "center",
+                            }}
+                          >
+                            {t(it().category)}
+                          </Text>
+                          <Text
+                            style={{
+                              width: 102,
+                              color: tokens().muted,
+                              fontFamily: activeSansFont(),
+                              fontSize: 11,
+                              textAlignVertical: "center",
+                            }}
+                          >
+                            {isSep() ? "—" : scopeLabel(it().scope)}
+                          </Text>
+                          <View
+                            style={{
+                              width: 132,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "flex-end",
+                              gap: 3,
+                            }}
+                          >
+                            <If when={!isSep()}>
+                              <View
+                                onPress={() => {
+                                  insertContextMenuSeparatorAfter(it().id);
+                                }}
+                                role="button"
+                                accessibilityLabel={tf("Insert separator after {label}", { label: t(it().label) })}
+                                tooltip={tip(t("Insert separator below"))}
+                                hoverStyle={{ backgroundColor: tokens().hover }}
+                                style={{
+                                  height: 20,
+                                  paddingLeft: 5,
+                                  paddingRight: 5,
+                                  borderWidth: 1,
+                                  borderColor: tokens().borderStrong,
+                                  backgroundColor: tokens().raised,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: tokens().text,
+                                    fontFamily: activeMonoFont(),
+                                    fontSize: 10,
+                                    fontWeight: 600,
+                                    textAlignVertical: "center",
+                                  }}
+                                >
+                                  {t("+Sep")}
+                                </Text>
+                              </View>
+                            </If>
+                            <View
+                              onPress={() => {
+                                if (canUp()) moveContextMenuItem(it().id, -1);
+                              }}
+                              role="button"
+                              accessibilityLabel={tf("Move up {label}", { label: t(it().label) })}
+                              tooltip={tip(t("Move up"))}
+                              hoverStyle={{ backgroundColor: tokens().hover }}
+                              style={{
+                                width: 20,
+                                height: 20,
+                                borderWidth: 1,
+                                borderColor: tokens().borderStrong,
+                                backgroundColor: tokens().raised,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                opacity: canUp() ? 1 : 0.35,
+                                cursor: canUp() ? "pointer" : "default",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: tokens().text,
+                                  fontFamily: activeMonoFont(),
+                                  fontSize: 10,
+                                  textAlignVertical: "center",
+                                }}
+                              >
+                                ↑
+                              </Text>
+                            </View>
+                            <View
+                              onPress={() => {
+                                if (canDown()) moveContextMenuItem(it().id, 1);
+                              }}
+                              role="button"
+                              accessibilityLabel={tf("Move down {label}", { label: t(it().label) })}
+                              tooltip={tip(t("Move down"))}
+                              hoverStyle={{ backgroundColor: tokens().hover }}
+                              style={{
+                                width: 20,
+                                height: 20,
+                                borderWidth: 1,
+                                borderColor: tokens().borderStrong,
+                                backgroundColor: tokens().raised,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                opacity: canDown() ? 1 : 0.35,
+                                cursor: canDown() ? "pointer" : "default",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: tokens().text,
+                                  fontFamily: activeMonoFont(),
+                                  fontSize: 10,
+                                  textAlignVertical: "center",
+                                }}
+                              >
+                                ↓
+                              </Text>
+                            </View>
+                            <If
+                              when={isSep()}
+                              else={
+                                <View
+                                  onPress={() => {
+                                    toggleContextMenuItem(it().id);
+                                  }}
+                                  role="button"
+                                  accessibilityLabel={tf("Toggle {label}", { label: t(it().label) })}
+                                  tooltip={tip(tf("Toggle {label}", { label: t(it().label) }))}
+                                  hoverStyle={{ backgroundColor: tokens().hover }}
+                                  style={{
+                                    width: 34,
+                                    height: 20,
+                                    borderWidth: 1,
+                                    borderColor: it().enabled
+                                      ? tokens().accent
+                                      : tokens().borderStrong,
+                                    backgroundColor: it().enabled
+                                      ? tokens().sel
+                                      : tokens().raised,
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <Text
+                                    style={{
+                                      color: it().enabled ? tokens().accent : tokens().text,
+                                      fontFamily: activeMonoFont(),
+                                      fontSize: 10,
+                                      fontWeight: 700,
+                                      textAlignVertical: "center",
+                                    }}
+                                  >
+                                    {it().enabled ? t("ON") : t("OFF")}
+                                  </Text>
+                                </View>
+                              }
+                            >
+                              <View
+                                onPress={() => {
+                                  deleteContextMenuItem(it().id);
+                                }}
+                                role="button"
+                                accessibilityLabel={tf("Delete separator {id}", { id: it().id })}
+                                tooltip={tip(t("Delete separator"))}
+                                hoverStyle={{ backgroundColor: tokens().dangerSoft }}
+                                style={{
+                                  width: 34,
+                                  height: 20,
+                                  borderWidth: 1,
+                                  borderColor: tokens().roseBorder,
+                                  backgroundColor: tokens().raised,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: tokens().danger,
+                                    fontFamily: activeMonoFont(),
+                                    fontSize: 10,
+                                    fontWeight: 700,
+                                    textAlignVertical: "center",
+                                  }}
+                                >
+                                    {t("Del")}
+                                </Text>
+                              </View>
+                            </If>
+                          </View>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                  </Scroll>
+                </View>
+
+                {/* Live Context Menu Preview Panel: pinned beside the table, scrolls on its own when tall */}
+                <View
+                  testID="settings-menus-preview"
+                  style={{
+                    width: 244,
+                    minHeight: 0,
+                    padding: 12,
+                    backgroundColor: tokens().surface,
+                    gap: 8,
+                    flexShrink: 0,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: tokens().muted,
+                      fontFamily: activeSansFont(),
+                      fontSize: 11,
+                      fontWeight: 700,
+                    }}
+                  >
+                    {t("LIVE MENU PREVIEW")}
+                  </Text>
+                  <If when={showSystemShellMenu()}>
+                    <View
+                      style={{
+                        padding: 9,
+                        gap: 7,
+                        borderRadius: uiRadius(5),
+                        backgroundColor: tokens().amberSoft,
+                        borderWidth: 1,
+                        borderColor: tokens().amberBorder,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: tokens().text,
+                          fontFamily: activeSansFont(),
+                          fontSize: 11,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {t("Windows native shell menu is active — custom items below will take effect if switched off.")}
+                      </Text>
+                      <ActionBtn
+                        small
+                        primary
+                        label={t("Use Custom Menu")}
+                        tooltip={t("Switch to the customizable OwlCommander context menu")}
+                        onPress={() => {
+                          showSystemShellMenu.set(false);
+                          schedulePersistSettings();
+                        }}
+                      />
+                    </View>
+                  </If>
+                  <Scroll
+                    testID="settings-menus-preview-scroll"
+                    style={{ flex: 1, minHeight: 0 }}
+                    contentStyle={{ padding: 0, gap: 0 }}
+                  >
+                  <View
+                    style={{
+                      backgroundColor: tokens().raised,
+                      borderWidth: 1,
+                      borderColor: tokens().borderStrong,
+                      paddingTop: 4,
+                      paddingBottom: 4,
+                    }}
+                  >
+                    <Each of={previewCustomItems()} key={(it) => `prev-${it.id}`}>
+                      {(it) => (
+                        <If
+                          when={it().kind === "separator"}
+                          else={
+                            <View
+                              style={{
+                                height: 24,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                paddingLeft: 10,
+                                paddingRight: 10,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  numberOfLines: 1,
+                                  color:
+                                    it().category === "Danger"
+                                      ? tokens().danger
+                                      : tokens().text,
+                                  fontFamily: activeSansFont(),
+                                  fontSize: 11,
+                                  textAlignVertical: "center",
+                                }}
+                              >
+                                {t(it().label)}
+                              </Text>
+                              <If when={Boolean(it().shortcut)}>
+                                <Text
+                                  style={{
+                                    color: tokens().muted,
+                                    fontFamily: activeMonoFont(),
+                                    fontSize: 10,
+                                    textAlignVertical: "center",
+                                  }}
+                                >
+                                  {it().shortcut}
+                                </Text>
+                              </If>
+                            </View>
+                          }
+                        >
+                          <View
+                            style={{
+                              height: 1,
+                              backgroundColor: tokens().border,
+                              marginTop: 3,
+                              marginBottom: 3,
+                            }}
+                          />
+                        </If>
+                      )}
+                    </Each>
+                  </View>
+                  </Scroll>
+                </View>
+              </View>
+            </View>
+          </If>
+
+          <If when={settingsPage() !== "menus"}>
           <Scroll
             onScroll={() => clearActiveTooltip()}
             onWheel={() => clearActiveTooltip()}
@@ -2296,6 +2877,57 @@ export function SettingsDialogOverlay() {
                       />
                     }
                   />
+
+                  {/* Owl Companion 2.0 (ADR 0080): live studio, plumage, personality */}
+                  <SectionHeader label={t("OWL STUDIO")} />
+                  <OwlStudioCard />
+                  <OwlPlumagePicker />
+                  <SettingRow
+                    title={t("Rich emotions & idle life")}
+                    desc={t("The owl feels your file work: proud on wins, startled on errors, cozy when petted, dozing when idle")}
+                    control={
+                      <SwitchControl
+                        checked={() => owlMoodEnabled()}
+                        tooltip={t("Toggle Owl emotions and idle life")}
+                        onChange={(v) => owlMoodEnabled.set(v)}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    title={t("Colorful plumage")}
+                    desc={t("Draw the owl in the chosen colourway; off keeps the classic Theme Ink")}
+                    control={
+                      <SwitchControl
+                        checked={() => owlColorful()}
+                        tooltip={t("Toggle colorful plumage")}
+                        onChange={(v) => owlColorful.set(v)}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    title={t("Spectrum shift shimmer")}
+                    desc={t("Plumage hues drift gently while the owl moves, never at rest")}
+                    control={
+                      <SwitchControl
+                        checked={() => owlRainbowMode()}
+                        disabled={() => !owlColorful()}
+                        tooltip={t("Toggle spectrum shift shimmer")}
+                        onChange={(v) => owlRainbowMode.set(v)}
+                      />
+                    }
+                  />
+                  <SettingRow
+                    title={t("Little quips")}
+                    desc={t("Now and then the owl says a short line about a win, an error or a nap")}
+                    control={
+                      <SwitchControl
+                        checked={() => owlQuips()}
+                        disabled={() => !owlMoodEnabled()}
+                        tooltip={t("Toggle Owl quips")}
+                        onChange={(v) => owlQuips.set(v)}
+                      />
+                    }
+                  />
                 </View>
               </If>
             </If>
@@ -2356,10 +2988,12 @@ export function SettingsDialogOverlay() {
                 />
                 <SettingRow
                   title={t("Drag between panes")}
-                  desc={t("Default cross-pane transfer action (Shift = move, Ctrl = copy)")}
+                  desc={`${t("Auto moves within a drive and copies across drives (Shift = move, Ctrl = copy)")} ${t("Dropping on a folder always moves (cut). This option only affects drops on another pane's blank area.")}`}
                   control={
                     <OptionPillGroup
+                      testID="settings-drag-mode"
                       options={[
+                        { id: "auto", label: t("Auto") },
                         { id: "copy", label: t("Copy") },
                         { id: "move", label: t("Move") },
                       ]}
@@ -2477,495 +3111,6 @@ export function SettingsDialogOverlay() {
               </View>
             </If>
 
-            {/* 3. Menus */}
-            <If when={settingsPage() === "menus"}>
-              <View style={{ gap: 0 }}>
-                <View
-                  style={{
-                    paddingLeft: 20,
-                    paddingRight: 20,
-                    paddingTop: 16,
-                    paddingBottom: 14,
-                    gap: 4,
-                    backgroundColor: tokens().surface,
-                    borderBottomWidth: 1,
-                    borderColor: tokens().border,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: tokens().text,
-                      fontFamily: activeSansFont(),
-                      fontSize: uiFs(16),
-                      fontWeight: 700,
-                    }}
-                  >
-                    {t("Menus")}
-                  </Text>
-                  <Text
-                    style={{
-                      color: tokens().muted,
-                      fontFamily: activeSansFont(),
-                      fontSize: uiFs(12),
-                    }}
-                  >
-                    {t("Choose and order context-menu items, insert separators, and preview the live right-click menu.")}
-                  </Text>
-                </View>
-
-                <SectionHeader label={t("SOURCE")} />
-                <SettingRow
-                  title={t("Use Windows native shell menu")}
-                  desc={t("Show Windows Explorer shell verbs instead of the customizable app-native context menu")}
-                  control={
-                    <SwitchControl
-                      checked={() => showSystemShellMenu()}
-                      tooltip={t("Toggle Windows native shell menu")}
-                      onChange={(v) => showSystemShellMenu.set(v)}
-                    />
-                  }
-                />
-
-                <SectionHeader
-                  label={tf("CUSTOM CONTEXT MENU SCHEME ({n} ITEMS)", { n: contextMenuItems().length })}
-                  right={
-                    <ActionBtn
-                      small
-                      label={t("Reset Defaults")}
-                      tooltip={t("Restore default context menu item list & order")}
-                      onPress={resetContextMenuItems}
-                    />
-                  }
-                />
-
-                <View
-                  style={{
-                    flexDirection: "row",
-                    opacity: 1,
-                  }}
-                >
-                  {/* Item list table */}
-                  <View
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      borderRightWidth: 1,
-                      borderColor: tokens().border,
-                    }}
-                  >
-                    <View
-                      style={{
-                        height: 28,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        paddingLeft: 14,
-                        paddingRight: 10,
-                        backgroundColor: tokens().headerBg,
-                        borderBottomWidth: 1,
-                        borderColor: tokens().border,
-                      }}
-                    >
-                      <Text style={{ width: 34, color: tokens().muted, fontFamily: activeMonoFont(), fontSize: 11, fontWeight: 700 }}>
-                        #
-                      </Text>
-                      <Text style={{ flex: 1, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
-                        {t("Item")}
-                      </Text>
-                      <Text style={{ width: 82, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
-                        {t("Category")}
-                      </Text>
-                      <Text style={{ width: 102, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
-                        {t("Shows for")}
-                      </Text>
-                      <Text style={{ width: 132, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700, textAlign: "right" }}>
-                        {t("Order / On")}
-                      </Text>
-                    </View>
-
-                    <Each of={contextMenuItems()} key={(it) => it.id}>
-                      {(it, idx) => {
-                        const isSep = () => it().kind === "separator";
-                        const canUp = () => idx() > 0;
-                        const canDown = () =>
-                          idx() < contextMenuItems().length - 1;
-                        return (
-                          <View
-                            style={{
-                              height: 32,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              paddingLeft: 14,
-                              paddingRight: 10,
-                              borderBottomWidth: 1,
-                              borderColor: tokens().gridLine,
-                              backgroundColor: tokens().bg,
-                            }}
-                          >
-                            <Text
-                              style={{
-                                width: 34,
-                                color: tokens().muted,
-                                fontFamily: activeMonoFont(),
-                                fontSize: 11,
-                                textAlignVertical: "center",
-                              }}
-                            >
-                              {idx() + 1}
-                            </Text>
-                            <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
-                              <If
-                                when={isSep()}
-                                else={
-                                  <Text
-                                    style={{
-                                      numberOfLines: 1,
-                                      color: it().enabled ? tokens().text : tokens().faint,
-                                      fontFamily: activeSansFont(),
-                                      fontSize: 12,
-                                      textAlignVertical: "center",
-                                    }}
-                                  >
-                                    {t(it().label)}
-                                  </Text>
-                                }
-                              >
-                                <View
-                                  style={{
-                                    width: 72,
-                                    height: 1,
-                                    backgroundColor: tokens().borderStrong,
-                                  }}
-                                />
-                              </If>
-                            </View>
-                            <Text
-                              style={{
-                                width: 82,
-                                color: tokens().muted,
-                                fontFamily: activeSansFont(),
-                                fontSize: 11,
-                                textAlignVertical: "center",
-                              }}
-                            >
-                              {t(it().category)}
-                            </Text>
-                            <Text
-                              style={{
-                                width: 102,
-                                color: tokens().muted,
-                                fontFamily: activeSansFont(),
-                                fontSize: 11,
-                                textAlignVertical: "center",
-                              }}
-                            >
-                              {isSep() ? "—" : scopeLabel(it().scope)}
-                            </Text>
-                            <View
-                              style={{
-                                width: 132,
-                                flexDirection: "row",
-                                alignItems: "center",
-                                justifyContent: "flex-end",
-                                gap: 3,
-                              }}
-                            >
-                              <If when={!isSep()}>
-                                <View
-                                  onPress={() => {
-                                    insertContextMenuSeparatorAfter(it().id);
-                                  }}
-                                  role="button"
-                                  accessibilityLabel={tf("Insert separator after {label}", { label: t(it().label) })}
-                                  tooltip={tip(t("Insert separator below"))}
-                                  hoverStyle={{ backgroundColor: tokens().hover }}
-                                  style={{
-                                    height: 20,
-                                    paddingLeft: 5,
-                                    paddingRight: 5,
-                                    borderWidth: 1,
-                                    borderColor: tokens().borderStrong,
-                                    backgroundColor: tokens().raised,
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    cursor: "pointer",
-                                  }}
-                                >
-                                  <Text
-                                    style={{
-                                      color: tokens().text,
-                                      fontFamily: activeMonoFont(),
-                                      fontSize: 10,
-                                      fontWeight: 600,
-                                      textAlignVertical: "center",
-                                    }}
-                                  >
-                                    {t("+Sep")}
-                                  </Text>
-                                </View>
-                              </If>
-                              <View
-                                onPress={() => {
-                                  if (canUp()) moveContextMenuItem(it().id, -1);
-                                }}
-                                role="button"
-                                accessibilityLabel={tf("Move up {label}", { label: t(it().label) })}
-                                tooltip={tip(t("Move up"))}
-                                hoverStyle={{ backgroundColor: tokens().hover }}
-                                style={{
-                                  width: 20,
-                                  height: 20,
-                                  borderWidth: 1,
-                                  borderColor: tokens().borderStrong,
-                                  backgroundColor: tokens().raised,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  opacity: canUp() ? 1 : 0.35,
-                                  cursor: canUp() ? "pointer" : "default",
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    color: tokens().text,
-                                    fontFamily: activeMonoFont(),
-                                    fontSize: 10,
-                                    textAlignVertical: "center",
-                                  }}
-                                >
-                                  ↑
-                                </Text>
-                              </View>
-                              <View
-                                onPress={() => {
-                                  if (canDown()) moveContextMenuItem(it().id, 1);
-                                }}
-                                role="button"
-                                accessibilityLabel={tf("Move down {label}", { label: t(it().label) })}
-                                tooltip={tip(t("Move down"))}
-                                hoverStyle={{ backgroundColor: tokens().hover }}
-                                style={{
-                                  width: 20,
-                                  height: 20,
-                                  borderWidth: 1,
-                                  borderColor: tokens().borderStrong,
-                                  backgroundColor: tokens().raised,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  opacity: canDown() ? 1 : 0.35,
-                                  cursor: canDown() ? "pointer" : "default",
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    color: tokens().text,
-                                    fontFamily: activeMonoFont(),
-                                    fontSize: 10,
-                                    textAlignVertical: "center",
-                                  }}
-                                >
-                                  ↓
-                                </Text>
-                              </View>
-                              <If
-                                when={isSep()}
-                                else={
-                                  <View
-                                    onPress={() => {
-                                      toggleContextMenuItem(it().id);
-                                    }}
-                                    role="button"
-                                    accessibilityLabel={tf("Toggle {label}", { label: t(it().label) })}
-                                    tooltip={tip(tf("Toggle {label}", { label: t(it().label) }))}
-                                    hoverStyle={{ backgroundColor: tokens().hover }}
-                                    style={{
-                                      width: 34,
-                                      height: 20,
-                                      borderWidth: 1,
-                                      borderColor: it().enabled
-                                        ? tokens().accent
-                                        : tokens().borderStrong,
-                                      backgroundColor: it().enabled
-                                        ? tokens().sel
-                                        : tokens().raised,
-                                      alignItems: "center",
-                                      justifyContent: "center",
-                                      cursor: "pointer",
-                                    }}
-                                  >
-                                    <Text
-                                      style={{
-                                        color: it().enabled ? tokens().accent : tokens().text,
-                                        fontFamily: activeMonoFont(),
-                                        fontSize: 10,
-                                        fontWeight: 700,
-                                        textAlignVertical: "center",
-                                      }}
-                                    >
-                                      {it().enabled ? t("ON") : t("OFF")}
-                                    </Text>
-                                  </View>
-                                }
-                              >
-                                <View
-                                  onPress={() => {
-                                    deleteContextMenuItem(it().id);
-                                  }}
-                                  role="button"
-                                  accessibilityLabel={tf("Delete separator {id}", { id: it().id })}
-                                  tooltip={tip(t("Delete separator"))}
-                                  hoverStyle={{ backgroundColor: tokens().dangerSoft }}
-                                  style={{
-                                    width: 34,
-                                    height: 20,
-                                    borderWidth: 1,
-                                    borderColor: tokens().roseBorder,
-                                    backgroundColor: tokens().raised,
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    cursor: "pointer",
-                                  }}
-                                >
-                                  <Text
-                                    style={{
-                                      color: tokens().danger,
-                                      fontFamily: activeMonoFont(),
-                                      fontSize: 10,
-                                      fontWeight: 700,
-                                      textAlignVertical: "center",
-                                    }}
-                                  >
-                                      {t("Del")}
-                                  </Text>
-                                </View>
-                              </If>
-                            </View>
-                          </View>
-                        );
-                      }}
-                    </Each>
-                  </View>
-
-                  {/* Live Context Menu Preview Panel */}
-                  <View
-                    style={{
-                      width: 244,
-                      padding: 12,
-                      backgroundColor: tokens().surface,
-                      gap: 8,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: tokens().muted,
-                        fontFamily: activeSansFont(),
-                        fontSize: 11,
-                        fontWeight: 700,
-                      }}
-                    >
-                      {t("LIVE MENU PREVIEW")}
-                    </Text>
-                    <If when={showSystemShellMenu()}>
-                      <View
-                        style={{
-                          padding: 9,
-                          gap: 7,
-                          borderRadius: uiRadius(5),
-                          backgroundColor: tokens().amberSoft,
-                          borderWidth: 1,
-                          borderColor: tokens().amberBorder,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: tokens().text,
-                            fontFamily: activeSansFont(),
-                            fontSize: 11,
-                            fontWeight: 600,
-                          }}
-                        >
-                          {t("Windows native shell menu is active — custom items below will take effect if switched off.")}
-                        </Text>
-                        <ActionBtn
-                          small
-                          primary
-                          label={t("Use Custom Menu")}
-                          tooltip={t("Switch to the customizable OwlCommander context menu")}
-                          onPress={() => {
-                            showSystemShellMenu.set(false);
-                            schedulePersistSettings();
-                          }}
-                        />
-                      </View>
-                    </If>
-                    <View
-                      style={{
-                        backgroundColor: tokens().raised,
-                        borderWidth: 1,
-                        borderColor: tokens().borderStrong,
-                        paddingTop: 4,
-                        paddingBottom: 4,
-                      }}
-                    >
-                      <Each of={previewCustomItems()} key={(it) => `prev-${it.id}`}>
-                        {(it) => (
-                          <If
-                            when={it().kind === "separator"}
-                            else={
-                              <View
-                                style={{
-                                  height: 24,
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  paddingLeft: 10,
-                                  paddingRight: 10,
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    numberOfLines: 1,
-                                    color:
-                                      it().category === "Danger"
-                                        ? tokens().danger
-                                        : tokens().text,
-                                    fontFamily: activeSansFont(),
-                                    fontSize: 11,
-                                    textAlignVertical: "center",
-                                  }}
-                                >
-                                  {t(it().label)}
-                                </Text>
-                                <If when={Boolean(it().shortcut)}>
-                                  <Text
-                                    style={{
-                                      color: tokens().muted,
-                                      fontFamily: activeMonoFont(),
-                                      fontSize: 10,
-                                      textAlignVertical: "center",
-                                    }}
-                                  >
-                                    {it().shortcut}
-                                  </Text>
-                                </If>
-                              </View>
-                            }
-                          >
-                            <View
-                              style={{
-                                height: 1,
-                                backgroundColor: tokens().border,
-                                marginTop: 3,
-                                marginBottom: 3,
-                              }}
-                            />
-                          </If>
-                        )}
-                      </Each>
-                    </View>
-                  </View>
-                </View>
-              </View>
-            </If>
 
             {/* 4. Keybindings */}
             <If when={settingsPage() === "keybindings"}>
@@ -3639,6 +3784,7 @@ export function SettingsDialogOverlay() {
                       tokens={() => tokens()}
                       pose={() => owlPose()}
                       bank={() => 0}
+                      palette={() => owlPaletteFor(tokens())}
                       tooltip={tip(t("Click the Owl Companion"))}
                       onPress={() => clickOwl()}
                     />
@@ -3738,6 +3884,14 @@ export function SettingsDialogOverlay() {
                     tooltip={t("Open config folder in Explorer")}
                     onPress={openConfigDirectory}
                   />
+                  <If when={dataLayout()?.mode === "portable"}>
+                    <ActionBtn
+                      testID="settings-data-migrate"
+                      label={t("Copy Data from Per-User Folders")}
+                      tooltip={t("Copy settings and caches from %APPDATA% / %LOCALAPPDATA% into Data\\ beside the exe")}
+                      onPress={openDataMigration}
+                    />
+                  </If>
                   <ActionBtn
                     label={t("Import Legacy Config")}
                     tooltip={t("Import legacy OwlCommander app-settings.json, session.json, and yazi.toml")}
@@ -3900,6 +4054,7 @@ export function SettingsDialogOverlay() {
               </View>
             </If>
           </Scroll>
+          </If>
         </View>
 
         {/* 52px Footer */}
@@ -5729,6 +5884,8 @@ export function OwlCompanionOverlay() {
     pos() !== null &&
     owlPose().opacity > 0.01;
   const bubble = () => owlBubble();
+  const menuOpen = signal(false);
+  const palette = () => owlPaletteFor(tokens());
 
   const bubbleLayout = () => {
     const p = pos();
@@ -5767,13 +5924,31 @@ export function OwlCompanionOverlay() {
             height: OWL_H,
           }}
         >
-          <OwlCompanion
-            tokens={() => tokens()}
-            pose={() => owlPose()}
-            bank={() => owlBank()}
-            accessibilityLabel={t("Owl Companion")}
-            onPress={() => clickOwl()}
-          />
+          {/* Right-click: pet, tricks, plumage, perch, nap, settings, hide */}
+          <ContextMenu
+            popupStyle={owlMenuPopupStyle()}
+            onOpenChange={(ev) => {
+              menuOpen.set(ev.open);
+              if (ev.open) setOwlHovered(false);
+            }}
+            trigger={
+              <OwlCompanion
+                tokens={() => tokens()}
+                pose={() => owlPose()}
+                bank={() => owlBank()}
+                palette={palette}
+                testID="owl-companion"
+                accessibilityLabel={t("Owl Companion")}
+                accessibilityValue={() => t(OWL_EMOTION_LABEL[owlEmotion()])}
+                onPress={() => clickOwl()}
+                onHoverChange={(h) => setOwlHovered(h)}
+              />
+            }
+          >
+            <If when={menuOpen()}>
+              <OwlMenuItems />
+            </If>
+          </ContextMenu>
         </View>
       </If>
 
@@ -5785,6 +5960,8 @@ export function OwlCompanionOverlay() {
           onPress={dismissOwlBubble}
           role="button"
           style={{
+            // A quip never blocks a click on what lies beneath it.
+            pointerEvents: bubble()!.passive ? "none" : "auto",
             position: "absolute",
             left: bubbleLayout()!.left,
             right: bubbleLayout()!.right,
@@ -5883,6 +6060,16 @@ export function OwlCompanionOverlay() {
           </If>
         </View>
       </If>
+
+      {/* Floating ♪ ✦ ♥ ? ! z marks (drawn last; never take the pointer) */}
+      <If when={visible()}>
+        <OwlParticleLayer
+          headX={() => pos()?.x ?? 0}
+          headY={() => (pos()?.y ?? 0) - OWL_H * OWL_FOOT}
+          palette={palette}
+          beside={() => Boolean(bubble())}
+        />
+      </If>
     </View>
   );
 }
@@ -5891,4 +6078,222 @@ export function ToastLayer() {
   // Action-feedback floating toast popups are intentionally suppressed;
   // operation feedback is written quietly into StatusBar `statusMsg` + activity log.
   return null;
+}
+
+/** Floating cursor-following preview pill for in-app file drags (legacy `.dragghost` parity). */
+export function FileDragGhostOverlay() {
+  const activeDragState = () => {
+    const d = fileDrag();
+    if (!d || d.outbound || d.names.length === 0) return null;
+    return d;
+  };
+  const ghostPos = () => {
+    const d = activeDragState();
+    if (!d) return { left: 0, top: 0 };
+    const vp = windowViewport();
+    const maxW = Math.max(220, (vp?.width || 1280) - 240);
+    const maxH = Math.max(80, (vp?.height || 720) - 44);
+    return {
+      left: Math.max(8, Math.min(maxW, Math.round(d.x + 16))),
+      top: Math.max(8, Math.min(maxH, Math.round(d.y + 16))),
+    };
+  };
+  const targetHint = () => {
+    const d = activeDragState();
+    if (!d || !d.target) return null;
+    const destDir = dropDestination(d.target.paneId, d.target.folderName);
+    const entries = dirs()[d.sourceDir] ?? [];
+    const sources = d.names.map((n) => {
+      const found = entries.find((e) => e.name === n);
+      return found ? entryFullPath(d.sourceDir, found) : joinPath(d.sourceDir, n);
+    });
+    if (dropRefusal(sources, destDir, d.effect === "move")) return null;
+    const dest = leafName(destDir) || destDir;
+    return tf(
+      d.effect === "move" ? "Move {n} item(s) to {dest}" : "Copy {n} item(s) to {dest}",
+      { n: d.names.length, dest },
+    );
+  };
+  const previewItems = () => {
+    const d = activeDragState();
+    if (!d) return [];
+    const list = dirs()[d.sourceDir] ?? [];
+    return d.names.slice(0, 3).map((name) => {
+      const entry = list.find((e) => e.name === name);
+      return {
+        name,
+        kind: (entry?.kind ?? "file") as "folder" | "file",
+        extCategory: entry?.extCategory ?? "doc",
+        tag: entry?.tag ?? (name.split(".").pop() ?? "FILE").toUpperCase().slice(0, 4),
+        fullPath: entry ? entryFullPath(d.sourceDir, entry) : joinPath(d.sourceDir, name),
+      };
+    });
+  };
+  const extraCount = () => {
+    const d = activeDragState();
+    return d && d.names.length > 3 ? d.names.length - 3 : 0;
+  };
+  const isCopy = () => activeDragState()?.effect === "copy";
+
+  return (
+    <If when={activeDragState() !== null}>
+      <Overlay
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          pointerEvents: "none",
+        }}
+      >
+        <View
+          testID="file-drag-ghost"
+          style={{
+            position: "absolute",
+            left: ghostPos().left,
+            top: ghostPos().top,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            paddingLeft: 6,
+            paddingRight: 8,
+            paddingTop: 4,
+            paddingBottom: 4,
+            borderRadius: uiRadius(7),
+            borderWidth: 1,
+            borderColor: tokens().borderStrong,
+            backgroundColor: tokens().raised,
+            boxShadow: "0 8px 20px rgba(0,0,0,0.28)",
+            pointerEvents: "none",
+          }}
+        >
+          <View
+            testID="file-drag-ghost-effect"
+            accessibilityValue={{ text: isCopy() ? "copy" : "move" }}
+            style={{
+              height: 20,
+              minWidth: 20,
+              paddingLeft: 5,
+              paddingRight: 5,
+              borderRadius: uiRadius(5),
+              backgroundColor: isCopy() ? tokens().accent : tokens().bg,
+              borderWidth: 1,
+              borderColor: isCopy() ? tokens().accent : tokens().border,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Text
+              style={{
+                color: isCopy() ? tokens().accentFg : tokens().text,
+                fontFamily: activeSansFont(),
+                fontSize: uiFs(11),
+                fontWeight: 700,
+              }}
+            >
+              {isCopy() ? "+" : "→"}
+            </Text>
+          </View>
+
+          <Each of={previewItems()} key={(item) => item.name}>
+            {(item) => (
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  height: 22,
+                  maxWidth: 160,
+                  paddingLeft: 5,
+                  paddingRight: 6,
+                  borderRadius: uiRadius(4),
+                  borderWidth: 1,
+                  borderColor: tokens().border,
+                  backgroundColor: tokens().bg,
+                }}
+              >
+                <EntryIcon
+                  kind={item().kind}
+                  extCategory={item().extCategory}
+                  tag={item().tag}
+                  fullPath={item().fullPath}
+                  size={13}
+                  tokens={tokens()}
+                />
+                <Text
+                  style={{
+                    numberOfLines: 1,
+                    maxWidth: 130,
+                    color: tokens().text,
+                    fontFamily: activeSansFont(),
+                    fontSize: uiFs(11.5),
+                    fontWeight: 500,
+                  }}
+                >
+                  {item().name}
+                </Text>
+              </View>
+            )}
+          </Each>
+
+          <If when={extraCount() > 0}>
+            <View
+              style={{
+                height: 20,
+                paddingLeft: 6,
+                paddingRight: 6,
+                borderRadius: uiRadius(5),
+                backgroundColor: tokens().bg,
+                borderWidth: 1,
+                borderColor: tokens().border,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text
+                style={{
+                  color: tokens().muted,
+                  fontFamily: activeSansFont(),
+                  fontSize: uiFs(11),
+                  fontWeight: 600,
+                }}
+              >
+                {`+${extraCount()}`}
+              </Text>
+            </View>
+          </If>
+
+          <If when={targetHint() !== null}>
+            <View
+              style={{
+                height: 20,
+                paddingLeft: 7,
+                paddingRight: 7,
+                borderRadius: uiRadius(5),
+                backgroundColor: isCopy() ? tokens().accent : tokens().sel,
+                borderWidth: 1,
+                borderColor: tokens().accent,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Text
+                style={{
+                  numberOfLines: 1,
+                  maxWidth: 220,
+                  color: isCopy() ? tokens().accentFg : tokens().text,
+                  fontFamily: activeSansFont(),
+                  fontSize: uiFs(11),
+                  fontWeight: 600,
+                }}
+              >
+                {targetHint() ?? ""}
+              </Text>
+            </View>
+          </If>
+        </View>
+      </Overlay>
+    </If>
+  );
 }

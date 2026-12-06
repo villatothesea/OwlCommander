@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { measureView } from "../measureView";
 import type { ViewRef } from "nsh";
 import { SvgIcon } from "../icons";
 import { t, tf } from "../lang";
@@ -13,7 +14,9 @@ import {
   formatGb,
   formatRate,
   owlPerch,
+  peerShare,
   registerOwlPerch,
+  stopPeerShare,
   roundedCorners,
   showBottomDock,
   showOwlCompanion,
@@ -64,8 +67,7 @@ function BarSep() {
 export function StatusBar() {
   let homePerchRef: ViewRef | null = null;
   const measureHomePerch = () => {
-    homePerchRef
-      ?.measure()
+    measureView(homePerchRef)
       .then((m) => {
         if (m) {
           // Right-anchored: the slot only takes width while the owl lives here,
@@ -192,6 +194,7 @@ export function StatusBar() {
             {t("Selected")}
           </Text>
           <Text
+            testID="statusbar-selected-count"
             style={{
               color: tokens().text,
               fontFamily: activeMonoFont(),
@@ -302,6 +305,90 @@ export function StatusBar() {
         </Text>
       </View>
       <BarSep />
+
+      {/* tailcat share (ADR 0063 addendum): visible while it runs, one-click Stop. */}
+      <If when={Boolean(peerShare())}>
+        <View
+          testID="statusbar-tailcat-share"
+          tooltip={tip(
+            tf("tailcat is sharing {dir} ({mode}, relay region {region}) until you stop it or close OwlCommander", {
+              dir: peerShare()?.dir ?? "",
+              mode: peerShare()?.readWrite ? t("read-write") : t("read-only"),
+              region: peerShare()?.region?.name ?? t("unknown"),
+            }),
+          )}
+          style={{
+            height: 20,
+            maxWidth: 260,
+            borderRadius: uiRadius(5),
+            paddingLeft: 6,
+            paddingRight: 2,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 5,
+            flexShrink: 1,
+            backgroundColor: tokens().emeraldSoft,
+            borderWidth: 1,
+            borderColor: tokens().emeraldBorder,
+          }}
+        >
+          <View
+            style={{
+              width: 5,
+              height: 5,
+              borderRadius: uiRadius(3),
+              backgroundColor: tokens().emerald,
+            }}
+          />
+          <Text
+            testID="statusbar-tailcat-share-label"
+            style={{
+              flexShrink: 1,
+              numberOfLines: 1,
+              color: tokens().emerald,
+              fontFamily: activeSansFont(),
+              fontSize: 11,
+              fontWeight: 600,
+              textAlignVertical: "center",
+            }}
+          >
+            {tf("Sharing {dir} · {mode}", {
+              dir: peerShare()?.dir ?? "",
+              mode: peerShare()?.readWrite ? "RW" : "RO",
+            }) + (peerShare()?.region ? ` · ${peerShare()?.region?.code.toUpperCase()}` : "")}
+          </Text>
+          <View
+            testID="statusbar-tailcat-share-stop"
+            onPress={() => {
+              stopPeerShare();
+            }}
+            role="button"
+            tooltip={tip(t("Stop sharing now"))}
+            hoverStyle={{ backgroundColor: tokens().dangerSoft }}
+            style={{
+              height: 16,
+              paddingLeft: 5,
+              paddingRight: 5,
+              borderRadius: uiRadius(4),
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+            }}
+          >
+            <Text
+              style={{
+                color: tokens().danger,
+                fontFamily: activeSansFont(),
+                fontSize: 11,
+                fontWeight: 700,
+                textAlignVertical: "center",
+              }}
+            >
+              {t("Stop")}
+            </Text>
+          </View>
+        </View>
+      </If>
 
       {/* Right: Non-local provider badge + Tasks + Bottom/Preview dock toggles */}
       <If when={provider() !== "local"}>

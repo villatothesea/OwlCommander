@@ -1,4 +1,4 @@
-import { batch, computed, pixelRatio, signal } from "nsh";
+import { batch, computed, pixelRatio, reduceMotion, signal } from "nsh";
 import { Application } from "nsh/desktop";
 import {
   backend,
@@ -13,8 +13,14 @@ import {
   type PreviewResult,
   type RemoteBookmarkDto,
   type RemoteConnectParams,
+  type TailcatDiagnosticsDto,
   type TailcatPeerDto,
   type TailcatShareDto,
+  type PeerHostStatusDto,
+  type PeerRelayProbeDto,
+  type PeerRelayEntry,
+  type PeerOfferDto,
+  type PeerPairedHostDto,
   type SearchHitDto,
   type DiskScanNodeDto,
   type DiskScanProgressDto,
@@ -29,6 +35,9 @@ import {
   type UpdateApplyDto,
   type UpdateCheckDto,
   type WatchChangedEvent,
+  type DataLayoutDto,
+  type DataMigrationReportDto,
+  type LockReportDto,
 } from "./backend";
 import {
   APP_GROUPS,
@@ -36,6 +45,11 @@ import {
   isRemoteUrl,
   isTailcatAddress,
   MOCK_TAILCAT,
+  MOCK_OWLPEER,
+  mockOwlPeerListings,
+  mockOwlPeerOffer,
+  owlPeerUrl,
+  parseOwlPeerOffer,
   mockRemoteListing,
   detectProvider,
   DRIVES,
@@ -60,6 +74,25 @@ import {
   type TaskItem,
 } from "./mockFs";
 import { buildProcessTree, processDescendants, processSubtree } from "./processTree";
+import type { IconName } from "./icons";
+import {
+  dockItemPath,
+  isRemovableDrive,
+  mapLegacyDockBlockId,
+  migrateLegacyPinnedPlaces,
+  moveDockItem,
+  PINNED_GROUP_BLOCK,
+  PINNED_GROUP_ID,
+  sortDockItems,
+  type DockItemSort,
+} from "./dockGroups";
+import {
+  chooseClipboardSource,
+  dropRefusal,
+  fileUrlToPath,
+  resolveDropEffect,
+  type CrossPaneDragMode,
+} from "./fileDrag";
 import {
   buildMonoFont,
   buildSansFont,
@@ -68,6 +101,7 @@ import {
   isValidHexColor,
   parseColour,
   resolveTheme,
+  formatBytes,
   type ColorMode,
   type PaletteId,
   type SurfaceTone,
@@ -84,12 +118,41 @@ import {
   defaultOwlPose,
   flapDeg,
   flightDurMs,
-  isOwlPoseIdle,
   moodForStreak,
   moveDurMs,
   OWL_H,
+  OWL_HEART_REST,
+  OWL_EXPRESSION_BLEND_MS,
+  OWL_HUE_DEG_PER_MS,
+  OWL_PARTICLE_MAX,
+  OWL_RICH_CLICK_POOL,
+  classifyOwlNotice,
+  decayOwlHeart,
+  isOwlPlumage,
+  lerpOwlPose,
+  makeOwlParticles,
+  nudgeOwlHeart,
+  owlBondLevel,
+  owlEffectiveEmotion,
+  owlExpressionPose,
+  owlMoveGlyph,
+  owlPalette,
+  owlParticleFrame,
+  owlPlumageHueShift,
   owlPoseEqual,
+  owlReactionFor,
+  owlRestingEmotion,
   pickMove,
+  pickOwlQuip,
+  type OwlEmotion,
+  type OwlEmotionFlash,
+  type OwlHeart,
+  type OwlNoticeKind,
+  type OwlPalette,
+  type OwlPaletteTokens,
+  type OwlParticle,
+  type OwlPlumageId,
+  type OwlQuipKind,
   type OwlBubbleData,
   type OwlFlight,
   type OwlMode,
@@ -101,6 +164,10 @@ import {
 } from "./owlCompanion";
 
 export type {
+  OwlEmotion,
+  OwlHeart,
+  OwlParticle,
+  OwlPlumageId,
   OwlBubbleData,
   OwlFlight,
   OwlMode,
@@ -111,7 +178,7 @@ export type {
   OwlPose,
 };
 
-export const APP_VERSION = "0.2.01";
+export const APP_VERSION = "0.2.02";
 export const INSTALLER_TRACK = "0.6.6";
 
 export type ViewMode = "details" | "list" | "grid" | "tree";
@@ -208,6 +275,7 @@ export const TAB_COLOR_SWATCHES: { name: string; color: string }[] =
 export interface WorkspaceTab {
   id: string;
   title: string;
+  customTitle?: boolean;
   pinned?: boolean;
   leftPath: string;
   rightPath: string;
@@ -236,6 +304,8 @@ export interface PaneState {
   findQuery: string;
   findIndex: number;
   editingAddress: boolean;
+  /** Pathbar validation error (roadmap v0.2.02 item 9); null when clean. */
+  addressError?: string | null;
   colTypeW: number;
   colSizeW: number;
   colModW: number;
@@ -284,7 +354,7 @@ export function renameSelectionEnd(name: string, isFolder: boolean): number {
 }
 
 export type PaneClickMode = "select" | "open";
-export type CrossPaneDragMode = "copy" | "move";
+export type { CrossPaneDragMode } from "./fileDrag";
 export type MiddleClickFolderMode = "new_tab" | "other_pane";
 export type LaunchPrivilegesMode = "standard" | "administrator";
 export type IconStrokeWeight = "thin" | "regular" | "bold";
@@ -380,7 +450,10 @@ export interface ActiveDialogConfirmClose {
 export type ActiveDialog =
   | { kind: "bulkCreate" }
   | { kind: "selectGroup"; mode: "select" | "unselect" }
-  | { kind: "remoteSftp" }
+  /** `tab: "peer"` opens straight on Peer Transfer (tailcat). */
+  | { kind: "remoteSftp"; tab?: "server" | "peer" }
+  /** Rename a paired OwlPeer host (ADR 0079). */
+  | { kind: "renamePairedHost"; hostId: string; name: string }
   | { kind: "shellCommand" }
   | { kind: "bulkRename" }
   | { kind: "packFiles" }
@@ -409,7 +482,33 @@ export type ActiveDialog =
     }
   | { kind: "openWith"; path: string; name: string }
   | { kind: "duplicateFinder" }
-  | { kind: "newDockGroup"; groupKind: DockGroupKind }
+  | {
+      kind: "newDockGroup";
+      groupKind: DockGroupKind;
+      /** "New group…" from the Add-to-Quick-Access submenu: add this path once created. */
+      addPath?: string;
+      addEntry?: Pick<FsEntry, "name" | "kind" | "extCategory" | "tag" | "sizeLabel">;
+    }
+  | { kind: "renameDockGroup"; blockId: string; label: string }
+  | { kind: "deleteDockGroup"; blockId: string; label: string; count: number }
+  | {
+      kind: "safeEject";
+      drivePath: string;
+      label: string;
+      report: LockReportDto | null;
+      busy: boolean;
+      error?: string;
+      /** Second step of "End processes & eject": the user must confirm. */
+      confirmForce?: boolean;
+    }
+  | {
+      kind: "dataMigration";
+      info: DataLayoutDto;
+      includeCaches: boolean;
+      busy: boolean;
+      report: DataMigrationReportDto | null;
+      error?: string;
+    }
   | ActiveDialogConfirmClose;
 
 export interface TabDragSlot {
@@ -774,7 +873,11 @@ export async function probeDependencies(): Promise<void> {
 
 export const drives = signal<DriveItem[]>(DRIVES);
 export const systemPlaces = signal<PlaceItem[]>(SYSTEM_LOCATIONS);
-export const pinnedPlaces = signal<PlaceItem[]>(PINNED_PLACES);
+/**
+ * Legacy pinned folders (pre-ADR 0075). No block renders them any more: they are
+ * folded into the "Pinned" free group on hydrate; kept only as migration input.
+ */
+export const pinnedPlaces = signal<PlaceItem[]>([]);
 export const vfsLocations = signal<PlaceItem[]>(VFS_LOCATIONS);
 export const pinnedFileGroups = signal<PinnedFileGroup[]>(PINNED_FILE_GROUPS);
 export const appGroups = signal<AppGroup[]>(APP_GROUPS);
@@ -1778,7 +1881,7 @@ export const dockSectionColors = signal<Record<string, string>>({});
 export const collapsedDockSections = signal<Record<string, boolean>>({});
 
 /** Built-in LeftDock blocks, in their default top-to-bottom order. */
-export const DOCK_PLACES_BLOCKS = ["pinned", "locations", "drives", "remote"] as const;
+export const DOCK_PLACES_BLOCKS = ["locations", "drives", "removable", "remote"] as const;
 
 /** Stable LeftDock block id of a user group ("file:<id>" / "apps:<id>"). */
 export function dockGroupBlockId(kind: DockGroupKind, id: string): string {
@@ -1790,9 +1893,14 @@ export function defaultDockOrder(
   fileGroupIds: readonly string[],
   appGroupIds: readonly string[],
 ): string[] {
+  // The "Pinned" free group (the former PINNED block) keeps its top spot.
+  const pinnedFirst = fileGroupIds.includes(PINNED_GROUP_ID) ? [PINNED_GROUP_BLOCK] : [];
   return [
+    ...pinnedFirst,
     ...DOCK_PLACES_BLOCKS,
-    ...fileGroupIds.map((id) => dockGroupBlockId("file", id)),
+    ...fileGroupIds
+      .filter((id) => id !== PINNED_GROUP_ID)
+      .map((id) => dockGroupBlockId("file", id)),
     ...appGroupIds.map((id) => dockGroupBlockId("apps", id)),
   ];
 }
@@ -1813,8 +1921,10 @@ export function resolveDockOrder(
   const defaults = defaultDockOrder(fileGroupIds, appGroupIds);
   const known = new Set(defaults);
   const out: string[] = [];
-  for (const id of saved ?? []) {
-    if (typeof id === "string" && known.has(id) && !out.includes(id)) out.push(id);
+  for (const raw of saved ?? []) {
+    if (typeof raw !== "string") continue;
+    const id = mapLegacyDockBlockId(raw);
+    if (known.has(id) && !out.includes(id)) out.push(id);
   }
   defaults.forEach((id, i) => {
     if (out.includes(id)) return;
@@ -2172,15 +2282,77 @@ export const owlHuffed = signal<boolean>(false);
 export const owlFlyToTarget = signal<boolean>(true);
 export const owlBubbleNotifications = signal<boolean>(true);
 export const owlBubbleCountdown = signal<boolean>(true);
+// Owl Companion 2.0 (ADR 0080) — persisted personality & appearance choices
+/** Rich emotions, reactions to file activity, idle life and floating marks. */
+export const owlMoodEnabled = signal<boolean>(true);
+/** Chosen plumage colourway; `"theme"` is the classic adaptive ink. */
+export const owlPlumage = signal<OwlPlumageId>("theme");
+/** Master switch for colourful plumage (off draws Theme Ink, keeping the choice). */
+export const owlColorful = signal<boolean>(true);
+/** Spectrum shift shimmer: hues drift while the owl moves (never at rest). */
+export const owlRainbowMode = signal<boolean>(true);
+/** Short, rate-limited context quips in the speech bubble. */
+export const owlQuips = signal<boolean>(true);
+/** Lifetime bond points (pets, shared wins). */
+export const owlBond = signal<number>(0);
 
 // Behavior settings (Mouse, Safety, Startup)
 export const paneClickMode = signal<PaneClickMode>("select");
-export const crossPaneDragMode = signal<CrossPaneDragMode>("copy");
+export const crossPaneDragMode = signal<CrossPaneDragMode>("auto");
 export const middleClickFolder = signal<MiddleClickFolderMode>("new_tab");
 export const deleteAskFirst = signal<boolean>(false);
 export const confirmCloseBusy = signal<boolean>(true);
 export const toastOnDone = signal<boolean>(true);
 export const launchPrivileges = signal<LaunchPrivilegesMode>("standard");
+/** OwlPeer (ADR 0079): start this PC's host when OwlCommander launches (default off). */
+export const peerHostAutoStart = signal<boolean>(false);
+/**
+ * OwlPeer relays this PC uses, in failover order (ADR 0079 addendum B).
+ * None is built in: empty means "Relay · Not configured". Each token is a
+ * local secret for that relay; it is never put in a pairing offer.
+ */
+export const peerRelays = signal<PeerRelayEntry[]>([]);
+/** Reach the relay through the Windows / HTTPS_PROXY proxy when one is set (default on). */
+export const peerRelayUseSystemProxy = signal<boolean>(true);
+/** Every relay URL this PC uses, in order. */
+export function peerRelayUrls(): string[] {
+  return peerRelays().map((r) => r.url);
+}
+export function normalizePeerRelayUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, "");
+}
+/** Same rule as the bridge: 1-512 printable ASCII characters, no spaces. */
+export function isValidPeerRelayToken(token: string): boolean {
+  return /^[\x21-\x7e]{1,512}$/.test(token);
+}
+/**
+ * Settings → relay list: valid and de-duplicated. The legacy single
+ * `peerRelayUrl` key is ignored: older versions always saved their former
+ * built-in endpoint there, so it never meant a user's choice.
+ */
+export function parsePeerRelaySettings(s: Record<string, unknown>): PeerRelayEntry[] {
+  const out: PeerRelayEntry[] = [];
+  const push = (rawUrl: unknown, rawToken: unknown) => {
+    if (typeof rawUrl !== "string") return;
+    const url = normalizePeerRelayUrl(rawUrl);
+    if (!/^wss?:\/\/[^\s/?#]+/i.test(url) || out.some((e) => e.url === url)) return;
+    const token = typeof rawToken === "string" ? rawToken.trim() : "";
+    out.push({ url, token: isValidPeerRelayToken(token) ? token : "" });
+  };
+  if (Array.isArray(s.peerRelays)) {
+    for (const e of s.peerRelays) {
+      if (typeof e === "string") push(e, "");
+      else if (e && typeof e === "object") {
+        const o = e as Record<string, unknown>;
+        push(o.url, o.token);
+      }
+    }
+  }
+  return out;
+}
+/** Last "Test relays" result, one row per endpoint. */
+export const peerRelayProbeResults = signal<PeerRelayProbeDto[]>([]);
+export const peerRelayProbeBusy = signal(false);
 export const restoreSession = signal<boolean>(true);
 export const confirmDelete = signal<boolean>(true);
 
@@ -2248,6 +2420,34 @@ export const owlBubble = signal<OwlBubbleData | null>(null);
 export const owlBubbleLife = signal<number>(1);
 export const owlPos = signal<OwlPoint | null>({ x: 1316, y: 899 });
 export const owlPose = signal<OwlPose>(defaultOwlPose());
+// Owl Companion 2.0 live state (session-local, never persisted)
+export const owlEmotion = signal<OwlEmotion>("calm");
+export const owlHeart = signal<OwlHeart>({ ...OWL_HEART_REST });
+export const owlNapping = signal<boolean>(false);
+export const owlParticles = signal<OwlParticle[]>([]);
+/** Frame clock for particles; only advances while particles are alive. */
+export const owlFxClock = signal<number>(0);
+/** Spectrum Shift hue (degrees); only advances while the owl animates. */
+export const owlHue = signal<number>(0);
+
+let owlFlash: OwlEmotionFlash | null = null;
+let owlExprFrom: OwlPose | null = null;
+let owlExprT0 = 0;
+let owlLastActivityAt = Date.now();
+let owlHoverSince: number | null = null;
+let owlLastPetAt = Number.NEGATIVE_INFINITY;
+let owlLastQuipAt = Number.NEGATIVE_INFINITY;
+let owlQuipSeq = 0;
+let owlLastReactAt = Number.NEGATIVE_INFINITY;
+let owlLastBondAt = Number.NEGATIVE_INFINITY;
+let owlLastHeartAt = Date.now();
+let owlNextIdleLifeAt = Date.now() + 9000;
+let owlSleepSince: number | null = null;
+let owlParticleSeq = 1;
+let owlLastHueStepAt: number | null = null;
+let owlIdleLoopWanted = false;
+/** A dozing owl stops its idle life after this long, so a parked app goes fully still. */
+const OWL_DEEP_SLEEP_MS = 8 * 60_000;
 
 let owlLastClickAt: number | null = null;
 let owlSaid: [boolean, boolean] = [false, false];
@@ -2333,8 +2533,22 @@ export function unregisterOwlPerch(perch: OwlPerchId) {
   });
 }
 
+/** `reduceMotion` is reactive in the app; tests and headless hosts may not provide it. */
+export function owlReducedMotion(): boolean {
+  try {
+    return reduceMotion() === true;
+  } catch {
+    return false;
+  }
+}
+
 function playOwlMove(name: string, now: number = Date.now()) {
-  owlMoveAnim = { name, t0: now };
+  // Reduced motion: every expressive move collapses to a single blink (ADR 0039/0080).
+  const n =
+    owlReducedMotion() && name !== "takeoff" && name !== "land" && name !== "blink"
+      ? "blink"
+      : name;
+  owlMoveAnim = { name: n, t0: now };
   ensureOwlTickLoop();
 }
 
@@ -2342,6 +2556,7 @@ export function owlSay(
   text: string,
   ttlMs = 1400,
   now: number = Date.now(),
+  opts?: { passive?: boolean },
 ) {
   const cur = owlBubble();
   if (cur && !cur.say) return;
@@ -2354,6 +2569,7 @@ export function owlSay(
     openedAt: now,
     pausedSince: null,
     pausedTotal: 0,
+    passive: opts?.passive === true,
   });
   owlBubbleLife.set(1);
   ensureOwlTickLoop();
@@ -2388,33 +2604,275 @@ function owlNeedsAnimation(): boolean {
   const b = owlBubble();
   const activeBubble =
     b !== null && Number.isFinite(b.leftMs) && b.pausedSince === null;
-  if (
+  // Every source of motion is explicit, so a resting owl (whatever its
+  // emotion's static expression) requests no frames at all.
+  return (
     owlFlight() !== null ||
     owlMoveAnim !== null ||
     owlBlinkUntil !== null ||
     owlLeaveAt !== null ||
     owlOpeningBubble !== null ||
+    owlExprFrom !== null ||
+    owlParticles().length > 0 ||
     activeBubble
-  ) {
+  );
+}
+
+// --- Owl Companion 2.0: emotions, reactions, particles (ADR 0080) ---
+
+function owlRich(): boolean {
+  return owlMoodEnabled();
+}
+
+function owlPresent(): boolean {
+  const m = owlMode();
+  return showOwlCompanion() && m !== "hidden" && m !== "leaving";
+}
+
+/** Plumage actually drawn (Theme Ink while colourful plumage is off). */
+export function owlActivePlumage(): OwlPlumageId {
+  return owlColorful() ? owlPlumage() : "theme";
+}
+
+/** Palette for the live owl (and its Settings preview) over the given theme tokens. */
+export function owlPaletteFor(tk: OwlPaletteTokens, plumage?: OwlPlumageId): OwlPalette {
+  const pl = plumage ?? owlActivePlumage();
+  return owlPalette(pl, tk, owlPlumageHueShift(pl, owlRainbowMode() && !owlReducedMotion(), owlHue()));
+}
+
+function owlTargetEmotion(now: number): OwlEmotion {
+  const mood = owlMood();
+  if (!owlRich()) return mood;
+  const resting = owlRestingEmotion({
+    streakMood: mood,
+    heart: owlHeart(),
+    idleMs: now - owlLastActivityAt,
+    napping: owlNapping(),
+  });
+  return owlEffectiveEmotion(resting, owlFlash, now);
+}
+
+function owlCurrentExpression(now: number): OwlPose {
+  const target = owlExpressionPose(owlEmotion());
+  if (!owlExprFrom) return target;
+  const t = (now - owlExprT0) / OWL_EXPRESSION_BLEND_MS;
+  if (t >= 1 || t < 0) return target;
+  return lerpOwlPose(owlExprFrom, target, cosineEase(t));
+}
+
+/** Re-evaluates the emotion; a change eases the face over 280 ms. Returns true on change. */
+function refreshOwlEmotion(now: number): boolean {
+  if (owlFlash && now >= owlFlash.until) owlFlash = null;
+  const next = owlTargetEmotion(now);
+  const prev = owlEmotion();
+  if (next === prev) return false;
+  owlExprFrom = owlReducedMotion() ? null : owlCurrentExpression(now);
+  owlExprT0 = now;
+  if (next === "sleepy") owlSleepSince = now;
+  else if (prev === "sleepy") owlSleepSince = null;
+  owlEmotion.set(next);
+  return true;
+}
+
+function flashOwlEmotion(e: OwlEmotion, holdMs: number, now: number) {
+  if (!owlRich()) return;
+  owlFlash = { emotion: e, until: now + holdMs };
+}
+
+function commitOwlHeart(next: OwlHeart, now: number) {
+  owlLastHeartAt = now;
+  const cur = owlHeart();
+  if (Math.abs(cur.warmth - next.warmth) > 1e-4 || Math.abs(cur.energy - next.energy) > 1e-4) {
+    owlHeart.set(next);
+  }
+}
+
+function emitOwlParticles(glyph: string | null, count: number, now: number) {
+  if (!glyph || count <= 0 || !owlRich() || owlReducedMotion() || !owlPresent()) return;
+  const fresh = makeOwlParticles(glyph, count, now, owlParticleSeq);
+  owlParticleSeq += fresh.length;
+  owlParticles.set([...owlParticles(), ...fresh].slice(-OWL_PARTICLE_MAX));
+  owlFxClock.set(now);
+  ensureOwlTickLoop();
+}
+
+function maybeOwlQuip(kind: OwlQuipKind, now: number, minGapMs = 30_000): boolean {
+  if (!owlRich() || !owlQuips() || !owlPresent()) return false;
+  if (now - owlLastQuipAt < minGapMs) return false;
+  const cur = owlBubble();
+  // Never talk over a notification or the poke lines ("Hoo… easy.").
+  if (cur && (!cur.say || !cur.passive)) return false;
+  owlLastQuipAt = now;
+  owlSay(t(pickOwlQuip(kind, owlQuipSeq++)), 2200, now, { passive: true });
+  return true;
+}
+
+function bumpOwlBond(now: number, minGapMs = 2000) {
+  if (now - owlLastBondAt < minGapMs) return;
+  owlLastBondAt = now;
+  const before = owlBondLevel(owlBond());
+  owlBond.set(owlBond() + 1);
+  if (owlBondLevel(owlBond()) > before) {
+    emitOwlParticles("♥", 3, now);
+    maybeOwlQuip("bond", now, 0);
+  }
+  schedulePersistSettings();
+}
+
+function settleOwl(now: number) {
+  owlPose.set(computeCurrentOwlPose(now));
+  ensureOwlTickLoop();
+}
+
+/**
+ * A gentle pet (context menu, double-click, resting the pointer on the owl,
+ * or the Settings preview): warms its heart, cozy squint-nuzzle, a floating ♥.
+ * A still-grumpy owl (mid poke streak) just scowls.
+ */
+export function petOwl(
+  source: "menu" | "double" | "hover" | "settings" = "menu",
+  now: number = Date.now(),
+): boolean {
+  if (!owlPresent()) return false;
+  owlLastActivityAt = now;
+  if (owlMood() !== "calm") {
+    if (source !== "hover") {
+      playOwlMove("scowl_stare", now);
+      settleOwl(now);
+    }
+    return false;
+  }
+  owlLastPetAt = now;
+  commitOwlHeart(nudgeOwlHeart(owlHeart(), source === "hover" ? 0.1 : 0.16, -0.02), now);
+  if (owlNapping() && source === "hover") {
+    // Stroking a napping owl: it smiles in its sleep and naps on.
+    emitOwlParticles("♥", 1, now);
+    bumpOwlBond(now, 4000);
+    settleOwl(now);
     return true;
   }
-  return !isOwlPoseIdle(owlPose()) && owlMood() === "calm" && owlPupilTarget === null;
+  const wasNapping = owlNapping();
+  if (wasNapping) owlNapping.set(false);
+  flashOwlEmotion("cozy", 3800, now);
+  playOwlMove(owlRich() ? "cozy_purr" : "nod", now);
+  emitOwlParticles("♥", source === "hover" ? 1 : 2, now);
+  bumpOwlBond(now, source === "hover" ? 4000 : 2000);
+  maybeOwlQuip(wasNapping ? "wake" : "pet", now, source === "hover" ? 60_000 : 30_000);
+  settleOwl(now);
+  return true;
+}
+
+/** Plays a named trick (context menu / Settings "Preview trick"). */
+export function playOwlTrick(move: string, now: number = Date.now()): boolean {
+  if (!owlPresent() && !settingsOpen()) return false;
+  owlLastActivityAt = now;
+  if (owlNapping()) owlNapping.set(false);
+  playOwlMove(move, now);
+  emitOwlParticles(owlMoveGlyph(move), move === "celebrate" ? 3 : 1, now);
+  flashOwlEmotion(move === "dizzy_wobble" ? "startled" : "happy", 2200, now);
+  settleOwl(now);
+  return true;
+}
+
+export function napOwl(now: number = Date.now()): boolean {
+  if (!owlPresent() || owlNapping()) return false;
+  owlFlash = null;
+  owlNapping.set(true);
+  playOwlMove("sleepy_yawn", now);
+  maybeOwlQuip("nap", now, 0);
+  owlNextIdleLifeAt = now + 2400;
+  settleOwl(now);
+  return true;
+}
+
+export function wakeOwl(now: number = Date.now(), quiet = false): boolean {
+  const dozing = owlEmotion() === "sleepy";
+  if (!owlNapping() && !dozing) return false;
+  owlNapping.set(false);
+  owlLastActivityAt = now;
+  if (owlPresent()) {
+    playOwlMove("stretch", now);
+    flashOwlEmotion("happy", 2000, now);
+    if (!quiet) maybeOwlQuip("wake", now, 0);
+  }
+  settleOwl(now);
+  return true;
+}
+
+export function toggleOwlNap(now: number = Date.now()): boolean {
+  return owlNapping() ? wakeOwl(now) : napOwl(now);
+}
+
+/** Pointer rests on / leaves the owl. Resting ~1.2 s counts as a gentle pet. */
+export function setOwlHovered(hovered: boolean, now: number = Date.now()) {
+  if (!hovered) {
+    owlHoverSince = null;
+    return;
+  }
+  owlHoverSince = now;
+  owlLastActivityAt = now;
+  if (!owlPresent() || !owlRich() || owlMood() !== "calm" || owlNapping()) return;
+  if (owlMoveAnim === null && owlFlight() === null) {
+    flashOwlEmotion("curious", 1600, now);
+    settleOwl(now);
+  }
+}
+
+/** Reacts to a notification (pushToast): pride on wins, a gasp on errors. */
+export function owlReactToNotice(
+  title: string,
+  tone: "info" | "ok" | "warn" | "danger",
+  now: number = Date.now(),
+): OwlNoticeKind | null {
+  if (!owlRich() || !owlPresent()) return null;
+  owlLastActivityAt = now;
+  const kind = classifyOwlNotice(title, tone);
+  if (owlMood() !== "calm") return kind;
+  if (now - owlLastReactAt < 650) return kind; // coalesce bursts
+  if (owlNapping()) {
+    if (kind !== "error" && kind !== "triumph") return kind; // naps through small stuff
+    owlNapping.set(false);
+  }
+  owlLastReactAt = now;
+  const r = owlReactionFor(kind);
+  commitOwlHeart(nudgeOwlHeart(owlHeart(), r.warmth, r.energy), now);
+  flashOwlEmotion(r.emotion, r.holdMs, now);
+  if (r.move && owlFlight() === null) playOwlMove(r.move, now);
+  emitOwlParticles(r.glyph, r.glyphs, now);
+  if (kind === "triumph") bumpOwlBond(now, 20_000);
+  if (r.quip) maybeOwlQuip(r.quip, now);
+  settleOwl(now);
+  return kind;
+}
+
+function owlAvailablePerches(): OwlPerchId[] {
+  const order: OwlPerchId[] = ["titlebar", "pane", "drives", "home"];
+  return order.filter(
+    (p) =>
+      p !== owlPerch() &&
+      (p === "home" || p === "titlebar" || Boolean(owlPerchRects()[p])),
+  );
+}
+
+export function flyOwlToRandomPerch(now: number = Date.now()): OwlPerchId | null {
+  if (!owlPresent()) return null;
+  const available = owlAvailablePerches();
+  if (available.length === 0) return null;
+  const next = available[Math.floor(Math.random() * available.length)];
+  owlLastActivityAt = now;
+  if (owlNapping()) owlNapping.set(false);
+  flyOwlTo(next, { now });
+  return next;
 }
 
 function computeCurrentOwlPose(now: number): OwlPose {
-  const p = defaultOwlPose();
-  const mood = owlMood();
-  if (mood === "annoyed") {
-    p.brow = 0.55;
-  } else if (mood === "angry") {
-    p.brow = 1;
-    p.eyeAngry = true;
-    p.pupilScale = 0.8;
-  }
+  refreshOwlEmotion(now);
+  const p = owlCurrentExpression(now);
+  p.opacity = 1;
   if (owlPupilTarget) {
     p.pupil = [owlPupilTarget[0], owlPupilTarget[1]];
   }
-  if (owlBlinkUntil !== null) {
+  if (owlBlinkUntil !== null && !owlNapping()) {
     const left = Math.max(0, owlBlinkUntil - now);
     const t = Math.max(0, Math.min(1, 1 - left / 150));
     const lid = Math.min(t * 2, 1, (1 - t) * 2);
@@ -2485,7 +2943,9 @@ export function flyOwlTo(
 ) {
   const now = opts?.now ?? Date.now();
   const to = resolveOwlPerchPoint(target);
-  if (opts?.instant || !showOwlCompanion()) {
+  owlHoverSince = null;
+  const reduced = owlReducedMotion();
+  if (opts?.instant || !showOwlCompanion() || reduced) {
     batch(() => {
       owlFlight.set(null);
       owlBank.set(0);
@@ -2493,6 +2953,13 @@ export function flyOwlTo(
       owlPos.set(to);
       owlMode.set(target === "home" ? "home" : "perched");
     });
+    if (reduced && showOwlCompanion() && owlPendingGreet) {
+      // Reduced motion: no flight, the greeting simply appears at the perch.
+      const g = owlPendingGreet;
+      owlPendingGreet = null;
+      owlOpeningBubble = { text: g.text, ttlMs: g.ttlMs, at: now + 120 };
+      ensureOwlTickLoop();
+    }
     owlPose.set(computeCurrentOwlPose(now));
     return;
   }
@@ -2552,21 +3019,27 @@ export function setOwlCompanionEnabled(
       text: truce
         ? t("…Fine. Truce.")
         : t("Hoo! I'll keep you posted."),
-      pose: truce ? "bow" : "wave",
+      pose: truce ? "bow" : owlRich() ? "wing_wave" : "wave",
       ttlMs: 2200,
     };
+    owlLastActivityAt = now;
+    owlFlash = !truce && owlRich() ? { emotion: "happy", until: now + 4000 } : null;
     batch(() => {
       showOwlCompanion.set(true);
       owlHuffed.set(false);
       owlStreak.set(0);
       owlMood.set("calm");
+      owlNapping.set(false);
     });
     flyOwlTo("home", { fromPoint: spawn, now });
+    if (owlIdleLoopWanted) startOwlIdleLoop();
     schedulePersistSettings();
   } else {
     owlPendingGreet = null;
     owlOpeningBubble = null;
     owlLeaveAt = null;
+    owlHoverSince = null;
+    owlParticles.set([]);
     showOwlCompanion.set(false);
     const cur = owlPos();
     const vw = windowViewport().width;
@@ -2582,9 +3055,11 @@ export function setOwlCompanionEnabled(
 
 export function clickOwl(now: number = Date.now()): boolean {
   if (!showOwlCompanion() || owlMode() === "leaving") return false;
+  const prevClickAt = owlLastClickAt;
   const quick = owlLastClickAt !== null && now - owlLastClickAt < 700;
   const nextStreak = quick ? owlStreak() + 1 : 1;
   owlLastClickAt = now;
+  owlLastActivityAt = now;
   const nextMood = moodForStreak(nextStreak);
   batch(() => {
     owlStreak.set(nextStreak);
@@ -2602,7 +3077,12 @@ export function clickOwl(now: number = Date.now()): boolean {
       owlMode.set("leaving");
       owlHuffed.set(true);
       showOwlCompanion.set(false);
+      owlNapping.set(false);
+      owlParticles.set([]);
     });
+    owlFlash = null;
+    owlHoverSince = null;
+    commitOwlHeart({ ...owlHeart(), warmth: Math.min(owlHeart().warmth, 0.1) }, now);
     playOwlMove("stomp", now);
     owlSay(t("That's it. I'm out!"), 2400, now);
     owlLeaveAt = { at: now + 700, edgeX };
@@ -2622,18 +3102,41 @@ export function clickOwl(now: number = Date.now()): boolean {
     if (!owlSaid[1]) {
       owlSaid[1] = true;
       owlSay(t("Stop it!"), 1400, now);
+      emitOwlParticles("!", 2, now);
     }
+    commitOwlHeart(nudgeOwlHeart(owlHeart(), -0.04, 0.04), now);
     playOwlMove("stomp", now);
   } else if (nextMood === "annoyed") {
     if (!owlSaid[0]) {
       owlSaid[0] = true;
       owlSay(t("Hoo… easy."), 1400, now);
+      emitOwlParticles("!", 1, now);
     }
+    commitOwlHeart(nudgeOwlHeart(owlHeart(), -0.03, 0.03), now);
     playOwlMove("huff", now);
+  } else if (owlNapping()) {
+    // A click wakes a napping owl instead of a trick.
+    wakeOwl(now);
+    return false;
+  } else if (
+    owlRich() &&
+    nextStreak === 2 &&
+    prevClickAt !== null &&
+    now - prevClickAt < 380
+  ) {
+    // Double-click is a gentle pet, not a poke.
+    petOwl("double", now);
+    return false;
   } else {
-    const mv = pickMove(CLICK_MOVE_POOL, owlLastMove);
+    const pool = owlRich() ? OWL_RICH_CLICK_POOL : CLICK_MOVE_POOL;
+    const mv = pickMove(pool, owlLastMove);
     owlLastMove = mv;
     playOwlMove(mv, now);
+    if (owlRich() && nextStreak <= 3) {
+      commitOwlHeart(nudgeOwlHeart(owlHeart(), 0.03, 0.03), now);
+      flashOwlEmotion("happy", 1800, now);
+      emitOwlParticles(owlMoveGlyph(mv), 1, now);
+    }
   }
   owlPose.set(computeCurrentOwlPose(now));
   ensureOwlTickLoop();
@@ -2650,6 +3153,7 @@ export function coolDownOwl(now: number = Date.now()): boolean {
       owlMood.set("calm");
     });
     if (was !== "calm" && owlMode() !== "leaving" && owlMode() !== "hidden") {
+      owlFlash = null;
       playOwlMove("phew", now);
     }
     owlPose.set(computeCurrentOwlPose(now));
@@ -2659,6 +3163,12 @@ export function coolDownOwl(now: number = Date.now()): boolean {
 }
 
 export function updateOwlPointer(x: number, y: number) {
+  const nowMs = Date.now();
+  owlLastActivityAt = nowMs;
+  // The pointer moving again wakes an owl that dozed off on its own (not a chosen nap).
+  if (owlEmotion() === "sleepy" && !owlNapping() && owlPresent()) {
+    wakeOwl(nowMs, true);
+  }
   if (!showOwlCompanion() || owlMode() === "flying" || owlMode() === "leaving") {
     if (owlPupilTarget !== null) {
       owlPupilTarget = null;
@@ -2766,6 +3276,28 @@ export function stepOwl(now: number = Date.now()): boolean {
     }
   }
 
+  // Expression blend finished.
+  if (owlExprFrom && now - owlExprT0 >= OWL_EXPRESSION_BLEND_MS) {
+    owlExprFrom = null;
+  }
+
+  // Floating marks: advance their clock, drop the finished ones.
+  const parts = owlParticles();
+  if (parts.length > 0) {
+    const alive = parts.filter((pt) => !owlParticleFrame(pt, now).done);
+    if (alive.length !== parts.length) owlParticles.set(alive);
+    owlFxClock.set(now);
+  }
+
+  // Spectrum shift: hues drift only while something animates.
+  if (owlActivePlumage() !== "theme" && owlRainbowMode() && !owlReducedMotion()) {
+    if (owlLastHueStepAt !== null) {
+      const dt = Math.max(0, Math.min(64, now - owlLastHueStepAt));
+      if (dt > 0) owlHue.set((owlHue() + dt * OWL_HUE_DEG_PER_MS) % 360);
+    }
+    owlLastHueStepAt = now;
+  }
+
   setOwlPoseIfChanged(computeCurrentOwlPose(now));
   return owlNeedsAnimation();
 }
@@ -2777,6 +3309,7 @@ function ensureOwlTickLoop() {
     if (!busy && owlTickTimer !== undefined) {
       clearInterval(owlTickTimer);
       owlTickTimer = undefined;
+      owlLastHueStepAt = null;
     }
   }, 16);
 }
@@ -2785,44 +3318,110 @@ let owlNextBlinkAt = Date.now() + 3500;
 let owlNextRestAt = Date.now() + 45000;
 
 export function startOwlIdleLoop() {
+  owlIdleLoopWanted = true;
   if (owlIdleLoopTimer !== undefined) return;
-  owlIdleLoopTimer = setInterval(() => {
-    const now = Date.now();
-    coolDownOwl(now);
-    if (!showOwlCompanion() || owlMode() === "hidden" || owlMode() === "leaving") {
-      return;
+  owlIdleLoopTimer = setInterval(() => owlIdleTick(Date.now()), 500);
+}
+
+function stopOwlIdleLoop() {
+  if (owlIdleLoopTimer !== undefined) {
+    clearInterval(owlIdleLoopTimer);
+    owlIdleLoopTimer = undefined;
+  }
+}
+
+/** One 500 ms idle pulse: cool-down, heart drift, emotion drift, blink, idle life, rest hops. */
+export function owlIdleTick(now: number = Date.now()) {
+  coolDownOwl(now);
+  if (!showOwlCompanion() || owlMode() === "hidden" || owlMode() === "leaving") {
+    // Hidden owl: no timers at all; `setOwlCompanionEnabled(true)` re-arms the pulse.
+    if (owlMode() === "hidden" && owlStreak() === 0 && owlTickTimer === undefined) {
+      stopOwlIdleLoop();
     }
-    if (now >= owlNextBlinkAt && owlFlight() === null) {
-      owlBlinkUntil = now + 150;
-      owlNextBlinkAt = now + 3000 + Math.floor(Math.random() * 4000);
-      ensureOwlTickLoop();
-    }
-    if (
-      now >= owlNextRestAt &&
-      owlFlight() === null &&
-      owlBubble() === null &&
-      owlStreak() === 0
-    ) {
-      owlNextRestAt = now + 45000 + Math.floor(Math.random() * 45000);
-      if (owlFlyToTarget() && Math.random() < 0.35) {
-        const order: OwlPerchId[] = ["titlebar", "pane", "drives", "home"];
-        const available = order.filter(
-          (p) =>
-            p !== owlPerch() &&
-            (p === "home" || p === "titlebar" || Boolean(owlPerchRects()[p])),
-        );
-        if (available.length > 0) {
-          const next = available[Math.floor(Math.random() * available.length)];
-          flyOwlTo(next, { now });
-          return;
-        }
+    return;
+  }
+  if (now - owlLastHeartAt >= 5000) {
+    commitOwlHeart(decayOwlHeart(owlHeart(), now - owlLastHeartAt), now);
+  }
+  if (refreshOwlEmotion(now)) {
+    settleOwl(now);
+  }
+  if (
+    owlHoverSince !== null &&
+    now - owlHoverSince >= 1200 &&
+    now - owlLastPetAt >= 3500 &&
+    owlMood() === "calm" &&
+    owlFlight() === null
+  ) {
+    petOwl("hover", now);
+  }
+  if (now >= owlNextBlinkAt && owlFlight() === null && !owlNapping()) {
+    owlBlinkUntil = now + 150;
+    owlNextBlinkAt = now + 3000 + Math.floor(Math.random() * 4000);
+    ensureOwlTickLoop();
+  }
+  // Idle life: a breath, a glance, a doze bob — sparse, and never under reduced motion.
+  if (
+    owlRich() &&
+    !owlReducedMotion() &&
+    now >= owlNextIdleLifeAt &&
+    owlFlight() === null &&
+    owlMoveAnim === null &&
+    owlStreak() === 0
+  ) {
+    const e = owlEmotion();
+    if (e === "sleepy") {
+      const deep = owlSleepSince !== null && now - owlSleepSince > OWL_DEEP_SLEEP_MS;
+      if (!deep) {
+        playOwlMove("doze_bob", now);
+        emitOwlParticles("z", 1, now);
       }
-      const restMoves = ["tilt", "look", "ruffle", "stretch"];
-      const mv = pickMove(restMoves, owlLastMove);
+      owlNextIdleLifeAt = now + 3800 + Math.floor(Math.random() * 1800);
+    } else if (owlBubble() === null) {
+      const pool =
+        e === "cozy"
+          ? ["breathe", "breathe", "cozy_purr"]
+          : ["breathe", "glance", "double_blink", "curious_peek", "tilt"];
+      const mv = pickMove(pool, owlLastMove);
       owlLastMove = mv;
       playOwlMove(mv, now);
+      owlNextIdleLifeAt = now + (e === "cozy" ? 9000 : 12000) + Math.floor(Math.random() * 10000);
+    } else {
+      owlNextIdleLifeAt = now + 4000;
     }
-  }, 500);
+  }
+  if (
+    now >= owlNextRestAt &&
+    owlFlight() === null &&
+    owlBubble() === null &&
+    owlStreak() === 0 &&
+    !owlNapping() &&
+    owlEmotion() !== "sleepy"
+  ) {
+    owlNextRestAt = now + 45000 + Math.floor(Math.random() * 45000);
+    if (owlFlyToTarget() && Math.random() < 0.35) {
+      const available = owlAvailablePerches();
+      if (available.length > 0) {
+        const next = available[Math.floor(Math.random() * available.length)];
+        flyOwlTo(next, { now });
+        return;
+      }
+    }
+    const restMoves = ["tilt", "look", "ruffle", "stretch"];
+    const mv = pickMove(restMoves, owlLastMove);
+    owlLastMove = mv;
+    playOwlMove(mv, now);
+  }
+}
+
+/** Test hook: whether the idle pulse / frame loop are currently armed. */
+export function owlTimersArmed(): { idle: boolean; tick: boolean } {
+  return { idle: owlIdleLoopTimer !== undefined, tick: owlTickTimer !== undefined };
+}
+
+/** Test hook: pretend the pointer and files have been quiet since `at`. */
+export function setOwlLastActivityForTest(at: number) {
+  owlLastActivityAt = at;
 }
 
 export function resetOwlStateForTest() {
@@ -2839,7 +3438,24 @@ export function resetOwlStateForTest() {
   owlLeaveAt = null;
   owlPendingGreet = null;
   owlOpeningBubble = null;
+  owlFlash = null;
+  owlExprFrom = null;
+  owlHoverSince = null;
+  owlLastPetAt = Number.NEGATIVE_INFINITY;
+  owlLastQuipAt = Number.NEGATIVE_INFINITY;
+  owlLastReactAt = Number.NEGATIVE_INFINITY;
+  owlLastBondAt = Number.NEGATIVE_INFINITY;
+  owlLastActivityAt = Date.now();
+  owlLastHeartAt = Date.now();
+  owlNextIdleLifeAt = Date.now() + 9000;
+  owlSleepSince = null;
+  owlLastHueStepAt = null;
   batch(() => {
+    owlEmotion.set("calm");
+    owlHeart.set({ ...OWL_HEART_REST });
+    owlNapping.set(false);
+    owlParticles.set([]);
+    owlHue.set(0);
     showOwlCompanion.set(true);
     owlHuffed.set(false);
     owlMode.set("home");
@@ -3073,6 +3689,120 @@ export async function reloadYaziConfiguration() {
   pushToast("Reloaded configuration", "In-memory session settings applied", "ok");
 }
 
+// --- Portable data & one-click migration (ADR 0078) ------------------------
+
+/** Mock layout: a portable folder next to v0.2.01 per-user data. */
+const MOCK_DATA_LAYOUT: DataLayoutDto = {
+  mode: "portable",
+  reason: "marker",
+  configDir: "D:\\Programs\\OwlCommander\\Data",
+  cacheDir: "D:\\Programs\\OwlCommander\\Data",
+  exeDir: "D:\\Programs\\OwlCommander",
+  legacyConfigDir: "C:\\Users\\owl\\AppData\\Roaming\\OwlCommander",
+  legacyCacheDir: "C:\\Users\\owl\\AppData\\Local\\OwlCommander",
+  legacyExists: true,
+  migration: { offered: false, completed: false, dismissed: false },
+  offerMigration: false,
+};
+
+/** Where settings and caches live (`null` until the bridge answers). */
+export const dataLayout = signal<DataLayoutDto | null>(backendLive() ? null : MOCK_DATA_LAYOUT);
+
+export function openDataMigration() {
+  const info = dataLayout();
+  if (!info) return;
+  if (info.mode !== "portable") {
+    pushToast("Per-user data", "Migration only applies to the portable edition", "info");
+    return;
+  }
+  activeDialog.set({ kind: "dataMigration", info, includeCaches: true, busy: false, report: null });
+}
+
+export function setDataMigrationCaches(includeCaches: boolean) {
+  const d = activeDialog();
+  if (d?.kind === "dataMigration" && !d.busy) activeDialog.set({ ...d, includeCaches });
+}
+
+/** Run the bridge's copy-first migration, then re-read settings and session from `Data\`. */
+export function runDataMigration() {
+  const d = activeDialog();
+  if (d?.kind !== "dataMigration" || d.busy) return;
+  activeDialog.set({ ...d, busy: true, error: undefined });
+  const done = (report: DataMigrationReportDto) => {
+    const cur = activeDialog();
+    if (cur?.kind === "dataMigration") activeDialog.set({ ...cur, busy: false, report });
+    const info = dataLayout();
+    if (info) {
+      dataLayout.set({
+        ...info,
+        offerMigration: !report.completed,
+        migration: { ...info.migration, offered: true, completed: info.migration.completed || report.completed },
+      });
+    }
+    pushToast(
+      report.completed ? "Data copied to portable folder" : "Data copy finished with errors",
+      tf("{copied} copied · {skipped} kept · {failed} failed", {
+        copied: report.copied.length,
+        skipped: report.skipped.length,
+        failed: report.failed.length,
+      }),
+      report.completed ? "ok" : "warn",
+    );
+    addLog(`[data] migrate -> ${report.target}: ${report.copied.length} copied, ${report.failed.length} failed`);
+    if (report.copied.length > 0) reloadPersistedState().catch(() => {});
+  };
+  if (!backendLive()) {
+    done({
+      copied: [
+        { rel: "config\\settings.json", bytes: 2150 },
+        { rel: "config\\session.json", bytes: 8420 },
+        { rel: "config\\remote-bookmarks.json", bytes: 610 },
+        ...(d.includeCaches ? [{ rel: "cache\\search-index-v1\\d.idx", bytes: 41_943_040 }] : []),
+      ],
+      skipped: d.includeCaches ? [] : [{ rel: "cache\\search-index-v1", reason: "cache-excluded" }],
+      failed: [],
+      replaced: ["config\\settings.json"],
+      bytes: 11_180 + (d.includeCaches ? 41_943_040 : 0),
+      sources: [d.info.legacyConfigDir, d.info.legacyCacheDir],
+      target: d.info.configDir,
+      completed: true,
+    });
+    return;
+  }
+  backend
+    .migrateData(d.includeCaches)
+    .then(done)
+    .catch((err) => {
+      const cur = activeDialog();
+      if (cur?.kind === "dataMigration") activeDialog.set({ ...cur, busy: false, error: err.message });
+    });
+}
+
+/** "Not now": close and never offer again (Settings still has the action). */
+export function dismissDataMigrationOffer() {
+  const d = activeDialog();
+  activeDialog.set(null);
+  if (d?.kind !== "dataMigration" || d.report) return;
+  const info = dataLayout();
+  if (info) dataLayout.set({ ...info, offerMigration: false, migration: { ...info.migration, offered: true, dismissed: true } });
+  if (backendLive()) backend.dismissDataMigration().catch(() => {});
+}
+
+/** Re-read settings, session and bookmarks from the bridge (after a migration switched data over). */
+export async function reloadPersistedState() {
+  if (!backendLive()) return;
+  try {
+    const saved = await backend.loadStorage<Record<string, any>>("settings");
+    if (saved.value && typeof saved.value === "object") applySettingsObject(saved.value);
+    const sess = await backend.loadStorage<Record<string, any>>("session");
+    if (sess.value && typeof sess.value === "object") applySessionObject(sess.value, restoreSession());
+    const bookmarks = await backend.listRemoteBookmarks().catch(() => null);
+    if (bookmarks && bookmarks.length > 0) remoteBookmarks.set(bookmarks);
+  } catch (err) {
+    pushToast("Reload settings failed", err instanceof Error ? err.message : String(err), "danger");
+  }
+}
+
 export function openConfigDirectory() {
   if (backendLive()) {
     backend
@@ -3151,11 +3881,16 @@ export function resetSettingsPage(page: SettingsPage) {
     owlFlyToTarget.set(true);
     owlBubbleNotifications.set(true);
     owlBubbleCountdown.set(true);
+    owlMoodEnabled.set(true);
+    owlPlumage.set("theme");
+    owlColorful.set(true);
+    owlRainbowMode.set(true);
+    owlQuips.set(true);
   } else if (page === "behavior") {
     paneMode.set("dual");
     paneClickMode.set("select");
     doubleClickOpen.set(true);
-    crossPaneDragMode.set("copy");
+    crossPaneDragMode.set("auto");
     middleClickFolder.set("new_tab");
     deleteAskFirst.set(false);
     confirmCloseBusy.set(true);
@@ -3518,29 +4253,128 @@ export function openTerminalInDir(
     );
 }
 
-export function ejectDriveByPath(drivePath: string, label: string): void {
+/**
+ * Mock-mode stand-in for volume locks (ADR 0075 §7): the USB stick starts with
+ * one app holding a file, so the lock-aware eject flow is visible and testable.
+ */
+const MOCK_VOLUME_LOCKS: Record<string, LockReportDto> = {
+  "drv-e": {
+    root: "E:\\",
+    lockers: [
+      {
+        pid: 5012,
+        name: "notepad.exe",
+        exePath: "C:\\Windows\\System32\\notepad.exe",
+        files: ["E:\\notes\\todo.txt"],
+        fileCount: 1,
+        runsFromVolume: false,
+        protected: false,
+      },
+    ],
+    uninspected: 0,
+  },
+};
+const mockReleasedVolumes = new Set<string>();
+
+function mockDriveId(drivePath: string): string | undefined {
+  return drives().find((d) => d.path === drivePath)?.id;
+}
+
+function finishEjected(drivePath: string, label: string, message?: string) {
+  activeDialog.set(null);
+  pushToast("Safe to remove hardware", message ?? label, "ok");
   if (!backendLive()) {
     drives.update((prev) => prev.filter((d) => d.path !== drivePath));
-    pushToast("Ejected drive", label, "ok");
+    return;
+  }
+  backend
+    .listDrives()
+    .then((next) => {
+      if (next.length > 0) drives.set(next);
+    })
+    .catch(() => {});
+}
+
+function showLockers(drivePath: string, label: string, report: LockReportDto | null, error?: string) {
+  activeDialog.set({ kind: "safeEject", drivePath, label, report, busy: false, error });
+}
+
+/**
+ * Lock-aware Safe Eject (roadmap v0.2.02 item 4): the bridge locks and
+ * dismounts the volume only when nothing holds it; otherwise the Safe Eject
+ * dialog lists the processes and files that keep it busy.
+ */
+export function ejectDriveByPath(drivePath: string, label: string): void {
+  if (!backendLive()) {
+    const id = mockDriveId(drivePath);
+    const lock = id ? MOCK_VOLUME_LOCKS[id] : undefined;
+    if (lock && !mockReleasedVolumes.has(id!)) {
+      showLockers(drivePath, label, lock);
+      return;
+    }
+    finishEjected(drivePath, label);
     return;
   }
   backend
     .ejectDrive(drivePath)
-    .then(() => {
-      pushToast("Safe to remove hardware", label, "ok");
-      backend
-        .listDrives()
-        .then((next) => {
-          if (next.length > 0) drives.set(next);
-        })
-        .catch(() => {});
+    .then((out) => {
+      if (out.ejected) finishEjected(drivePath, label, out.message);
+      else showLockers(drivePath, label, out.lockers ?? null, out.message);
     })
     .catch((err) =>
-      pushToast(
-        "Eject failed",
-        err instanceof Error ? err.message : String(err),
-        "danger",
-      ),
+      pushToast("Eject failed", err instanceof Error ? err.message : String(err), "danger"),
+    );
+}
+
+/** Re-scan who holds the volume (Safe Eject dialog → Refresh). */
+export function rescanDriveLockers() {
+  const d = activeDialog();
+  if (d?.kind !== "safeEject") return;
+  if (!backendLive()) {
+    const id = mockDriveId(d.drivePath);
+    const lock = id && !mockReleasedVolumes.has(id) ? MOCK_VOLUME_LOCKS[id] : undefined;
+    activeDialog.set({ ...d, report: lock ?? { root: d.drivePath, lockers: [], uninspected: 0 } });
+    return;
+  }
+  activeDialog.set({ ...d, busy: true });
+  backend
+    .driveLockers(d.drivePath)
+    .then((report) => activeDialog.set({ ...d, report, busy: false, error: undefined }))
+    .catch((err) =>
+      activeDialog.set({ ...d, busy: false, error: err instanceof Error ? err.message : String(err) }),
+    );
+}
+
+/**
+ * One-click release, then eject. `force=false` asks the apps to close
+ * (Restart Manager, they may save or refuse); `force=true` ends them and is
+ * only sent after the dialog's explicit second confirmation. Protected
+ * processes are never targeted.
+ */
+export function releaseLockersAndEject(force: boolean) {
+  const d = activeDialog();
+  if (d?.kind !== "safeEject") return;
+  if (force && !d.confirmForce) {
+    activeDialog.set({ ...d, confirmForce: true });
+    return;
+  }
+  const pids = (d.report?.lockers ?? []).filter((l) => !l.protected).map((l) => l.pid);
+  if (!backendLive()) {
+    const id = mockDriveId(d.drivePath);
+    if (id) mockReleasedVolumes.add(id);
+    finishEjected(d.drivePath, d.label);
+    return;
+  }
+  activeDialog.set({ ...d, busy: true, confirmForce: false });
+  backend
+    .releaseDriveLockers(pids, force, force)
+    .then(() => backend.ejectDrive(d.drivePath))
+    .then((out) => {
+      if (out.ejected) finishEjected(d.drivePath, d.label, out.message);
+      else showLockers(d.drivePath, d.label, out.lockers ?? null, out.message);
+    })
+    .catch((err) =>
+      activeDialog.set({ ...d, busy: false, error: err instanceof Error ? err.message : String(err) }),
     );
 }
 
@@ -4135,6 +4969,8 @@ export function pushToast(
   if (tone === "warn" || tone === "danger") {
     addLog(`[${tone}] ${line}`);
   }
+  // Owl Companion 2.0: the owl feels the result (pride, a gasp, a curious glance).
+  owlReactToNotice(title, tone);
 }
 
 // --- Settings & Session Persistence ---
@@ -4226,6 +5062,14 @@ export function applySettingsObject(s: Record<string, any>) {
     if (typeof s.owlFlyToTarget === "boolean") owlFlyToTarget.set(s.owlFlyToTarget);
     if (typeof s.owlBubbleNotifications === "boolean") owlBubbleNotifications.set(s.owlBubbleNotifications);
     if (typeof s.owlBubbleCountdown === "boolean") owlBubbleCountdown.set(s.owlBubbleCountdown);
+    if (typeof s.owlMoodEnabled === "boolean") owlMoodEnabled.set(s.owlMoodEnabled);
+    if (isOwlPlumage(s.owlPlumage)) owlPlumage.set(s.owlPlumage);
+    if (typeof s.owlColorful === "boolean") owlColorful.set(s.owlColorful);
+    if (typeof s.owlRainbowMode === "boolean") owlRainbowMode.set(s.owlRainbowMode);
+    if (typeof s.owlQuips === "boolean") owlQuips.set(s.owlQuips);
+    if (typeof s.owlBond === "number" && Number.isFinite(s.owlBond)) {
+      owlBond.set(Math.max(0, Math.floor(s.owlBond)));
+    }
     if (s.paneClickMode === "select" || s.paneClickMode === "open") {
       paneClickMode.set(s.paneClickMode);
       doubleClickOpen.set(s.paneClickMode === "select");
@@ -4233,7 +5077,7 @@ export function applySettingsObject(s: Record<string, any>) {
       doubleClickOpen.set(s.doubleClickOpen);
       paneClickMode.set(s.doubleClickOpen ? "select" : "open");
     }
-    if (s.crossPaneDragMode === "copy" || s.crossPaneDragMode === "move") {
+    if (s.crossPaneDragMode === "auto" || s.crossPaneDragMode === "copy" || s.crossPaneDragMode === "move") {
       crossPaneDragMode.set(s.crossPaneDragMode);
     }
     if (s.middleClickFolder === "new_tab" || s.middleClickFolder === "other_pane") {
@@ -4244,6 +5088,21 @@ export function applySettingsObject(s: Record<string, any>) {
     if (typeof s.toastOnDone === "boolean") toastOnDone.set(s.toastOnDone);
     if (s.launchPrivileges === "standard" || s.launchPrivileges === "administrator") {
       launchPrivileges.set(s.launchPrivileges);
+    }
+    if (typeof s.peerHostAutoStart === "boolean") peerHostAutoStart.set(s.peerHostAutoStart);
+    if ("peerRelays" in s) {
+      peerRelays.set(parsePeerRelaySettings(s as Record<string, unknown>));
+    }
+    if (typeof s.tailcatShareDir === "string") tailcatShareDir.set(s.tailcatShareDir);
+    if (typeof s.tailcatShareAllow === "string") tailcatShareAllow.set(s.tailcatShareAllow);
+    if (typeof s.tailcatShareStable === "boolean") tailcatShareStable.set(s.tailcatShareStable);
+    if (typeof s.tailcatRegion === "string" && isTailcatRegionChoice(s.tailcatRegion)) {
+      tailcatRegion.set(s.tailcatRegion);
+    }
+    if (typeof s.tailcatPeerAddress === "string") tailcatPeerAddress.set(s.tailcatPeerAddress);
+    if (s.tailcatRole === "share" || s.tailcatRole === "connect") tailcatRole.set(s.tailcatRole);
+    if (typeof s.peerRelayUseSystemProxy === "boolean") {
+      peerRelayUseSystemProxy.set(s.peerRelayUseSystemProxy);
     }
     if (typeof s.restoreSession === "boolean") restoreSession.set(s.restoreSession);
     if (typeof s.confirmDelete === "boolean") confirmDelete.set(s.confirmDelete);
@@ -4275,6 +5134,11 @@ export function applySettingsObject(s: Record<string, any>) {
     if (typeof s.bottomDockHeight === "number") bottomDockHeight.set(s.bottomDockHeight);
     if (s.dockSectionColors && typeof s.dockSectionColors === "object") {
       dockSectionColors.set(s.dockSectionColors);
+    }
+    if (Array.isArray(s.hiddenSystemPlaces)) {
+      hiddenSystemPlaces.set(
+        s.hiddenSystemPlaces.filter((x: unknown): x is string => typeof x === "string"),
+      );
     }
     if (Array.isArray(s.leftDockOrder)) {
       leftDockOrder.set(s.leftDockOrder.filter((x: unknown): x is string => typeof x === "string"));
@@ -4437,11 +5301,12 @@ export function applySessionObject(v: Record<string, any>, allowRestoreTabs = tr
   if (!v || typeof v !== "object") return false;
   let restoredTabs = false;
   batch(() => {
-    if (Array.isArray(v.pinnedPlaces) && v.pinnedPlaces.length > 0) {
-      pinnedPlaces.set(v.pinnedPlaces);
-    }
     if (Array.isArray(v.pinnedFileGroups) && v.pinnedFileGroups.length > 0) {
       pinnedFileGroups.set(v.pinnedFileGroups);
+    }
+    // Pre-0075 sessions: fold the fixed PINNED folders into the "Pinned" free group.
+    if (Array.isArray(v.pinnedPlaces) && v.pinnedPlaces.length > 0) {
+      pinnedFileGroups.update((groups) => migrateLegacyPinnedPlaces(v.pinnedPlaces, groups));
     }
     if (Array.isArray(v.appGroups) && v.appGroups.length > 0) {
       appGroups.set(v.appGroups);
@@ -4595,6 +5460,12 @@ export function buildSettingsSnapshot() {
     owlFlyToTarget: owlFlyToTarget(),
     owlBubbleNotifications: owlBubbleNotifications(),
     owlBubbleCountdown: owlBubbleCountdown(),
+    owlMoodEnabled: owlMoodEnabled(),
+    owlPlumage: owlPlumage(),
+    owlColorful: owlColorful(),
+    owlRainbowMode: owlRainbowMode(),
+    owlQuips: owlQuips(),
+    owlBond: owlBond(),
     paneClickMode: paneClickMode(),
     crossPaneDragMode: crossPaneDragMode(),
     middleClickFolder: middleClickFolder(),
@@ -4602,6 +5473,18 @@ export function buildSettingsSnapshot() {
     confirmCloseBusy: confirmCloseBusy(),
     toastOnDone: toastOnDone(),
     launchPrivileges: launchPrivileges(),
+    peerHostAutoStart: peerHostAutoStart(),
+    // Local only (settings.json in the app data dir); tokens never go into offers.
+    peerRelays: peerRelays().map((r) => (r.token ? { url: r.url, token: r.token } : { url: r.url })),
+    peerRelayUseSystemProxy: peerRelayUseSystemProxy(),
+    // tailcat form defaults only: nothing is started from these, and
+    // read-write is never remembered (ADR 0063 addendum).
+    tailcatShareDir: tailcatShareDir(),
+    tailcatShareAllow: tailcatShareAllow(),
+    tailcatShareStable: tailcatShareStable(),
+    tailcatRegion: tailcatRegion(),
+    tailcatPeerAddress: tailcatPeerAddress(),
+    tailcatRole: tailcatRole(),
     restoreSession: restoreSession(),
     confirmDelete: confirmDelete(),
     tooltipDelayMs: tooltipDelayMs(),
@@ -4632,6 +5515,7 @@ export function buildSettingsSnapshot() {
     dockSectionColors: dockSectionColors(),
     collapsedDockSections: collapsedDockSections(),
     leftDockOrder: leftDockBlocks(),
+    hiddenSystemPlaces: hiddenSystemPlaces(),
     listColumns: defaultListColumnsMask(),
     legacyImported: legacyImported(),
     legacySourceDir: legacySourceDir(),
@@ -4646,6 +5530,16 @@ export function flushPersistSettings() {
     persistSettingsTimer = undefined;
   }
   backend.saveStorage("settings", buildSettingsSnapshot()).catch(() => {});
+}
+
+/** Saves settings now and resolves when written (the bridge reads them next). */
+export function persistSettingsNow(): Promise<void> {
+  if (!backendLive()) return Promise.resolve();
+  if (persistSettingsTimer !== undefined) {
+    clearTimeout(persistSettingsTimer);
+    persistSettingsTimer = undefined;
+  }
+  return backend.saveStorage("settings", buildSettingsSnapshot()).then(() => undefined);
 }
 
 export function schedulePersistSettings() {
@@ -4666,7 +5560,6 @@ export function schedulePersistSession() {
       .saveStorage("session", {
         workspaceTabs: workspaceTabs(),
         activeWorkspaceTabId: activeWorkspaceTabId(),
-        pinnedPlaces: pinnedPlaces(),
         pinnedFileGroups: pinnedFileGroups(),
         appGroups: appGroups(),
         vfsLocations: vfsLocations(),
@@ -4733,6 +5626,7 @@ export async function loadDirectoryFromBackend(
   path: string,
   paneId?: string,
   keyPath?: string,
+  opts: { quiet?: boolean; onError?: (msg: string) => void } = {},
 ): Promise<boolean> {
   if (!backendLive() || path.startsWith("search://")) return false;
   try {
@@ -4822,7 +5716,8 @@ export async function loadDirectoryFromBackend(
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    pushToast("Cannot open location", msg, "danger");
+    if (!opts.quiet) pushToast("Cannot open location", msg, "danger");
+    opts.onError?.(msg);
     addLog(`[fs] error listing ${path}: ${msg}`);
     return false;
   }
@@ -4882,6 +5777,14 @@ export async function applyOfficialWindowIcon() {
 }
 
 let bootstrapped = false;
+
+/**
+ * Whether to arm the startup transition guard (ADR 0073): only for the in-process bridge of the
+ * single exe, which lives in the window's own process (a sidecar cannot hook NSH's UI thread).
+ */
+export function shouldArmStartupGuard(transport: "in-process" | "subprocess" | "mock"): boolean {
+  return transport === "in-process";
+}
 
 /** Longest the desktop window waits for the backend before showing (it can never hang). */
 export const STARTUP_READY_TIMEOUT_MS = 1500;
@@ -4943,6 +5846,14 @@ export async function bootstrapBackend() {
   const ok = await backend.connect();
   if (!ok) {
     return;
+  }
+
+  // Before the window opens (it waits for this bootstrap): one launch transition, not two.
+  if (shouldArmStartupGuard(backend.transport())) {
+    try {
+      const armed = await backend.armStartupWindowGuard();
+      addLog(`[startup] transition guard: ${armed.status}`);
+    } catch {}
   }
 
   backendLive.set(true);
@@ -5015,6 +5926,11 @@ export async function bootstrapBackend() {
     }
   });
 
+  // Portable vs per-user data (ADR 0078): a pending migration is offered
+  // before anything seeds Data\ from older sources.
+  const layoutInfo = await backend.dataLayout().catch(() => null);
+  if (layoutInfo) dataLayout.set(layoutInfo);
+
   // Load persisted settings (backend automatically runs one-time legacy GPUI config import if legacyImported !== true)
   try {
     const saved = await backend.loadStorage<Record<string, any>>("settings");
@@ -5022,7 +5938,9 @@ export async function bootstrapBackend() {
     if (s && typeof s === "object") {
       applySettingsObject(s);
     }
-    if (!legacyImported()) {
+    if (layoutInfo?.offerMigration) {
+      openDataMigration();
+    } else if (!legacyImported()) {
       const legacyPayload = await backend.importLegacyConfig(undefined, false).catch(() => null);
       if (legacyPayload) {
         hydrateLegacyPayload(legacyPayload);
@@ -5064,6 +5982,8 @@ export async function bootstrapBackend() {
   // Run real environment dependency probe and silent self-update check in background
   probeDependencies().catch(() => {});
   checkForUpdates(false).catch(() => {});
+  // OwlPeer (ADR 0079): load host/paired state; auto-start the host if enabled.
+  initOwlPeer().catch(() => {});
 
   const homeDir = pingInfo?.home || "C:\\Users";
   const defaultLeft = pingInfo?.cwd || homeDir;
@@ -5098,7 +6018,7 @@ export async function bootstrapBackend() {
 
   if (!restoredTabs) {
     batch(() => {
-      pinnedPlaces.set([
+      const defaultPins: PlaceItem[] = [
         {
           id: "pin-owl",
           label: leafName(defaultLeft),
@@ -5120,7 +6040,14 @@ export async function bootstrapBackend() {
           icon: "folderFill",
           color: "#7c3aed",
         },
-      ]);
+      ];
+      // First live run: the "Pinned" group starts with the real defaults (not mock paths).
+      pinnedFileGroups.update((groups) =>
+        migrateLegacyPinnedPlaces(
+          defaultPins,
+          groups.map((g) => (g.id === PINNED_GROUP_ID ? { ...g, items: [] } : g)),
+        ),
+      );
       workspaceTabs.set([
         {
           id: "ws-1",
@@ -5159,7 +6086,7 @@ export async function bootstrapBackend() {
   requestShellIcons([
     ...drives().map((d) => ({ path: d.path, isDir: true })),
     ...systemPlaces().map((p) => ({ path: p.path, isDir: true })),
-    ...pinnedPlaces().map((p) => ({ path: p.path, isDir: true })),
+    ...dockFolderShortcuts().map((p) => ({ path: p.path, isDir: true })),
     ...vfsLocations().map((p) => ({ path: p.path, isDir: true })),
     ...appGroups().flatMap((g) =>
       g.items.map((it) => ({ path: it.target, isDir: false })),
@@ -5546,7 +6473,7 @@ function syncActiveWorkspaceTab() {
       t.id === wsId
         ? {
             ...t,
-            title: t.pinned ? t.title : title,
+            title: t.pinned || t.customTitle ? t.title : title,
             leftPath: lp,
             rightPath: rp,
             paneMode: pm,
@@ -5711,7 +6638,7 @@ export function renameWorkspaceTab(id: string, nextTitle: string) {
   const clean = nextTitle.trim();
   if (!clean) return;
   workspaceTabs.update((tabs) =>
-    tabs.map((t) => (t.id === id ? { ...t, title: clean } : t)),
+    tabs.map((t) => (t.id === id ? { ...t, title: clean, customTitle: true } : t)),
   );
   schedulePersistSession();
   pushToast("Renamed workspace tab", clean, "ok");
@@ -5731,31 +6658,47 @@ export function setWorkspaceTabAccent(id: string, accent?: string) {
 
 // --- LeftDock persistence: pin folders, add files / programs, new groups (ADR 0065) ---
 
+/** Every folder shortcut in the free groups (command palette, icon warm-up). */
+export function dockFolderShortcuts(): { label: string; path: string }[] {
+  const out: { label: string; path: string }[] = [];
+  for (const g of pinnedFileGroups()) {
+    for (const it of g.items) {
+      if (it.kind === "folder") out.push({ label: it.label, path: dockItemPath(it) });
+    }
+  }
+  for (const g of appGroups()) {
+    for (const it of g.items) {
+      if (it.isDir) out.push({ label: it.label, path: it.target });
+    }
+  }
+  return out;
+}
+
+/**
+ * Pin a folder: it lands in the "Pinned" free group (created at the top when
+ * the user deleted it). The fixed PINNED block is gone (ADR 0075 §6).
+ */
 export function pinFolderToPlaces(path: string, customLabel?: string) {
   const clean = path.trim();
   if (!clean) return;
-  if (pinnedPlaces().some((p) => p.path.toLowerCase() === clean.toLowerCase())) {
-    pushToast("Already pinned", leafName(clean), "info");
-    return;
+  if (!pinnedFileGroups().some((g) => g.id === PINNED_GROUP_ID)) {
+    pinnedFileGroups.update((prev) => [
+      { id: PINNED_GROUP_ID, label: "Pinned", icon: "pin", items: [] },
+      ...prev,
+    ]);
+    leftDockOrder.update((prev) =>
+      prev.length > 0 && !prev.includes(PINNED_GROUP_BLOCK) ? [PINNED_GROUP_BLOCK, ...prev] : prev,
+    );
   }
-  pinnedPlaces.update((prev) => [
-    ...prev,
-    {
-      id: `pin-${Date.now()}`,
-      label: customLabel || leafName(clean),
-      path: clean,
-      icon: "folderFill",
-      color: "#2563eb",
-    },
-  ]);
-  schedulePersistSession();
-  pushToast("Pinned to Quick Access", leafName(clean), "ok");
+  addPathToDockBlock(PINNED_GROUP_BLOCK, clean, {
+    name: customLabel || leafName(clean),
+    kind: "folder",
+  });
 }
 
+/** Legacy entry point: remove a pinned folder by item id from the "Pinned" group. */
 export function unpinPlace(id: string) {
-  pinnedPlaces.update((prev) => prev.filter((p) => p.id !== id));
-  schedulePersistSession();
-  pushToast("Removed pinned folder", undefined, "info");
+  removeDockItem(PINNED_GROUP_BLOCK, id);
 }
 
 /** Files that launch as programs and therefore belong in an app group. */
@@ -5770,6 +6713,7 @@ export function isLaunchableEntryName(name: string): boolean {
  * shortcuts go to an app group, every other file to a file group.
  */
 export function dockTargetKind(entry: Pick<FsEntry, "kind" | "name">): "pinned" | DockGroupKind {
+  // "pinned" = the Pinned free group (a file group since ADR 0075).
   if (entry.kind === "folder") return "pinned";
   return isLaunchableEntryName(entry.name) ? "apps" : "file";
 }
@@ -5906,6 +6850,252 @@ export function createDockGroup(kind: DockGroupKind, label: string, color?: stri
   return id;
 }
 
+// --- Quick Access free groups (roadmap v0.2.02 item 3, ADR 0075 §6) ---------
+
+export interface FreeDockGroupRef {
+  blockId: string;
+  kind: DockGroupKind;
+  id: string;
+  label: string;
+  icon?: IconName;
+  color?: string;
+}
+
+/** Every user-managed group, in Quick Access order (the "Add to Quick Access" submenu). */
+export function freeDockGroups(): FreeDockGroupRef[] {
+  const out: FreeDockGroupRef[] = [];
+  for (const blockId of leftDockBlocks()) {
+    if (blockId.startsWith("file:")) {
+      const g = pinnedFileGroups().find((x) => x.id === blockId.slice(5));
+      if (g) out.push({ blockId, kind: "file", id: g.id, label: g.label, icon: g.icon, color: g.color });
+    } else if (blockId.startsWith("apps:")) {
+      const g = appGroups().find((x) => x.id === blockId.slice(5));
+      if (g) out.push({ blockId, kind: "apps", id: g.id, label: g.label, icon: g.icon, color: g.color });
+    }
+  }
+  return out;
+}
+
+/** Display order of a group's items (alphabetical unless the user dragged them). */
+export function dockGroupItems(blockId: string): { id: string; label: string }[] {
+  if (blockId.startsWith("file:")) {
+    const g = pinnedFileGroups().find((x) => x.id === blockId.slice(5));
+    return g ? sortDockItems(g.items, g.sort) : [];
+  }
+  const g = appGroups().find((x) => x.id === blockId.slice(5));
+  return g ? sortDockItems(g.items, g.sort) : [];
+}
+
+/**
+ * Add any path (file, folder or program) to a specific free group. File groups
+ * keep the item kind so double-click opens, enters or launches it; app groups
+ * launch programs and navigate into folders. Duplicates are reported, not added.
+ */
+export function addPathToDockBlock(
+  blockId: string,
+  fullPath: string,
+  entry: Partial<Pick<FsEntry, "name" | "kind" | "extCategory" | "tag" | "sizeLabel">>,
+): boolean {
+  const clean = fullPath.trim();
+  if (!clean) return false;
+  const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  const { dir, leaf } = splitDockFilePath(clean);
+  const name = entry.name || leaf || clean;
+  const isFolder = entry.kind === "folder";
+  const isApp = !isFolder && isLaunchableEntryName(name);
+  let groupLabel = "";
+  let duplicate = false;
+  let found = false;
+  if (blockId.startsWith("file:")) {
+    const gid = blockId.slice(5);
+    pinnedFileGroups.update((groups) =>
+      groups.map((g) => {
+        if (g.id !== gid) return g;
+        found = true;
+        groupLabel = g.label;
+        if (g.items.some((it) => dockItemPath(it).toLowerCase() === clean.toLowerCase())) {
+          duplicate = true;
+          return g;
+        }
+        const item = {
+          id: `pf-${stamp}`,
+          label: name,
+          dirPath: isFolder ? clean : dir,
+          path: clean,
+          kind: isFolder ? ("folder" as const) : isApp ? ("app" as const) : ("file" as const),
+          extCategory: isFolder ? ("folder" as const) : (entry.extCategory ?? (isApp ? "app" : "doc")),
+          tag: isFolder ? "DIR" : (entry.tag ?? (name.split(".").pop() ?? "").toUpperCase()),
+          sizeLabel: isFolder ? "" : (entry.sizeLabel ?? ""),
+        };
+        return { ...g, items: [...g.items, item] };
+      }),
+    );
+  } else if (blockId.startsWith("apps:")) {
+    const gid = blockId.slice(5);
+    appGroups.update((groups) =>
+      groups.map((g) => {
+        if (g.id !== gid) return g;
+        found = true;
+        groupLabel = g.label;
+        if (g.items.some((it) => it.target.toLowerCase() === clean.toLowerCase())) {
+          duplicate = true;
+          return g;
+        }
+        const item = {
+          id: `app-${stamp}`,
+          label: isFolder ? name : name.replace(LAUNCHABLE_EXT, ""),
+          target: clean,
+          icon: isFolder ? ("folder" as const) : ("open" as const),
+          color: "#2563eb",
+          ...(isFolder ? { isDir: true } : {}),
+        };
+        return { ...g, items: [...g.items, item] };
+      }),
+    );
+  }
+  if (!found) {
+    pushToast("Group not found", blockId, "warn");
+    return false;
+  }
+  if (duplicate) {
+    pushToast(tf("Already in {group}", { group: groupLabel }), name, "info");
+    return false;
+  }
+  schedulePersistSession();
+  pushToast(tf("Added to Quick Access · {group}", { group: groupLabel }), name, "ok");
+  return true;
+}
+
+/** Right-click → Remove on a free-group item (only the shortcut; never the file). */
+export function removeDockItem(blockId: string, itemId: string) {
+  if (blockId.startsWith("file:")) {
+    const gid = blockId.slice(5);
+    pinnedFileGroups.update((groups) =>
+      groups.map((g) => (g.id === gid ? { ...g, items: g.items.filter((it) => it.id !== itemId) } : g)),
+    );
+  } else {
+    const gid = blockId.slice(5);
+    appGroups.update((groups) =>
+      groups.map((g) => (g.id === gid ? { ...g, items: g.items.filter((it) => it.id !== itemId) } : g)),
+    );
+  }
+  if (dockSelectedItem() === `${blockId}/${itemId}`) dockSelectedItem.set(null);
+  schedulePersistSession();
+  pushToast("Removed from Quick Access", undefined, "info");
+}
+
+/** Drag-reorder an item inside its group; the group switches to manual order. */
+export function reorderDockItem(blockId: string, itemId: string, slot: number) {
+  const apply = <T extends { id: string; label: string }>(g: {
+    items: T[];
+    sort?: DockItemSort;
+  }) => {
+    const displayed = sortDockItems(g.items, g.sort);
+    const next = moveDockItem(displayed, itemId, slot);
+    return { items: next, sort: "manual" as const };
+  };
+  if (blockId.startsWith("file:")) {
+    const gid = blockId.slice(5);
+    pinnedFileGroups.update((groups) => groups.map((g) => (g.id === gid ? { ...g, ...apply(g) } : g)));
+  } else {
+    const gid = blockId.slice(5);
+    appGroups.update((groups) => groups.map((g) => (g.id === gid ? { ...g, ...apply(g) } : g)));
+  }
+  schedulePersistSession();
+}
+
+/** Back to alphabetical ascending order. */
+export function sortDockGroupAlphabetically(blockId: string) {
+  const gid = blockId.slice(5);
+  if (blockId.startsWith("file:")) {
+    pinnedFileGroups.update((groups) => groups.map((g) => (g.id === gid ? { ...g, sort: "alpha" as const } : g)));
+  } else {
+    appGroups.update((groups) => groups.map((g) => (g.id === gid ? { ...g, sort: "alpha" as const } : g)));
+  }
+  schedulePersistSession();
+}
+
+export function renameDockGroup(blockId: string, label: string): boolean {
+  const clean = label.trim();
+  if (!clean) return false;
+  const gid = blockId.slice(5);
+  if (blockId.startsWith("file:")) {
+    pinnedFileGroups.update((groups) => groups.map((g) => (g.id === gid ? { ...g, label: clean } : g)));
+  } else {
+    appGroups.update((groups) => groups.map((g) => (g.id === gid ? { ...g, label: clean } : g)));
+  }
+  schedulePersistSession();
+  pushToast("Renamed group", clean, "ok");
+  return true;
+}
+
+/** Delete a free group (its shortcuts only — files on disk are untouched). */
+export function deleteDockGroup(blockId: string) {
+  const gid = blockId.slice(5);
+  let label = "";
+  if (blockId.startsWith("file:")) {
+    label = pinnedFileGroups().find((g) => g.id === gid)?.label ?? "";
+    pinnedFileGroups.update((groups) => groups.filter((g) => g.id !== gid));
+  } else if (blockId.startsWith("apps:")) {
+    label = appGroups().find((g) => g.id === gid)?.label ?? "";
+    appGroups.update((groups) => groups.filter((g) => g.id !== gid));
+  } else {
+    return;
+  }
+  leftDockOrder.update((prev) => prev.filter((id) => id !== blockId));
+  collapsedDockSections.update((prev) => {
+    const next = { ...prev };
+    delete next[blockId];
+    return next;
+  });
+  schedulePersistSession();
+  schedulePersistSettings();
+  pushToast("Deleted group", label, "info");
+}
+
+export function setDockGroupIcon(blockId: string, icon: IconName | undefined) {
+  const gid = blockId.slice(5);
+  if (blockId.startsWith("file:")) {
+    pinnedFileGroups.update((groups) => groups.map((g) => (g.id === gid ? { ...g, icon } : g)));
+  } else {
+    appGroups.update((groups) => groups.map((g) => (g.id === gid ? { ...g, icon } : g)));
+  }
+  schedulePersistSession();
+}
+
+/** Single-click selection inside Quick Access free groups: `<blockId>/<itemId>`. */
+export const dockSelectedItem = signal<string | null>(null);
+
+// --- Built-in LOCATIONS: hide / restore only (never deletable) ---------------
+
+export const hiddenSystemPlaces = signal<string[]>([]);
+
+export function hideSystemPlace(id: string) {
+  if (hiddenSystemPlaces().includes(id)) return;
+  hiddenSystemPlaces.update((prev) => [...prev, id]);
+  schedulePersistSettings();
+}
+
+export function restoreSystemPlaces() {
+  hiddenSystemPlaces.set([]);
+  schedulePersistSettings();
+}
+
+export function visibleSystemPlaces(): PlaceItem[] {
+  const hidden = new Set(hiddenSystemPlaces());
+  return systemPlaces().filter((p) => !hidden.has(p.id));
+}
+
+// --- Removable drives block (roadmap v0.2.02 item 4) --------------------------
+
+export function fixedDrives(): DriveItem[] {
+  return drives().filter((d) => !isRemovableDrive(d));
+}
+
+export function removableDrives(): DriveItem[] {
+  return drives().filter((d) => isRemovableDrive(d));
+}
+
 export function launchAppShortcut(target: string, label: string) {
   if (isRemoteUrl(target)) {
     activeDialog.set({ kind: "remoteSftp" });
@@ -6022,12 +7212,187 @@ export const peerShareBusy = signal(false);
 export const peerConnectBusy = signal(false);
 export const peerConnections = signal<TailcatPeerDto[]>([]);
 export const peerError = signal<string | null>(null);
+/** Last-used form values (settings). Form defaults only: never auto-started. */
+export const tailcatShareDir = signal("");
+/** Keep the same tc… address across Starts (saved key per folder; default off). */
+export const tailcatShareStable = signal(false);
+/** Allowed client keys as typed (`nodekey:…`, comma separated); empty = anyone with the address. */
+export const tailcatShareAllow = signal("");
+export const tailcatPeerAddress = signal("");
+export const tailcatRole = signal<"share" | "connect">("share");
+/** Read-write choice for the next share: never saved, back to read-only after every share. */
+export const peerShareReadWrite = signal(false);
+/** This PC's tailcat client key (public), once shown. */
+export const tailcatClientKey = signal<string | null>(null);
+/**
+ * Relay region for new share keys: "" = the region nearest this PC
+ * (`tailcatSuggestedRegion`), "auto" = tailcat's own pick, or a code.
+ * Field test: tailcat's pick landed on San Francisco for two PCs in UTC+8
+ * and every dial died; Tokyo worked (ADR 0063 addendum).
+ */
+export const tailcatRegion = signal("");
+export const tailcatSuggestedRegion = signal("tok");
+/** Read-only network hints from `tailcat.status` (proxy variables, TUN fake-IP). */
+export const tailcatDiagnostics = signal<TailcatDiagnosticsDto>({ proxyEnv: [], tunProxy: false });
+/**
+ * Diagnostic hints for the panel: traffic that appears proxied, and relay
+ * regions far from this PC. Hints only: bypassing a proxy is a system
+ * setting outside OwlCommander, which never touches proxy configuration.
+ */
+export function tailcatHints(
+  diag: TailcatDiagnosticsDto,
+  share: TailcatShareDto | null,
+  peers: TailcatPeerDto[],
+  nearest: string,
+): string[] {
+  const out: string[] = [];
+  if (diag.tunProxy || peers.some((p) => p.transport?.proxied)) {
+    out.push(
+      t("Traffic appears proxied: a TUN proxy adapter (198.18.0.0/15) is active. Letting tailcat bypass it is a system setting outside OwlCommander."),
+    );
+  }
+  if (diag.proxyEnv.length > 0) {
+    out.push(
+      tf("Proxy environment variables are set ({names}); OwlCommander removes them for tailcat.", {
+        names: diag.proxyEnv.join(", "),
+      }),
+    );
+  }
+  const nearName = tailcatRegionName(nearest);
+  if (share?.region && share.region.code !== nearest) {
+    out.push(
+      tf("This share's relay region {region} is far from this PC (nearest: {nearest}). A far region often fails; choose a nearer one.", {
+        region: share.region.name,
+        nearest: nearName,
+      }),
+    );
+  }
+  for (const p of peers) {
+    const r = p.transport?.kind === "derp" ? p.transport.region : null;
+    if (r && r.code !== nearest) {
+      out.push(
+        tf("This connection relays through {region}, far from this PC (nearest: {nearest}). Ask the sharing PC to choose a nearer region.", {
+          region: r.name,
+          nearest: nearName,
+        }),
+      );
+    }
+  }
+  return out;
+}
+/** Key-like files found in the folder about to be shared; "Share anyway" confirms. */
+export const peerShareKeyWarning = signal<{
+  dir: string;
+  files: string[];
+  truncated: boolean;
+} | null>(null);
+export const TAILCAT_REGIONS: { code: string; name: string }[] = [
+  { code: "tok", name: "Tokyo" },
+  { code: "fra", name: "Frankfurt" },
+  { code: "nyc", name: "New York City" },
+  { code: "sfo", name: "San Francisco" },
+];
+export function isTailcatRegionChoice(v: string): boolean {
+  return v === "" || v === "auto" || TAILCAT_REGIONS.some((r) => r.code === v);
+}
+/** The region a new share key gets ("auto" = tailcat measures once). */
+export function effectiveTailcatRegion(): string {
+  return tailcatRegion() || tailcatSuggestedRegion();
+}
+export function tailcatRegionName(code: string | null | undefined): string {
+  if (!code || code === "auto") return t("Auto (tailcat picks)");
+  return TAILCAT_REGIONS.find((r) => r.code === code)?.name ?? code;
+}
+/**
+ * DERP throughput between two PCs (ADR 0063 addendum, field test): ~28 KB/s
+ * is the best case seen, not a promise; a later bulk download over Tokyo
+ * measured ~2.8 KB/s with a 20 s stall. Large transfers over DERP are
+ * effectively unusable on such a link.
+ */
+export const TAILCAT_DERP_BYTES_PER_SEC = 28 * 1024;
+export const TAILCAT_DERP_SLOW_BYTES_PER_SEC = 2.8 * 1024;
+/** Rough time for `bytes` over a DERP relay (best case unless `bps` is given). */
+export function tailcatDerpEta(bytes: number, bps = TAILCAT_DERP_BYTES_PER_SEC): string {
+  const secs = Math.max(1, Math.ceil(bytes / bps));
+  if (secs < 90) return tf("~{n} s", { n: secs });
+  if (secs < 5400) return tf("~{n} min", { n: Math.round(secs / 60) });
+  return tf("~{n} h", { n: (secs / 3600).toFixed(1) });
+}
+/** "DIRECT 1.2.3.4:41641" / "DERP relay · Tokyo" — never "fast". */
+export function tailcatTransportLabel(peer: TailcatPeerDto): string {
+  const tr = peer.transport;
+  if (tr?.kind === "direct") return tf("DIRECT {path}", { path: tr.path ?? "" }).trim();
+  if (tr?.region) return tf("DERP relay · {region}", { region: tr.region.name });
+  return t("DERP relay");
+}
+/** The tailcat peer whose loopback SFTP URL `path` is under. */
+export function tailcatPeerFor(path: string): TailcatPeerDto | null {
+  const p = path.replace(/\/+$/, "");
+  return (
+    peerConnections().find((c) => {
+      const root = c.url.replace(/\/+$/, "");
+      return p === root || p.startsWith(root + "/");
+    }) ?? null
+  );
+}
+/**
+ * Non-blocking heads-up before a transfer to/from a tailcat peer without a
+ * direct path: ~28 KB/s over DERP is the best case (16 MB ≈ 10 min); 2.8 KB/s
+ * was also measured (16 MB ≈ 1.6 h). Returns the message shown (null when none).
+ */
+export function warnSlowTailcatTransfer(sources: string[], destDir: string): string | null {
+  const peer = tailcatPeerFor(destDir) ?? sources.map(tailcatPeerFor).find(Boolean) ?? null;
+  if (!peer || peer.transport?.kind === "direct") return null;
+  let bytes = 0;
+  let folders = 0;
+  for (const src of sources) {
+    const parent = upPath(src, true) ?? "";
+    const e = (dirs()[parent] ?? []).find((x) => x.name === leafName(src));
+    if (!e || e.kind === "folder") folders++;
+    else bytes += e.sizeBytes ?? 0;
+  }
+  if (bytes < 1024 * 1024 && folders === 0) return null;
+  const msg =
+    folders > 0
+      ? tf("{via}: ~28 KB/s at best, 2.8 KB/s also measured. {size} takes {eta} at best, up to {slow}, plus the folders' contents.", {
+          via: tailcatTransportLabel(peer),
+          size: formatBytes(bytes),
+          eta: tailcatDerpEta(bytes),
+          slow: tailcatDerpEta(bytes, TAILCAT_DERP_SLOW_BYTES_PER_SEC),
+        })
+      : tf("{via}: ~28 KB/s at best, 2.8 KB/s also measured. {size} takes {eta} at best, up to {slow}.", {
+          via: tailcatTransportLabel(peer),
+          size: formatBytes(bytes),
+          eta: tailcatDerpEta(bytes),
+          slow: tailcatDerpEta(bytes, TAILCAT_DERP_SLOW_BYTES_PER_SEC),
+        });
+  pushToast(t("Slow relay link: no direct path"), msg, "warn");
+  return msg;
+}
 let mockTailcatNextId = 1;
+/** Mock: folders that have a saved stable-address key. */
+const mockTailcatStableDirs = new Set<string>();
+/** Mock: the region baked into each saved key. */
+const mockTailcatStableRegions = new Map<string, string>();
+
+const NODE_KEY_RE = /^nodekey:[0-9a-f]{64}$/;
+/** Parses the allow-list field; null when an entry is not a `nodekey:` + 64 hex. */
+export function parseTailcatAllowList(raw: string): string[] | null {
+  const out: string[] = [];
+  for (const part of raw.split(/[\s,;]+/)) {
+    const k = part.trim().toLowerCase();
+    if (!k) continue;
+    if (!NODE_KEY_RE.test(k)) return null;
+    if (!out.includes(k)) out.push(k);
+  }
+  return out;
+}
 
 export function refreshTailcatStatus(): Promise<void> {
   if (!backendLive()) {
     tailcatAvailable.set(MOCK_TAILCAT.available);
     tailcatPath.set(MOCK_TAILCAT.path);
+    tailcatDiagnostics.set(MOCK_TAILCAT.diagnostics);
     return Promise.resolve();
   }
   return backend
@@ -6036,6 +7401,8 @@ export function refreshTailcatStatus(): Promise<void> {
       batch(() => {
         tailcatAvailable.set(st.available);
         tailcatPath.set(st.path);
+        if (st.suggestedRegion) tailcatSuggestedRegion.set(st.suggestedRegion);
+        if (st.diagnostics) tailcatDiagnostics.set(st.diagnostics);
         peerShare.set(st.sessions.shares[0] ?? null);
         peerConnections.set(st.sessions.peers);
       });
@@ -6043,26 +7410,99 @@ export function refreshTailcatStatus(): Promise<void> {
     .catch(() => tailcatAvailable.set(false));
 }
 
-export function startPeerShare(dir: string, readWrite: boolean): Promise<void> {
+/** Mock preflight: the app's key folder is refused; listed folders hold key files. */
+function mockShareCheck(dir: string): { blocked: string | null; keyFiles: string[]; truncated: boolean } {
+  const d = dir.toLowerCase().replace(/[\\/]+$/, "");
+  const keys = MOCK_TAILCAT.keyDir.toLowerCase();
+  const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer + "\\");
+  const blocked =
+    within(keys, d) || within(d, keys)
+      ? tf("Refusing to share {dir}: it contains OwlCommander's key folder ({keys}). Share a folder that does not include it.", {
+          dir,
+          keys: MOCK_TAILCAT.keyDir,
+        })
+      : null;
+  return { blocked, keyFiles: blocked ? [] : (MOCK_TAILCAT.keyFiles[d] ?? []), truncated: false };
+}
+
+/**
+ * Explicit Start only. The share lives in the bridge until Stop or app exit.
+ * Read-only unless `readWrite`; `allowRaw` limits it to listed client keys.
+ * A root holding the app's keys is refused; key-like files inside it need
+ * "Share anyway" (`keysConfirmed`). New keys get `effectiveTailcatRegion()`.
+ */
+export function startPeerShare(
+  dir: string,
+  readWrite: boolean,
+  stable = false,
+  allowRaw = "",
+  keysConfirmed = false,
+): Promise<void> {
   const clean = dir.trim();
   if (!clean || peerShareBusy() || peerShare()) return Promise.resolve();
   peerError.set(null);
+  peerShareKeyWarning.set(null);
+  const allow = parseTailcatAllowList(allowRaw);
+  if (allow === null) {
+    peerError.set(t("Not a tailcat client key (expected nodekey: followed by 64 hex digits)"));
+    return Promise.resolve();
+  }
+  const region = effectiveTailcatRegion();
+  batch(() => {
+    tailcatShareDir.set(clean);
+    tailcatShareStable.set(stable);
+    tailcatShareAllow.set(allow.join(", "));
+    tailcatRole.set("share");
+  });
+  schedulePersistSettings();
+  /** false = stop here (refused, or waiting for "Share anyway"). */
+  const preflight = (c: { blocked: string | null; keyFiles: string[]; truncated: boolean }) => {
+    if (c.blocked) {
+      peerError.set(c.blocked);
+      return false;
+    }
+    if (c.keyFiles.length > 0 && !keysConfirmed) {
+      peerShareKeyWarning.set({ dir: clean, files: c.keyFiles, truncated: c.truncated });
+      return false;
+    }
+    return true;
+  };
   if (!backendLive()) {
+    if (!preflight(mockShareCheck(clean))) return Promise.resolve();
+    const keepsRegion = stable && mockTailcatStableDirs.has(clean.toLowerCase());
+    const code = keepsRegion
+      ? (mockTailcatStableRegions.get(clean.toLowerCase()) ?? "tok")
+      : region === "auto"
+        ? "sfo"
+        : region;
     peerShare.set({
       id: mockTailcatNextId++,
       address: MOCK_TAILCAT.shareAddress,
       dir: clean,
       readWrite,
+      stable,
+      allow,
+      region: { code, name: tailcatRegionName(code) },
+      running: true,
+      startedAt: Math.floor(Date.now() / 1000),
     });
-    pushToast(t("Peer share started"), clean, "ok");
+    if (stable && !keepsRegion) {
+      mockTailcatStableDirs.add(clean.toLowerCase());
+      mockTailcatStableRegions.set(clean.toLowerCase(), code);
+    }
+    pushToast(t("Peer share started"), `${clean} · ${tailcatRegionName(code)}`, "ok");
     return Promise.resolve();
   }
   peerShareBusy.set(true);
   return backend
-    .tailcatShareStart(clean, readWrite)
-    .then((share) => {
-      peerShare.set(share);
-      pushToast(t("Peer share started"), share.dir, "ok");
+    .tailcatShareCheck(clean)
+    .then((check) => {
+      if (!preflight(check)) return;
+      return backend.tailcatShareStart(clean, readWrite, stable, allow, region).then((share) => {
+        peerShare.set(share);
+        const where = share.region ? ` · ${share.region.name}` : "";
+        pushToast(t("Peer share started"), share.dir + where, "ok");
+      });
     })
     .catch((err) => {
       peerError.set(err.message);
@@ -6075,6 +7515,8 @@ export function stopPeerShare(): Promise<void> {
   const share = peerShare();
   if (!share) return Promise.resolve();
   peerShare.set(null);
+  // Read-write must be chosen again for the next share.
+  peerShareReadWrite.set(false);
   pushToast(t("Peer share stopped"), share.dir, "ok");
   if (!backendLive()) return Promise.resolve();
   return backend
@@ -6083,9 +7525,102 @@ export function stopPeerShare(): Promise<void> {
     .catch(() => undefined);
 }
 
-export function copyPeerAddress() {
+/** "New address": discard `dir`'s saved key; its old stable address stops working. */
+export function rotatePeerShareAddress(dir: string): Promise<void> {
+  const clean = dir.trim();
+  if (!clean) return Promise.resolve();
+  if (peerShare()?.stable && peerShare()?.dir.toLowerCase() === clean.toLowerCase()) {
+    peerError.set(t("Stop the stable-address share before creating a new address"));
+    return Promise.resolve();
+  }
+  peerError.set(null);
+  const done = (rotated: boolean) =>
+    rotated
+      ? pushToast(t("The next stable share gets a new address"), clean, "ok")
+      : pushToast(t("No saved address for this folder yet"), clean, "info");
+  if (!backendLive()) {
+    mockTailcatStableRegions.delete(clean.toLowerCase());
+    done(mockTailcatStableDirs.delete(clean.toLowerCase()));
+    return Promise.resolve();
+  }
+  return backend
+    .tailcatShareNewAddress(clean)
+    .then((r) => done(r.rotated))
+    .catch((err) => peerError.set(err.message));
+}
+
+/** Shows and copies this PC's tailcat client key for a sharer's allow-list. */
+export function copyTailcatClientKey(): Promise<void> {
+  peerError.set(null);
+  const show = (key: string) => {
+    tailcatClientKey.set(key);
+    void copyWithFeedback("clientKey", key, t("Key copied"), key);
+  };
+  if (!backendLive()) {
+    show(MOCK_TAILCAT.clientKey);
+    return Promise.resolve();
+  }
+  return backend
+    .tailcatClientKey()
+    .then((r) => show(r.publicKey))
+    .catch((err) => peerError.set(err.message));
+}
+
+/** The peer-panel copy button that just copied (highlighted ~1.6 s). */
+export const peerCopiedKey = signal<string | null>(null);
+let peerCopiedTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Copies with visible feedback: a toast plus a short highlight on the
+ * button (`peerCopiedKey`). A failed copy says so; nothing is silent.
+ */
+export function copyWithFeedback(
+  key: string,
+  text: string,
+  label: string,
+  detail?: string,
+): Promise<void> {
+  const ok = () => {
+    pushToast(label, detail, "ok");
+    peerCopiedKey.set(key);
+    if (peerCopiedTimer) clearTimeout(peerCopiedTimer);
+    peerCopiedTimer = setTimeout(() => {
+      peerCopiedKey.set(null);
+      peerCopiedTimer = null;
+    }, 1600);
+  };
+  if (!backendLive()) {
+    ok();
+    return Promise.resolve();
+  }
+  return backend
+    .setClipboardText(text)
+    .then(ok)
+    .catch((err) => pushToast(t("Copy failed"), err.message, "danger"));
+}
+
+export function copyPeerAddress(): Promise<void> {
   const share = peerShare();
-  if (share) copyTextToClipboard(share.address, t("Copied peer address"));
+  if (!share) return Promise.resolve();
+  // The toast does not repeat the address: it is a bearer credential.
+  return copyWithFeedback(
+    "address",
+    share.address,
+    t("Address copied"),
+    t("Anyone holding it can open this share"),
+  );
+}
+
+/** "Choose Folder": the native picker; fills the share folder with an absolute path. */
+export function chooseShareFolder(current: string): Promise<string | null> {
+  if (!backendLive()) return Promise.resolve(MOCK_TAILCAT.pickedFolder);
+  return backend
+    .shellPickFolder(current.trim() || undefined, t("Choose a folder to share"))
+    .then((r) => r.path)
+    .catch((err) => {
+      pushToast(t("Folder picker failed"), err.message, "danger");
+      return null;
+    });
 }
 
 /** Forwards a `tc…` address to a loopback SFTP port and opens it in the
@@ -6098,11 +7633,26 @@ export function connectToPeer(address: string): Promise<void> {
     return Promise.resolve();
   }
   if (peerConnectBusy()) return Promise.resolve();
+  tailcatPeerAddress.set(addr);
+  tailcatRole.set("connect");
+  schedulePersistSettings();
   const target = otherPaneId();
   const open = (peer: TailcatPeerDto) => {
     peerConnections.update((prev) => [...prev, peer]);
     navigatePane(target, peer.url);
-    pushToast(t("Connected to peer"), peer.url, "ok");
+    // Say how the bytes travel: ~28 KB/s over DERP is the best case; never promise "fast".
+    const via = tailcatTransportLabel(peer);
+    if (peer.transport?.kind === "direct") {
+      pushToast(t("Connected to peer"), via, "ok");
+    } else {
+      pushToast(
+        t("Connected to peer"),
+        tf("{via}: ~28 KB/s at best and often far less (2.8 KB/s measured). Large transfers may not finish.", {
+          via,
+        }),
+        "warn",
+      );
+    }
     activeDialog.set(null);
   };
   if (!backendLive()) {
@@ -6110,6 +7660,8 @@ export function connectToPeer(address: string): Promise<void> {
       id: mockTailcatNextId++,
       port: MOCK_TAILCAT.forwardPort,
       url: MOCK_TAILCAT.peerUrl,
+      transport: MOCK_TAILCAT.transport,
+      dialMs: MOCK_TAILCAT.dialMs,
     });
     return Promise.resolve();
   }
@@ -6131,6 +7683,500 @@ export function disconnectPeer(id: number): Promise<void> {
     .tailcatDisconnect(id)
     .then(() => undefined)
     .catch(() => undefined);
+}
+
+// --- OwlPeer direct & E2EE relay (ADR 0079) ---
+
+export const peerHostStatus = signal<PeerHostStatusDto | null>(null);
+export const peerPairedHosts = signal<PeerPairedHostDto[]>([]);
+export const peerOffer = signal<PeerOfferDto | null>(null);
+export const peerHostBusy = signal(false);
+export const peerPairBusy = signal(false);
+/** Host ids with a connect in flight. */
+export const peerConnectingIds = signal<string[]>([]);
+export const owlPeerError = signal<string | null>(null);
+/** UAC firewall action in flight. */
+export const peerFirewallBusy = signal(false);
+
+/** Mock: the first relay with a token is online, later ones share its room. */
+function mockRelayEndpoints(): NonNullable<PeerHostStatusDto["relays"]> {
+  const primary = peerRelays().find((r) => r.token)?.url ?? null;
+  return peerRelays().map((r) => ({
+    url: r.url,
+    state: !r.token ? "tokenRequired" : r.url === primary ? "online" : "shared",
+    error: r.token ? null : `relay token required: no token for ${r.url} on this PC`,
+    lastError: null,
+    lastErrorAt: null,
+    onlineSince: r.url === primary ? Math.floor(Date.now() / 1000) : null,
+    viaProxy: null,
+    failures: 0,
+    reachable: Boolean(r.token),
+    sharedWith: r.token && r.url !== primary ? primary : null,
+  }));
+}
+
+function mockRelayState(): PeerHostStatusDto["relayState"] {
+  if (peerRelays().length === 0) return "notConfigured";
+  return peerRelays().some((r) => r.token) ? "online" : "tokenRequired";
+}
+
+function mockPeerHostStatus(running: boolean): PeerHostStatusDto {
+  const prev = peerHostStatus();
+  return {
+    running,
+    hostId: MOCK_OWLPEER.hostId,
+    publicKey: MOCK_OWLPEER.publicKey,
+    name: MOCK_OWLPEER.hostName,
+    port: running ? MOCK_OWLPEER.port : null,
+    directAddrs: running ? [...MOCK_OWLPEER.directAddrs] : [],
+    relayUrl: peerRelayUrls()[0] ?? "",
+    relayUrls: peerRelayUrls(),
+    relayEnabled: running && peerRelays().length > 0,
+    relayState: !running ? "off" : mockRelayState(),
+    relayError: null,
+    relayLastError: null,
+    relays: running ? mockRelayEndpoints() : [],
+    // Mock: a fresh PC has no inbound rule until "Allow Direct (UAC)".
+    firewall: !running ? "unknown" : prev?.firewall === "allowed" ? "allowed" : "blocked",
+    firewallDetail: !running
+      ? "Host not running"
+      : prev?.firewall === "allowed"
+        ? (prev.firewallDetail ?? "")
+        : "Windows Firewall: no inbound allow rule for OwlCommander.exe TCP 19427 (Private profile)",
+    firewallChecking: false,
+    autoStart: peerHostAutoStart(),
+    shareRoot: null,
+    authorized: prev?.authorized ?? [],
+    activeSessions: 0,
+  };
+}
+
+function upsertPairedHost(host: PeerPairedHostDto) {
+  peerPairedHosts.update((prev) => {
+    const idx = prev.findIndex((h) => h.hostId === host.hostId);
+    return idx >= 0 ? prev.map((h, i) => (i === idx ? host : h)) : [...prev, host];
+  });
+}
+
+function patchPairedHost(hostId: string, patch: Partial<PeerPairedHostDto>) {
+  peerPairedHosts.update((prev) =>
+    prev.map((h) => (h.hostId === hostId ? { ...h, ...patch } : h)),
+  );
+}
+
+/** Mock mode: seed the paired host's drive listings so its URL browses. */
+function seedMockOwlPeerDirs(hostId: string) {
+  if (dirs()[owlPeerUrl(hostId)]) return;
+  const listings = mockOwlPeerListings(hostId);
+  dirs.update((d) => ({ ...listings, ...d }));
+}
+
+/** Dock / dialog badge text for a paired host's link. */
+export function owlPeerStatusLabel(status: PeerPairedHostDto["status"]): string {
+  return status === "direct" ? "DIRECT" : status === "relay" ? "RELAY" : "OFFLINE";
+}
+
+/** Badge tone: green direct, violet relay, muted offline. */
+export function owlPeerStatusTone(status: PeerPairedHostDto["status"]): {
+  bg: string;
+  border: string;
+  fg: string;
+} {
+  const tk = tokens();
+  if (status === "direct") return { bg: tk.emeraldSoft, border: tk.emeraldBorder, fg: tk.emerald };
+  if (status === "relay") return { bg: tk.violetSoft, border: tk.violetBorder, fg: tk.violet };
+  return { bg: tk.neutralPillBg, border: tk.neutralPillBorder, fg: tk.faint };
+}
+
+/** Loads host status and paired hosts from the bridge (no-op data in mock mode). */
+export function refreshOwlPeer(): Promise<void> {
+  if (!backendLive()) {
+    if (!peerHostStatus()) peerHostStatus.set(mockPeerHostStatus(false));
+    return Promise.resolve();
+  }
+  return Promise.all([
+    backend.peerHostStatus().then((st) => peerHostStatus.set(st)),
+    backend.peerPairedList().then((list) => peerPairedHosts.set(list)),
+  ])
+    .then(() => undefined)
+    .catch((err) => owlPeerError.set(err.message));
+}
+
+let owlPeerTimer: ReturnType<typeof setInterval> | undefined;
+
+/** While the Remote dialog is open, refresh host status every 3 s so relay
+ *  reconnects and the firewall check show up (live bridge only). */
+export function startOwlPeerPolling(intervalMs = 3000) {
+  if (owlPeerTimer !== undefined || !backendLive()) return;
+  owlPeerTimer = setInterval(() => {
+    if (activeDialog()?.kind !== "remoteSftp") {
+      clearInterval(owlPeerTimer);
+      owlPeerTimer = undefined;
+      return;
+    }
+    backend
+      .peerHostStatus()
+      .then((st) => peerHostStatus.set(st))
+      .catch(() => {});
+  }, intervalMs);
+}
+
+/** Explicit user action: add the inbound firewall rule through UAC. */
+export function allowPeerFirewall(): Promise<void> {
+  if (peerFirewallBusy()) return Promise.resolve();
+  owlPeerError.set(null);
+  if (!backendLive()) {
+    const st = peerHostStatus();
+    if (st) {
+      peerHostStatus.set({
+        ...st,
+        firewall: "allowed",
+        firewallDetail: "allowed by rule 'OwlCommander OwlPeer Direct (TCP 19427)' (Private)",
+      });
+    }
+    pushToast(t("Direct allowed through Windows Firewall"), undefined, "ok");
+    return Promise.resolve();
+  }
+  peerFirewallBusy.set(true);
+  return backend
+    .peerFirewallAllow()
+    .then((st) => {
+      peerHostStatus.set(st);
+      if (st.firewall === "allowed") {
+        pushToast(t("Direct allowed through Windows Firewall"), st.firewallDetail, "ok");
+      } else {
+        pushToast(t("Firewall rule failed"), st.firewallDetail, "warn");
+      }
+    })
+    .catch((err) => {
+      owlPeerError.set(err.message);
+      pushToast(t("Firewall rule failed"), err.message, "danger");
+    })
+    .finally(() => peerFirewallBusy.set(false));
+}
+
+/** Settings switch: tunnel the relay through the system proxy. */
+export function setPeerRelayUseSystemProxy(on: boolean): Promise<void> {
+  peerRelayUseSystemProxy.set(on);
+  schedulePersistSettings();
+  if (!backendLive()) return Promise.resolve();
+  return backend
+    .peerRelayConfig({ useSystemProxy: on })
+    .then(() => refreshOwlPeer())
+    .catch((err) => owlPeerError.set(err.message));
+}
+
+/**
+ * "Test relays": DNS/TCP/TLS/WebSocket preflight from this PC to every relay
+ * endpoint (and a paired host's, when given), one verdict per endpoint.
+ */
+export function probePeerRelays(hostId?: string): Promise<void> {
+  if (peerRelayProbeBusy()) return Promise.resolve();
+  if (!backendLive()) {
+    peerRelayProbeResults.set(
+      peerRelays().map((r, i) => ({
+        url: r.url,
+        ok: Boolean(r.token),
+        verdict: r.token ? ("reachable" as const) : ("tokenRequired" as const),
+        stage: r.token ? "ok" : "auth",
+        error: r.token ? null : "relay token required",
+        ms: 120 + i * 40,
+        viaProxy: null,
+        hasToken: Boolean(r.token),
+      })),
+    );
+    return Promise.resolve();
+  }
+  peerRelayProbeBusy.set(true);
+  return backend
+    .peerRelayProbe({ relays: peerRelays(), ...(hostId ? { hostId } : {}) })
+    .then((r) => peerRelayProbeResults.set(r.results))
+    .catch((err) => owlPeerError.set(err.message))
+    .finally(() => peerRelayProbeBusy.set(false));
+}
+
+/**
+ * Replaces this PC's relay list: saved to settings first (the bridge reads
+ * relays and tokens from there), then applied; a running host re-registers.
+ * Returns an error message, or null when saved.
+ */
+function applyPeerRelays(next: PeerRelayEntry[]): Promise<string | null> {
+  peerRelays.set(next);
+  peerRelayProbeResults.set([]);
+  if (!backendLive()) {
+    if (peerHostStatus()?.running) peerHostStatus.set(mockPeerHostStatus(true));
+    return Promise.resolve(null);
+  }
+  return persistSettingsNow()
+    .then(() => backend.peerRelayConfig({ relays: next }))
+    .then(() => (peerHostStatus()?.running ? startPeerHost(true) : refreshOwlPeer()))
+    .then(() => null)
+    .catch((err) => err.message as string);
+}
+
+/** Adds (or updates the token of) a relay. An empty token keeps the current one. */
+export function addPeerRelay(rawUrl: string, rawToken: string): Promise<string | null> {
+  const url = normalizePeerRelayUrl(rawUrl);
+  const token = rawToken.trim();
+  if (!/^wss?:\/\/[^\s/?#]+/i.test(url)) {
+    return Promise.resolve(t("Relay URL must start with wss:// or ws://"));
+  }
+  if (token !== "" && !isValidPeerRelayToken(token)) {
+    return Promise.resolve(t("Relay token must be 1-512 printable characters without spaces"));
+  }
+  const list = peerRelays();
+  const i = list.findIndex((r) => r.url === url);
+  const next =
+    i < 0
+      ? [...list, { url, token }]
+      : list.map((r, j) => (j === i ? { url, token: token || r.token } : r));
+  return applyPeerRelays(next);
+}
+
+export function removePeerRelay(url: string): Promise<string | null> {
+  return applyPeerRelays(peerRelays().filter((r) => r.url !== url));
+}
+
+/** Clears the saved token of one relay (the URL stays). */
+export function clearPeerRelayToken(url: string): Promise<string | null> {
+  return applyPeerRelays(peerRelays().map((r) => (r.url === url ? { url, token: "" } : r)));
+}
+
+/** Startup: refresh, then honour `peerHostAutoStart`. */
+export function initOwlPeer(): Promise<void> {
+  if (backendLive()) {
+    backend
+      .peerRelayConfig({ useSystemProxy: peerRelayUseSystemProxy(), relays: peerRelays() })
+      .catch(() => {});
+  }
+  return refreshOwlPeer().then(() => {
+    if (peerHostAutoStart() && !peerHostStatus()?.running) return startPeerHost(true);
+  });
+}
+
+export function startPeerHost(quiet = false): Promise<void> {
+  if (peerHostBusy()) return Promise.resolve();
+  owlPeerError.set(null);
+  if (!backendLive()) {
+    peerHostStatus.set(mockPeerHostStatus(true));
+    if (!quiet) pushToast(t("OwlPeer host started"), MOCK_OWLPEER.directAddrs[0], "ok");
+    return Promise.resolve();
+  }
+  peerHostBusy.set(true);
+  return backend
+    .peerHostStart({
+      relays: peerRelays(),
+      relay: true,
+      useSystemProxy: peerRelayUseSystemProxy(),
+    })
+    .then((st) => {
+      peerHostStatus.set(st);
+      if (!quiet) pushToast(t("OwlPeer host started"), st.directAddrs[0] ?? st.hostId, "ok");
+    })
+    .catch((err) => {
+      owlPeerError.set(err.message);
+      if (!quiet) pushToast(t("OwlPeer host failed"), err.message, "danger");
+    })
+    .finally(() => peerHostBusy.set(false));
+}
+
+export function stopPeerHost(): Promise<void> {
+  if (peerHostBusy()) return Promise.resolve();
+  owlPeerError.set(null);
+  peerOffer.set(null);
+  if (!backendLive()) {
+    peerHostStatus.set(mockPeerHostStatus(false));
+    pushToast(t("OwlPeer host stopped"), undefined, "ok");
+    return Promise.resolve();
+  }
+  peerHostBusy.set(true);
+  return backend
+    .peerHostStop()
+    .then((st) => {
+      peerHostStatus.set(st);
+      pushToast(t("OwlPeer host stopped"), undefined, "ok");
+    })
+    .catch((err) => owlPeerError.set(err.message))
+    .finally(() => peerHostBusy.set(false));
+}
+
+export function setPeerHostAutoStart(enabled: boolean): Promise<void> {
+  peerHostAutoStart.set(enabled);
+  schedulePersistSettings();
+  const st = peerHostStatus();
+  if (st) peerHostStatus.set({ ...st, autoStart: enabled });
+  if (!backendLive()) return Promise.resolve();
+  return backend
+    .peerHostAutostart(enabled)
+    .then(() => undefined)
+    .catch((err) => owlPeerError.set(err.message));
+}
+
+/** Creates a single-use (10 min) pairing offer; the host must be running. */
+export function generatePeerOffer(): Promise<PeerOfferDto | null> {
+  owlPeerError.set(null);
+  if (!peerHostStatus()?.running) {
+    owlPeerError.set(t("Start the host before creating a pairing offer"));
+    return Promise.resolve(null);
+  }
+  if (!backendLive()) {
+    const offer = {
+      uri: mockOwlPeerOffer(peerRelayUrls()),
+      expiresAt: Math.floor(Date.now() / 1000) + 600,
+    };
+    peerOffer.set(offer);
+    return Promise.resolve(offer);
+  }
+  return backend
+    .peerHostOffer()
+    .then((offer) => {
+      peerOffer.set(offer);
+      return offer;
+    })
+    .catch((err) => {
+      owlPeerError.set(err.message);
+      return null;
+    });
+}
+
+/** Generates a fresh offer and copies it to the clipboard. */
+export function copyPeerOffer(): Promise<void> {
+  return generatePeerOffer().then((offer) => {
+    if (offer) {
+      return copyWithFeedback(
+        "offer",
+        offer.uri,
+        t("Pairing offer copied"),
+        t("Single-use, valid for 10 minutes. Treat it like a password."),
+      );
+    }
+  });
+}
+
+export function revokePeerClient(pub: string): Promise<void> {
+  const drop = () => {
+    const st = peerHostStatus();
+    if (st) {
+      peerHostStatus.set({ ...st, authorized: st.authorized.filter((a) => a.pub !== pub) });
+    }
+    pushToast(t("Peer access revoked"), undefined, "warn");
+  };
+  if (!backendLive()) {
+    drop();
+    return Promise.resolve();
+  }
+  return backend
+    .peerHostRevoke(pub)
+    .then(drop)
+    .catch((err) => owlPeerError.set(err.message));
+}
+
+/** Pairs with a host from its `owlpeer://offer?...` invite. */
+export function pairWithOffer(uri: string): Promise<PeerPairedHostDto | null> {
+  const raw = uri.trim();
+  owlPeerError.set(null);
+  const parsed = parseOwlPeerOffer(raw);
+  if (!parsed) {
+    owlPeerError.set(t("Not an OwlPeer pairing offer (expected owlpeer://offer?…)"));
+    return Promise.resolve(null);
+  }
+  if (peerPairBusy()) return Promise.resolve(null);
+  const done = (host: PeerPairedHostDto) => {
+    upsertPairedHost(host);
+    pushToast(t("Paired with host"), host.name, "ok");
+    return host;
+  };
+  if (!backendLive()) {
+    seedMockOwlPeerDirs(parsed.id);
+    return Promise.resolve(
+      done({
+        hostId: parsed.id,
+        name: parsed.name,
+        pub: parsed.pub,
+        direct: parsed.direct,
+        relay: parsed.relay,
+        addedAt: Math.floor(Date.now() / 1000),
+        status: "direct",
+        via: parsed.direct[0] ?? null,
+        lastError: null,
+      }),
+    );
+  }
+  peerPairBusy.set(true);
+  return backend
+    .peerPair(raw)
+    .then(done)
+    .catch((err) => {
+      owlPeerError.set(err.message);
+      pushToast(t("Pairing failed"), err.message, "danger");
+      return null;
+    })
+    .finally(() => peerPairBusy.set(false));
+}
+
+/** Connects (direct first, relay fallback) and opens the host's drives in `paneId`. */
+export function connectPairedHost(hostId: string, paneId = activePaneId()): Promise<boolean> {
+  owlPeerError.set(null);
+  if (peerConnectingIds().includes(hostId)) return Promise.resolve(false);
+  if (!backendLive()) {
+    seedMockOwlPeerDirs(hostId);
+    const host = peerPairedHosts().find((h) => h.hostId === hostId);
+    patchPairedHost(hostId, { status: "direct", via: host?.direct[0] ?? null, lastError: null });
+    return navigatePane(paneId, owlPeerUrl(hostId));
+  }
+  peerConnectingIds.update((ids) => [...ids, hostId]);
+  return backend
+    .peerConnect(hostId)
+    .then(({ url, ...host }) => {
+      upsertPairedHost(host);
+      return navigatePane(paneId, url || owlPeerUrl(hostId));
+    })
+    .catch((err) => {
+      patchPairedHost(hostId, { status: "offline", lastError: err.message });
+      owlPeerError.set(err.message);
+      pushToast(t("OwlPeer connection failed"), err.message, "danger");
+      return false;
+    })
+    .finally(() => peerConnectingIds.update((ids) => ids.filter((x) => x !== hostId)));
+}
+
+export function disconnectPairedHost(hostId: string): Promise<void> {
+  patchPairedHost(hostId, { status: "offline", via: null });
+  if (!backendLive()) return Promise.resolve();
+  return backend
+    .peerDisconnect(hostId)
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
+export function removePairedHost(hostId: string): Promise<void> {
+  const host = peerPairedHosts().find((h) => h.hostId === hostId);
+  peerPairedHosts.update((prev) => prev.filter((h) => h.hostId !== hostId));
+  if (host) pushToast(t("Removed paired host"), host.name, "warn");
+  if (!backendLive()) return Promise.resolve();
+  return backend
+    .peerRemove(hostId)
+    .then(() => undefined)
+    .catch((err) => owlPeerError.set(err.message));
+}
+
+export function renamePairedHost(hostId: string, name: string): Promise<boolean> {
+  const clean = name.trim();
+  if (!clean) return Promise.resolve(false);
+  if (!backendLive()) {
+    patchPairedHost(hostId, { name: clean });
+    return Promise.resolve(true);
+  }
+  return backend
+    .peerRename(hostId, clean)
+    .then((host) => {
+      upsertPairedHost(host);
+      return true;
+    })
+    .catch((err) => {
+      pushToast(t("Rename failed"), err.message, "danger");
+      return false;
+    });
 }
 
 // --- Selection & Navigation ---
@@ -6194,41 +8240,38 @@ export function cycleActivePane() {
   refreshActivePreview();
 }
 
-export function navigatePane(
-  paneId: string,
-  rawPath: string,
-  pushHistory = true,
-) {
-  const path = rawPath.trim();
-  if (!path) return;
+/** Per-pane navigation sequence: a slower, older validation never wins. */
+const navSeq = new Map<string, number>();
 
-  if (backendLive() && !path.startsWith("search://")) {
-    batch(() => {
-      activePaneId.set(paneId);
-      updatePane(paneId, (p) => {
-        const nextHist = pushHistory
-          ? [...p.history.slice(0, p.historyIndex + 1), path]
-          : p.history;
-        const nextIdx = pushHistory ? nextHist.length - 1 : p.historyIndex;
-        return {
-          ...p,
-          path,
-          history: nextHist,
-          historyIndex: nextIdx,
-          editingAddress: false,
-        };
-      });
-      syncActiveWorkspaceTab();
-    });
-    addLog(`[nav] ${paneId} -> ${path}`);
-    loadDirectoryFromBackend(path, paneId).catch(() => {});
-    return;
+/**
+ * Resolve a typed path against the mock tree: exact key first, then a
+ * case-insensitive match that also ignores a trailing separator. `null` when
+ * the directory does not exist (roadmap v0.2.02 item 9).
+ */
+export function resolveMockDirPath(
+  tree: Record<string, unknown>,
+  raw: string,
+): string | null {
+  const path = raw.trim();
+  if (!path) return null;
+  if (path.startsWith("search://")) return path;
+  if (tree[path]) return path;
+  const norm = (p: string) => {
+    const lower = p.replace(/\//g, "\\").toLowerCase();
+    return /^[a-z]:\\$/.test(lower) ? lower : lower.replace(/\\+$/, "");
+  };
+  const want = norm(path);
+  const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(path);
+  for (const key of Object.keys(tree)) {
+    if (key === path) return key;
+    if (isUrl ? key.replace(/\/+$/, "") === path.replace(/\/+$/, "") : norm(key) === want) {
+      return key;
+    }
   }
+  return null;
+}
 
-  const target =
-    dirs()[path] || path.startsWith("search://")
-      ? path
-      : "D:\\Projects\\OwlCommander";
+function commitPaneNavigation(paneId: string, target: string, pushHistory: boolean) {
   batch(() => {
     activePaneId.set(paneId);
     updatePane(paneId, (p) => {
@@ -6236,20 +8279,79 @@ export function navigatePane(
         ? [...p.history.slice(0, p.historyIndex + 1), target]
         : p.history;
       const nextIdx = pushHistory ? nextHist.length - 1 : p.historyIndex;
+      const changedDir = p.path !== target;
       const first = dirs()[target]?.[0]?.name;
       return {
         ...p,
         path: target,
         history: nextHist,
         historyIndex: nextIdx,
-        selectedNames: first ? [first] : [],
-        anchorName: first ?? null,
+        ...(changedDir || !backendLive()
+          ? { selectedNames: first ? [first] : [], anchorName: first ?? null }
+          : {}),
         editingAddress: false,
+        addressError: null,
       };
     });
     syncActiveWorkspaceTab();
   });
+}
+
+/** Reject a navigation: the pane stays where it was; the pathbar says why. */
+function rejectPaneNavigation(paneId: string, path: string, reason: string) {
+  updatePane(paneId, (p) => ({ ...p, addressError: reason }));
+  pushToast(t("Location not found"), `${path} — ${reason}`, "danger");
+  addLog(`[nav] ${paneId} rejected ${path}: ${reason}`);
+}
+
+export function clearAddressError(paneId: string) {
+  if (getPaneState(paneId).addressError) {
+    updatePane(paneId, (p) => ({ ...p, addressError: null }));
+  }
+}
+
+/**
+ * Navigate a pane. The target is validated against its provider *before* the
+ * pane commits to it: a nonexistent or inaccessible location leaves the pane
+ * on its previous directory and surfaces the reason (roadmap v0.2.02 item 9).
+ */
+export function navigatePane(
+  paneId: string,
+  rawPath: string,
+  pushHistory = true,
+): Promise<boolean> {
+  const path = rawPath.trim();
+  if (!path) return Promise.resolve(false);
+  const seq = (navSeq.get(paneId) ?? 0) + 1;
+  navSeq.set(paneId, seq);
+
+  if (backendLive() && !path.startsWith("search://")) {
+    activePaneId.set(paneId);
+    addLog(`[nav] ${paneId} -> ${path}`);
+    let failure = "";
+    return loadDirectoryFromBackend(path, paneId, undefined, {
+      quiet: true,
+      onError: (msg) => (failure = msg),
+    }).then((ok) => {
+      if (navSeq.get(paneId) !== seq) return ok;
+      if (!ok) {
+        rejectPaneNavigation(paneId, path, failure || t("Cannot open location"));
+        return false;
+      }
+      // loadDirectoryFromBackend already moved the pane to the resolved path.
+      commitPaneNavigation(paneId, getPaneState(paneId).path || path, pushHistory);
+      return true;
+    });
+  }
+
+  const target = resolveMockDirPath(dirs(), path);
+  if (!target) {
+    rejectPaneNavigation(paneId, path, t("The folder does not exist"));
+    return Promise.resolve(false);
+  }
+  commitPaneNavigation(paneId, target, pushHistory);
   addLog(`[nav] ${paneId} -> ${target}`);
+  return Promise.resolve(true);
 }
 
 export function goBack(paneId: string) {
@@ -6660,9 +8762,28 @@ export function copyOrCutSelection(mode: "copy" | "cut") {
   );
   if (items.length === 0) return;
   clipboard.set({ mode, items, sourceDir: base });
-  if (backendLive() && detectProvider(base) === "local") {
-    const paths = items.map((e) => entryFullPath(base, e));
-    backend.setClipboardFiles(paths).catch(() => {});
+  if (backendLive()) {
+    if (detectProvider(base) === "local") {
+      const paths = items.map((e) => entryFullPath(base, e));
+      ownClipboardSequence = null;
+      backend
+        .setClipboardFiles(paths, mode === "cut" ? "move" : "copy")
+        .then((r) => {
+          ownClipboardSequence = typeof r?.sequence === "number" ? r.sequence : null;
+        })
+        .catch(() => {});
+    } else {
+      // Not mirrored to the system clipboard: remember its sequence now, so a
+      // later external copy still takes over (ADR 0076 §5).
+      backend
+        .clipboardInfo()
+        .then((i) => {
+          ownClipboardSequence = i.sequence;
+        })
+        .catch(() => {
+          ownClipboardSequence = null;
+        });
+    }
   }
   pushToast(
     `${mode === "copy" ? "Copied" : "Cut"} ${items.length} item${items.length > 1 ? "s" : ""}`,
@@ -6709,20 +8830,59 @@ export function pasteToActivePane() {
         });
     };
 
-    if (clip && clip.items.length > 0 && clip.sourceDir) {
-      const sources = clip.items.map((it) =>
-        entryFullPath(clip.sourceDir!, it),
+    const inApp = clip && clip.items.length > 0 && clip.sourceDir ? clip : null;
+    const pasteInApp = () => {
+      if (!inApp) return;
+      runWithSources(
+        inApp.mode === "cut",
+        inApp.items.map((it) => entryFullPath(inApp.sourceDir!, it)),
       );
-      runWithSources(clip.mode === "cut", sources);
-    } else {
-      // Try OS CF_HDROP clipboard (copied from Windows Explorer!)
-      backend
-        .getClipboardFiles()
-        .then((res) => runWithSources(false, res.paths))
-        .catch(() =>
-          pushToast("Clipboard is empty", "Copy or cut files first", "warn"),
-        );
-    }
+    };
+    // ADR 0076 §5: the system clipboard wins when it is newer than our own
+    // Copy/Cut (sequence ownership); an external Cut pastes as a move; virtual
+    // files (a zip opened in Explorer) are staged by the bridge, then copied.
+    backend
+      .clipboardInfo()
+      .then((info) => {
+        const source = chooseClipboardSource({
+          inAppCount: inApp ? inApp.items.length : 0,
+          ownSequence: ownClipboardSequence,
+          info,
+        });
+        if (source === "inApp") return pasteInApp();
+        if (source === "empty") {
+          pushToast("Clipboard is empty", "Copy or cut files first", "warn");
+          return;
+        }
+        if (inApp) clipboard.set(null); // stale in-app staging gives way
+        if (source === "system") {
+          runWithSources(info.effect === "move", info.paths);
+          return;
+        }
+        backend
+          .materializeVirtualClipboard()
+          .then((rep) => {
+            if (rep.skipped.length > 0) {
+              pushToast(
+                tf("Skipped {n} unsafe name(s)", { n: rep.skipped.length }),
+                rep.skipped.slice(0, 3).join(", "),
+                "warn",
+              );
+            }
+            runWithSources(false, rep.paths);
+          })
+          .catch((err) => pushToast("Paste failed", err.message, "danger"));
+      })
+      .catch(() => {
+        // Older bridge without clipboard.info: previous behaviour.
+        if (inApp) return pasteInApp();
+        backend
+          .getClipboardFiles()
+          .then((res) => runWithSources(false, res.paths))
+          .catch(() =>
+            pushToast("Clipboard is empty", "Copy or cut files first", "warn"),
+          );
+      });
     return;
   }
 
@@ -6763,6 +8923,7 @@ export function executeCopyOrMove(
   destDir: string,
   policy: "rename" | "replace" | "skip",
 ) {
+  warnSlowTailcatTransfer(sources, destDir);
   const call = isMove
     ? backend.moveItems(sources, destDir, policy)
     : backend.copyItems(sources, destDir, policy);
@@ -7122,6 +9283,86 @@ export function commitInlineRename(rawText?: string) {
   const clean = (rawText ?? cur.draft).trim();
   if (!clean || clean === cur.name) return;
   executeRenameItem(cur.paneId, cur.dirPath, cur.name, cur.fullPath, clean);
+}
+
+export function nextUniqueFolderName(
+  existingNames: readonly string[],
+  baseName: string = t("New folder"),
+): string {
+  const taken = new Set(existingNames.map((n) => n.toLowerCase()));
+  if (!taken.has(baseName.toLowerCase())) return baseName;
+  let i = 2;
+  while (true) {
+    const candidate =
+      baseName === t("New folder")
+        ? tf("New folder ({i})", { i })
+        : `${baseName} (${i})`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+    i++;
+  }
+}
+
+export function createFolderInline(paneId: string = activePaneId()) {
+  const pane = getPaneState(paneId);
+  const path = currentPath(pane);
+  const prov = detectProvider(path);
+  if (prov === "archive" || prov === "trash" || prov === "search") {
+    pushToast(t("Destination is read-only"), path, "warn");
+    return;
+  }
+  const existing = (dirs()[path] ?? []).map((e) => e.name);
+  const clean = nextUniqueFolderName(existing);
+
+  if (backendLive()) {
+    // The bridge never reports a folder that already existed (one hidden from
+    // the listing, or made meanwhile) as created; then the listing is
+    // refreshed and the next free name is tried once.
+    const attempt = (name: string, retry: boolean) => {
+      backend
+        .createItems(path, [name], true)
+        .then(async (res) => {
+          realCanUndo.set(res.canUndo);
+          realCanRedo.set(res.canRedo);
+          await loadDirectoryFromBackend(path, paneId).catch(() => {});
+          const made = res.created[0];
+          if (!made) {
+            if (retry) {
+              attempt(nextUniqueFolderName([...(dirs()[path] ?? []).map((e) => e.name), name]), false);
+            } else {
+              pushToast("Create failed", tf("{name} already exists", { name }), "warn");
+            }
+            return;
+          }
+          addLog(`[ops] create dir ${made}`);
+          selectEntry(paneId, made);
+          startInlineRename(paneId, made, path);
+        })
+        .catch((err) => pushToast("Create failed", err.message, "danger"));
+    };
+    attempt(clean, true);
+    return;
+  }
+
+  pushUndoSnapshot();
+  const entry: FsEntry = {
+    id: `new-${Date.now()}`,
+    name: clean,
+    kind: "folder",
+    sizeBytes: 0,
+    sizeLabel: "—",
+    modified: "Just now",
+    modifiedOrder: 120,
+    type: "Folder",
+    extCategory: "folder",
+    tag: "DIR",
+    permissions: "drwxr-xr-x",
+  };
+  dirs.update((prev) => ({
+    ...prev,
+    [path]: [entry, ...(prev[path] ?? [])],
+  }));
+  updatePane(paneId, (p) => ({ ...p, selectedNames: [clean] }));
+  startInlineRename(paneId, clean, path);
 }
 
 export function applyNewOrRename(name: string) {
@@ -7583,4 +9824,215 @@ export function syncOtherPane() {
   }
   navigatePane(dstId, srcPath);
   pushToast("Synced pane location", srcPath, "ok");
+}
+
+// --- File drag-drop, external drops, clipboard ownership (ADR 0076) -------
+
+/** Clipboard sequence our own Copy/Cut left on the system clipboard; `null` when unknown. */
+let ownClipboardSequence: number | null = null;
+
+/** An in-app file drag in flight (rows of one pane → a pane or a folder row). */
+export type FileDragState = {
+  sourcePaneId: string;
+  sourceDir: string;
+  names: string[];
+  /** Pointer in window coordinates. */
+  x: number;
+  y: number;
+  modifiers: { control: boolean; shift: boolean };
+  /** Drop target under the pointer: a pane's folder, or one of its folder rows. */
+  target: { paneId: string; dir: string; folderName?: string } | null;
+  effect: "copy" | "move";
+  /** The pointer left the window: Windows owns the drag now (`dnd.dragOut`). */
+  outbound: boolean;
+};
+
+export const fileDrag = signal<FileDragState | null>(null);
+
+/** A folder a pane shows (or one of its folder rows) as a drop destination. */
+export function dropDestination(paneId: string, folderName?: string): string {
+  const dir = currentPath(getPaneState(paneId));
+  if (!folderName) return dir;
+  const entry = (dirs()[dir] ?? []).find((e) => e.name === folderName);
+  return entry ? entryFullPath(dir, entry) : joinPath(dir, folderName);
+}
+
+/** Effect an in-app drag would have onto `destDir` (Shift/Ctrl, then the setting). */
+export function fileDragEffect(
+  sourceDir: string,
+  destDir: string,
+  modifiers: { control: boolean; shift: boolean },
+  intoFolder = false,
+): "copy" | "move" {
+  return resolveDropEffect({ sourceDir, destDir, modifiers, mode: crossPaneDragMode(), intoFolder });
+}
+
+/**
+ * Copy or move `sources` into `destDir` as one transfer intent: the bridge's
+ * conflict preflight, then `fs.copy` / `fs.move` through the dispatcher
+ * (live), or the mock tree. Refused drops (onto itself, into its own subtree,
+ * a move into the same folder) build no intent. Returns whether it started.
+ */
+export function transferIntoDir(isMove: boolean, sources: string[], destDir: string): boolean {
+  const refusal = dropRefusal(sources, destDir, isMove);
+  if (refusal) {
+    if (refusal !== "Items are already in this folder") pushToast(t(refusal), destDir, "warn");
+    return false;
+  }
+  const prov = detectProvider(destDir);
+  if (prov === "archive" || prov === "trash" || prov === "search") {
+    pushToast("Destination is read-only", destDir, "warn");
+    return false;
+  }
+  if (backendLive()) {
+    backend
+      .checkConflicts(sources, destDir)
+      .then((conflicts) => {
+        if (conflicts.length > 0) {
+          activeDialog.set({ kind: "conflict", isMove, sources, destDir, conflicts });
+        } else {
+          executeCopyOrMove(isMove, sources, destDir, "rename");
+        }
+      })
+      .catch((err) => pushToast(isMove ? "Move failed" : "Copy failed", err.message, "danger"));
+    return true;
+  }
+  warnSlowTailcatTransfer(sources, destDir);
+  return mockTransfer(isMove, sources, destDir);
+}
+
+/** Mock-mode stand-in for the dispatcher: copies/moves entries (and folder subtrees) in `dirs`. */
+function mockTransfer(isMove: boolean, sources: string[], destDir: string): boolean {
+  pushUndoSnapshot();
+  let count = 0;
+  dirs.update((prev) => {
+    const next: Record<string, FsEntry[]> = { ...prev };
+    const target = [...(next[destDir] ?? [])];
+    const taken = new Set(target.map((e) => e.name.toLowerCase()));
+    sources.forEach((src, idx) => {
+      const parent = upPath(src, true) ?? "";
+      const leaf = leafName(src);
+      const found = (next[parent] ?? []).find((e) => e.name === leaf);
+      const entry: FsEntry =
+        found ??
+        ({
+          id: `drop-${Date.now()}-${idx}`,
+          name: leaf,
+          kind: /\.[A-Za-z0-9]{1,8}$/.test(leaf) ? "file" : "folder",
+          sizeBytes: 0,
+          sizeLabel: "—",
+          modified: "Just now",
+          modifiedOrder: 120,
+          type: "File",
+          extCategory: "doc",
+          tag: (leaf.split(".").pop() ?? "").toUpperCase().slice(0, 4) || "FILE",
+        } as FsEntry);
+      let name = entry.name;
+      if (taken.has(name.toLowerCase())) {
+        const ext = /\.[^.]+$/.exec(name)?.[0] ?? "";
+        const stem = ext ? name.slice(0, -ext.length) : name;
+        let n = 2;
+        while (taken.has(`${stem} (${n})${ext}`.toLowerCase())) n++;
+        name = `${stem} (${n})${ext}`;
+      }
+      taken.add(name.toLowerCase());
+      target.unshift({
+        ...entry,
+        id: `${entry.id}-xfer-${Date.now()}-${idx}`,
+        name,
+        modified: "Just now",
+        modifiedOrder: 120,
+      });
+      // Folder subtrees travel with their folder.
+      if (entry.kind === "folder") {
+        const oldRoot = src.replace(/[\\/]+$/, "");
+        const newRoot = joinPath(destDir, name);
+        for (const key of Object.keys(prev)) {
+          const lower = key.toLowerCase();
+          const o = oldRoot.toLowerCase();
+          if (lower === o || lower.startsWith(`${o}\\`) || lower.startsWith(`${o}/`)) {
+            next[newRoot + key.slice(oldRoot.length)] = prev[key];
+            if (isMove) delete next[key];
+          }
+        }
+      }
+      if (isMove && found) {
+        next[parent] = (next[parent] ?? []).filter((e) => e.name !== leaf);
+      }
+      count++;
+    });
+    next[destDir] = target;
+    return next;
+  });
+  if (isMove) clipboard.set(null);
+  pushToast(
+    `${isMove ? "Moved" : "Copied"} ${count} item(s)`,
+    `Into ${leafName(destDir)}`,
+    "ok",
+  );
+  addLog(`[ops] ${isMove ? "move" : "copy"} (${count}) -> ${destDir} [mock drag]`);
+  return true;
+}
+
+/** Finish an in-app drag: drop onto its target, or nothing when it has none / went outbound. */
+export function finishFileDrag(commit: boolean) {
+  const d = fileDrag();
+  fileDrag.set(null);
+  if (!commit || !d || d.outbound || !d.target) return;
+  const destDir = dropDestination(d.target.paneId, d.target.folderName);
+  const entries = dirs()[d.sourceDir] ?? [];
+  const sources = d.names
+    .map((n) => entries.find((e) => e.name === n))
+    .filter((e): e is FsEntry => Boolean(e))
+    .map((e) => entryFullPath(d.sourceDir, e));
+  if (sources.length === 0) return;
+  const isMove =
+    fileDragEffect(d.sourceDir, destDir, d.modifiers, Boolean(d.target.folderName)) === "move";
+  if (transferIntoDir(isMove, sources, destDir)) activePaneId.set(d.target.paneId);
+}
+
+/**
+ * The drag left the window: hand it to Windows (`DoDragDrop` on the bridge's
+ * OLE STA broker, COPY|LINK only, so no target can move our files away).
+ * Local sources only; the drag ends when Windows' does.
+ */
+export function startOutboundDrag() {
+  const d = fileDrag();
+  if (!d || d.outbound) return;
+  fileDrag.set({ ...d, outbound: true, target: null });
+  if (!backendLive()) return;
+  if (detectProvider(d.sourceDir) !== "local") {
+    pushToast("Drag out needs local files", "Extract or download them first", "info");
+    return;
+  }
+  const entries = dirs()[d.sourceDir] ?? [];
+  const paths = d.names
+    .map((n) => entries.find((e) => e.name === n))
+    .filter((e): e is FsEntry => Boolean(e))
+    .map((e) => entryFullPath(d.sourceDir, e));
+  backend
+    .dragOut(paths)
+    .then((res) => {
+      addLog(`[dnd] drag out (${paths.length}) -> ${res.effect}${res.started ? "" : " (not started)"}`);
+    })
+    .catch((err) => pushToast("Drag out failed", err.message, "danger"))
+    .finally(() => {
+      if (fileDrag()?.outbound) fileDrag.set(null);
+    });
+}
+
+/**
+ * Files dropped from another app (NSH `onFileDrop` `file:` URLs) onto a pane
+ * or one of its folder rows: always a copy, through the same transfer intent
+ * as paste (ADR 0076 §3).
+ */
+export function dropExternalFiles(paneId: string, uris: readonly string[], folderName?: string): boolean {
+  const paths = uris.map((u) => fileUrlToPath(u)).filter((p): p is string => Boolean(p));
+  if (paths.length === 0) {
+    pushToast("Nothing to drop", "Only local files and folders can be dropped here", "warn");
+    return false;
+  }
+  const destDir = dropDestination(paneId, folderName);
+  activePaneId.set(paneId);
+  return transferIntoDir(false, paths, destDir);
 }
