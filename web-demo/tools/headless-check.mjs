@@ -355,19 +355,29 @@ if (isHelp) {
   }
   await shot("02-demo-explore");
 
-  // Click 'File' tab in LeftDock
-  const fileTabPos = await evalJs(
-    "(() => { const el = [...document.querySelectorAll('*')].find(e => e.textContent === 'File' && e.children.length === 0); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()",
-  );
-  if (fileTabPos) {
-    await click(fileTabPos.x, fileTabPos.y);
-    await sleep(500);
+  // v0.2.01 Quick Access: drives show usage as used / total in the one sidebar
+  const sidebarText = await evalJs("document.querySelector('[data-testid=\"left-dock-container\"]')?.innerText || document.body.innerText");
+  await shot("03-demo-quick-access");
+
+  // v0.2.01 System scene: Task Manager tree + Disk Scanner treemap + telemetry
+  await evalJs("window.postMessage({ type: 'owl-demo-set', scene: 'system', autoplay: true }, '*')");
+  let systemSeen = { taskManager: false, diskScan: false, telemetry: false };
+  for (let i = 0; i < 60; i++) {
+    await sleep(250);
+    const now = await evalJs(`(() => ({
+      taskManager: !!document.querySelector('[data-testid^="task-manager-"]'),
+      diskScan: !!document.querySelector('[data-testid^="treemap-"], [data-testid^="disk-scan-"]'),
+      telemetry: !!document.querySelector('[data-testid="statusbar-telemetry"]'),
+    }))()`);
+    if (now) for (const k of Object.keys(systemSeen)) systemSeen[k] ||= now[k];
+    if (i === 10) await shot("03b-demo-system-task-manager");
+    if (systemSeen.taskManager && systemSeen.diskScan && systemSeen.telemetry && i > 24) break;
   }
-  await shot("03-demo-leftdock-file");
+  await shot("03c-demo-system-disk-scan");
 
   // Send postMessage to switch to scene 6 (Markdown preview) & dark nsh theme
   await evalJs(
-    "window.postMessage({ type: 'owl-demo-set', scene: 6, theme: 'nsh:dark', autoplay: false }, '*')",
+    "window.postMessage({ type: 'owl-demo-set', scene: 'preview', theme: 'nsh:dark', autoplay: false }, '*')",
   );
   await sleep(800);
   await shot("04-demo-scene6-nsh-dark");
@@ -377,10 +387,10 @@ if (isHelp) {
     mode: "standalone-demo",
     firstFrameMs,
     exploreClicked: Boolean(explorePos),
-    fileTabClicked: Boolean(fileTabPos),
+    systemScene: systemSeen,
     hasAttentionMd: textsSnapshot?.includes("Attention.md") ?? false,
     hasProjects: textsSnapshot?.includes("Projects") ?? false,
-    hasDrives: textsSnapshot?.includes("148 GB free") ?? false,
+    hasDrives: /148\s*\/\s*512\s*GB|148 GB free/.test(sidebarText || ""),
     consoleErrors: consoleLog.filter((m) => m.type === "error" || m.type === "log-error"),
     exceptions,
     failedRequests: failed,
@@ -451,7 +461,42 @@ if (isHelp) {
   await sleep(1200);
   await shot("02-homepage-tour");
 
-  // Click chapter 06 (preview) and chapter 08 (themes)
+  // Every chapter: click it, let the scene start, and record its caption.
+  const chapterSweep = [];
+  for (const id of (await evalJs("[...document.querySelectorAll('.chapter')].map(c => c.dataset.id)")) || []) {
+    await evalJs(`(() => {
+      const ch = document.querySelector('.chapter[data-id="${id}"]');
+      if (ch) { ch.scrollIntoView({ behavior: 'instant', block: 'center' }); ch.click(); }
+    })()`);
+    await sleep(1500);
+    chapterSweep.push(
+      await evalJs(`(() => ({
+        id: ${JSON.stringify(id)},
+        on: document.querySelector('.chapter[data-id="${id}"]')?.classList.contains('on') || false,
+        caption: document.getElementById('tourCap')?.textContent || '',
+        frame: Boolean(document.querySelector('#tourMock iframe')?.contentDocument?.querySelector('[data-testid="demo-frame"]')),
+      }))()`),
+    );
+  }
+
+  // Click the new v0.2.01 System chapter, then preview and themes
+  await evalJs(`(() => {
+    const ch = document.querySelector('.chapter[data-id="system"]');
+    if (ch) { ch.scrollIntoView({ behavior: 'instant', block: 'center' }); ch.click(); }
+  })()`);
+  await sleep(2600);
+  const systemChapter = await evalJs(`(() => {
+    const ch = document.querySelector('.chapter[data-id="system"]');
+    const d = document.querySelector('#tourMock iframe')?.contentDocument;
+    return {
+      present: Boolean(ch),
+      label: ch?.querySelector('.n')?.textContent || null,
+      caption: document.getElementById('tourCap')?.textContent || null,
+      taskManagerVisible: Boolean(d?.querySelector('[data-testid^="task-manager-"]')),
+    };
+  })()`);
+  await shot("02b-homepage-tour-system");
+
   await evalJs(`(() => {
     const ch6 = document.querySelector('.chapter[data-id="preview"]');
     if (ch6) { ch6.scrollIntoView({ behavior: 'instant', block: 'center' }); ch6.click(); }
@@ -503,6 +548,9 @@ if (isHelp) {
     heroReadyMs,
     tourReadyMs,
     pickedTheme,
+    systemChapter,
+    chapterSweep,
+    chapterCount: await evalJs("document.querySelectorAll('.chapter').length"),
     scrollGeometry,
     heroIframeInfo,
     tourIframeInfo,

@@ -7,17 +7,26 @@ import {
   addWorkspaceTab,
   bottomDockTab,
   clickOwl,
+  collapsedDockSections,
   colorMode,
   commandPaletteOpen,
+  defaultDiskScanRoot,
+  drives,
   duplicateWorkspaceTab,
   flyOwlTo,
   followSystemColor,
+  globalSearchMode,
   keymapHelpOpen,
-  leftDockTab,
   moveWorkspaceTab,
   navigatePane,
+  openSearchPopup,
   paneMode,
   previewTab,
+  processList,
+  selectTaskProcess,
+  setCornerRadius,
+  setPaneViewMode,
+  startDiskScan,
   quickLookOpen,
   roundedCorners,
   searchPopupOpen,
@@ -199,10 +208,29 @@ function closeOverlaysAndResetWorkspace() {
     showSidebar.set(true);
     showPreview.set(true);
     previewTab.set("preview");
-    leftDockTab.set("places");
+    collapsedDockSections.set({});
     bottomDockTab.set("tasks");
+    globalSearchMode.set("name");
   });
+  // Panes back to Files (a chapter may have switched one to Task Manager / Disk Scanner).
+  setPaneViewMode("pane-1", "files");
+  setPaneViewMode("pane-2", "files");
   resetWebDemoWorkspace();
+}
+
+/** A mock process with children, so the Inspector has a tree to show. */
+function demoProcessPid(): number | null {
+  const list = processList();
+  const parents = new Set(list.map((p) => p.ppid));
+  const withKids = list.find((p) => parents.has(p.pid) && /^code\.exe$/i.test(p.name));
+  return (withKids ?? list.find((p) => parents.has(p.pid)) ?? list[0])?.pid ?? null;
+}
+
+/** Opens the Disk Scanner in `paneId` and scans `root` (mock data in the browser). */
+function demoDiskScan(paneId: string, root?: string) {
+  setPaneViewMode(paneId, "diskscan");
+  activePaneId.set(paneId);
+  startDiskScan(paneId, root ?? defaultDiskScanRoot(paneId)).catch(() => {});
 }
 
 const SCENES: SceneDef[] = [
@@ -243,32 +271,39 @@ const SCENES: SceneDef[] = [
   {
     id: "sidebar",
     num: 2,
-    title: "Sidebar & places",
+    title: "Quick Access",
     setup: () => {
       closeOverlaysAndResetWorkspace();
     },
     steps: [
       {
-        caption: "Pinned folders carry color badges across Places and file lists.",
-        waitMs: 1800,
+        caption: "Quick Access: pinned folders, places, drives and servers in one sidebar.",
+        waitMs: 2000,
         run: () => {
-          leftDockTab.set("places");
           navigatePane("pane-1", "C:\\Users\\demo\\Projects");
           selectEntry("pane-1", "AttentionLab");
         },
       },
       {
-        caption: "Switch Left Dock to File — organized project configs and key sources.",
-        waitMs: 2000,
+        caption: "Every drive shows its icon, a usage bar and free / total space.",
+        waitMs: 2200,
         run: () => {
-          leftDockTab.set("file");
+          collapsedDockSections.set({ pinned: true, locations: true });
         },
       },
       {
-        caption: "Switch to Apps (Quick Launch) — send any selection straight to a tool.",
+        caption: "Collapse any section, or all of them, and Quick Access remembers it.",
         waitMs: 2000,
         run: () => {
-          leftDockTab.set("apps");
+          collapsedDockSections.set({ pinned: true, locations: true, drives: true, remote: true });
+        },
+      },
+      {
+        caption: "Expand again. Click a drive to open it in the active pane.",
+        waitMs: 2000,
+        run: () => {
+          collapsedDockSections.set({});
+          navigatePane("pane-1", "D:\\");
         },
       },
     ],
@@ -276,23 +311,24 @@ const SCENES: SceneDef[] = [
   {
     id: "search",
     num: 3,
-    title: "Search five ways",
+    title: "Instant search",
     setup: () => {
       closeOverlaysAndResetWorkspace();
     },
     steps: [
       {
-        caption: "Open Multi-Search (Ctrl+F) — search file names, content, or duplicates.",
+        caption: "Ctrl+F: instant file names across every NTFS drive, read from the $MFT.",
         waitMs: 2400,
         run: () => {
-          searchPopupOpen.set(true);
+          openSearchPopup();
         },
       },
       {
-        caption: "Close search and open Bottom Dock → Global Search & Task Queue.",
+        caption: "Switch to content search: matching lines from text, Office and PDF files.",
         waitMs: 2200,
         run: () => {
           searchPopupOpen.set(false);
+          globalSearchMode.set("content");
           bottomDockTab.set("search");
           showBottomDock.set(true);
         },
@@ -310,8 +346,56 @@ const SCENES: SceneDef[] = [
     ],
   },
   {
-    id: "power",
+    id: "system",
     num: 4,
+    title: "System tools in a pane",
+    setup: () => {
+      closeOverlaysAndResetWorkspace();
+      selectWorkspaceTab("ws-1");
+    },
+    steps: [
+      {
+        caption: "Switch a pane to Task Manager: processes as a tree with live CPU and memory.",
+        waitMs: 2400,
+        run: () => {
+          setPaneViewMode("pane-1", "tasks");
+          activePaneId.set("pane-1");
+        },
+      },
+      {
+        caption: "Select a process. The Inspector shows its children, tree totals and details.",
+        waitMs: 2400,
+        run: () => {
+          selectTaskProcess("pane-1", demoProcessPid());
+        },
+      },
+      {
+        caption: "Switch the other pane to Disk Scanner: a treemap of where the space went.",
+        waitMs: 2600,
+        run: () => {
+          demoDiskScan("pane-2");
+        },
+      },
+      {
+        caption: "Pick a drive from the menu (icon, usage bar, free space) to scan it whole.",
+        waitMs: 2600,
+        run: () => {
+          const d = drives()[1] ?? drives()[0];
+          demoDiskScan("pane-2", d?.path);
+        },
+      },
+      {
+        caption: "The status bar keeps live CPU, memory, disk and network readings in view.",
+        waitMs: 2200,
+        run: () => {
+          activePaneId.set("pane-1");
+        },
+      },
+    ],
+  },
+  {
+    id: "power",
+    num: 5,
     title: "Power tools in the box",
     setup: () => {
       closeOverlaysAndResetWorkspace();
@@ -347,8 +431,8 @@ const SCENES: SceneDef[] = [
   },
   {
     id: "remote",
-    num: 5,
-    title: "Servers & archives as folders",
+    num: 6,
+    title: "Servers, archives & peers",
     setup: () => {
       closeOverlaysAndResetWorkspace();
     },
@@ -370,11 +454,18 @@ const SCENES: SceneDef[] = [
           selectEntry("pane-2", "README.txt");
         },
       },
+      {
+        caption: "Peer Transfer: share a folder with another OwlCommander through tailcat.",
+        waitMs: 2600,
+        run: () => {
+          activeDialog.set({ kind: "remoteSftp", tab: "peer" });
+        },
+      },
     ],
   },
   {
     id: "preview",
-    num: 6,
+    num: 7,
     title: "See it before you open it",
     setup: () => {
       closeOverlaysAndResetWorkspace();
@@ -410,7 +501,7 @@ const SCENES: SceneDef[] = [
   },
   {
     id: "safe",
-    num: 7,
+    num: 8,
     title: "Fearless file operations",
     setup: () => {
       closeOverlaysAndResetWorkspace();
@@ -444,7 +535,7 @@ const SCENES: SceneDef[] = [
   },
   {
     id: "themes",
-    num: 8,
+    num: 9,
     title: "Make it yours",
     setup: () => {
       closeOverlaysAndResetWorkspace();
@@ -470,6 +561,13 @@ const SCENES: SceneDef[] = [
         },
       },
       {
+        caption: "Rounded mode: the − N px + stepper sets the corner radius everywhere, live.",
+        waitMs: 2200,
+        run: () => {
+          setCornerRadius(9);
+        },
+      },
+      {
         caption: "Reset accent & corners, switch to Studio Paper & click the Owl Companion.",
         waitMs: 2200,
         run: () => {
@@ -477,6 +575,7 @@ const SCENES: SceneDef[] = [
           setCustomAccent(null);
           applyThemeSpec("studio:dark");
           roundedCorners.set(false);
+          setCornerRadius(5);
           clickOwl();
         },
       },
@@ -748,16 +847,14 @@ function applyGuideStep(stepId: string, _replay = false) {
 
   if (id === "side" || id === "left" || id === "left-what") {
     selectWorkspaceTab("ws-1");
-    at(80, { beat: 0, ringRefs: "left-dock-container", ptrRefs: "left-dock-tab-file" });
-    at(660, { beat: 1, ringRefs: "left-dock-container", ptrRefs: "left-dock-tab-file", tapNow: true }, () =>
-      leftDockTab.set("file"),
+    // Quick Access (v0.2.01): one sidebar; its sections fold and unfold.
+    at(80, { beat: 0, ringRefs: "left-dock-container", ptrRefs: "left-dock-header" });
+    at(660, { beat: 1, ringRefs: "left-dock-container", ptrRefs: "leftdock-block-pinned", tapNow: true }, () =>
+      collapsedDockSections.set({ pinned: true, locations: true }),
     );
-    at(1340, { beat: 2, ringRefs: "left-dock-container", ptrRefs: "left-dock-tab-apps" });
-    at(1920, { beat: 3, ringRefs: "left-dock-container", ptrRefs: "left-dock-tab-apps", tapNow: true }, () =>
-      leftDockTab.set("apps"),
-    );
-    at(2600, { beat: 4, ringRefs: "left-dock-container", ptrRefs: "left-dock-tab-places", tapNow: true }, () =>
-      leftDockTab.set("places"),
+    at(1340, { beat: 2, ringRefs: "left-dock-container", ptrRefs: "leftdock-block-drives" });
+    at(1920, { beat: 3, ringRefs: "left-dock-container", ptrRefs: "left-dock-header", tapNow: true }, () =>
+      collapsedDockSections.set({}),
     );
     return;
   }
@@ -931,36 +1028,44 @@ function applyGuideStep(stepId: string, _replay = false) {
   // 5. Left panel chapter
   if (id.startsWith("left-")) {
     selectWorkspaceTab("ws-1");
-    if (id === "left-tabs") {
-      at(80, { beat: 0, ringRefs: "left-dock-tab-strip", ptrRefs: "left-dock-tab-file" });
-      at(660, { beat: 1, ringRefs: "left-dock-tab-strip", ptrRefs: "left-dock-tab-file", tapNow: true }, () => leftDockTab.set("file"));
-      at(1340, { beat: 2, ringRefs: "left-dock-tab-strip", ptrRefs: "left-dock-tab-apps" });
-      at(1900, { beat: 3, ringRefs: "left-dock-tab-strip", ptrRefs: "left-dock-tab-apps", tapNow: true }, () => leftDockTab.set("apps"));
-      at(2560, { beat: 4, ringRefs: "left-dock-tab-strip", ptrRefs: "left-dock-tab-places", tapNow: true }, () => leftDockTab.set("places"));
+    if (id === "left-tabs" || id === "left-sections") {
+      // v0.2.01 has no dock tabs: Quick Access sections collapse instead.
+      at(80, { beat: 0, ringRefs: "left-dock-header", ptrRefs: "left-dock-header" });
+      at(660, { beat: 1, ringRefs: "left-dock-container", ptrRefs: "leftdock-block-pinned", tapNow: true }, () =>
+        collapsedDockSections.set({ pinned: true }),
+      );
+      at(1340, { beat: 2, ringRefs: "left-dock-container", ptrRefs: "leftdock-block-locations", tapNow: true }, () =>
+        collapsedDockSections.set({ pinned: true, locations: true }),
+      );
+      at(2020, { beat: 3, ringRefs: "left-dock-container", ptrRefs: "left-dock-header", tapNow: true }, () =>
+        collapsedDockSections.set({}),
+      );
     } else if (id === "left-collapse") {
       at(80, { beat: 0, ringRefs: "statusbar-left-btn", ptrRefs: "statusbar-left-btn" });
       at(680, { beat: 1, ringRefs: "statusbar-left-btn", ptrRefs: "statusbar-left-btn", tapNow: true }, () => showSidebar.set(false));
       at(1540, { beat: 2, ringRefs: "statusbar-left-btn", ptrRefs: "statusbar-left-btn", tapNow: true }, () => showSidebar.set(true));
     } else if (id.includes("apps") || id.includes("openwith")) {
-      at(80, { beat: 0, ringRefs: "left-dock-tab-apps", ptrRefs: "left-dock-tab-apps" });
-      at(620, { beat: 1, ringRefs: "left-dock-container", ptrRefs: "left-dock-container", tapNow: true }, () => leftDockTab.set("apps"));
+      // App groups are Quick Access blocks now (no Apps tab).
+      at(80, { beat: 0, ringRefs: "left-dock-container", ptrRefs: "left-dock-container" });
+      at(620, { beat: 1, ringRefs: "left-dock-container", ptrRefs: "left-dock-container", tapNow: true }, () =>
+        collapsedDockSections.set({ pinned: true, locations: true, drives: true, remote: true }),
+      );
     } else if (id.includes("tree") || id === "left-files") {
-      at(80, { beat: 0, ringRefs: "left-dock-tab-file", ptrRefs: "left-dock-tab-file" });
-      at(620, { beat: 1, ringRefs: "left-dock-container", ptrRefs: "left-dock-container", tapNow: true }, () => leftDockTab.set("file"));
+      // File groups are Quick Access blocks now (no File tab).
+      at(80, { beat: 0, ringRefs: "left-dock-container", ptrRefs: "left-dock-container" });
+      at(620, { beat: 1, ringRefs: "left-dock-container", ptrRefs: "left-dock-container", tapNow: true }, () =>
+        collapsedDockSections.set({ pinned: true, locations: true, drives: true, remote: true }),
+      );
     } else if (id === "left-drives") {
-      leftDockTab.set("places");
       at(80, { beat: 0, ringRefs: "leftdock-drives-section", ptrRefs: "leftdock-drives-section" });
       at(700, { beat: 1, ringRefs: "leftdock-drives-section", ptrRefs: "leftdock-drives-section", tapNow: true }, () => navigatePane("pane-1", "D:\\"));
     } else if (id === "left-remote") {
-      leftDockTab.set("places");
       at(80, { beat: 0, ringRefs: ["leftdock-remote-section", "left-dock-container"], ptrRefs: ["leftdock-remote-section", "left-dock-container"] });
       at(700, { beat: 1, ringRefs: ["leftdock-remote-section", "left-dock-container"], ptrRefs: ["leftdock-remote-section", "left-dock-container"], tapNow: true }, () => selectWorkspaceTab("ws-3"));
     } else if (id === "left-loc") {
-      leftDockTab.set("places");
       at(80, { beat: 0, ringRefs: ["leftdock-locations-section", "left-dock-container"], ptrRefs: ["leftdock-locations-section", "left-dock-container"] });
       at(700, { beat: 1, ringRefs: ["leftdock-locations-section", "left-dock-container"], ptrRefs: ["leftdock-locations-section", "left-dock-container"], tapNow: true }, () => navigatePane("pane-1", "C:\\Users\\demo\\Downloads"));
     } else {
-      leftDockTab.set("places");
       at(80, { beat: 0, ringRefs: ["leftdock-pinned-section", "left-dock-container"], ptrRefs: ["leftdock-pinned-section", "left-dock-container"] });
       at(700, { beat: 1, ringRefs: ["leftdock-pinned-section", "left-dock-container"], ptrRefs: ["leftdock-pinned-section", "left-dock-container"], tapNow: true }, () => {
         navigatePane("pane-1", "C:\\Users\\demo\\Projects");
@@ -1136,10 +1241,49 @@ function applyGuideStep(stepId: string, _replay = false) {
     return;
   }
 
+  // 10b. System tools in a pane (v0.2.01): Task Manager, Inspector, Disk Scanner, telemetry
+  if (id === "system" || id.startsWith("sys-")) {
+    selectWorkspaceTab("ws-1");
+    if (id === "sys-inspector") {
+      setPaneViewMode("pane-1", "tasks");
+      activePaneId.set("pane-1");
+      at(80, { beat: 0, ringRefs: ["task-manager-pane-1", "center-panes-container"], ptrRefs: ["task-manager-pane-1"] });
+      at(700, { beat: 1, ringRefs: ["process-inspector", "right-dock-container"], ptrRefs: ["process-inspector", "right-dock-container"], tapNow: true }, () =>
+        selectTaskProcess("pane-1", demoProcessPid()),
+      );
+    } else if (id === "sys-diskscan" || id === "sys-treemap") {
+      at(80, { beat: 0, ringRefs: "pane-mode-pane-2", ptrRefs: "pane-mode-pane-2" });
+      at(700, { beat: 1, ringRefs: ["treemap-pane-2", "disk-scan-pane-2"], ptrRefs: ["treemap-pane-2", "disk-scan-pane-2"], tapNow: true }, () =>
+        demoDiskScan("pane-2"),
+      );
+    } else if (id === "sys-drives") {
+      demoDiskScan("pane-2");
+      at(120, { beat: 0, ringRefs: ["disk-scan-root-pane-2", "disk-scan-pane-2"], ptrRefs: ["disk-scan-root-pane-2"] });
+      at(760, { beat: 1, ringRefs: ["treemap-pane-2", "disk-scan-pane-2"], ptrRefs: ["disk-scan-root-pane-2"], tapNow: true }, () => {
+        const d = drives()[1] ?? drives()[0];
+        demoDiskScan("pane-2", d?.path);
+      });
+    } else if (id === "sys-telemetry") {
+      at(80, { beat: 0, ringRefs: ["statusbar-telemetry", "statusbar-bar"], ptrRefs: ["statusbar-telemetry", "statusbar-bar"] });
+    } else {
+      at(80, { beat: 0, ringRefs: "pane-mode-pane-1", ptrRefs: "pane-mode-pane-1" });
+      at(700, { beat: 1, ringRefs: ["task-manager-pane-1", "center-panes-container"], ptrRefs: ["pane-mode-pane-1"], tapNow: true }, () => {
+        setPaneViewMode("pane-1", "tasks");
+        activePaneId.set("pane-1");
+      });
+    }
+    return;
+  }
+
   // 11. Remote & archives chapter
   if (id.startsWith("remote-")) {
     selectWorkspaceTab("ws-3");
-    if (id.includes("pack")) {
+    if (id.includes("peer") || id.includes("tailcat")) {
+      at(80, { beat: 0, ringRefs: "tb-remote", ptrRefs: "tb-remote" });
+      at(660, { beat: 1, ringRefs: ["modal-frame", "tb-remote"], ptrRefs: ["modal-frame", "tb-remote"], tapNow: true }, () =>
+        activeDialog.set({ kind: "remoteSftp", tab: "peer" }),
+      );
+    } else if (id.includes("pack")) {
       at(80, { beat: 0, ringRefs: "file-pane-pane-1", ptrRefs: "file-pane-pane-1" });
       at(660, { beat: 1, ringRefs: ["modal-frame", "file-pane-pane-1"], ptrRefs: ["modal-frame", "file-pane-pane-1"], tapNow: true }, () =>
         activeDialog.set({ kind: "packFiles" }),
@@ -1243,7 +1387,9 @@ function applyGuideStep(stepId: string, _replay = false) {
         ? ["theme-family-card-nsh", "centered-dialog"]
         : id === "a-accent" || id.includes("corner")
           ? ["setting-corner-style", "settings-accent-palette", "centered-dialog"]
-          : ["centered-dialog"];
+          : id === "a-radius"
+            ? ["setting-corner-radius", "setting-corner-style", "centered-dialog"]
+            : ["centered-dialog"];
     at(90, { beat: 0, ringRefs: targetRef, ptrRefs: targetRef });
     if (id === "a-accent") {
       at(700, { beat: 1, ringRefs: targetRef, ptrRefs: ["settings-accent-palette", "setting-corner-style"], tapNow: true }, () => {
@@ -1253,6 +1399,15 @@ function applyGuideStep(stepId: string, _replay = false) {
       });
     } else if (id.includes("corner")) {
       at(700, { beat: 1, ringRefs: "setting-corner-style", ptrRefs: "setting-corner-style", tapNow: true }, () => roundedCorners.set(true));
+    } else if (id === "a-radius") {
+      // Rounded first (the stepper is off in Square), then − N px + grows every radius live.
+      at(700, { beat: 1, ringRefs: "setting-corner-radius", ptrRefs: "setting-corner-radius", tapNow: true }, () => {
+        roundedCorners.set(true);
+        setCornerRadius(8);
+      });
+      at(1500, { beat: 2, ringRefs: "setting-corner-radius", ptrRefs: "setting-corner-radius", tapNow: true }, () =>
+        setCornerRadius(11),
+      );
     } else if (id === "a-theme") {
       at(700, { beat: 1, ringRefs: ["theme-family-card-nsh", "centered-dialog"], ptrRefs: ["theme-family-card-nsh", "centered-dialog"], tapNow: true }, () =>
         applyThemeSpec("nsh:" + colorMode()),

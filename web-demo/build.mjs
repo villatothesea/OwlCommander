@@ -38,10 +38,13 @@ log("staged app-nsh/{App.tsx,src,assets} and web-demo/src into .stage/");
 {
   const appPath = join(stage, "App.tsx");
   let src = readFileSync(appPath, "utf8");
-  src = src.replace(
-    'import { effect, keymap, mount, signal, View } from "nsh";',
-    'import { effect, keymap, mount, platform, signal, View } from "nsh";',
+  // Add `platform` to the app's `nsh` import, whatever else it imports.
+  src = src.replace(/import \{([^}]*)\} from "nsh";/, (m, names) =>
+    /\bplatform\b/.test(names) ? m : `import {${names.replace(/\s*$/, "")}, platform } from "nsh";`,
   );
+  if (!/import \{[^}]*\bplatform\b[^}]*\} from "nsh";/.test(src)) {
+    throw new Error("[web-demo] could not add `platform` to App.tsx's nsh import");
+  }
   src = src.replace(
     "function setupDesktopIntegration() {\n  if (desktopWired) return;",
     'function setupDesktopIntegration() {\n  if (desktopWired) return;\n  if (platform.os === "web") { desktopWired = true; return; }',
@@ -83,9 +86,13 @@ log("staged app-nsh/{App.tsx,src,assets} and web-demo/src into .stage/");
   writeFileSync(overlaysPath, src);
 }
 //    - Stage-only ref & testID instrumentation for NSH ViewRef.measure() guide targets.
+// Missing anchors are collected and reported together after staging, so one
+// run lists every stale anchor instead of stopping at the first.
+const missingAnchors = [];
 function mustReplace(fileLabel, src, target, repl) {
   if (!src.includes(target)) {
-    throw new Error(`[web-demo] stage anchor not found in ${fileLabel}: ${target.slice(0, 80)}`);
+    missingAnchors.push(`${fileLabel}: ${JSON.stringify(target.slice(0, 100))}`);
+    return src;
   }
   return src.replace(target, repl);
 }
@@ -137,8 +144,8 @@ function mustReplace(fileLabel, src, target, repl) {
   src = mustReplace(
     "TitleBar.tsx(import)",
     src,
-    'import type { ViewRef } from "nsh";',
-    'import type { ViewRef } from "nsh";\nimport { registerGuideRef } from "../../demo/guideRefs";',
+    'import type { InputRef, ViewRef } from "nsh";',
+    'import type { InputRef, ViewRef } from "nsh";\nimport { registerGuideRef } from "../../demo/guideRefs";',
   );
   src = mustReplace(
     "TitleBar.tsx(TitleActionBtn props)",
@@ -155,8 +162,8 @@ function mustReplace(fileLabel, src, target, repl) {
   src = mustReplace(
     "TitleBar.tsx(root)",
     src,
-    '  return (\n    <View\n      onMouseLeave={() => clearActiveTooltip()}',
-    '  return (\n    <View\n      testID="titlebar-bar"\n      ref={(r: ViewRef) => registerGuideRef("titlebar-bar", r)}\n      onMouseLeave={() => clearActiveTooltip()}',
+    '      testID="app-title-bar"\n',
+    '      testID="app-title-bar"\n      ref={(r: ViewRef) => registerGuideRef("titlebar-bar", r)}\n',
   );
   src = mustReplace(
     "TitleBar.tsx(workspace-tabs-track)",
@@ -240,8 +247,8 @@ function mustReplace(fileLabel, src, target, repl) {
   src = mustReplace(
     "Toolbar.tsx(root)",
     src,
-    "  return (\n    <View\n      onMouseLeave={() => clearActiveTooltip()}",
-    '  return (\n    <View\n      testID="toolbar-bar"\n      ref={(r: ViewRef) => registerGuideRef("toolbar-bar", r)}\n      onMouseLeave={() => clearActiveTooltip()}',
+    '      testID="app-toolbar"\n',
+    '      testID="app-toolbar"\n      ref={(r: ViewRef) => registerGuideRef("toolbar-bar", r)}\n',
   );
   const btnMap = [
     ['icon="back"', "tb-back"],
@@ -308,14 +315,14 @@ function mustReplace(fileLabel, src, target, repl) {
   src = mustReplace(
     "StatusBar.tsx(tasks-btn)",
     src,
-    'tooltip={tip(t("background tasks"))}',
-    'testID="statusbar-tasks-btn" ref={(r: ViewRef) => registerGuideRef("statusbar-tasks-btn", r)} tooltip={tip(t("background tasks"))}',
+    '        testID="statusbar-tasks"\n',
+    '        testID="statusbar-tasks"\n        ref={(r: ViewRef) => registerGuideRef("statusbar-tasks-btn", r)}\n',
   );
   src = mustReplace(
     "StatusBar.tsx(homePerchRef)",
     src,
     "        ref={(r) => {\n          homePerchRef = r;",
-    '        testID="statusbar-owl-perch"\n        ref={(r) => {\n          homePerchRef = r;\n          registerGuideRef("statusbar-owl-perch", r);',
+    '        ref={(r) => {\n          homePerchRef = r;\n          registerGuideRef("statusbar-owl-perch", r);',
   );
   src = mustReplace(
     "StatusBar.tsx(bottom-btn)",
@@ -329,7 +336,60 @@ function mustReplace(fileLabel, src, target, repl) {
     'accessibilityLabel={t("Toggle Preview Dock")}',
     'testID="statusbar-preview-btn" ref={(r: ViewRef) => registerGuideRef("statusbar-preview-btn", r)} accessibilityLabel={t("Toggle Preview Dock")}',
   );
+  // v0.2.01: live CPU / RAM / disk / network telemetry strip.
+  src = mustReplace(
+    "StatusBar.tsx(telemetry)",
+    src,
+    '        testID="statusbar-telemetry"\n',
+    '        testID="statusbar-telemetry"\n        ref={(r: ViewRef) => registerGuideRef("statusbar-telemetry", r)}\n',
+  );
   writeFileSync(sbPath, src);
+}
+
+{
+  // SystemPanes.tsx (v0.2.01): pane-mode switcher, Task Manager, Process
+  // Inspector, Disk Scanner, its treemap and its drive menu.
+  const spPath = join(stage, "src", "components", "SystemPanes.tsx");
+  let src = readFileSync(spPath, "utf8");
+  src = mustReplace(
+    "SystemPanes.tsx(import)",
+    src,
+    'import { ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";',
+    'import { ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";\nimport type { ViewRef } from "nsh";\nimport { registerGuideRef } from "../../demo/guideRefs";',
+  );
+  for (const [label, anchor, guide] of [
+    ["pane-mode", "            testID={`pane-mode-${props.paneId()}`}\n", "`pane-mode-${props.paneId()}`"],
+    ["task-manager", "<View testID={`task-manager-${props.paneId()}`}", "`task-manager-${props.paneId()}`"],
+    ["process-inspector", '      testID="process-inspector"\n', '"process-inspector"'],
+    ["disk-scan", "<View testID={`disk-scan-${props.paneId()}`}", "`disk-scan-${props.paneId()}`"],
+    ["treemap", "      testID={`treemap-${props.paneId()}`}\n", "`treemap-${props.paneId()}`"],
+    ["disk-scan-root", "                  testID={`disk-scan-root-${props.paneId()}`}\n", "`disk-scan-root-${props.paneId()}`"],
+  ]) {
+    const repl = anchor.endsWith("\n")
+      ? `${anchor}${anchor.match(/^\s*/)[0]}ref={(r: ViewRef) => registerGuideRef(${guide}, r)}\n`
+      : `${anchor} ref={(r: ViewRef) => registerGuideRef(${guide}, r)}`;
+    src = mustReplace(`SystemPanes.tsx(${label})`, src, anchor, repl);
+  }
+  writeFileSync(spPath, src);
+}
+
+{
+  // CornerRadiusStepper.tsx (v0.2.01): Settings / Appearance radius stepper.
+  const crPath = join(stage, "src", "components", "CornerRadiusStepper.tsx");
+  let src = readFileSync(crPath, "utf8");
+  src = mustReplace(
+    "CornerRadiusStepper.tsx(import)",
+    src,
+    'import { Text, View } from "nsh";',
+    'import { Text, View } from "nsh";\nimport type { ViewRef } from "nsh";\nimport { registerGuideRef } from "../../demo/guideRefs";',
+  );
+  src = mustReplace(
+    "CornerRadiusStepper.tsx(root)",
+    src,
+    "      testID={props.testID}\n      accessibilityLabel={t(\"Corner radius\")}",
+    "      testID={props.testID}\n      ref={(r: ViewRef) => registerGuideRef(props.testID, r)}\n      accessibilityLabel={t(\"Corner radius\")}",
+  );
+  writeFileSync(crPath, src);
 }
 
 {
@@ -339,20 +399,22 @@ function mustReplace(fileLabel, src, target, repl) {
   src = mustReplace(
     "LeftDock.tsx(import)",
     src,
-    'import type { JSX, ViewRef } from "nsh";',
-    'import type { JSX, ViewRef } from "nsh";\nimport { registerGuideRef } from "../../demo/guideRefs";',
+    'import type { InputRef, JSX, TouchProps, ViewRef } from "nsh";',
+    'import type { InputRef, JSX, TouchProps, ViewRef } from "nsh";\nimport { registerGuideRef } from "../../demo/guideRefs";',
+  );
+  // Quick Access (v0.2.01): one collapsible sidebar, no tab strip. The guide
+  // targets its header (collapse-all / new group) and each block.
+  src = mustReplace(
+    "LeftDock.tsx(header)",
+    src,
+    'testID="left-dock-header"',
+    'testID="left-dock-header" ref={(r: ViewRef) => registerGuideRef("left-dock-header", r)}',
   );
   src = mustReplace(
-    "LeftDock.tsx(strip)",
+    "LeftDock.tsx(block)",
     src,
-    'testID="left-dock-tab-strip"',
-    'testID="left-dock-tab-strip" ref={(r: ViewRef) => registerGuideRef("left-dock-tab-strip", r)}',
-  );
-  src = mustReplace(
-    "LeftDock.tsx(tab)",
-    src,
-    "testID={`left-dock-tab-${tab.id}`}",
-    "testID={`left-dock-tab-${tab.id}`} ref={(r: ViewRef) => registerGuideRef(`left-dock-tab-${tab.id}`, r)}",
+    "testID={`leftdock-block-${id()}`}",
+    "testID={`leftdock-block-${id()}`} ref={(r: ViewRef) => registerGuideRef(`leftdock-block-${id()}`, r)}",
   );
   src = mustReplace(
     "LeftDock.tsx(section)",
@@ -492,6 +554,11 @@ function mustReplace(fileLabel, src, target, repl) {
     '      <View\n        testID="modal-frame"\n        ref={(r: ViewRef) => registerGuideRef("modal-frame", r)}\n        onPressDown={() => clearActiveTooltip()}',
   );
   writeFileSync(tdPath, src);
+}
+if (missingAnchors.length > 0) {
+  throw new Error(
+    `[web-demo] ${missingAnchors.length} stage anchor(s) not found:\n  ${missingAnchors.join("\n  ")}`,
+  );
 }
 
 // 3. Write clean web-target .stage/nsh.json (without desktop process capabilities or .exe lists).

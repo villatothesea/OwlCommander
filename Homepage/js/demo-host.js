@@ -9,6 +9,29 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// Loading-poster styles (one `<style>` for every DemoFrameHost instance).
+// The live NSH/WebAssembly demo streams ~147 hashed assets (wasm, runtime,
+// app chunk, ~100 icons) before `owl-demo-ready` fires, so a blank iframe
+// would otherwise sit as a dead dark rectangle for ~10–20 s on a cold CDN
+// load. A subtle status pill covers that gap and fades out on ready.
+let demoLoadingCssInstalled = false;
+function ensureDemoLoadingCss() {
+  if (demoLoadingCssInstalled) return;
+  demoLoadingCssInstalled = true;
+  const s = document.createElement("style");
+  s.textContent =
+    ".demo-loading{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px}" +
+    ".demo-loading-brand{color:#c9c4b8;font:600 12px/1 'Segoe UI',system-ui,-apple-system,sans-serif;letter-spacing:.24em;text-transform:uppercase;opacity:.8}" +
+    ".demo-loading-pill{display:flex;align-items:center;gap:9px;padding:9px 16px;border-radius:999px;" +
+    "background:rgba(15,16,20,.82);box-shadow:0 8px 24px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.14);" +
+    "backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}" +
+    ".demo-loading-dot{width:13px;height:13px;border-radius:50%;border:2px solid rgba(255,255,255,.22);border-top-color:#ffc764;animation:demoloading-spin .8s linear infinite}" +
+    ".demo-loading-label{color:#e9e4d6;font:600 13px/1 'Segoe UI',system-ui,-apple-system,sans-serif;letter-spacing:.01em}" +
+    "@keyframes demoloading-spin{to{transform:rotate(360deg)}}" +
+    "@media (prefers-reduced-motion:reduce){.demo-loading-dot{animation-duration:1.6s}}";
+  document.head.appendChild(s);
+}
+
 const P = {
   rotate: "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5",
   menu: "M3 6h18M3 12h18M3 18h18",
@@ -227,6 +250,30 @@ class DemoFrameHost {
       "position:absolute;left:0;top:0;width:1280px;height:720px;border:0;transform-origin:0 0;display:block;background:transparent;";
 
     this.viewport.appendChild(this.iframe);
+
+    // Loading poster: covers the still-streaming iframe and fades out the
+    // instant the demo reports it is ready (owl-demo-ready).
+    ensureDemoLoadingCss();
+    this.loadingEl = document.createElement("div");
+    this.loadingEl.className = "demo-loading";
+    this.loadingEl.setAttribute("aria-hidden", "true");
+    this.loadingEl.innerHTML =
+      '<div class="demo-loading-brand">OwlCommander</div>' +
+      '<div class="demo-loading-pill"><span class="demo-loading-dot"></span><span class="demo-loading-label">Loading live demo…</span></div>';
+    this.loadingEl.style.cssText =
+      "position:absolute;inset:0;z-index:2;pointer-events:none;opacity:1;transition:opacity .45s ease;";
+    this.viewport.appendChild(this.loadingEl);
+
+    this.dismissLoading = () => {
+      const el = this.loadingEl;
+      if (!el) return;
+      this.loadingEl = null;
+      el.style.opacity = "0";
+      setTimeout(() => {
+        try { el.remove(); } catch {}
+      }, 500);
+    };
+
     this.hostEl.innerHTML = "";
     this.hostEl.appendChild(this.viewport);
 
@@ -278,6 +325,7 @@ class DemoFrameHost {
       if (!fromMe) return;
       if (d.type === "owl-demo-ready") {
         this.ready = true;
+        this.dismissLoading();
         this.flushPending();
         try {
           const doc = this.iframe.contentDocument;
@@ -558,10 +606,10 @@ class DemoFrameHost {
     } else if (id === "left-tabs" || id === "left-tree" || id === "left-apps" || id === "left-openwith") {
       const r = qSel(
         id.includes("apps") || id.includes("openwith")
-          ? ['[data-testid="left-dock-tab-apps"]', '[data-testid="left-dock-tab-strip"]']
+          ? ['[data-testid^="leftdock-block-apps:"]', '[data-testid="left-dock-header"]']
           : id.includes("tree")
-            ? ['[data-testid="left-dock-tab-file"]', '[data-testid="left-dock-tab-strip"]']
-            : ['[data-testid="left-dock-tab-strip"]'],
+            ? ['[data-testid^="leftdock-block-file:"]', '[data-testid="leftdock-block-pinned"]', '[data-testid="left-dock-header"]']
+            : ['[data-testid="left-dock-header"]', '[data-testid="left-dock-container"]'],
       );
       res = r ? wrapBox(r, { tap: true }) : appBox(8, 80, 220, 32, { tap: true });
     } else if (id.startsWith("left-")) {
@@ -573,6 +621,20 @@ class DemoFrameHost {
             : ['[data-testid="leftdock-pinned-section"]', '[data-testid="left-dock-container"]'],
       );
       res = r ? wrapBox(r, { tap: id.includes("tint") || id.includes("group") }) : appBox(4, 116, 228, 160, { tap: true });
+    } else if (id === "system" || id.startsWith("sys-")) {
+      // v0.2.01 system panes (Task Manager / Disk Scanner) and status telemetry.
+      const r = qSel(
+        id === "sys-telemetry"
+          ? ['[data-testid="statusbar-telemetry"]']
+          : id === "sys-inspector"
+            ? ['[data-testid="process-inspector"]', '[data-testid^="task-manager-"]']
+            : id === "sys-drives"
+              ? ['[data-testid^="disk-scan-root-"]', '[data-testid^="disk-scan-"]']
+              : id === "sys-diskscan" || id === "sys-treemap"
+                ? ['[data-testid^="treemap-"]', '[data-testid^="disk-scan-"]']
+                : ['[data-testid^="task-manager-"]', '[data-testid^="disk-scan-"]'],
+      );
+      res = r ? wrapBox(r, { tap: false }) : appBox(240, 80, appW - 480, appH - 140, { tap: false });
     } else if (id === "status") {
       res = appBox(2, appH - 28, appW - 4, 26, { pointX: appW * 0.4, pointY: appH - 14, tap: false });
     } else if (id === "owl" || id === "owl-what") {

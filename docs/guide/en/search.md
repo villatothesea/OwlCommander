@@ -1,37 +1,56 @@
 # Search
 
-Press **Ctrl+F** to open the name-search popup.
+Press **Ctrl+F** (or the toolbar search button) to open the
+**Multi-Function Search** window: names, file contents, filters and
+duplicates in one place.
 
 ![Search popup](../images/search-en.png)
 
-## How it works
+## Modes and scope
 
-OwlCommander builds an Everything-style index by reading the NTFS `$MFT` in
-a separate elevated helper (`OwlCommander.exe --indexer`, one UAC prompt per
-session). Queries go over a named pipe and typically return in ~100 ms
-across all indexed volumes.
+- **Names** — file and folder names (index-backed, see below).
+- **Content** — text inside files.
+- **Duplicate Files** — files with identical content.
 
-- Type to search; results update live as you type.
-- The matched substring is highlighted in each result.
-- `↑`/`↓` move the selection, `Enter` opens the item (folders navigate,
-  files launch), `Esc` closes the popup.
-- Long names never wrap — every row stays one line tall; scroll for more.
+Pick the **Scope**: All Drives, a Drive, the Current Folder, or a Custom
+Root. Optional filters narrow by extension, size and modified date, and you
+can turn on case-sensitive or regular-expression matching. The query box
+also accepts inline filters such as
+`contains:text ext:rs,ts size>1mb modified:7d`.
 
-## When the index is unavailable
+- Press `Enter` to run the search.
+- **Feed to Pane** opens the results inside the active pane as a
+  `search://` view; **Reveal in Explorer** shows an item in Windows
+  Explorer.
+- `Esc` closes the window; **Stop** cancels a running search.
 
-If the helper is still building, you declined the UAC prompt, or a volume is
-not NTFS, search falls back to the built-in directory walk automatically —
-slower, but still no external tools and no setup needed. The status line shows
-which backend answered (`index` vs fallback).
+## Instant name search (NTFS `$MFT` index)
 
-## Content search
+OwlCommander keeps a compact name index of every local fixed drive. A strip
+in the search window shows the index state:
 
-The same popup supports searching inside file contents (built-in engine)
-for the current folder scope — toggle the mode/scope in the popup controls.
+- **MFT+USN** — the drive's NTFS `$MFT` was read directly and is kept
+  current from the USN change journal.
+- **Fast Scan** — the volume handle was denied (the usual case for a
+  standard, non-elevated user) or the drive is not NTFS, so a multi-threaded
+  background scan built the index instead.
+- **Indexing…** / **Not indexed** — the index is being built or is missing.
 
-## Limits
+The strip also shows the entry count, the last scan duration, the latency of
+your last query (and whether the index or a folder walk answered it), and a
+**Rebuild Index** button. Name queries over indexed drives return in
+milliseconds; scopes not covered by the index fall back to a folder walk
+automatically.
 
-- The index covers NTFS fixed drives only; network/removable drives use
-  the fallback walker.
-- The helper runs elevated so it can read `$MFT`; the GUI itself stays
-  medium-integrity so drag-and-drop keeps working.
+The index cache lives in `%LOCALAPPDATA%\OwlCommander\search-index-v1\`; it
+is disposable and is rebuilt if deleted.
+
+## Content search progress
+
+Content and duplicate searches show a live progress bar with files checked,
+hits found and the elapsed time, plus the file currently being read.
+
+## Bottom-dock search
+
+`Alt+F7` opens the search tab of the bottom dock for a search that stays
+beside your panes.

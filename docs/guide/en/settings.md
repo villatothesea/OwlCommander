@@ -1,38 +1,62 @@
 # Settings
 
-Open **Settings** from the toolbar gear or the palette (Ctrl+P →
-"Settings"). The window has Behavior, Appearance, Menus, and About pages.
-
-## Behavior
-
-- **Language** — English / 简体中文 / 繁體中文, applied live and persisted.
-- Hidden files, directories-first, sorting, and opener rules.
-- Shell menu scheme — use the system menu or a custom scheme.
+Open **Settings** from the title-bar Settings button or the palette
+(`Ctrl+K` → **Open OwlCommander Settings**). The left rail has Appearance,
+Behavior, Menus, Keybindings, Advanced, and About pages, and a search box
+that filters them.
 
 ## Appearance
 
-- Light/dark, UI font size, CJK/Latin/monospace fonts, theme colors.
-- Named themes (Kami, Default Dark/Light, and any you add).
+- **Base surface themes** — the theme families, plus a live **Token
+  Editor** and theme JSON **Import / Export**.
+- **Color mode** — Light, Dark, or Follow Windows. The native caption
+  buttons follow the app's theme.
+- **Surface tone** and accent color.
+- **Corners & Language**:
+  - **Corner style** — Square or Rounded. Both share one title-bar and
+    toolbar colour scheme; only corner radius and card shadows differ.
+  - In Rounded mode, the `− N px +` stepper beside it sets the corner
+    radius from 5 to 12 px and applies live to every tab, pane, card and
+    dock. In Square mode it is disabled and shows 0 px; your radius returns
+    when you switch back to Rounded.
+  - **Language** — English, 简体中文, 繁體中文, Deutsch, Français, 日本語,
+    한국어; applied live and persisted.
+- **Fonts & Size** — interface size, CJK / Latin / monospace fonts, list
+  density.
+- **Icons** — stroke weight, line ends, folder icons, file-type badge.
+- **Visuals & Owl companion** — file icons, row stripes, grid lines, and the
+  owl.
+
+The title-bar **Appearance** popover offers the same corner-style toggle and
+radius stepper without opening Settings.
+
+## Behavior
+
+- **Mouse** — single-click behaviour, drag between panes, middle-click a
+  folder, tooltip delay.
+- **Safety** — what the `Delete` key does, confirmations, task-finished
+  toasts, pinned preview.
+- **Startup** — launch privileges, restore last session.
 
 ## Menus
 
-Edit which context-menu items appear, their labels, and order — including
-Windows shell verbs for files, folders, and blank space.
+Choose the Windows native shell menu or OwlCommander's own context menu, and
+edit which items appear and in what order.
 
-## Advanced (yazi.toml)
+## Keybindings
 
-Writes through to your `yazi.toml`:
+A searchable list of actions and their keys — see
+[Keyboard shortcuts](shortcuts.md).
 
-- `sort_sensitive` — case-sensitive name sorting
-- `scrolloff` — keep N rows of margin around the cursor while scrolling
-- `mouse_events` — enable/disable mouse click handling in lists
-- `mgr.ratio` — pane split proportions like `1,4,3` (Apply resizes live)
-- `title_format` — window title template
-- `theme flavor` dark/light names for community yazi themes
-- `preview.*` — wrap, tab size, image size caps (see
-  [Preview](preview.md#preview-tuning))
+## Advanced
+
+- **yazi.toml · [mgr]** — show hidden files, directories first, sort by,
+  reverse order, line mode; **Reload configuration** re-reads `yazi.toml`,
+  `keymap.toml` and settings.
+- **Tools & performance defaults** — default pack format, checksum
+  algorithm, split chunk size, background worker count, preview byte limit.
 
 ## About
 
-Version, license list of bundled open-source components, update check,
-and install-dir maintenance (move / uninstall).
+Version, runtime and bridge status, diagnostics (with **Copy Diagnostics**),
+and the open-source components list.

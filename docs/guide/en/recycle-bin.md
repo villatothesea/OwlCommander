@@ -1,26 +1,26 @@
 # Recycle bin
 
-Deleting a file moves it to OwlCommander's app recycle bin (or the Windows
-Recycle Bin for shell verbs) — nothing is destroyed silently.
+Deleting a file with `Delete` moves it to the Windows Recycle Bin — nothing
+is destroyed silently.
 
 ## Open it
 
-- Address bar: type `trash:` and press Enter.
-- Toolbar: the trash button.
-- Command palette → **Open recycle bin**.
+- Address bar: type `trash://` and press Enter.
+- Toolbar: the **Organize & File Tools** menu → **Recycle Bin**.
+- Command palette (`Ctrl+K`) → **Open System Recycle Bin**.
 
 ## Inside
 
-The bin lists trashed items with their original locations. From there you
+The bin lists recycled items with their original locations. From there you
 can:
 
-- **Restore** — put an item back where it came from.
+- **Restore** — put an item back where it came from (also in the context
+  menu as **Restore from Recycle Bin**).
 - **Delete permanently** — really remove it (confirmation required).
-- **Empty recycle bin** — purge everything (confirmation required).
+- **Empty Bin** — purge everything (confirmation required).
 
 ## Notes
 
-- Shift-delete style "permanent delete" verbs bypass the bin entirely and
-  always ask first.
-- Restores use the same operation queue as copies — conflicts prompt
-  normally.
+- `Shift+Delete` bypasses the bin entirely and always asks first.
+- Remote panes (SFTP, FTP, WebDAV) have no recycle bin: deletes there are
+  always permanent and confirmed.

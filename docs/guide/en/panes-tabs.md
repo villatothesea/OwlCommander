@@ -5,28 +5,54 @@
 Each tab is an independent workspace with its own panes, history, and
 selection.
 
-- `Ctrl+T` — new tab
-- `Ctrl+W` — close tab
-- Right-click a tab to rename or recolor it.
+- `Ctrl+T` or the **+** button in the title bar — new tab
+- Drag a tab to reorder it.
+- Right-click a tab to rename, recolor, pin, duplicate, or close it (or
+  close the other tabs).
 
 ## Split panes
 
-The center area holds one or more file panes. Use the **Layout** toolbar
-menu or the blank-area context menu:
+The center area holds one or more panes. Use the toolbar **Add Pane**
+button, the **Layout, Panes & Docks** menu, or the command palette
+(`Ctrl+K`):
 
-- **Add pane to the left / right / above / below** — split the active pane.
-- **Equalize panes** — reset all splits to even sizes.
-- **Close pane** — remove the active pane.
+- **Add Pane Right / Add Pane Below** — split the active pane.
+- **Equalize All Panes** — reset all splits to even sizes.
+- **Swap Panes**, **Sync Active Location to Other Pane**.
+- **Close Active Pane** — remove the active pane.
 
-Drag the divider between panes to resize, or set a fixed `mgr.ratio`
-(e.g. `1,4,3`) in **Settings → Advanced**.
+Drag the divider between panes to resize; double-click it to restore the
+default width. `Tab` moves focus to the next pane.
 
-## Dock panels
+Each pane's mode button switches it between **Files**, **Task Manager** and
+**Disk Scanner** — see [System tools](system-tools.md).
 
-- **Left dock** — Places (folder shortcuts) and Apps (launchers). Right-click
-  a row or empty space to add, group, or remove entries.
-- **Right dock** — preview/details panel, hidden by default; bring it back
-  with the layout menu (`Toggle right preview`).
+## Quick Access sidebar
+
+The left sidebar (`Ctrl+B`) is a single scroll of collapsible blocks:
+
+- **Pinned** — files and folders you pinned (right-click an item →
+  **Pin to Quick Access**).
+- **Locations** — Home, Desktop, Documents, Downloads and other system
+  folders.
+- **Drives** — every drive with its icon, free/total space and a usage bar.
+- **Remote** — remote locations; its **+** opens the Remote Connection
+  dialog.
+- **Your groups** — file groups and app groups, including the default
+  **Quick Launch** app group. Right-click a file → **Add to Quick Access
+  Files / Apps** to fill them.
+
+The header's **+** creates a new file or app group, and the chevron
+collapses or expands every block. Drag a block header to reorder blocks;
+use a block's header menu to change its colour.
+
+## Docks
+
+- **Preview dock** (right) — preview and details of the selection, or the
+  process Inspector in a Task Manager pane. Toggle it from the status bar
+  or with `Ctrl+K` → **Toggle Preview Inspector**.
+- **Bottom dock** — background tasks and search results. Toggle it from
+  the status-bar **Tasks** button; `Alt+F7` opens it on the search tab.
 
 ## Focus and status
 

@@ -15,7 +15,7 @@ const out = join(home, '_site');
 
 const INCLUDE = [
   'index.html', 'help.html', 'feedback.html', 'changelog.html',
-  'robots.txt', '_redirects',
+  'robots.txt', '_redirects', '_headers',
   'css', 'js', 'i18n', 'assets', 'demo', 'favicon.ico',
 ];
 

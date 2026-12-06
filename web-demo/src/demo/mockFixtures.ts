@@ -19,6 +19,8 @@ import {
   paneMode,
   pinnedFileGroups,
   pinnedPlaces,
+  roundedCorners,
+  setCornerRadius,
   systemPlaces,
   updatePane,
   workspaceTabs,
@@ -426,6 +428,11 @@ export function buildWebDemoDirs(): Record<string, FsEntry[]> {
 
 export function resetWebDemoWorkspace() {
   batch(() => {
+    // Demo default appearance: Rounded mode with a 7px corner radius, so the
+    // hero, tour, and standalone web-demo all open on the rounded studio look
+    // (the real app's persisted default stays square via app-nsh/src/state.ts).
+    roundedCorners.set(true);
+    setCornerRadius(7);
     dirs.set(buildWebDemoDirs());
     drives.set(WEB_DEMO_DRIVES.map((d) => ({ ...d })));
     pinnedPlaces.set(WEB_DEMO_PINNED.map((p) => ({ ...p })));

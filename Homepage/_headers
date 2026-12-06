@@ -1,0 +1,28 @@
+# Immutable cache for the content-hashed WebAssembly demo bundle. Every file
+# below has its content hash in the filename, so a 1-year immutable cache is
+# safe and turns the ~147-asset cold load into a one-time cost. Entry points
+# (HTML, manifest, release manifest) stay revalidating below.
+/demo/*.wasm
+  Cache-Control: public, max-age=31536000, immutable
+
+/demo/*.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/demo/*.css
+  Cache-Control: public, max-age=31536000, immutable
+
+/demo/*.bin
+  Cache-Control: public, max-age=31536000, immutable
+
+/demo/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/demo/icons/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/demo/browser.*/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# The in-app updater polls this; it must never be served stale.
+/dl/latest.json
+  Cache-Control: public, max-age=0, must-revalidate

@@ -1,88 +1,65 @@
 # Keyboard shortcuts
 
-`F1` opens this guide in your browser — from `help.html` next to
-`OwlCommander.exe` when present, otherwise the online copy. The toolbar
-Keymap button (or the palette's "Open keymap") shows the same list as an
-in-app overlay. Keys marked `!Input` work when no text box has focus.
+Press `?` (`Shift+/`) for the in-app shortcut overlay. **Settings →
+Keybindings** has a searchable list of actions. Single-key shortcuts work
+when no text box has focus.
 
 ## Files & selection
 
 | Keys | Action |
 |---|---|
-| `Ctrl+A` / `a` | Select all |
-| `Space` | Toggle select current |
-| `v` | Visual mode (range select) |
-| `Ctrl+C` / `y` | Copy |
-| `Ctrl+X` / `x` | Cut |
-| `Ctrl+V` / `p` | Paste |
-| `Delete` / `d` | Delete to recycle bin |
-| `Shift+Delete` | Delete permanently |
-| `F2` / `r` | Rename |
-| `Enter` / `o` | Open |
+| `Ctrl+A` | Select all visible items |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
+| `Delete` | Move to the Recycle Bin |
+| `Shift+Delete` | Delete permanently (asks first) |
+| `F2` | Rename in place |
+| `Enter` | Open file / enter folder |
+| `Space` | Quick Look |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
-| `Shift+A` | Bulk create |
+| `Ctrl+Shift+N` | New folder |
+| `Alt+F5` | Pack selected files into an archive |
 
 ## Navigation
 
 | Keys | Action |
 |---|---|
-| `h` / `Backspace` | Leave directory |
-| `l` / `Enter` | Enter directory / open |
-| `j` / `k`, `↑` / `↓` | Move selection (tree-aware) |
-| `Alt+←` / `Alt+→` or `u` / `i` | History back / forward |
-| `g` | Go-to path |
-| `z` | zoxide jump |
-| `Ctrl+Shift+O` | Spotter quick-locate |
-| `Shift+R` | Refresh |
+| `↑` / `↓` | Move selection |
+| `←` / `→` | Collapse / expand in a file-tree pane |
+| `Backspace` / `Alt+↑` | Parent folder |
+| `Alt+←` / `Alt+→` | History back / forward |
+| `Ctrl+L` | Edit the path bar |
+| `F5` | Refresh |
 
 ## Tabs, panes & overlays
 
 | Keys | Action |
 |---|---|
-| `Ctrl+T` / `t` | New tab |
-| `Ctrl+W` / `q` | Close tab / pane |
-| `1`–`9` | Switch to tab N |
-| `{` / `}` or `Ctrl+Shift+PgUp/PgDn` | Move tab |
-| `Ctrl+P` | Command palette |
-| `Ctrl+Shift+T` | Task queue overlay |
-| `Ctrl+Shift+P` | Quick Look |
+| `Ctrl+K` / `Ctrl+P` | Command palette |
+| `Ctrl+T` | New workspace tab |
+| `Tab` | Switch to the next pane |
+| `Ctrl+B` | Toggle the Quick Access sidebar |
+| `?` | Shortcut overlay |
 | `Esc` | Close overlay / cancel |
 
-## Search & find
+## Search & filter
 
 | Keys | Action |
 |---|---|
-| `Ctrl+F` | Name-search popup (index-backed) |
-| `/` or `Ctrl+G` | Find in list |
-| `?` | Find backwards |
-| `n` / `N`, `F3` / `Shift+F3` | Next / previous match |
-| `f` | Filter list |
+| `Ctrl+F` | Search window (names, content, duplicates) |
+| `Alt+F7` | Search in the bottom dock |
+| `/` | Open the pane's filter box |
+| `Ctrl+G` | Toggle the pane's filter box |
 
-## Copy helpers
+## Command palette entries
 
-| Keys | Action |
-|---|---|
-| `Ctrl+Shift+C` | Copy full path |
-| `Ctrl+Shift+Alt+C` | Copy parent path |
-| `Ctrl+Shift+N` | Copy file name |
-| `Ctrl+Shift+U` | Copy `file://` URL |
+`Ctrl+K` reaches actions that have no dedicated key, for example:
 
-## Misc
-
-| Keys | Action |
-|---|---|
-| `;` | Shell command prompt |
-| `:` | Shell command (blocking, captures output) |
-| `.` | Toggle hidden files |
-| `s` | Sort menu |
-| `_` | Relative symlink |
-| `Ctrl+Shift+E` | Extract archive |
-| `Ctrl+Shift+B` | Empty recycle bin |
-| `Ctrl+Shift+R` | Reload yazi config |
-| `Shift+Esc` | Toggle zoom |
-| `[` / `]` | Preview page prev/next |
-
-## Tree view
-
-In a tree-mode pane, `h` collapses (or jumps to the parent row), `l`/`Enter`
-expands, and `j`/`k` walk visible rows — the same keys as list mode.
+- **Peer Transfer (tailcat)...** — opens the Remote dialog on the Peer
+  Transfer tab ([Remote & peer transfer](remote.md)).
+- **Connect Remote SFTP...**
+- **Pane: Files**, **Pane: Task Manager**, **Pane: Disk Scanner** — switch
+  the active pane's mode ([System tools](system-tools.md)).
+- **Add Pane Right / Below**, **Equalize All Panes**, **Swap Panes**.
+- **Toggle Preview Inspector**, **Toggle Bottom Task Dock**.
+- **Open System Recycle Bin**, **Open Bulk Rename**,
+  **Open OwlCommander Settings**.
