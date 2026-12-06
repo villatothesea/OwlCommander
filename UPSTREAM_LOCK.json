@@ -47,7 +47,7 @@
                                "gpui_windows":  "package gpui-pre-windows, versions 0.3.5 (root workspace, unpatched) + 0.3.6 (vendor/gpui-component workspace; patched path copy at vendor/gpui-component/vendor-patches/gpui-pre-windows 鈥?virtual-file IDropTarget, decision 0056)"
                            },
     "integrity":  {
-                      "cargo_lock_sha256":  "4235ba56efde9bcf9b00bbe4037e90fdcabe5bd58fc2aa5d530f1732e260a772",
+                      "cargo_lock_sha256":  "0f842b6a0ad173e89b996af6a52157fde09a3a083e170781cec163313af0a2ef",
                       "cargo_vendor_manifest_sha256":  "a8a87cb9ea8a20d106c761a289df72cac7e5324dad3aa015cc185b4ac48e1f1a"
                   }
 }

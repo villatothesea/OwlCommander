@@ -1,6 +1,8 @@
 //! Desktop remote providers (ADR 0052 → 0063).
 //!
-//! * **SFTP** — Windows OpenSSH `sftp` / `scp` in batch mode (no SSH exec).
+//! * **SFTP** — Windows OpenSSH `%SystemRoot%\System32\OpenSSH\sftp.exe` in
+//!   batch mode (no SSH exec, never `scp`, never a PATH lookup: a Git/MSYS
+//!   `scp`/`sftp` on PATH breaks tailcat forwards, ADR 0063 addendum).
 //! * **FTP / FTPS / FTPES / WebDAV(S)** — always `%SystemRoot%\System32\curl.exe`
 //!   driven entirely through a per-invocation temporary `-K` config file that
 //!   holds the URL, credentials and request options. The file is removed by an
@@ -9,6 +11,10 @@
 //! * **SMB** — `WNetAddConnection2W` (the API behind `net use`) binds the share
 //!   for this logon session; the pane then browses the UNC path through the
 //!   ordinary local provider.
+//!
+//! * **OwlPeer** (`owlpeer://<hostId>/…`, ADR 0079) — paired OwlCommander
+//!   hosts over the in-process E2EE channel in [`crate::owlpeer`]; no
+//!   subprocess at all.
 //!
 //! Passwords live only in the in-process [`session_password`] store.
 #![allow(unsafe_code)]
@@ -39,10 +45,11 @@ pub enum RemoteScheme {
     WebDav,
     WebDavS,
     Smb,
+    OwlPeer,
 }
 
 impl RemoteScheme {
-    pub const ALL: [RemoteScheme; 7] = [
+    pub const ALL: [RemoteScheme; 8] = [
         RemoteScheme::Sftp,
         RemoteScheme::Ftp,
         RemoteScheme::Ftps,
@@ -50,6 +57,7 @@ impl RemoteScheme {
         RemoteScheme::WebDav,
         RemoteScheme::WebDavS,
         RemoteScheme::Smb,
+        RemoteScheme::OwlPeer,
     ];
 
     pub fn name(self) -> &'static str {
@@ -61,6 +69,7 @@ impl RemoteScheme {
             RemoteScheme::WebDav => "webdav",
             RemoteScheme::WebDavS => "webdavs",
             RemoteScheme::Smb => "smb",
+            RemoteScheme::OwlPeer => "owlpeer",
         }
     }
 
@@ -72,6 +81,7 @@ impl RemoteScheme {
             RemoteScheme::WebDav => 80,
             RemoteScheme::WebDavS => 443,
             RemoteScheme::Smb => 445,
+            RemoteScheme::OwlPeer => crate::owlpeer::DEFAULT_PORT,
         }
     }
 
@@ -85,6 +95,7 @@ impl RemoteScheme {
             "webdav" | "dav" => Some(RemoteScheme::WebDav),
             "webdavs" | "davs" => Some(RemoteScheme::WebDavS),
             "smb" | "cifs" => Some(RemoteScheme::Smb),
+            "owlpeer" => Some(RemoteScheme::OwlPeer),
             _ => None,
         }
     }
@@ -385,6 +396,24 @@ pub fn session_password(t: &RemoteTarget) -> Option<String> {
 // curl transport (-K temp config)
 // ---------------------------------------------------------------------------
 
+/// `%SystemRoot%\System32\OpenSSH\<name>.exe` (Windows OpenSSH Client) —
+/// never a PATH lookup, so an MSYS/Git build on PATH is never used.
+pub fn openssh_exe(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join("System32")
+        .join("OpenSSH")
+        .join(format!("{name}.exe"))
+}
+
+/// Connect budget for an SSH target. A loopback target is a tailcat
+/// forward: its first dial crosses DERP and measured 13–21 s cold, so it
+/// gets 30 s; real servers keep the short budget.
+fn ssh_connect_timeout_secs(loopback: bool) -> u32 {
+    if loopback { 30 } else { 6 }
+}
+
 /// `%SystemRoot%\System32\curl.exe` — never a PATH lookup.
 pub fn curl_exe() -> PathBuf {
     let root = std::env::var_os("SystemRoot")
@@ -527,6 +556,8 @@ pub fn curl_url(t: &RemoteTarget, trailing_slash: bool) -> String {
         RemoteScheme::WebDavS => "https",
         RemoteScheme::Sftp => "sftp",
         RemoteScheme::Smb => "smb",
+        // Never sent to curl; kept for a total match.
+        RemoteScheme::OwlPeer => "owlpeer",
     };
     let mut path = percent_encode_path(&t.path);
     if trailing_slash && !path.ends_with('/') {
@@ -897,6 +928,7 @@ fn build_listing(target: &RemoteTarget, items: Vec<RemoteItem>) -> ListDirResult
         RemoteScheme::Ftp | RemoteScheme::Ftps | RemoteScheme::Ftpes => "FTP",
         RemoteScheme::WebDav | RemoteScheme::WebDavS => "WebDAV",
         RemoteScheme::Smb => "SMB",
+        RemoteScheme::OwlPeer => "OwlPeer",
     };
     ListDirResult {
         path: format_remote_url(target),
@@ -919,7 +951,10 @@ fn ssh_common_opts(t: &RemoteTarget) -> Vec<String> {
         "-o".into(),
         "BatchMode=yes".into(),
         "-o".into(),
-        "ConnectTimeout=6".into(),
+        format!(
+            "ConnectTimeout={}",
+            ssh_connect_timeout_secs(t.is_loopback())
+        ),
     ];
     if t.is_loopback() {
         // tailcat forwards use a fresh random port + ephemeral host key.
@@ -928,6 +963,11 @@ fn ssh_common_opts(t: &RemoteTarget) -> Vec<String> {
             "StrictHostKeyChecking=no".into(),
             "-o".into(),
             "UserKnownHostsFile=NUL".into(),
+            // A peer that vanished mid-session ends it after ~60 s.
+            "-o".into(),
+            "ServerAliveInterval=15".into(),
+            "-o".into(),
+            "ServerAliveCountMax=4".into(),
         ]);
     } else {
         args.extend(["-o".into(), "StrictHostKeyChecking=accept-new".into()]);
@@ -954,7 +994,15 @@ fn shell_quote_sftp(path: &str) -> String {
 }
 
 fn sftp_batch(t: &RemoteTarget, commands: &[String], what: &str) -> Result<String> {
-    let mut child = Command::new("sftp")
+    let exe = openssh_exe("sftp");
+    if !exe.is_file() {
+        bail!(
+            "Windows OpenSSH Client is not installed ({} not found). \
+             Add it in Settings → System → Optional features.",
+            exe.display()
+        );
+    }
+    let mut child = Command::new(&exe)
         .args(sftp_base_args(t))
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
@@ -968,12 +1016,91 @@ fn sftp_batch(t: &RemoteTarget, commands: &[String], what: &str) -> Result<Strin
         }
         let _ = writeln!(stdin, "bye");
     }
-    let out = child.wait_with_output()?;
+    let out = match wait_with_stall_watchdog(child, SFTP_STALL_TIMEOUT)? {
+        Waited::Done(out) => out,
+        Waited::Stalled(secs) => bail!(
+            "SFTP {what} stalled: no data moved for {secs} s, so it was stopped.              Over a tailcat relay the link may be too slow, or the peer stopped              answering (a read-only share also refuses uploads)."
+        ),
+    };
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         bail!("SFTP {what} failed: {}", crate::tailcat::redact(&err));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// No-progress limit for one `sftp` batch. Longer than the 30 s tailcat
+/// connect budget and the ~20 s mid-transfer stall seen over DERP, so only
+/// a transfer that has really stopped is aborted instead of hanging forever.
+const SFTP_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+enum Waited {
+    Done(std::process::Output),
+    /// Killed after this many seconds without I/O.
+    Stalled(u64),
+}
+
+/// Total bytes a process has read + written + other I/O (files and pipes).
+#[allow(unsafe_code)]
+fn process_io_bytes(child: &std::process::Child) -> Option<u64> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Threading::{GetProcessIoCounters, IO_COUNTERS};
+    let mut c = IO_COUNTERS::default();
+    // SAFETY: the handle is owned by `child` and valid for the call.
+    unsafe { GetProcessIoCounters(HANDLE(child.as_raw_handle()), &mut c) }.ok()?;
+    Some(
+        c.ReadTransferCount
+            .wrapping_add(c.WriteTransferCount)
+            .wrapping_add(c.OtherTransferCount),
+    )
+}
+
+/// `wait_with_output` with a watchdog: `sftp` moves every byte through its
+/// own pipes to `ssh` and to the local file, so when its I/O counters stop
+/// changing for `stall` the transfer is stuck; the process is killed.
+fn wait_with_stall_watchdog(
+    mut child: std::process::Child,
+    stall: std::time::Duration,
+) -> Result<Waited> {
+    use std::io::Read as _;
+    use std::time::Instant;
+    let drain = |r: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out_t = drain(child.stdout.take().map(|r| Box::new(r) as _));
+    let err_t = drain(child.stderr.take().map(|r| Box::new(r) as _));
+    let mut last_io = process_io_bytes(&child);
+    let mut last_change = Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
+        }
+        let io = process_io_bytes(&child);
+        if io != last_io {
+            last_io = io;
+            last_change = Instant::now();
+        } else if last_change.elapsed() >= stall {
+            let _ = child.kill();
+            let _ = child.wait();
+            // Not joined: a grandchild (`ssh`) may hold the pipes a moment
+            // longer; the readers end on their own when it exits.
+            drop((out_t, err_t));
+            return Ok(Waited::Stalled(stall.as_secs().max(1)));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250).min(stall));
+    };
+    Ok(Waited::Done(std::process::Output {
+        status,
+        stdout: out_t.join().unwrap_or_default(),
+        stderr: err_t.join().unwrap_or_default(),
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1158,6 +1285,7 @@ fn list_items(t: &RemoteTarget, password: Option<&str>) -> Result<Vec<RemoteItem
         }
         s if s.is_ftp_family() => ftp_list(t, password),
         s if s.is_webdav() => dav_list(t, password),
+        RemoteScheme::OwlPeer => crate::owlpeer::vfs_list(&format_remote_url(t)),
         _ => bail!("SMB is browsed through UNC paths"),
     }
 }
@@ -1182,6 +1310,7 @@ pub fn test_connection(t: &RemoteTarget, password: Option<&str>) -> Result<Strin
                 .count();
             Ok(format!("Connected to {unc} ({n} items)"))
         }
+        RemoteScheme::OwlPeer => crate::owlpeer::vfs_test(&format_remote_url(t)),
         _ => {
             let n = list_items(t, password)?.len();
             Ok(format!(
@@ -1201,22 +1330,20 @@ pub fn list_remote_dir(raw_url: &str, key_path: Option<String>) -> Result<ListDi
 
 pub fn download_file(raw_url: &str, local_dest: &Path, key_path: Option<String>) -> Result<()> {
     let t = parse_vfs_target(raw_url, key_path)?;
+    if t.scheme == RemoteScheme::OwlPeer {
+        return crate::owlpeer::vfs_download(raw_url, local_dest, None);
+    }
     if t.scheme == RemoteScheme::Sftp {
-        let mut args = ssh_common_opts(&t);
-        args.push(format!("{}@{}:{}", t.user, t.host, t.path));
-        args.push(local_dest.to_string_lossy().into_owned());
-        let out = Command::new("scp")
-            .args(&args)
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .output()
-            .context("Failed to spawn OpenSSH 'scp'")?;
-        if !out.status.success() {
-            bail!(
-                "SFTP download failed: {}",
-                crate::tailcat::redact(String::from_utf8_lossy(&out.stderr).trim())
-            );
-        }
+        // `sftp get`, not `scp`: one transport for every SFTP operation.
+        sftp_batch(
+            &t,
+            &[format!(
+                "get {} {}",
+                shell_quote_sftp(&t.path),
+                sftp_local_arg(local_dest)
+            )],
+            "download",
+        )?;
         return Ok(());
     }
     let mut c = base_curl_config(&t, &curl_url(&t, false), None)?;
@@ -1233,6 +1360,8 @@ pub fn delete_remote(raw_url: &str, key_path: Option<String>) -> Result<()> {
             sftp_batch(&t, &[format!("-rm {q}"), format!("-rmdir {q}")], "delete")?;
             Ok(())
         }
+        // Permanent, recursive (the pane already confirmed "no undo").
+        RemoteScheme::OwlPeer => crate::owlpeer::vfs_delete(raw_url, true),
         s if s.is_ftp_family() => {
             let rel = ftp_rel(&t.path);
             if rel.is_empty() {
@@ -1262,6 +1391,7 @@ pub fn rename_remote(src_url: &str, dst_url: &str, key_path: Option<String>) -> 
         bail!("Remote rename must stay on the same server");
     }
     match src.scheme {
+        RemoteScheme::OwlPeer => crate::owlpeer::vfs_rename(src_url, dst_url),
         RemoteScheme::Sftp => {
             sftp_batch(
                 &src,
@@ -1294,6 +1424,173 @@ pub fn rename_remote(src_url: &str, dst_url: &str, key_path: Option<String>) -> 
     }
 }
 
+// ---------------------------------------------------------------------------
+// Transfer primitives (ADR 0077): used only by `remote_transfer`, through the
+// dispatcher's remote executor.
+// ---------------------------------------------------------------------------
+
+/// Children of a remote directory (no `.` / `..`).
+pub(crate) fn list_remote_items(raw_url: &str) -> Result<Vec<RemoteItem>> {
+    let t = parse_vfs_target(raw_url, None)?;
+    list_items(&t, None)
+}
+
+/// Local path as OpenSSH `sftp` batch mode reads it: forward slashes, quoted.
+fn sftp_local_arg(local: &Path) -> String {
+    shell_quote_sftp(&local.to_string_lossy().replace('\\', "/"))
+}
+
+/// Upload one local file to `raw_url` (the file's full remote URL).
+pub(crate) fn upload_file(local: &Path, raw_url: &str) -> Result<()> {
+    let t = parse_vfs_target(raw_url, None)?;
+    if !local.is_file() {
+        bail!("Not a file: {}", local.display());
+    }
+    match t.scheme {
+        RemoteScheme::Sftp => {
+            sftp_batch(
+                &t,
+                &[format!(
+                    "put {} {}",
+                    sftp_local_arg(local),
+                    shell_quote_sftp(&t.path)
+                )],
+                "upload",
+            )?;
+            Ok(())
+        }
+        s if s.is_ftp_family() || s.is_webdav() => {
+            let mut c = base_curl_config(&t, &curl_url(&t, false), None)?;
+            c.opt("upload-file", &local.to_string_lossy())?;
+            c.opt("max-time", "0")?;
+            if s.is_ftp_family() {
+                c.flag("ftp-create-dirs");
+            }
+            run_curl(&c)
+                .map_err(|e| anyhow!(crate::tailcat::redact(&e.to_string())))
+                .context("Remote upload failed")?;
+            Ok(())
+        }
+        RemoteScheme::OwlPeer => crate::owlpeer::vfs_upload(local, raw_url, None),
+        _ => bail!("SMB is written through UNC paths"),
+    }
+}
+
+/// Create one remote directory; an existing directory is not an error.
+pub(crate) fn make_remote_dir(raw_url: &str) -> Result<()> {
+    let t = parse_vfs_target(raw_url, None)?;
+    let attempt = match t.scheme {
+        RemoteScheme::Sftp => sftp_batch(
+            &t,
+            &[format!("-mkdir {}", shell_quote_sftp(&t.path))],
+            "mkdir",
+        )
+        .map(|_| ()),
+        s if s.is_ftp_family() => ftp_quote(&t, &[format!("MKD {}", ftp_rel(&t.path))], None),
+        s if s.is_webdav() => {
+            let mut c = base_curl_config(&t, &curl_url(&t, true), None)?;
+            c.opt("request", "MKCOL")?;
+            run_curl(&c).map(|_| ())
+        }
+        // Idempotent on the host (an existing folder is not an error).
+        RemoteScheme::OwlPeer => return crate::owlpeer::vfs_mkdir(raw_url),
+        _ => bail!("SMB is written through UNC paths"),
+    };
+    if attempt.is_ok() {
+        return Ok(());
+    }
+    // Already there? Look it up in the parent listing.
+    let leaf = t
+        .path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
+    let parent = remote_parent_url(raw_url)?;
+    let exists = list_remote_items(&parent)?
+        .into_iter()
+        .any(|i| i.is_dir && i.name == leaf);
+    if exists {
+        Ok(())
+    } else {
+        attempt.context("Remote mkdir failed")
+    }
+}
+
+/// Delete one remote file (`dir = false`) or one empty remote directory.
+pub(crate) fn delete_remote_entry(raw_url: &str, dir: bool) -> Result<()> {
+    let t = parse_vfs_target(raw_url, None)?;
+    if t.path.trim_matches('/').is_empty() {
+        bail!("Refusing to delete the remote root");
+    }
+    match t.scheme {
+        RemoteScheme::Sftp => {
+            let q = shell_quote_sftp(&t.path);
+            let cmd = if dir {
+                format!("rmdir {q}")
+            } else {
+                format!("rm {q}")
+            };
+            sftp_batch(&t, &[cmd], "delete")?;
+            Ok(())
+        }
+        s if s.is_ftp_family() => {
+            let verb = if dir { "RMD" } else { "DELE" };
+            ftp_quote(&t, &[format!("{verb} {}", ftp_rel(&t.path))], None)
+                .context("FTP delete failed")
+        }
+        RemoteScheme::OwlPeer => crate::owlpeer::vfs_delete(raw_url, false),
+        _ => {
+            let mut c = base_curl_config(&t, &curl_url(&t, dir), None)?;
+            c.opt("request", "DELETE")?;
+            run_curl(&c).context("WebDAV delete failed")?;
+            Ok(())
+        }
+    }
+}
+
+/// `scheme://user@host:port/dir/name` for a child of a remote directory URL.
+pub fn remote_child_url(dir_url: &str, name: &str) -> Result<String> {
+    let t = parse_remote_url(dir_url)?;
+    let base = t.path.trim_end_matches('/');
+    Ok(format_remote_url(&t.with_path(format!("{base}/{name}"))))
+}
+
+/// Parent directory URL of a remote item (the root's parent is the root).
+pub fn remote_parent_url(raw_url: &str) -> Result<String> {
+    let t = parse_remote_url(raw_url)?;
+    let trimmed = t.path.trim_end_matches('/');
+    let parent = match trimmed.rsplit_once('/') {
+        Some((p, _)) if !p.is_empty() => p.to_string(),
+        _ => "/".to_string(),
+    };
+    Ok(format_remote_url(&t.with_path(parent)))
+}
+
+/// Leaf name of a remote item URL (`""` for the root).
+pub fn remote_leaf(raw_url: &str) -> Result<String> {
+    let t = parse_remote_url(raw_url)?;
+    Ok(t.path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_string())
+}
+
+/// Same scheme, host, port and user: a server-side rename can move between them.
+pub fn same_remote_server(a: &str, b: &str) -> bool {
+    match (parse_remote_url(a), parse_remote_url(b)) {
+        (Ok(x), Ok(y)) => {
+            x.scheme == y.scheme
+                && x.host.eq_ignore_ascii_case(&y.host)
+                && x.port == y.port
+                && x.user == y.user
+        }
+        _ => false,
+    }
+}
+
 /// Parent URL + new leaf for a rename (`…/dir/old` → `…/dir/new`).
 pub fn sibling_url(source: &str, new_name: &str) -> Result<String> {
     let t = parse_remote_url(source)?;
@@ -1323,6 +1620,29 @@ mod tests {
         assert_eq!(RemoteScheme::Ftpes.default_port(), 21);
         assert_eq!(RemoteScheme::WebDavS.default_port(), 443);
         assert_eq!(RemoteScheme::Smb.default_port(), 445);
+        assert!(!RemoteScheme::OwlPeer.uses_curl());
+    }
+
+    #[test]
+    fn owlpeer_urls_parse_and_navigate() {
+        let u = "owlpeer://owl_Zmh6rfhivXdsj8GL/D:/Work/a b.txt";
+        assert!(is_remote_url(u));
+        let t = parse_remote_url(u).unwrap();
+        assert_eq!(t.scheme, RemoteScheme::OwlPeer);
+        assert_eq!(t.host, "owl_Zmh6rfhivXdsj8GL");
+        assert_eq!(t.user, "");
+        assert_eq!(t.path, "/D:/Work/a b.txt");
+        assert_eq!(format_remote_url(&t), u);
+        assert_eq!(
+            remote_parent_url(u).unwrap(),
+            "owlpeer://owl_Zmh6rfhivXdsj8GL/D:/Work"
+        );
+        assert_eq!(
+            remote_child_url("owlpeer://owl_Zmh6rfhivXdsj8GL/", "C:").unwrap(),
+            "owlpeer://owl_Zmh6rfhivXdsj8GL/C:"
+        );
+        assert!(same_remote_server(u, "owlpeer://owl_Zmh6rfhivXdsj8GL/C:"));
+        assert!(!same_remote_server(u, "owlpeer://owl_AAAAAAAAAAAAAAAA/C:"));
     }
 
     #[test]
@@ -1496,6 +1816,63 @@ type=file;size=4096;modify=20240116110500; notes 2024.md\r\n";
                 .text()
                 .contains("user")
         );
+    }
+
+    #[test]
+    fn stalled_child_is_killed_and_a_progressing_one_is_not() {
+        let spawn = |script: &str| {
+            Command::new("cmd.exe")
+                .args(["/d", "/c", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let t0 = std::time::Instant::now();
+        // Waits ~5 s without any I/O of its own: stopped after ~1.5 s.
+        let stuck = spawn("ping -n 6 127.0.0.1 >nul");
+        assert!(matches!(
+            wait_with_stall_watchdog(stuck, std::time::Duration::from_millis(1500)).unwrap(),
+            Waited::Stalled(_)
+        ));
+        assert!(t0.elapsed() < std::time::Duration::from_secs(8));
+        // Writes every ~1 s for ~3 s: never idle for 2.5 s, finishes normally.
+        let busy = spawn(
+            "echo a& ping -n 2 127.0.0.1 >nul& echo b& ping -n 2 127.0.0.1 >nul& echo c& ping -n 2 127.0.0.1 >nul& echo done",
+        );
+        match wait_with_stall_watchdog(busy, std::time::Duration::from_millis(2500)).unwrap() {
+            Waited::Done(out) => {
+                assert!(out.status.success());
+                assert!(String::from_utf8_lossy(&out.stdout).contains("done"));
+            }
+            Waited::Stalled(_) => panic!("a progressing child was killed"),
+        }
+    }
+
+    #[test]
+    fn sftp_runs_from_system32_openssh_with_a_tailcat_dial_budget() {
+        // Never a PATH lookup (a Git/MSYS sftp/scp on PATH breaks tailcat).
+        assert!(openssh_exe("sftp").ends_with(r"System32\OpenSSH\sftp.exe"));
+        let tailcat = parse_vfs_target("sftp://tailcat@127.0.0.1:50123/", None).unwrap();
+        let server = parse_vfs_target("sftp://bob@files.example.com/srv", None).unwrap();
+        let opts = |t: &RemoteTarget| ssh_common_opts(t).join(" ");
+        assert!(
+            opts(&tailcat).contains("ConnectTimeout=30"),
+            "{}",
+            opts(&tailcat)
+        );
+        assert!(
+            opts(&server).contains("ConnectTimeout=6"),
+            "{}",
+            opts(&server)
+        );
+        assert!(opts(&tailcat).contains("ServerAliveInterval=15"));
+        // No code path spawns scp.
+        let src = include_str!("remote.rs");
+        let needle = ["Command::new(", "\"scp\")"].concat();
+        assert!(!src.contains(&needle));
     }
 
     #[test]

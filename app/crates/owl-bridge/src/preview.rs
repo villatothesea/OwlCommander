@@ -3,28 +3,144 @@
 
 use crate::archive;
 use crate::fs_provider::{format_bytes, normalize_local_path};
+use crate::image_preview::{
+    self, ImageFormat, MAX_ARCHIVE_IMAGE_BYTES, MAX_DECODE_SOURCE_BYTES, MAX_INLINE_IMAGE_BYTES,
+    PREVIEW_MAX_EDGE, Thumbnail,
+};
 use crate::protocol::PreviewResult;
 use crate::remote;
 use anyhow::{Context as _, Result};
-use base64::Engine as _;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-const MAX_IMAGE_DATA_URI_BYTES: u64 = 6 * 1024 * 1024;
 const HEX_PREVIEW_BYTES: usize = 512;
 
-fn is_image_ext(ext: &str) -> Option<&'static str> {
-    match ext {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "bmp" => Some("image/bmp"),
-        "ico" => Some("image/x-icon"),
-        "svg" => Some("image/svg+xml"),
-        _ => None,
+fn ext_of(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+/// Where the bytes of an image come from: a local file (decoded in place by
+/// WIC, never fully buffered when large) or an in-memory archive entry.
+enum ImageSource<'a> {
+    File(&'a Path),
+    Bytes(&'a [u8]),
+}
+
+fn image_dims_label(ext: &str, w: u32, h: u32) -> String {
+    format!("{w} × {h} px · {}", ext.to_ascii_uppercase())
+}
+
+/// Build an image preview: inline small native images verbatim; downsample
+/// large or non-native ones through WIC; otherwise explain why there is none.
+fn build_image_preview(
+    display_path: &str,
+    ext: &str,
+    format: ImageFormat,
+    source: ImageSource<'_>,
+    total_bytes: u64,
+) -> PreviewResult {
+    let head: Vec<u8> = match &source {
+        ImageSource::File(p) => {
+            let mut head = vec![0u8; 64.min(total_bytes as usize)];
+            if let Ok(mut f) = File::open(p) {
+                let _ = f.read_exact(&mut head);
+            }
+            head
+        }
+        ImageSource::Bytes(b) => b[..b.len().min(64)].to_vec(),
+    };
+    let fallback_dims = png_dims(&head)
+        .map(|(w, h)| image_dims_label(ext, w, h))
+        .unwrap_or_else(|| {
+            format!(
+                "{} · {}",
+                ext.to_ascii_uppercase(),
+                format_bytes(total_bytes)
+            )
+        });
+
+    let mut result = PreviewResult {
+        path: display_path.to_string(),
+        kind: "image".into(),
+        lines: None,
+        full_text: None,
+        truncated: false,
+        total_bytes,
+        image_src: None,
+        dims: Some(fallback_dims),
+        archive_entries: None,
+        message: None,
+    };
+
+    let inline_mime = match format {
+        ImageFormat::Native(mime) => Some(mime),
+        ImageFormat::Svg => Some("image/svg+xml"),
+        ImageFormat::WicOnly => None,
+    };
+    if let Some(mime) = inline_mime
+        && total_bytes <= MAX_INLINE_IMAGE_BYTES
+    {
+        let raw = match &source {
+            ImageSource::File(p) => fs::read(p).ok(),
+            ImageSource::Bytes(b) => Some(b.to_vec()),
+        };
+        if let Some(raw) = raw {
+            result.image_src = Some(image_preview::inline_data_uri(mime, &raw));
+            return result;
+        }
     }
+
+    if format == ImageFormat::Svg {
+        result.truncated = true;
+        result.message = Some(format!(
+            "SVG exceeds the {} inline preview cap",
+            format_bytes(MAX_INLINE_IMAGE_BYTES)
+        ));
+        return result;
+    }
+    if total_bytes > MAX_DECODE_SOURCE_BYTES {
+        result.truncated = true;
+        result.message = Some(format!(
+            "Image is larger than the {} decode limit",
+            format_bytes(MAX_DECODE_SOURCE_BYTES)
+        ));
+        return result;
+    }
+
+    let decoded: Result<Thumbnail> = match source {
+        ImageSource::File(p) => image_preview::thumbnail_from_file(p, PREVIEW_MAX_EDGE),
+        ImageSource::Bytes(b) => image_preview::thumbnail_from_bytes(b, PREVIEW_MAX_EDGE),
+    };
+    match decoded {
+        Ok(t) => {
+            result.dims = Some(image_dims_label(ext, t.src_width, t.src_height));
+            let reason = if inline_mime.is_some() {
+                format!(
+                    "Image exceeds the {} inline preview cap",
+                    format_bytes(MAX_INLINE_IMAGE_BYTES)
+                )
+            } else {
+                format!("{} decoded by Windows", ext.to_ascii_uppercase())
+            };
+            result.truncated = (t.width, t.height) != (t.src_width, t.src_height);
+            result.message = if result.truncated || inline_mime.is_some() {
+                Some(image_preview::downscale_message(&t, &reason))
+            } else {
+                None
+            };
+            result.image_src = Some(t.data_uri);
+        }
+        Err(err) => {
+            result.truncated = true;
+            result.message = Some(format!("No preview: {err:#}"));
+        }
+    }
+    result
 }
 
 fn png_dims(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -79,6 +195,39 @@ pub fn read_preview(
     let max_bytes = limit_kb.clamp(16, 2048) * 1024;
 
     if raw_path.starts_with("archive://") {
+        let inner_ext = ext_of(raw_path);
+        if let Some(format) = image_preview::classify_image_ext(&inner_ext) {
+            let (bytes, total) =
+                archive::read_archive_entry_bytes(raw_path, MAX_ARCHIVE_IMAGE_BYTES)?;
+            if (bytes.len() as u64) < total {
+                return Ok(PreviewResult {
+                    path: raw_path.to_string(),
+                    kind: "image".into(),
+                    lines: None,
+                    full_text: None,
+                    truncated: true,
+                    total_bytes: total,
+                    image_src: None,
+                    dims: Some(format!(
+                        "{} · {}",
+                        inner_ext.to_ascii_uppercase(),
+                        format_bytes(total)
+                    )),
+                    archive_entries: None,
+                    message: Some(format!(
+                        "Archive image exceeds the {} in-memory preview limit",
+                        format_bytes(MAX_ARCHIVE_IMAGE_BYTES as u64)
+                    )),
+                });
+            }
+            return Ok(build_image_preview(
+                raw_path,
+                &inner_ext,
+                format,
+                ImageSource::Bytes(&bytes),
+                total,
+            ));
+        }
         let (bytes, total) = archive::read_archive_entry_bytes(raw_path, max_bytes)?;
         return Ok(build_bytes_preview(
             raw_path,
@@ -90,11 +239,15 @@ pub fn read_preview(
 
     if remote::is_remote_url(raw_path) {
         let tmp = std::env::temp_dir().join(format!(
-            "owl-remote-preview-{}.tmp",
+            "owl-remote-preview-{}.{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())
-                .unwrap_or(0)
+                .unwrap_or(0),
+            match ext_of(raw_path) {
+                e if e.is_empty() => "tmp".to_string(),
+                e => e,
+            }
         ));
         remote::download_file(raw_path, &tmp, None)?;
         let res = read_local_preview(&tmp, raw_path, max_bytes, include_full_text);
@@ -158,46 +311,14 @@ fn read_local_preview(
         });
     }
 
-    if let Some(mime) = is_image_ext(&ext) {
-        let mut head = vec![0u8; 64.min(total_bytes as usize)];
-        if let Ok(mut f) = File::open(path) {
-            let _ = f.read_exact(&mut head);
-        }
-        let dims = png_dims(&head)
-            .map(|(w, h)| format!("{w} × {h} px · {}", ext.to_ascii_uppercase()))
-            .or_else(|| {
-                Some(format!(
-                    "{} · {}",
-                    ext.to_ascii_uppercase(),
-                    format_bytes(total_bytes)
-                ))
-            });
-
-        let image_src = if total_bytes <= MAX_IMAGE_DATA_URI_BYTES {
-            fs::read(path).ok().map(|raw| {
-                let b64 = base64::engine::general_purpose::STANDARD.encode(raw);
-                format!("data:{mime};base64,{b64}")
-            })
-        } else {
-            None
-        };
-
-        return Ok(PreviewResult {
-            path: display_path.to_string(),
-            kind: "image".into(),
-            lines: None,
-            full_text: None,
-            truncated: image_src.is_none(),
+    if let Some(format) = image_preview::classify_image_ext(&ext) {
+        return Ok(build_image_preview(
+            display_path,
+            &ext,
+            format,
+            ImageSource::File(path),
             total_bytes,
-            image_src,
-            dims,
-            archive_entries: None,
-            message: if total_bytes > MAX_IMAGE_DATA_URI_BYTES {
-                Some("Image exceeds 6 MB inline preview cap".into())
-            } else {
-                None
-            },
-        });
+        ));
     }
 
     let mut f = File::open(path)?;
@@ -259,4 +380,78 @@ pub fn save_text_file(raw_path: &str, content: &str) -> Result<u64> {
     fs::write(&path, content.as_bytes())
         .with_context(|| format!("Failed to save {}", path.display()))?;
     Ok(content.len() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image_preview::tests::write_test_png;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("owl-preview-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn small_png_is_inlined_verbatim_without_message() {
+        let dir = temp_dir("small");
+        let p = dir.join("small.png");
+        fs::write(&p, write_test_png(40, 20, false)).unwrap();
+        let r = read_preview(p.to_str().unwrap(), 256, false).unwrap();
+        assert_eq!(r.kind, "image");
+        assert!(r.image_src.unwrap().starts_with("data:image/png;base64,"));
+        assert_eq!(r.dims.as_deref(), Some("40 × 20 px · PNG"));
+        assert!(r.message.is_none());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn png_over_inline_cap_is_downsampled_with_a_reason() {
+        let dir = temp_dir("large");
+        let p = dir.join("big.png");
+        // Noise defeats deflate, so 2600x1000 RGB lands well above 6 MB.
+        fs::write(&p, write_test_png(2600, 1000, true)).unwrap();
+        assert!(fs::metadata(&p).unwrap().len() > MAX_INLINE_IMAGE_BYTES);
+        let r = read_preview(p.to_str().unwrap(), 256, false).unwrap();
+        assert_eq!(r.kind, "image");
+        let src = r.image_src.expect("large image must still get a preview");
+        assert!(src.starts_with("data:image/jpeg;base64,"));
+        assert!(src.len() < MAX_INLINE_IMAGE_BYTES as usize);
+        assert_eq!(r.dims.as_deref(), Some("2600 × 1000 px · PNG"));
+        let msg = r.message.unwrap();
+        assert!(msg.contains("inline preview cap"), "{msg}");
+        assert!(msg.contains("2048×788"), "{msg}");
+        assert!(r.truncated);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn undecodable_wic_only_format_reports_a_reason_instead_of_hex() {
+        let dir = temp_dir("badtiff");
+        let p = dir.join("broken.tiff");
+        fs::write(&p, b"not really a tiff").unwrap();
+        let r = read_preview(p.to_str().unwrap(), 256, false).unwrap();
+        assert_eq!(r.kind, "image");
+        assert!(r.image_src.is_none());
+        assert!(r.message.unwrap().starts_with("No preview:"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn archive_image_entry_previews_as_an_image() {
+        let dir = temp_dir("archive");
+        let png = dir.join("pic.png");
+        fs::write(&png, write_test_png(32, 16, false)).unwrap();
+        let zip = dir.join("pics.zip");
+        archive::pack_files(std::slice::from_ref(&png), &zip, "zip").unwrap();
+        let url = archive::archive_url(&zip, "pic.png");
+        let r = read_preview(&url, 256, false).unwrap();
+        assert_eq!(r.kind, "image");
+        assert!(r.image_src.unwrap().starts_with("data:image/png;base64,"));
+        assert_eq!(r.dims.as_deref(), Some("32 × 16 px · PNG"));
+        let _ = fs::remove_dir_all(dir);
+    }
 }

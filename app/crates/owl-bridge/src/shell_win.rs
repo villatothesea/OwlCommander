@@ -778,6 +778,60 @@ pub fn show_properties(raw_path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Native "Choose Folder" dialog (`IFileOpenDialog` + `FOS_PICKFOLDERS`),
+/// run on the documented OLE STA broker thread (the COM object never leaves
+/// it). Owned by this process's foreground window when there is one.
+/// Returns an absolute filesystem path, or `None` when the user cancels.
+pub fn pick_folder(initial: Option<String>, title: String) -> Result<Option<String>> {
+    crate::ole_interop::run_on_ole_sta(None, move || pick_folder_sta(initial.as_deref(), &title))?
+}
+
+fn pick_folder_sta(initial: Option<&str>, title: &str) -> Result<Option<String>> {
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{
+        FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+        IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use windows::core::HSTRING;
+    // SAFETY: COM calls on the STA broker thread (OleInitialize'd); every
+    // interface is created, used and released on this thread.
+    unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+            .context("Folder picker unavailable")?;
+        let opts = dlg.GetOptions()?;
+        dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
+        if !title.trim().is_empty() {
+            dlg.SetTitle(&HSTRING::from(title))?;
+        }
+        if let Some(dir) = initial.map(str::trim).filter(|d| Path::new(d).is_dir()) {
+            let path = local_path_string(&normalize_local_path(dir));
+            if let Ok(item) =
+                SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None)
+            {
+                let _ = dlg.SetFolder(&item);
+            }
+        }
+        let fg = GetForegroundWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        let owner = (!fg.is_invalid() && pid == std::process::id()).then_some(fg);
+        if let Err(e) = dlg.Show(owner) {
+            if e.code() == ERROR_CANCELLED.to_hresult() {
+                return Ok(None);
+            }
+            return Err(anyhow::Error::from(e).context("Folder picker failed"));
+        }
+        let item = dlg.GetResult()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = raw.to_string();
+        CoTaskMemFree(Some(raw.0 as *const c_void));
+        let path = path.context("Folder path is not valid Unicode")?;
+        Ok(Some(path))
+    }
+}
+
 pub fn open_with_system_dialog(raw_path: &str) -> Result<()> {
     let path = normalize_local_path(raw_path);
     let arg = format!("shell32.dll,OpenAs_RunDLL {}", local_path_string(&path));

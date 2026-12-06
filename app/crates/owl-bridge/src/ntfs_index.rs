@@ -996,17 +996,14 @@ pub fn index_file_name(root: &str) -> String {
     )
 }
 
-/// `%LOCALAPPDATA%\OwlCommander\search-index-v1`.
+/// `%LOCALAPPDATA%\OwlCommander\search-index-v1` (portable: `Data\search-index-v1`).
 pub fn default_index_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("OWL_SEARCH_INDEX_DIR")
         && !dir.trim().is_empty()
     {
         return PathBuf::from(dir);
     }
-    let base = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    base.join("OwlCommander").join("search-index-v1")
+    crate::data_paths::cache_dir().join("search-index-v1")
 }
 
 // --- Fast-scan builder (non-elevated fallback) -----------------------------

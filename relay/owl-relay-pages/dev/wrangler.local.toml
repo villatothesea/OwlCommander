@@ -1,0 +1,13 @@
+# LOCAL VERIFICATION ONLY — see worker.local.js. Not a deploy config.
+name = "owl-relay-pages-local"
+main = "worker.local.js"
+compatibility_date = "2025-06-01"
+workers_dev = false
+
+[[durable_objects.bindings]]
+name = "RELAY_ROOMS"
+class_name = "RelayRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom"]

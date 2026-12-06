@@ -178,7 +178,15 @@ if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 # .NET's ZipFile writes '/' entry names (PowerShell 5.1's Compress-Archive
 # writes '\') and keeps the top-level "<name>/" folder, like nsh's own zip.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($appDir, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+# Only the portable zip carries portable.flag: it switches the exe to
+# <exe_dir>\Data\ (ADR 0078). The installer keeps the per-user folders.
+$portableFlag = Join-Path $appDir "portable.flag"
+Set-Content -LiteralPath $portableFlag -Value "OwlCommander portable: settings and caches live in Data\ beside the exe." -Encoding ascii
+try {
+	[IO.Compression.ZipFile]::CreateFromDirectory($appDir, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+} finally {
+	Remove-Item -LiteralPath $portableFlag -Force -ErrorAction SilentlyContinue
+}
 $iss = Join-Path $nshOut "$appName.iss"
 if (-not (Test-Path -LiteralPath $iss)) { throw "nsh did not write $iss" }
 $setup = Join-Path $nshOut "$appName-setup.exe"

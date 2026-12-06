@@ -8,7 +8,10 @@
 
 use crate::fs_provider::{format_system_time, local_path_string, normalize_local_path};
 use crate::protocol::ConflictItemDto;
-use crate::{recycle, remote};
+use crate::remote_transfer::{
+    ConflictPolicy, ProgressFn, RealTransport, RemoteTransport, TransferControl, TransferReport,
+};
+use crate::{recycle, remote, remote_transfer};
 use anyhow::{Context as _, Result, bail};
 use std::collections::HashMap;
 use std::fs;
@@ -68,8 +71,28 @@ impl OperationCapabilities for BridgeCapabilities {
 }
 
 /// VFS write executor for non-local providers (`trash://` and remote URLs).
-/// Never calls Windows `IFileOperation`.
-struct BridgeVfsExecutor;
+/// Never calls Windows `IFileOperation`. Copy/Move touching a remote URL run
+/// through the remote transfer executor (ADR 0077).
+struct BridgeVfsExecutor {
+    transport: Mutex<Arc<dyn RemoteTransport>>,
+    /// Policy, cancel flag and progress of the transfer being dispatched.
+    control: Mutex<TransferControl>,
+    last_report: Mutex<Option<TransferReport>>,
+}
+
+impl BridgeVfsExecutor {
+    fn new() -> Self {
+        Self {
+            transport: Mutex::new(Arc::new(RealTransport)),
+            control: Mutex::new(TransferControl::default()),
+            last_report: Mutex::new(None),
+        }
+    }
+
+    fn transport(&self) -> Arc<dyn RemoteTransport> {
+        Arc::clone(&self.transport.lock().unwrap())
+    }
+}
 
 impl VfsOperationExecutor for BridgeVfsExecutor {
     fn execute(&self, plan: &OperationPlan) -> std::result::Result<(), VfsExecutionError> {
@@ -77,6 +100,31 @@ impl VfsOperationExecutor for BridgeVfsExecutor {
             return Err(VfsExecutionError("empty sources".into()));
         };
         let scheme_str = first.as_str();
+        if matches!(plan.kind, OperationKind::Copy | OperationKind::Move) {
+            let dest = plan
+                .destination
+                .as_ref()
+                .ok_or_else(|| VfsExecutionError("transfer requires destination".into()))?;
+            let sources: Vec<String> = plan
+                .sources
+                .iter()
+                .map(|l| l.as_str().to_string())
+                .collect();
+            if remote_transfer::involves_remote(&sources, dest.as_str()) {
+                let ctl = self.control.lock().unwrap().clone();
+                let transport = self.transport();
+                let report = remote_transfer::transfer(
+                    transport.as_ref(),
+                    plan.kind == OperationKind::Move,
+                    &sources,
+                    dest.as_str(),
+                    &ctl,
+                )
+                .map_err(|e| VfsExecutionError(format!("{e:#}")))?;
+                *self.last_report.lock().unwrap() = Some(report);
+                return Ok(());
+            }
+        }
         if scheme_str.starts_with("archive://") {
             return Err(VfsExecutionError(
                 "Archives are read-only; extract files to modify them.".into(),
@@ -157,7 +205,7 @@ impl BridgeDispatcher {
             shell,
             router: Mutex::new(DispatchRouter::new(caps)),
             task_center: Mutex::new(TaskCenter::default()),
-            vfs: BridgeVfsExecutor,
+            vfs: BridgeVfsExecutor::new(),
             undo_stack: Mutex::new(Vec::new()),
             redo_stack: Mutex::new(Vec::new()),
             cancel_flags: Mutex::new(HashMap::new()),
@@ -202,12 +250,26 @@ impl BridgeDispatcher {
         self.redo_stack.lock().unwrap().clear();
     }
 
+    /// Swap the remote transport (tests use an in-memory server).
+    #[cfg(test)]
+    pub(crate) fn set_remote_transport(&self, transport: Arc<dyn RemoteTransport>) {
+        *self.vfs.transport.lock().unwrap() = transport;
+    }
+
     /// Detect destination collisions before dispatching Copy or Move.
     pub fn check_conflicts(
         &self,
         sources: &[String],
         dest_dir: &str,
     ) -> Result<Vec<ConflictItemDto>> {
+        if remote_transfer::involves_remote(sources, dest_dir) {
+            // ADR 0077: list the remote destination / stat local targets.
+            return remote_transfer::find_conflicts(
+                self.vfs.transport().as_ref(),
+                sources,
+                dest_dir,
+            );
+        }
         if dest_dir.contains("://") && !dest_dir.starts_with("file://") {
             return Ok(Vec::new());
         }
@@ -266,8 +328,42 @@ impl BridgeDispatcher {
         dest_dir: &str,
         conflict_policy: &str, // "rename" | "replace" | "skip"
     ) -> Result<(u64, usize)> {
+        self.dispatch_copy_or_move_with_progress(
+            is_move,
+            sources,
+            dest_dir,
+            conflict_policy,
+            None,
+            None,
+        )
+    }
+
+    /// Copy/Move with an optional cancel flag and progress sink. Local plans
+    /// go to the Windows Shell; anything touching a remote URL goes to the
+    /// remote executor (ADR 0077), which honours both. One executor per plan.
+    pub fn dispatch_copy_or_move_with_progress(
+        &self,
+        is_move: bool,
+        sources: &[String],
+        dest_dir: &str,
+        conflict_policy: &str,
+        cancel: Option<Arc<AtomicBool>>,
+        progress: Option<ProgressFn>,
+    ) -> Result<(u64, usize)> {
         if sources.is_empty() {
             bail!("No source items selected");
+        }
+        if remote_transfer::involves_remote(sources, dest_dir) {
+            return self.dispatch_remote_transfer(
+                is_move,
+                sources,
+                dest_dir,
+                TransferControl {
+                    policy: ConflictPolicy::parse(conflict_policy),
+                    cancel,
+                    progress,
+                },
+            );
         }
         let dst_path = normalize_local_path(dest_dir);
         let mut filtered_sources = Vec::new();
@@ -336,6 +432,50 @@ impl BridgeDispatcher {
                 created: created_for_undo,
             });
         }
+        Ok((task_id, count))
+    }
+
+    /// Remote Copy/Move: one plan through the router (→ `YaziVfs`). No undo
+    /// entry: undoing would be another transfer or a non-recoverable delete.
+    fn dispatch_remote_transfer(
+        &self,
+        is_move: bool,
+        sources: &[String],
+        dest_dir: &str,
+        control: TransferControl,
+    ) -> Result<(u64, usize)> {
+        let locations = sources
+            .iter()
+            .map(|s| to_location(s))
+            .collect::<Result<Vec<_>>>()?;
+        let dst_loc = to_location(dest_dir)?;
+        let kind = if is_move {
+            OperationKind::Move
+        } else {
+            OperationKind::Copy
+        };
+        let plan = {
+            let mut router = self.router.lock().unwrap();
+            router
+                .plan(kind, locations, Some(dst_loc))
+                .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
+        };
+        if plan.executor != ExecutorKind::YaziVfs {
+            bail!("Remote transfers must run on the remote executor");
+        }
+        *self.vfs.control.lock().unwrap() = control;
+        *self.vfs.last_report.lock().unwrap() = None;
+        let res = self.execute_plan(plan);
+        *self.vfs.control.lock().unwrap() = TransferControl::default();
+        let task_id = res?;
+        let count = self
+            .vfs
+            .last_report
+            .lock()
+            .unwrap()
+            .take()
+            .map(|r| r.items)
+            .unwrap_or(0);
         Ok((task_id, count))
     }
 
@@ -490,8 +630,22 @@ impl BridgeDispatcher {
             }
             let target = base.join(clean);
             if is_folder {
-                fs::create_dir_all(&target)
-                    .with_context(|| format!("Create folder {}", target.display()))?;
+                // An existing folder is never reported as created: undo would
+                // otherwise delete a folder (and its contents) it never made.
+                if target.exists() {
+                    continue;
+                }
+                if let Some(p) = target.parent() {
+                    fs::create_dir_all(p)?;
+                }
+                match fs::create_dir(&target) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        return Err(e)
+                            .with_context(|| format!("Create folder {}", target.display()));
+                    }
+                }
             } else {
                 if let Some(p) = target.parent() {
                     fs::create_dir_all(p)?;

@@ -561,7 +561,7 @@ fn process_image_path(h: &Owned) -> Option<String> {
 /// `pid -> (creation ticks, cpu ticks)` used for CPU % deltas.
 type ProcTimes = HashMap<u32, (u64, u64)>;
 
-fn snapshot_processes() -> Result<(Vec<ProcessInfo>, ProcTimes)> {
+pub(crate) fn snapshot_processes() -> Result<(Vec<ProcessInfo>, ProcTimes)> {
     let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snap == INVALID_HANDLE || snap == 0 {
         bail!("CreateToolhelp32Snapshot failed");

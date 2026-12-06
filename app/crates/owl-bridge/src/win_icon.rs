@@ -315,10 +315,7 @@ fn mem_cache() -> &'static Mutex<IconLru> {
 }
 
 fn icon_cache_dir() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let dir = base.join("OwlCommander").join("icon-cache-v2");
+    let dir = crate::data_paths::cache_dir().join("icon-cache-v2");
     let _ = fs::create_dir_all(&dir);
     dir
 }

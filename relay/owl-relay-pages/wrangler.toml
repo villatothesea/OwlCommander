@@ -1,0 +1,17 @@
+# OwlPeer relay as its own Cloudflare Pages project (ADR 0079 Addendum B).
+# NOT the OwlCommander homepage project: only functions/[[path]].js ships.
+#
+#   npx wrangler pages project create owl-relay --production-branch main
+#   npx wrangler pages secret put RELAY_TOKEN --project-name owl-relay
+#   npx wrangler pages deploy --project-name owl-relay --branch main
+#
+# Rooms are the owl-relay Worker's RelayRoom Durable Object (shared with the
+# Worker; the Worker must be deployed for this binding to resolve).
+name = "owl-relay"
+pages_build_output_dir = "public"
+compatibility_date = "2025-06-01"
+
+[[durable_objects.bindings]]
+name = "RELAY_ROOMS"
+class_name = "RelayRoom"
+script_name = "owl-relay"

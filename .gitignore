@@ -27,9 +27,15 @@ Homepage/_reference/
 Homepage/_site/
 Homepage/_static/
 Homepage/.wrangler/
+/relay/owl-relay/.wrangler/
+/relay/owl-relay/node_modules/
 Homepage/demo/
 Homepage/node_modules/
 /.wrangler/
+/relay/owl-relay/.wrangler/
+/relay/owl-relay/node_modules/
+/relay/owl-relay-pages/.wrangler/
+/relay/**/.dev.vars
 /node_modules/
 /scripts/probe_clip.*
 /_legacy_backup/

@@ -110,6 +110,7 @@ unsafe extern "system" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> RawHandle;
     fn CloseHandle(h: RawHandle) -> i32;
     fn WaitForSingleObject(h: RawHandle, ms: u32) -> u32;
+    fn GetExitCodeProcess(process: RawHandle, code: *mut u32) -> i32;
     fn GetLastError() -> u32;
     fn LocalFree(mem: *mut c_void) -> *mut c_void;
 }
@@ -548,6 +549,32 @@ fn shell_runas(exe: &Path, params: &str) -> std::result::Result<Owned, u32> {
         return Err(unsafe { GetLastError() });
     }
     Ok(Owned(info.process))
+}
+
+/// Runs `exe params` with the UAC `runas` verb (hidden window) and waits up
+/// to `timeout` for it to exit; returns its exit code. Shows the UAC prompt:
+/// only call from an explicit user action (OwlPeer "Allow Direct", 0079).
+pub fn runas_and_wait(exe: &Path, params: &str, timeout: Duration) -> Result<u32> {
+    let process = match shell_runas(exe, params) {
+        Ok(p) => p,
+        Err(ERROR_CANCELLED) => bail!("Cancelled at the UAC prompt"),
+        Err(code) => bail!("Could not start {} elevated (error {code})", exe.display()),
+    };
+    if process.0 == 0 {
+        bail!("UAC did not return a process handle");
+    }
+    let ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
+    if unsafe { WaitForSingleObject(process.0, ms) } != WAIT_OBJECT_0 {
+        bail!(
+            "The elevated helper did not finish within {} s",
+            timeout.as_secs()
+        );
+    }
+    let mut code = 0u32;
+    if unsafe { GetExitCodeProcess(process.0, &mut code) } == 0 {
+        bail!("Could not read the elevated helper's exit code");
+    }
+    Ok(code)
 }
 
 impl ElevationBroker {

@@ -1,0 +1,11 @@
+{
+  "name": "owl-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "test": "node --test test/relay-access.test.mjs"
+  }
+}

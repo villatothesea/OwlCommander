@@ -136,7 +136,14 @@ impl DispatchRouter {
     ) -> Result<OperationPlan, DispatchError> {
         let source = sources.first().ok_or(DispatchError::EmptySources)?;
         let is_local = is_file_location(source);
+        // ADR 0077: a local→remote Copy/Move belongs to the remote (VFS)
+        // executor; the Shell only ever sees file:// on both sides.
+        let remote_bound_transfer = matches!(kind, OperationKind::Copy | OperationKind::Move)
+            && destination
+                .as_ref()
+                .is_some_and(|location| !is_file_location(location));
         let executor = if is_local
+            && !remote_bound_transfer
             && self.capabilities.local_shell_capability(source) == LocalShellCapability::Available
         {
             ExecutorKind::WindowsShell
@@ -183,6 +190,16 @@ impl DispatchRouter {
         {
             return Err(DispatchError::InvalidOperation(
                 "Windows Shell operations require file:// sources and destination".into(),
+            ));
+        }
+        if matches!(kind, OperationKind::Copy | OperationKind::Move)
+            && executor == ExecutorKind::YaziVfs
+            && !sources
+                .iter()
+                .all(|location| is_file_location(location) == is_local)
+        {
+            return Err(DispatchError::InvalidOperation(
+                "sources from different providers must be transferred separately".into(),
             ));
         }
         let cancellation = match executor {
@@ -1707,6 +1724,49 @@ mod tests {
             conflicts.resolve(task, ConflictResolution::Cancel),
             Some(NormalizedTaskEvent::Cancelled { task })
         );
+    }
+
+    #[test]
+    fn local_to_remote_transfers_route_to_the_remote_executor_only() {
+        let mut router = DispatchRouter::new(Arc::new(RoutingCapabilities));
+        for kind in [OperationKind::Copy, OperationKind::Move] {
+            let up = router
+                .plan(
+                    kind.clone(),
+                    vec![Location::file("C:/local").expect("local")],
+                    Some(Location::parse("sftp://u@host/dest").expect("remote")),
+                )
+                .expect("upload plan");
+            assert_eq!(up.executor, ExecutorKind::YaziVfs);
+            let down = router
+                .plan(
+                    kind,
+                    vec![Location::parse("sftp://u@host/src").expect("remote")],
+                    Some(Location::file("C:/dest").expect("local")),
+                )
+                .expect("download plan");
+            assert_eq!(down.executor, ExecutorKind::YaziVfs);
+        }
+        let local = router
+            .plan(
+                OperationKind::Copy,
+                vec![Location::file("C:/a").expect("a")],
+                Some(Location::file("D:/b").expect("b")),
+            )
+            .expect("local plan");
+        assert_eq!(local.executor, ExecutorKind::WindowsShell);
+        assert!(matches!(
+            router.plan(
+                OperationKind::Copy,
+                vec![
+                    Location::file("C:/local").expect("local"),
+                    Location::parse("sftp://u@host/x").expect("remote"),
+                ],
+                Some(Location::parse("ftp://h/dest").expect("remote")),
+            ),
+            Err(DispatchError::InvalidOperation(message))
+                if message == "sources from different providers must be transferred separately"
+        ));
     }
 
     #[test]

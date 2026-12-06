@@ -77,6 +77,12 @@ pub struct DriveDto {
     pub free_label: String,
     #[serde(default = "default_drive_type")]
     pub drive_type: String, // "fixed" | "removable" | "cdrom" | "remote" | "ramdisk"
+    /// Physical media from the bus probe: "usb" | "hdd" | "ssd" | "sd" | "cd" (ADR 0075 §7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<String>,
+    /// Belongs in the Removable block (incl. USB/SD-bus disks reported as fixed).
+    #[serde(default)]
+    pub removable: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -11,12 +11,14 @@ use crate::remote::{RemoteScheme, RemoteTarget};
 use crate::sysmon::{self, SysMonitor};
 use crate::tailcat::TailcatManager;
 use crate::{
-    app_update, archive, fs_provider, preview, recycle, remote, shell_win, storage, tools, win_icon,
+    app_update, archive, fs_provider, owlpeer, preview, recycle, remote, shell_win, storage, tools,
+    win_icon,
 };
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use yazi_gui_platform_windows::WindowsShellExecutor;
@@ -121,6 +123,10 @@ impl Bridge {
         // Low-priority index warm-up of MFT-readable drives (decision 0061);
         // off under `OWL_SEARCH_AUTO_INDEX=0` and in unit tests.
         bridge.search_index.boot_warm();
+        // OwlPeer host auto-start (ADR 0079, `settings.peerHostAutoStart`).
+        if !cfg!(test) {
+            owlpeer::autostart_from_settings(&peer_settings());
+        }
         Ok(bridge)
     }
 
@@ -580,6 +586,7 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             let dest_dir = str_param(p, "destDir")?;
             let conflict_policy = str_opt(p, "conflictPolicy").unwrap_or_else(|| "rename".into());
             let task_key = format!("op-{}", req.id);
+            let remote_xfer = crate::remote_transfer::involves_remote(&sources, &dest_dir);
             state.emit_task(TaskUpdateDto {
                 id: task_key.clone(),
                 title: format!(
@@ -588,17 +595,52 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
                     sources.len()
                 ),
                 detail: dest_dir.clone(),
-                progress: 25,
-                speed: "IFileOperation".into(),
+                progress: if remote_xfer { 0 } else { 25 },
+                speed: if remote_xfer {
+                    "Remote transfer".into()
+                } else {
+                    "IFileOperation".into()
+                },
                 eta: "working".into(),
                 status: "running".into(),
             });
-            let res = state.dispatcher.dispatch_copy_or_move(
+            // Remote transfers (ADR 0077) honour `task.cancel` for this task
+            // id between files and report files/bytes as they go.
+            let cancel = state.dispatcher.register_cancel(&task_key);
+            let progress: Option<crate::remote_transfer::ProgressFn> = if remote_xfer {
+                let st = Arc::clone(state);
+                let id = task_key.clone();
+                let verb = if is_move { "Moving" } else { "Copying" };
+                Some(Arc::new(
+                    move |pr: &crate::remote_transfer::TransferProgress| {
+                        st.emit_task(TaskUpdateDto {
+                            id: id.clone(),
+                            title: format!("{verb} {}/{} file(s)", pr.files_done, pr.files_total),
+                            detail: pr.current.clone(),
+                            progress: pr.percent().min(99),
+                            speed: format!(
+                                "{} / {}",
+                                crate::fs_provider::format_bytes(pr.bytes_done),
+                                crate::fs_provider::format_bytes(pr.bytes_total)
+                            ),
+                            eta: "working".into(),
+                            status: "running".into(),
+                        });
+                    },
+                ))
+            } else {
+                None
+            };
+            let res = state.dispatcher.dispatch_copy_or_move_with_progress(
                 is_move,
                 &sources,
                 &dest_dir,
                 &conflict_policy,
+                Some(Arc::clone(&cancel)),
+                progress,
             );
+            state.dispatcher.unregister_cancel(&task_key);
+            let was_cancelled = cancel.load(std::sync::atomic::Ordering::SeqCst);
             match res {
                 Ok((task_id, count)) => {
                     state.emit_task(TaskUpdateDto {
@@ -621,12 +663,16 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
                 Err(e) => {
                     state.emit_task(TaskUpdateDto {
                         id: task_key,
-                        title: format!("{} failed", if is_move { "Move" } else { "Copy" }),
+                        title: if was_cancelled {
+                            format!("{} cancelled", if is_move { "Move" } else { "Copy" })
+                        } else {
+                            format!("{} failed", if is_move { "Move" } else { "Copy" })
+                        },
                         detail: e.to_string(),
                         progress: 100,
-                        speed: "Error".into(),
+                        speed: if was_cancelled { "Cancelled" } else { "Error" }.into(),
                         eta: "—".into(),
-                        status: "failed".into(),
+                        status: if was_cancelled { "cancelled" } else { "failed" }.into(),
                     });
                     Err(e)
                 }
@@ -769,6 +815,14 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             let res = app_update::apply_update()?;
             Ok(serde_json::to_value(res)?)
         }
+        // Native "Choose Folder" dialog; `{path}` is absolute, or null on Cancel.
+        "shell.pickFolder" => {
+            let path = shell_win::pick_folder(
+                str_opt(p, "initial"),
+                str_opt(p, "title").unwrap_or_default(),
+            )?;
+            Ok(json!({ "path": path }))
+        }
         "shell.openWithList" => {
             let apps = shell_win::list_open_with_apps(&str_param(p, "path")?);
             Ok(serde_json::to_value(apps)?)
@@ -798,14 +852,60 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             Ok(json!({ "opened": true }))
         }
         "shell.ejectDrive" => {
+            // Lock-aware since ADR 0075 §7: release any OwlCommander watcher on
+            // the target drive first, then run safe_eject.
             let path = str_param(p, "path")?;
-            shell_win::eject_drive(&path)?;
-            Ok(json!({ "ejected": true }))
+            if let Ok(letter) = crate::volume_eject::drive_letter(&path)
+                && state.watcher.unwatch_drive(letter)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            let out = crate::volume_eject::safe_eject(&path)?;
+            Ok(serde_json::to_value(out)?)
+        }
+        "drive.lockers" => {
+            let path = str_param(p, "path")?;
+            let report =
+                crate::volume_eject::find_volume_lockers(&path, std::time::Duration::from_secs(8))?;
+            Ok(serde_json::to_value(report)?)
+        }
+        "drive.releaseLockers" => {
+            let pids: Vec<u32> = p
+                .get("pids")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_u64())
+                        .map(|x| x as u32)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let force = p.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let confirmed = p
+                .get("confirmed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if force && !confirmed {
+                anyhow::bail!("Ending processes requires confirmation");
+            }
+            let report = crate::volume_eject::release_lockers(&pids, force)?;
+            Ok(serde_json::to_value(report)?)
         }
         "clipboard.setFiles" => {
-            shell_win::set_clipboard_files(&str_vec(p, "paths"))?;
-            Ok(json!({ "ok": true }))
+            // CF_HDROP + Preferred DropEffect in one session (ADR 0076 §5).
+            let effect = str_opt(p, "effect").unwrap_or_else(|| "copy".into());
+            let sequence =
+                crate::ole_interop::set_clipboard_files_with_effect(&str_vec(p, "paths"), &effect)?;
+            Ok(json!({ "ok": true, "sequence": sequence }))
         }
+        "clipboard.info" => Ok(serde_json::to_value(crate::ole_interop::clipboard_info())?),
+        "clipboard.materializeVirtual" => Ok(serde_json::to_value(
+            crate::ole_interop::materialize_virtual()?,
+        )?),
+        // Outbound OLE drag on the OLE STA broker (ADR 0076 §4); answers when the drag ends.
+        "dnd.dragOut" => Ok(serde_json::to_value(crate::ole_interop::drag_out(
+            &str_vec(p, "paths"),
+        )?)?),
         "clipboard.getFiles" => {
             let paths = shell_win::get_clipboard_files();
             Ok(json!({ "paths": paths }))
@@ -814,6 +914,11 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             shell_win::set_clipboard_text(&str_param(p, "text")?)?;
             Ok(json!({ "ok": true }))
         }
+        // One clean launch transition (ADR 0073): in-process only, one-shot.
+        "window.armStartupGuard" => Ok(json!({ "status": crate::startup_window::arm() })),
+        "window.cursorOverOther" => Ok(json!({
+            "overOther": crate::startup_window::cursor_over_other_window()
+        })),
         "window.applyIcon" => {
             let ico_path = str_param(p, "icoPath")?;
             let title = str_opt(p, "titleContains").unwrap_or_else(|| "OwlCommander".into());
@@ -863,12 +968,33 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
         )),
 
         // --- tailcat peer transfer (ADR 0054 / 0063) ---
-        "tailcat.status" => Ok(state.tailcat.status()),
+        // `dir` (optional): also whether that folder has a saved stable key.
+        "tailcat.status" => Ok(state.tailcat.status_for(str_opt(p, "dir").as_deref())),
         "tailcat.sessions" => Ok(state.tailcat.sessions()),
+        // Read-only unless `readWrite: true`; `allow`: client nodekeys
+        // (empty = anyone holding the address); `region`: relay region code
+        // for a new key (nyc|sfo|fra|tok, "auto"/absent = tailcat's pick).
+        // A root containing the app's key folder is refused.
         "tailcat.share_start" => {
             let dir = str_param(p, "dir")?;
             let rw = p.get("readWrite").and_then(Value::as_bool).unwrap_or(false);
-            state.tailcat.share_start(&dir, rw)
+            let stable = p.get("stable").and_then(Value::as_bool).unwrap_or(false);
+            let region = str_opt(p, "region").unwrap_or_default();
+            state
+                .tailcat
+                .share_start(&dir, rw, stable, &str_vec(p, "allow"), &region)
+        }
+        // Preflight: `{blocked, keyFiles, truncated}` (key-like files the
+        // share would expose).
+        "tailcat.share_check" => state.tailcat.share_check(&str_param(p, "dir")?),
+        // Forget that folder's saved key: its next stable share gets a new
+        // address and the old one is dead for good.
+        "tailcat.share_new_address" => state.tailcat.share_new_address(&str_param(p, "dir")?),
+        // This PC's tailcat client key (created on first use), for a
+        // sharer's allow-list. Public key only.
+        "tailcat.client_key" => {
+            let (_, public) = state.tailcat.client_key()?;
+            Ok(json!({ "publicKey": public }))
         }
         "tailcat.share_stop" => {
             let id = p.get("id").and_then(Value::as_u64).context("Missing id")?;
@@ -882,6 +1008,8 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             let id = p.get("id").and_then(Value::as_u64).context("Missing id")?;
             Ok(json!({ "disconnected": state.tailcat.disconnect(id) }))
         }
+        // --- OwlPeer paired hosts, Direct TCP + E2EE relay (ADR 0079) ---
+        m if m.starts_with("peer.") => handle_peer(m, p),
         "remote.bookmarks.list" => Ok(serde_json::to_value(storage::load_remote_bookmarks())?),
         "remote.bookmarks.save" => {
             let bookmarks: Vec<RemoteBookmarkDto> =
@@ -1300,6 +1428,22 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             let items = tools::probe_dependencies();
             Ok(json!({ "items": items }))
         }
+        // Portable `Data\` vs per-user folders and the copy-first migration
+        // (ADR 0078); all writes happen here, never in the GUI.
+        "data.layout" => Ok(serde_json::to_value(crate::data_paths::layout_info())?),
+        "data.migrate" => {
+            let include_caches = p
+                .get("includeCaches")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            Ok(serde_json::to_value(crate::data_paths::migrate(
+                include_caches,
+            )?)?)
+        }
+        "data.dismissMigration" => {
+            crate::data_paths::dismiss_migration()?;
+            Ok(json!({ "ok": true }))
+        }
         "config.openDir" => {
             let dir = storage::config_dir();
             shell_win::shell_open(&dir.to_string_lossy())?;
@@ -1348,6 +1492,189 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             Ok(json!({ "saved": true, "path": saved_path }))
         }
 
+        other => bail!("Unknown RPC method: {other}"),
+    }
+}
+
+/// `settings.json` as the UI last saved it (`Null` under unit tests, which
+/// must never read or write the real per-user settings).
+fn peer_settings() -> Value {
+    if cfg!(test) {
+        return Value::Null;
+    }
+    storage::load_json("settings.json").unwrap_or(Value::Null)
+}
+
+fn peer_status(node: &owlpeer::PeerNode) -> Value {
+    let mut st = node.host_status();
+    if let Some(on) = peer_settings()
+        .get("peerHostAutoStart")
+        .and_then(Value::as_bool)
+    {
+        st["autoStart"] = json!(on);
+    }
+    st
+}
+
+/// Relay endpoints for a host start / client: explicit `relayUrls` /
+/// `relayUrl` params first, then settings, then the built-in fallbacks.
+/// Relay URLs for a request: explicit `relays: [{url, token?}]` (tokens
+/// go into this PC's token store, never into a response), `relayUrls`,
+/// `relayUrl`, then the configured `settings.json` relays. There is no
+/// built-in relay.
+fn peer_relays(node: &owlpeer::PeerNode, p: &Value, settings: &Value) -> Result<Vec<String>> {
+    let mut list: Vec<String> = Vec::new();
+    if let Some(arr) = p.get("relays").and_then(Value::as_array) {
+        for e in arr {
+            let (url, token) = match e {
+                Value::String(u) => (u.as_str(), None),
+                _ => (
+                    e.get("url").and_then(Value::as_str).unwrap_or_default(),
+                    e.get("token").and_then(Value::as_str),
+                ),
+            };
+            if url.trim().is_empty() {
+                continue;
+            }
+            owlpeer::ws::WsUrl::parse(url)?;
+            // An explicit entry without a token leaves an existing one alone.
+            if token.is_some_and(|t| !t.trim().is_empty()) {
+                node.set_relay_token(url, token)?;
+            }
+            list.push(url.to_string());
+        }
+    }
+    if let Some(one) = str_opt(p, "relayUrl") {
+        list.push(one);
+    }
+    if let Some(arr) = p.get("relayUrls").and_then(Value::as_array) {
+        list.extend(arr.iter().filter_map(Value::as_str).map(str::to_string));
+    }
+    if !cfg!(test) {
+        list.extend(owlpeer::settings_relays(settings));
+    }
+    Ok(owlpeer::canonical_relays(&list))
+}
+
+fn handle_peer(method: &str, p: &Value) -> Result<Value> {
+    let node = owlpeer::PeerNode::global()?;
+    let settings = peer_settings();
+    if !cfg!(test) {
+        owlpeer::apply_settings(&node, &settings);
+    }
+    if let Some(on) = p.get("useSystemProxy").and_then(Value::as_bool) {
+        owlpeer::proxy::set_enabled(on);
+    }
+    let host_id = || str_param(p, "hostId");
+    match method {
+        "peer.host.status" => Ok(peer_status(&node)),
+        "peer.host.start" => {
+            let relays = peer_relays(&node, p, &settings)?;
+            let relay_on = p.get("relay").and_then(Value::as_bool).unwrap_or(true);
+            let port = p
+                .get("port")
+                .and_then(Value::as_u64)
+                .map(|n| u16::try_from(n).context("Port out of range"))
+                .transpose()?
+                .unwrap_or(owlpeer::DEFAULT_PORT);
+            node.host_start(owlpeer::HostConfig {
+                port,
+                relays: if relay_on { relays } else { Vec::new() },
+                share_root: str_opt(p, "shareRoot")
+                    .filter(|s| !s.trim().is_empty())
+                    .map(PathBuf::from),
+                advertise: None,
+                // Tests never open a LAN listener (no firewall prompt).
+                loopback_only: cfg!(test),
+            })?;
+            Ok(peer_status(&node))
+        }
+        "peer.host.stop" => {
+            node.host_stop();
+            Ok(peer_status(&node))
+        }
+        "peer.host.offer" => {
+            let offer = node.host_offer(str_opt(p, "name").as_deref())?;
+            Ok(json!({
+                "uri": offer.to_uri(),
+                "expiresAt": owlpeer::now_secs() + owlpeer::PeerNode::offer_ttl().as_secs(),
+            }))
+        }
+        "peer.host.revoke" => {
+            let key = str_param(p, "pub")?;
+            Ok(json!({ "revoked": node.host_revoke(&key)? }))
+        }
+        "peer.host.autostart" => {
+            let on = p
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .context("Missing enabled")?;
+            node.set_auto_start(on);
+            if !cfg!(test) {
+                let mut settings = match storage::load_json("settings.json") {
+                    Some(Value::Object(m)) => Value::Object(m),
+                    _ => json!({}),
+                };
+                settings["peerHostAutoStart"] = json!(on);
+                storage::save_json("settings.json", &settings)?;
+            }
+            Ok(json!({ "autoStart": on }))
+        }
+        // Windows Firewall for the direct listener (ADR 0079 addendum).
+        "peer.firewall.check" => {
+            node.firewall_check();
+            Ok(peer_status(&node))
+        }
+        // Explicit user action: shows the UAC prompt.
+        "peer.firewall.allow" => {
+            node.firewall_allow()?;
+            Ok(peer_status(&node))
+        }
+        // Reachability of each relay endpoint from this network.
+        "peer.relay.probe" => {
+            let mut urls = peer_relays(&node, p, &settings)?;
+            if let Some(h) = str_opt(p, "hostId")
+                && let Some(ph) = node
+                    .paired_list()
+                    .as_array()
+                    .and_then(|a| a.iter().find(|x| x["hostId"] == h.as_str()).cloned())
+            {
+                let mut theirs: Vec<String> = ph["relays"]
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                theirs.extend(urls);
+                urls = owlpeer::canonical_relays(&theirs);
+            }
+            Ok(json!({ "results": node.probe_relays(&urls), "proxy": owlpeer::proxy::describe() }))
+        }
+        // Client relay list + proxy switch (also read from settings).
+        "peer.relay.config" => {
+            if p.get("relays").is_some()
+                || p.get("relayUrls").is_some()
+                || p.get("relayUrl").is_some()
+            {
+                node.set_client_relays(&peer_relays(&node, p, &settings)?);
+            }
+            Ok(json!({
+                "relayUrls": node.client_relays(),
+                // URL + whether this PC has a token; tokens never leave.
+                "relays": node.relay_config(),
+                "useSystemProxy": owlpeer::proxy::enabled(),
+                "proxy": owlpeer::proxy::describe(),
+            }))
+        }
+        "peer.paired.list" => Ok(node.paired_list()),
+        "peer.paired.pair" => node.pair(&str_param(p, "offer")?),
+        "peer.paired.connect" => node.connect(&host_id()?),
+        "peer.paired.disconnect" => Ok(json!({ "disconnected": node.disconnect(&host_id()?) })),
+        "peer.paired.remove" => Ok(json!({ "removed": node.remove(&host_id()?)? })),
+        "peer.paired.rename" => node.rename(&host_id()?, &str_param(p, "name")?),
         other => bail!("Unknown RPC method: {other}"),
     }
 }
@@ -1496,6 +1823,37 @@ mod tests {
     }
 
     #[test]
+    fn create_folder_never_claims_an_existing_folder_for_undo() {
+        let dir = temp_fixture("create-existing");
+        let shell = Arc::new(WindowsShellExecutor::start().expect("start STA shell"));
+        let disp = BridgeDispatcher::new(Arc::clone(&shell));
+        let existing = dir.join("New folder");
+        fs::create_dir_all(&existing).expect("existing folder");
+        fs::write(existing.join("keep.txt"), "keep").expect("existing content");
+
+        let created = disp
+            .create_items(&dir.to_string_lossy(), &["New folder".into()], true)
+            .expect("create over an existing folder");
+        assert!(created.is_empty(), "existing folder reported as created");
+        assert_eq!(
+            disp.undo_redo_counts().0,
+            0,
+            "no undo entry for an existing folder"
+        );
+        assert!(existing.join("keep.txt").exists());
+
+        let created = disp
+            .create_items(&dir.to_string_lossy(), &["New folder (2)".into()], true)
+            .expect("create a new folder");
+        assert_eq!(created, vec!["New folder (2)"]);
+        assert!(dir.join("New folder (2)").is_dir());
+        disp.undo().expect("undo create");
+        assert!(!dir.join("New folder (2)").exists());
+        assert!(existing.join("keep.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn dispatcher_plans_and_executes_local_create_rename_copy_and_undo() {
         let dir = temp_fixture("ops");
         let shell = Arc::new(WindowsShellExecutor::start().expect("start STA shell"));
@@ -1539,6 +1897,106 @@ mod tests {
             .expect("check conflicts");
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0].name, "alpha.txt");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dispatcher_routes_remote_copy_and_move_through_the_remote_executor() {
+        // ADR 0077: local → remote and remote → local through one plan each,
+        // on the remote executor (an in-memory server stands in for SFTP).
+        use crate::remote_transfer::fake::FakeRemote;
+        let dir = temp_fixture("remote-xfer");
+        let local = dir.join("report.txt");
+        fs::write(&local, "owl").expect("write source");
+        let shell = Arc::new(WindowsShellExecutor::start().expect("start STA shell"));
+        let disp = BridgeDispatcher::new(Arc::clone(&shell));
+        let fake = Arc::new(FakeRemote::default());
+        fake.dir("sftp://me@peer/inbox");
+        disp.set_remote_transport(fake.clone());
+
+        let src = local.to_string_lossy().into_owned();
+        assert!(
+            disp.check_conflicts(std::slice::from_ref(&src), "sftp://me@peer/inbox")
+                .unwrap()
+                .is_empty()
+        );
+        let (_t, n) = disp
+            .dispatch_copy_or_move(
+                false,
+                std::slice::from_ref(&src),
+                "sftp://me@peer/inbox",
+                "rename",
+            )
+            .expect("upload");
+        assert_eq!(n, 1);
+        assert_eq!(
+            fake.get("sftp://me@peer/inbox/report.txt"),
+            Some(Some(b"owl".to_vec()))
+        );
+        let conflicts = disp
+            .check_conflicts(std::slice::from_ref(&src), "sftp://me@peer/inbox")
+            .unwrap();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].target_path, "sftp://me@peer/inbox/report.txt");
+        let (undo_before, _) = disp.undo_redo_counts();
+
+        // Remote → local move: arrives, then the remote source is removed.
+        let down = dir.join("down");
+        fs::create_dir_all(&down).expect("down dir");
+        let progress_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits = Arc::clone(&progress_hits);
+        disp.dispatch_copy_or_move_with_progress(
+            true,
+            &["sftp://me@peer/inbox/report.txt".into()],
+            &down.to_string_lossy(),
+            "rename",
+            None,
+            Some(Arc::new(
+                move |_p: &crate::remote_transfer::TransferProgress| {
+                    hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                },
+            )),
+        )
+        .expect("download move");
+        assert_eq!(fs::read_to_string(down.join("report.txt")).unwrap(), "owl");
+        assert!(!fake.has("sftp://me@peer/inbox/report.txt"));
+        assert_eq!(progress_hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            disp.undo_redo_counts().0,
+            undo_before,
+            "remote transfers push no undo"
+        );
+
+        // Sources from different providers in one request are refused.
+        let mixed = disp.dispatch_copy_or_move(
+            false,
+            &[src.clone(), "sftp://me@peer/inbox".into()],
+            "ftp://other/x",
+            "rename",
+        );
+        assert!(mixed.is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listing_a_missing_or_non_directory_path_fails_with_a_reason() {
+        // Roadmap v0.2.02 item 9: the pathbar validates through `fs.list`, so a
+        // fake location must be an error (never an empty listing).
+        let dir = temp_fixture("navcheck");
+        let file = dir.join("plain.txt");
+        fs::write(&file, "x").expect("write file");
+        let shell = Arc::new(WindowsShellExecutor::start().expect("start STA shell"));
+
+        let missing = dir.join("does-not-exist");
+        let err = fs_provider::list_local_dir(&missing.to_string_lossy(), &shell).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("Cannot read directory"), "{msg}");
+        assert!(msg.contains("does-not-exist"), "{msg}");
+
+        assert!(fs_provider::list_local_dir(&file.to_string_lossy(), &shell).is_err());
+        assert!(fs_provider::list_local_dir(&dir.to_string_lossy(), &shell).is_ok());
+        assert!(archive::list_archive_dir("archive://C:/definitely-missing.zip").is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1674,7 +2132,7 @@ mod tests {
 
     #[test]
     fn deps_probe_returns_structured_entries_and_version_is_bumped() {
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.2.1");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.2.2");
         let items = tools::probe_dependencies();
         assert_eq!(items.len(), 3);
         let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
@@ -2287,6 +2745,35 @@ mod tests {
     }
 
     #[test]
+    fn data_layout_rpcs_report_per_user_in_tests_and_refuse_migration_there() {
+        let sink = Arc::new(CollectSink::default());
+        let bridge = Bridge::start(sink.clone()).expect("start bridge");
+        let info = bridge
+            .handle(&rpc(1, "data.layout", Value::Null))
+            .expect("layout");
+        assert_eq!(info["mode"], "per-user");
+        assert_eq!(info["offerMigration"], false);
+        assert!(
+            info["configDir"]
+                .as_str()
+                .unwrap()
+                .ends_with("OwlCommander")
+        );
+        let migrate = bridge.respond(&rpc(2, "data.migrate", json!({ "includeCaches": true })));
+        assert!(!migrate.ok);
+        assert!(
+            migrate
+                .error
+                .unwrap_or_default()
+                .contains("only available in portable mode")
+        );
+        let dismiss = bridge
+            .handle(&rpc(3, "data.dismissMigration", Value::Null))
+            .expect("dismiss is a no-op in per-user mode");
+        assert_eq!(dismiss["ok"], true);
+    }
+
+    #[test]
     fn remote_and_tailcat_rpcs_validate_input_and_redact_errors() {
         let sink = Arc::new(CollectSink::default());
         let bridge = Bridge::start(sink.clone()).expect("start bridge");
@@ -2295,7 +2782,12 @@ mod tests {
             .handle(&rpc(1, "remote.schemes", Value::Null))
             .expect("schemes");
         let schemes = schemes.as_array().unwrap();
-        assert_eq!(schemes.len(), 7);
+        assert_eq!(schemes.len(), 8);
+        assert!(
+            schemes
+                .iter()
+                .any(|s| s["scheme"] == "owlpeer" && s["defaultPort"] == 19427)
+        );
         assert!(
             schemes
                 .iter()
@@ -2392,6 +2884,178 @@ mod tests {
         assert!(!err.contains("secret-bearer-token"), "{err}");
         assert!(err.contains("[redacted]"));
 
+        bridge.shutdown();
+    }
+
+    #[test]
+    fn owlpeer_rpc_surface_starts_host_and_issues_offers() {
+        // ADR 0079: the GUI drives the host and paired list over JSON-RPC.
+        let sink = Arc::new(CollectSink::default());
+        let bridge = Bridge::start(sink.clone()).expect("start bridge");
+        let st = bridge
+            .handle(&rpc(1, "peer.host.status", Value::Null))
+            .expect("status");
+        assert!(st["hostId"].as_str().unwrap().starts_with("owl_"));
+        assert!(st["authorized"].is_array());
+        let no_offer = bridge.respond(&rpc(2, "peer.host.offer", json!({})));
+        if st["running"] == false {
+            assert!(!no_offer.ok, "offers need a running host");
+        }
+        let started = bridge
+            .handle(&rpc(
+                3,
+                "peer.host.start",
+                json!({ "port": 0, "relay": false }),
+            ))
+            .expect("start host");
+        assert_eq!(started["running"], true);
+        assert_eq!(started["relayState"], "notConfigured");
+        assert!(started["port"].as_u64().unwrap() > 0);
+        let offer = bridge
+            .handle(&rpc(4, "peer.host.offer", json!({ "name": "Desk" })))
+            .expect("offer");
+        let uri = offer["uri"].as_str().unwrap();
+        assert!(uri.starts_with("owlpeer://offer?v=1&id=owl_"), "{uri}");
+        assert!(offer["expiresAt"].as_u64().unwrap() > 0);
+        assert!(owlpeer::Offer::parse(uri).is_ok());
+        // Firewall state is always reported; a loopback test listener needs no rule.
+        let fw = bridge
+            .handle(&rpc(40, "peer.firewall.check", Value::Null))
+            .expect("firewall check");
+        assert_eq!(fw["firewall"], "allowed", "{fw}");
+        assert!(fw["firewallDetail"].as_str().unwrap().contains("Loopback"));
+        // Relay probe names the failing stage per endpoint (no network used):
+        // a dead port is "blocked"; a web page where the relay should be
+        // (homepage before the relay route is deployed) is "notRelay".
+        let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let site_url = format!("ws://{}/relay", site.local_addr().unwrap());
+        let site_thread = std::thread::spawn(move || {
+            use std::io::{Read as _, Write as _};
+            let (mut s, _) = site.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && s.read(&mut b).unwrap_or(0) == 1 {
+                head.push(b[0]);
+            }
+            let body = "<!doctype html><title>site</title>";
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+        });
+        let probe = bridge
+            .handle(&rpc(
+                41,
+                "peer.relay.probe",
+                json!({ "relayUrls": ["ws://127.0.0.1:1", site_url] }),
+            ))
+            .expect("probe");
+        site_thread.join().unwrap();
+        let r0 = &probe["results"][0];
+        assert_eq!(
+            (
+                r0["ok"].as_bool(),
+                r0["stage"].as_str(),
+                r0["verdict"].as_str()
+            ),
+            (Some(false), Some("tcp"), Some("blocked")),
+            "{probe}"
+        );
+        let r1 = &probe["results"][1];
+        assert_eq!(
+            (r1["ok"].as_bool(), r1["verdict"].as_str()),
+            (Some(false), Some("notRelay")),
+            "{probe}"
+        );
+        assert!(
+            r1["error"]
+                .as_str()
+                .unwrap()
+                .contains("not the OwlPeer relay"),
+            "{probe}"
+        );
+        assert!(
+            r0["error"]
+                .as_str()
+                .unwrap()
+                .contains("Relay unreachable from this network")
+        );
+        let cfg = bridge
+            .handle(&rpc(
+                42,
+                "peer.relay.config",
+                json!({ "relayUrls": ["wss://a.example/relay/", "wss://a.example/relay"] }),
+            ))
+            .expect("relay config");
+        assert_eq!(cfg["relayUrls"], json!(["wss://a.example/relay"]));
+        // A relay token is stored on this PC but never echoed back.
+        let cfg = bridge
+            .handle(&rpc(
+                43,
+                "peer.relay.config",
+                json!({ "relays": [{ "url": "wss://b.example/r", "token": "s3cret-relay-token" }] }),
+            ))
+            .expect("relay config with token");
+        assert_eq!(cfg["relayUrls"], json!(["wss://b.example/r"]), "{cfg}");
+        assert_eq!(cfg["relays"][0]["hasToken"], true, "{cfg}");
+        assert!(!cfg.to_string().contains("s3cret-relay-token"), "{cfg}");
+        let st = bridge
+            .handle(&rpc(44, "peer.host.status", Value::Null))
+            .expect("status");
+        assert!(!st.to_string().contains("s3cret-relay-token"), "{st}");
+        assert!(
+            bridge
+                .respond_line(&rpc(
+                    45,
+                    "peer.relay.config",
+                    json!({ "relays": [{ "url": "wss://b.example/r", "token": "has space" }] }),
+                ))
+                .contains("printable characters")
+        );
+        // Pairing with our own offer is refused.
+        assert!(
+            !bridge
+                .respond(&rpc(5, "peer.paired.pair", json!({ "offer": uri })))
+                .ok
+        );
+        assert!(
+            !bridge
+                .respond(&rpc(6, "peer.paired.pair", json!({ "offer": "tc123" })))
+                .ok
+        );
+        assert!(
+            bridge
+                .handle(&rpc(7, "peer.paired.list", Value::Null))
+                .unwrap()
+                .is_array()
+        );
+        assert!(
+            !bridge
+                .respond(&rpc(
+                    8,
+                    "peer.paired.connect",
+                    json!({ "hostId": "owl_AAAAAAAAAAAAAAAA" })
+                ))
+                .ok
+        );
+        assert_eq!(
+            bridge
+                .handle(&rpc(9, "peer.host.revoke", json!({ "pub": "nobody" })))
+                .unwrap()["revoked"],
+            false
+        );
+        assert_eq!(
+            bridge
+                .handle(&rpc(10, "peer.host.autostart", json!({ "enabled": false })))
+                .unwrap()["autoStart"],
+            false
+        );
+        assert!(!bridge.respond(&rpc(11, "peer.nope", Value::Null)).ok);
+        let stopped = bridge
+            .handle(&rpc(12, "peer.host.stop", Value::Null))
+            .expect("stop");
+        assert_eq!(stopped["running"], false);
         bridge.shutdown();
     }
 }

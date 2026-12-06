@@ -1,4 +1,4 @@
-//! Persistent JSON storage under `%APPDATA%\OwlCommander\` for settings,
+//! Persistent JSON storage under `%APPDATA%\OwlCommander\` (or portable `Data\`) for settings,
 //! workspace session tabs/docks, remote SFTP bookmarks, search history, and
 //! complete read-only legacy GPUI OwlCommander config discovery & migration.
 
@@ -11,13 +11,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Settings directory: `%APPDATA%\OwlCommander`, or `<exe_dir>\Data` in
+/// portable mode (ADR 0078, `data_paths`).
 pub fn config_dir() -> PathBuf {
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let dir = base.join("OwlCommander");
-    let _ = fs::create_dir_all(&dir);
-    dir
+    crate::data_paths::config_dir()
 }
 
 pub fn yazi_toml_path() -> PathBuf {
@@ -1474,6 +1471,12 @@ pub fn import_legacy_config(custom_dir: Option<&Path>, force: bool) -> Result<Le
 
 /// Trigger one-time automatic legacy migration when `legacyImported` has not yet run.
 pub fn auto_import_legacy_if_needed() {
+    // A portable install that still has a pending per-user migration must
+    // not seed Data\ from older sources first: the copy-first migration
+    // never overwrites, so it would keep the stale import (ADR 0078).
+    if crate::data_paths::layout_info().offer_migration {
+        return;
+    }
     if !is_legacy_already_imported() {
         let _ = import_legacy_config(None, false);
     }

@@ -587,6 +587,7 @@ pub fn list_windows_drives() -> Vec<DriveDto> {
         let used_gb = total_gb.saturating_sub(free_gb);
         let free_label = format!("{free_gb} GB free");
 
+        let (media, removable) = crate::volume_eject::probe_drive_media(&root, drive_type, total);
         drives.push(DriveDto {
             id: format!("drv-{}", letter.trim_end_matches(':').to_ascii_lowercase()),
             label,
@@ -595,6 +596,8 @@ pub fn list_windows_drives() -> Vec<DriveDto> {
             total_gb,
             free_label,
             drive_type: drive_type.to_string(),
+            media,
+            removable,
         });
     }
     drives
@@ -758,6 +761,32 @@ impl WatchManager {
 
         // Store a sentinel watcher that sends stop_tx on Drop/stop.
         guard.insert(pane_id, (norm, Box::new(StopSignalWatcher { stop_tx })));
+    }
+
+    /// Stop any active pane watcher whose directory sits on `letter:` and
+    /// return `true` if at least one watcher was removed.
+    pub fn unwatch_drive(&self, letter: char) -> bool {
+        let target = letter.to_ascii_uppercase();
+        let mut guard = self.active.lock().unwrap();
+        let keys: Vec<String> = guard
+            .iter()
+            .filter_map(|(pane_id, (path, _))| {
+                let mut chars = path.trim().chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), Some(':')) if c.to_ascii_uppercase() == target => {
+                        Some(pane_id.clone())
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        let removed = !keys.is_empty();
+        for key in keys {
+            if let Some((_, watcher)) = guard.remove(&key) {
+                let _ = watcher.stop();
+            }
+        }
+        removed
     }
 }
 
