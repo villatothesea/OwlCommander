@@ -181,9 +181,14 @@ if (setupRel || zipRel) {
       bytes ? `${(bytes / 1048576).toFixed(1).replace(/\.0$/, '')} MB` : fallback;
     const esize = fmtMb(manifest.exe_size, '12.1 MB');
     const zsize = fmtMb(manifest.zip_size, esize);
+    const androidNshPath = join(repo, 'app-android', 'nsh.json');
+    const aver = existsSync(androidNshPath)
+      ? String(JSON.parse(readFileSync(androidNshPath, 'utf8')).version || '0.1.0')
+      : '0.1.0';
+    const asize = existsSync(androidApk) ? fmtMb(statSync(androidApk).size, '15.7 MB') : '15.7 MB';
     html = html.replace(
       /const DOWNLOAD=\{[^}]*\}/,
-      `const DOWNLOAD={version:"${relVer}",size:"${esize}",url:"${manifest.exe_url || 'dl/OwlCommander-setup.exe'}",zip:"${manifest.zip_url || 'dl/OwlCommander-portable.zip'}",zsize:"${zsize}",tailcat:"dl/tools/tailcat.exe"}`,
+      `const DOWNLOAD={version:"${relVer}",size:"${esize}",url:"${manifest.exe_url || 'dl/OwlCommander-setup.exe'}",zip:"${manifest.zip_url || 'dl/OwlCommander-portable.zip'}",zsize:"${zsize}",tailcat:"dl/tools/tailcat.exe",apk:"dl/android/OwlCommander.apk",aver:"${aver}",asize:"${asize}"}`,
     );
     writeFileSync(idx, html);
   }
