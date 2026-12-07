@@ -1,0 +1,40 @@
+{
+  "name": "OwlCommander",
+  "id": "com.owlcommander.mobile",
+  "version": "0.1.0",
+  "build": 15,
+  "icon": "assets/owl-logo.png",
+  "schemes": ["owlpeer", "owlcommander"],
+  "updater": {
+    "url": "https://owlcommander.pages.dev/dl/android/latest.json",
+    "publicKey": "6gpqs2UhoURKcBMB5TK9538sLSXhybSChV0sW6Tqy94=",
+    "packages": {
+      "source": "runtime",
+      "roots": ["6gpqs2UhoURKcBMB5TK9538sLSXhybSChV0sW6Tqy94="]
+    }
+  },
+  "capabilities": {
+    "application": true,
+    "audio": true,
+    "clipboard": true,
+    "homeDir": true,
+    "notifications": true,
+    "openUrl": {
+      "schemes": ["https", "http", "owlpeer", "owlcommander"]
+    },
+    "picker": true,
+    "statusBar": true,
+    "fs": {
+      "read": ["/storage", "/mnt", "/sdcard", "/data"],
+      "write": ["/storage", "/mnt", "/sdcard", "/data"]
+    },
+    "network": {
+      "hosts": ["*"],
+      "sockets": ["127.0.0.1:19427"]
+    },
+    "windows": {
+      "kinds": ["normal", "dialog"],
+      "max": 4
+    }
+  }
+}
