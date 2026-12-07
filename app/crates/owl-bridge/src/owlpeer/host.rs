@@ -21,6 +21,10 @@ use tokio::task::AbortHandle;
 
 /// Largest chunk a client may read or write per message.
 pub(crate) const MAX_CHUNK: usize = 1024 * 1024;
+/// UDP port for zero-secret LAN host discovery (`ADR 0081 Addendum B`).
+pub(crate) const DISCOVERY_UDP_PORT: u16 = 19428;
+/// Maximum wrong 6-digit short-code attempts before an active offer is revoked.
+const MAX_SHORT_CODE_ATTEMPTS: u32 = 5;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Auto-detected direct candidates are re-read at most this often.
 const ADVERTISE_REFRESH: Duration = Duration::from_secs(5);
@@ -616,17 +620,46 @@ struct SessionEntry {
     abort: AbortHandle,
 }
 
+struct IssuedOffer {
+    token: String,
+    short_code: String,
+    expires_at: u64,
+    short_failures: u32,
+}
+
+fn normalize_short_code(raw: &str) -> Option<String> {
+    let digits: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit()) {
+        Some(digits)
+    } else {
+        None
+    }
+}
+
+fn generate_short_code() -> Result<String> {
+    // Rejection sampling eliminates modulo bias over 0..1_000_000.
+    const LIMIT: u32 = (u32::MAX / 1_000_000) * 1_000_000;
+    loop {
+        let bytes = crypto::random_bytes::<4>()?;
+        let n = u32::from_be_bytes(bytes);
+        if n < LIMIT {
+            return Ok(format!("{:06}", n % 1_000_000));
+        }
+    }
+}
+
 /// State shared by every host task.
 pub(crate) struct HostShared {
     pub identity: Arc<Identity>,
     pub name: String,
     pub scope: Scope,
     pub authorized: Arc<AuthorizedStore>,
+    pub paired: Mutex<Option<Arc<super::PairedStore>>>,
     pub advertise: Mutex<Vec<String>>,
     /// Bound port when `advertise` is auto-detected (0 = fixed list).
     auto_port: AtomicU16,
     advertised_at: Mutex<Option<Instant>>,
-    tokens: Mutex<HashMap<String, u64>>,
+    offers: Mutex<Vec<IssuedOffer>>,
     sessions: Mutex<HashMap<u64, SessionEntry>>,
     next_session: AtomicU64,
     /// One entry per configured relay endpoint, in failover order.
@@ -649,15 +682,22 @@ impl HostShared {
             name,
             scope,
             authorized,
+            paired: Mutex::new(None),
             advertise: Mutex::new(Vec::new()),
             auto_port: AtomicU16::new(0),
             advertised_at: Mutex::new(None),
-            tokens: Mutex::new(HashMap::new()),
+            offers: Mutex::new(Vec::new()),
             sessions: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(1),
             relays: Mutex::new(Vec::new()),
             relay_tokens,
         })
+    }
+
+    /// Attaches the PC's `PairedStore` so authenticated mobile clients can
+    /// reverse-register their own `OwlPeer Host` during bidirectional pairing.
+    pub fn set_paired(&self, store: Arc<super::PairedStore>) {
+        *lock(&self.paired) = Some(store);
     }
 
     /// Fixed advertised list (explicit `--advertise`).
@@ -749,14 +789,23 @@ impl HostShared {
         failures
     }
 
-    /// New single-use pairing token valid for `ttl`.
-    pub fn issue_token(&self, ttl: Duration) -> Result<String> {
+    /// New single-use pairing `(full_token, 6-digit short_code)` valid for `ttl`.
+    pub fn issue_token_pair(&self, ttl: Duration) -> Result<(String, String)> {
         let tok = b64(&crypto::random_bytes::<18>()?);
-        let mut t = lock(&self.tokens);
+        let mut offers = lock(&self.offers);
         let now = now_secs();
-        t.retain(|_, exp| *exp > now);
-        t.insert(tok.clone(), now + ttl.as_secs());
-        Ok(tok)
+        offers.retain(|o| o.expires_at > now);
+        let mut short_code = generate_short_code()?;
+        while offers.iter().any(|o| o.short_code == short_code) {
+            short_code = generate_short_code()?;
+        }
+        offers.push(IssuedOffer {
+            token: tok.clone(),
+            short_code: short_code.clone(),
+            expires_at: now + ttl.as_secs(),
+            short_failures: 0,
+        });
+        Ok((tok, short_code))
     }
 
     pub fn active_sessions(&self) -> usize {
@@ -786,11 +835,20 @@ impl HostShared {
 
     /// Spawns a session over `pipe`, tracked for revocation and shutdown.
     pub fn spawn_session(self: &Arc<Self>, pipe: Pipe) {
+        self.spawn_session_with_peer(pipe, None);
+    }
+
+    /// Spawns a session with optional remote TCP peer IP for bidirectional reverse registration.
+    pub fn spawn_session_with_peer(
+        self: &Arc<Self>,
+        pipe: Pipe,
+        peer_ip: Option<std::net::IpAddr>,
+    ) {
         let id = self.next_session.fetch_add(1, Ordering::Relaxed);
         let me = Arc::clone(self);
         let mut sessions = lock(&self.sessions);
         let task = tokio::spawn(async move {
-            let res = serve_session(&me, id, pipe).await;
+            let res = serve_session(&me, id, pipe, peer_ip).await;
             if let Err(e) = res {
                 log::debug!("owlpeer session {id} ended: {e:#}");
             }
@@ -811,29 +869,164 @@ impl HostAuth for HostShared {
         if self.authorized.contains(client_pub) {
             return true;
         }
-        token.is_some_and(|t| {
-            lock(&self.tokens)
-                .get(t)
-                .is_some_and(|exp| *exp > now_secs())
-        })
+        let Some(raw) = token else {
+            return false;
+        };
+        let now = now_secs();
+        let mut offers = lock(&self.offers);
+        offers.retain(|o| o.expires_at > now);
+        if offers.iter().any(|o| o.token == raw) {
+            return true;
+        }
+        if let Some(digits) = normalize_short_code(raw) {
+            if offers.iter().any(|o| o.short_code == digits) {
+                return true;
+            }
+            // Anti-brute-force: 5 failed 6-digit attempts invalidate active offers.
+            let mut revoked = 0usize;
+            offers.retain_mut(|o| {
+                o.short_failures = o.short_failures.saturating_add(1);
+                let keep = o.short_failures < MAX_SHORT_CODE_ATTEMPTS;
+                if !keep {
+                    revoked += 1;
+                }
+                keep
+            });
+            if revoked > 0 {
+                log::warn!(
+                    "owlpeer: revoked {revoked} active pairing offer(s) after {MAX_SHORT_CODE_ATTEMPTS} invalid 6-digit code attempts"
+                );
+            }
+        }
+        false
     }
 
     fn confirm(&self, client_pub: &[u8; 32], token: Option<&str>, name: &str) -> bool {
+        let now = now_secs();
+        let consume_match = |raw: &str| -> bool {
+            let mut offers = lock(&self.offers);
+            offers.retain(|o| o.expires_at > now);
+            let digits = normalize_short_code(raw);
+            if let Some(idx) = offers
+                .iter()
+                .position(|o| o.token == raw || digits.as_deref() == Some(o.short_code.as_str()))
+            {
+                offers.remove(idx);
+                true
+            } else {
+                false
+            }
+        };
         if self.authorized.contains(client_pub) {
             if let Some(t) = token {
-                lock(&self.tokens).remove(t);
+                let _ = consume_match(t);
             }
             return true;
         }
         let Some(t) = token else { return false };
-        let live = lock(&self.tokens)
-            .remove(t)
-            .is_some_and(|exp| exp > now_secs());
-        live && self.authorized.add(client_pub, name).is_ok()
+        consume_match(t) && self.authorized.add(client_pub, name).is_ok()
     }
 }
 
-async fn serve_session(shared: &Arc<HostShared>, id: u64, mut pipe: Pipe) -> Result<()> {
+fn handle_register_reverse(
+    shared: &HostShared,
+    client_pub: &[u8; 32],
+    client_name: &str,
+    peer_ip: Option<std::net::IpAddr>,
+    header: &Value,
+) -> Result<(Value, Vec<u8>)> {
+    let Some(paired) = lock(&shared.paired).clone() else {
+        bail!("Reverse pairing store is not attached on this host");
+    };
+    let host_id = crypto::host_id_for(client_pub);
+    let pub_key = b64(client_pub);
+    let name = header
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let trimmed = client_name.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+        .unwrap_or("Android Device")
+        .chars()
+        .take(64)
+        .collect::<String>();
+
+    let port = header
+        .get("port")
+        .and_then(Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p > 0);
+
+    let mut direct: Vec<String> = Vec::new();
+    // Prefer the real TCP peer IP observed on this authenticated LAN connection first.
+    if let (Some(ip), Some(p)) = (peer_ip, port)
+        && !ip.is_unspecified()
+    {
+        let observed = match ip {
+            std::net::IpAddr::V4(v4) => format!("{v4}:{p}"),
+            std::net::IpAddr::V6(v6) => format!("[{v6}]:{p}"),
+        };
+        direct.push(observed);
+    }
+    if let Some(arr) = header.get("direct").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(raw) = item.as_str() {
+                let s = raw.trim();
+                if !s.is_empty()
+                    && s.contains(':')
+                    && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+                    && !direct.iter().any(|d| d == s)
+                {
+                    direct.push(s.to_string());
+                }
+            }
+        }
+    }
+
+    let mut relay_inputs: Vec<String> = Vec::new();
+    if let Some(r) = header.get("relay").and_then(Value::as_str) {
+        relay_inputs.push(r.to_string());
+    }
+    if let Some(arr) = header.get("relays").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(r) = item.as_str() {
+                relay_inputs.push(r.to_string());
+            }
+        }
+    }
+    let relays = super::canonical_relays(&relay_inputs);
+    let relay = relays.first().cloned().unwrap_or_default();
+
+    let record = super::PairedHost {
+        host_id: host_id.clone(),
+        name: name.clone(),
+        pub_key,
+        direct: direct.clone(),
+        relay,
+        relays,
+        added_at: now_secs(),
+    };
+    paired.upsert(record)?;
+    log::info!("owlpeer: reverse-registered paired peer {name} ({host_id}) direct={direct:?}");
+    Ok((
+        json!({
+            "hostId": host_id,
+            "name": name,
+            "direct": direct,
+        }),
+        Vec::new(),
+    ))
+}
+
+async fn serve_session(
+    shared: &Arc<HostShared>,
+    id: u64,
+    mut pipe: Pipe,
+    peer_ip: Option<std::net::IpAddr>,
+) -> Result<()> {
     let out = crypto::host_handshake(
         &mut pipe,
         &shared.identity,
@@ -854,6 +1047,7 @@ async fn serve_session(shared: &Arc<HostShared>, id: u64, mut pipe: Pipe) -> Res
     let Pipe { tx, mut rx, guards } = pipe;
     let _guards = guards;
     let mut state = SessionState::default();
+    let client_name = out.client_name.clone();
     while let Some(frame) = rx.recv().await {
         // A revoked key stops being served even mid-session.
         if !shared.authorized.contains(&out.client_pub) {
@@ -861,14 +1055,19 @@ async fn serve_session(shared: &Arc<HostShared>, id: u64, mut pipe: Pipe) -> Res
         }
         let (header, data) = decode_msg(recv.open(frame)?)?;
         let req_id = header.get("id").cloned().unwrap_or(Value::Null);
-        let me = Arc::clone(shared);
-        let (st, result) = tokio::task::spawn_blocking(move || {
-            let r = execute(&me, &mut state, &header, data);
-            (state, r)
-        })
-        .await
-        .map_err(|e| anyhow!("Host worker failed: {e}"))?;
-        state = st;
+        let result = if header.get("op").and_then(Value::as_str) == Some("register_reverse") {
+            handle_register_reverse(shared, &out.client_pub, &client_name, peer_ip, &header)
+        } else {
+            let me = Arc::clone(shared);
+            let (st, r) = tokio::task::spawn_blocking(move || {
+                let r = execute(&me, &mut state, &header, data);
+                (state, r)
+            })
+            .await
+            .map_err(|e| anyhow!("Host worker failed: {e}"))?;
+            state = st;
+            r
+        };
         let (mut resp, payload) = match result {
             Ok((mut v, d)) => {
                 v["ok"] = json!(true);
@@ -892,14 +1091,55 @@ async fn serve_session(shared: &Arc<HostShared>, id: u64, mut pipe: Pipe) -> Res
 pub(crate) async fn accept_loop(shared: Arc<HostShared>, listener: TcpListener) {
     loop {
         match listener.accept().await {
-            Ok((stream, _addr)) => {
+            Ok((stream, addr)) => {
                 let _ = stream.set_nodelay(true);
-                shared.spawn_session(tcp_pipe(stream));
+                shared.spawn_session_with_peer(tcp_pipe(stream), Some(addr.ip()));
             }
             Err(e) => {
                 log::warn!("owlpeer accept failed: {e}");
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
+        }
+    }
+}
+
+/// UDP LAN discovery responder (ADR 0081 Addendum B): replies only with public
+/// host identity and dialable LAN endpoints — never pairing tokens or secrets.
+pub(crate) async fn discovery_loop(
+    shared: Arc<HostShared>,
+    socket: tokio::net::UdpSocket,
+    tcp_port: u16,
+) {
+    let mut buf = [0u8; 2048];
+    loop {
+        let Ok((n, src)) = socket.recv_from(&mut buf).await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let Ok(req) = serde_json::from_slice::<Value>(&buf[..n]) else {
+            continue;
+        };
+        if req.get("t").and_then(Value::as_str) != Some("owlpeer_discover_v1") {
+            continue;
+        }
+        let nonce: String = req
+            .get("nonce")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(64)
+            .collect();
+        let reply = json!({
+            "t": "owlpeer_here_v1",
+            "nonce": nonce,
+            "hostId": shared.identity.host_id(),
+            "name": shared.name,
+            "pub": shared.identity.public_b64(),
+            "port": tcp_port,
+            "direct": shared.advertise(),
+        });
+        if let Ok(bytes) = serde_json::to_vec(&reply) {
+            let _ = socket.send_to(&bytes, src).await;
         }
     }
 }

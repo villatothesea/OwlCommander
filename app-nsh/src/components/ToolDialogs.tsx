@@ -11,6 +11,7 @@ import {
   type SyncRowDto,
 } from "../backend";
 import { SvgIcon, type IconName } from "../icons";
+import { encodeQrCode, qrMatrixToRowRuns } from "../qrEncoder";
 import {
   defaultRemotePort,
   INITIAL_DIRS,
@@ -35,6 +36,7 @@ import {
   copyPeerAddress,
   connectPairedHost,
   copyPeerOffer,
+  copyPeerPairCode,
   disconnectPairedHost,
   owlPeerError,
   owlPeerStatusLabel,
@@ -1752,6 +1754,124 @@ function OwlPeerPanel() {
             }}
           />
         </View>
+        <If when={Boolean(peerOffer()?.uri)}>
+          <View
+            testID="owlpeer-offer-qr-card"
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 14,
+              padding: 10,
+              borderRadius: 6,
+              backgroundColor: tokens().bg,
+              borderWidth: 1,
+              borderColor: tokens().border,
+            }}
+          >
+            {/* ISO/IEC 18004 Standard QR Code (ECC L + 220px crisp canvas + >= 4-module Quiet Zone) */}
+            {(() => {
+              const qr = () => encodeQrCode(peerOffer()?.uri ?? "owlpeer://offer?v=1", "L");
+              const cellPx = () => Math.max(3, Math.floor(220 / qr().size));
+              const quietPx = () => cellPx() * 4;
+              const qrRects = () => {
+                const m = qr();
+                const px = cellPx();
+                const runs = qrMatrixToRowRuns(m);
+                const rects: { k: string; top: number; left: number; w: number; h: number }[] = [];
+                for (let r = 0; r < runs.length; r++) {
+                  const row = runs[r];
+                  for (let i = 0; i < row.length; i++) {
+                    const run = row[i];
+                    rects.push({
+                      k: `${r}:${run.col}`,
+                      top: r * px,
+                      left: run.col * px,
+                      w: run.len * px,
+                      h: px,
+                    });
+                  }
+                }
+                return rects;
+              };
+              return (
+                <View
+                  testID="owlpeer-offer-qr"
+                  style={{
+                    padding: quietPx(),
+                    backgroundColor: "#ffffff",
+                    borderRadius: 4,
+                    alignSelf: "flex-start",
+                  }}
+                >
+                  <View
+                    style={{
+                      width: qr().size * cellPx(),
+                      height: qr().size * cellPx(),
+                      position: "relative",
+                      backgroundColor: "#ffffff",
+                    }}
+                  >
+                    <Each of={qrRects()} key={(rect) => rect.k}>
+                      {(rect) => (
+                        <View
+                          style={{
+                            position: "absolute",
+                            top: rect().top,
+                            left: rect().left,
+                            width: rect().w,
+                            height: rect().h,
+                            backgroundColor: "#000000",
+                          }}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </View>
+              );
+            })()}
+
+            <View style={{ flex: 1, gap: 6 }}>
+              <If when={Boolean(peerOffer()?.pairCode)}>
+                <View style={{ gap: 2 }}>
+                  <Text style={{ fontSize: 10.5, fontWeight: 600, color: tokens().faint }}>
+                    {t("LAN 6-DIGIT PAIRING CODE")}
+                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text
+                      testID="owlpeer-offer-pair-code"
+                      style={{
+                        fontSize: 26,
+                        fontWeight: 700,
+                        fontFamily: FONT_MONO,
+                        color: tokens().accent,
+                        letterSpacing: 3,
+                      }}
+                    >
+                      {(() => {
+                        const raw = peerOffer()?.pairCode ?? "";
+                        return raw.length === 6 ? `${raw.slice(0, 3)} ${raw.slice(3)}` : raw;
+                      })()}
+                    </Text>
+                    <ModalBtn
+                      testID="owlpeer-offer-copy-code"
+                      label="Copy Code"
+                      tooltip="Copy 6-digit pairing code"
+                      flash={() => peerCopiedKey() === "pairCode"}
+                      onPress={() => {
+                        copyPeerPairCode();
+                      }}
+                    />
+                  </View>
+                </View>
+              </If>
+              <Text style={{ fontSize: 11, color: tokens().muted, lineHeight: 16 }}>
+                {t(
+                  "Scan this QR code from OwlCommander Android, or tap this PC under Nearby LAN Devices and enter the 6-digit code. Single-use (10 min, locks after 5 wrong attempts).",
+                )}
+              </Text>
+            </View>
+          </View>
+        </If>
         <If when={(peerHostStatus()?.authorized.length ?? 0) > 0}>
           <View style={{ gap: 4 }}>
             {sectionTitle("AUTHORIZED PEERS")}

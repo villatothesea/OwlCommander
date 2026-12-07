@@ -178,7 +178,7 @@ export type {
   OwlPose,
 };
 
-export const APP_VERSION = "0.2.02";
+export const APP_VERSION = "0.2.03";
 export const INSTALLER_TRACK = "0.6.6";
 
 export type ViewMode = "details" | "list" | "grid" | "tree";
@@ -5992,19 +5992,17 @@ export async function bootstrapBackend() {
   batch(() => {
     if (realDrives.length > 0) drives.set(realDrives);
     if (realPlaces.length > 0) systemPlaces.set(realPlaces);
-    if (savedBookmarks.length > 0) {
-      remoteBookmarks.set(savedBookmarks);
-      vfsLocations.set(
-        savedBookmarks.map((b) => ({
-          id: b.id,
-          label: b.label,
-          path: buildRemoteUrl(b),
-          icon: "remote",
-          badge: remoteBadge(b.scheme),
-          color: "#3fd0a8",
-        })),
-      );
-    }
+    remoteBookmarks.set(savedBookmarks);
+    vfsLocations.set(
+      savedBookmarks.map((b) => ({
+        id: b.id,
+        label: b.label,
+        path: buildRemoteUrl(b),
+        icon: "remote",
+        badge: remoteBadge(b.scheme),
+        color: "#3fd0a8",
+      })),
+    );
   });
 
   // Load persisted session (workspace tabs + pinned items)
@@ -7166,6 +7164,18 @@ export function saveRemoteBookmark(input: RemoteBookmarkDto & { password?: strin
   schedulePersistSession();
 }
 
+export function removeVfsLocation(id: string) {
+  vfsLocations.update((prev) => prev.filter((x) => x.id !== id));
+  const existed = remoteBookmarks().some((b) => b.id === id);
+  if (existed) {
+    remoteBookmarks.update((prev) => prev.filter((b) => b.id !== id));
+    if (backendLive()) {
+      backend.saveStorage("remote-bookmarks", remoteBookmarks()).catch(() => {});
+    }
+  }
+  schedulePersistSession();
+}
+
 /** The pane opposite `paneId` (itself when only one pane is visible). */
 export function otherPaneId(paneId = activePaneId()): string {
   const ids = allPaneIds();
@@ -7794,19 +7804,51 @@ export function refreshOwlPeer(): Promise<void> {
     if (!peerHostStatus()) peerHostStatus.set(mockPeerHostStatus(false));
     return Promise.resolve();
   }
+  ensureOwlPeerPairedAutoRefresh();
   return Promise.all([
     backend.peerHostStatus().then((st) => peerHostStatus.set(st)),
-    backend.peerPairedList().then((list) => peerPairedHosts.set(list)),
+    backend.peerPairedList().then((list) => applyPeerPairedListIfChanged(list)),
   ])
     .then(() => undefined)
     .catch((err) => owlPeerError.set(err.message));
 }
 
 let owlPeerTimer: ReturnType<typeof setInterval> | undefined;
+let owlPeerPairedBgTimer: ReturnType<typeof setInterval> | undefined;
 
-/** While the Remote dialog is open, refresh host status every 3 s so relay
- *  reconnects and the firewall check show up (live bridge only). */
+function applyPeerPairedListIfChanged(list: PeerPairedHostDto[]) {
+  const prev = peerPairedHosts();
+  if (
+    prev.length === list.length &&
+    prev.every(
+      (p, i) =>
+        p.hostId === list[i].hostId &&
+        p.name === list[i].name &&
+        p.status === list[i].status &&
+        p.direct.join(",") === list[i].direct.join(","),
+    )
+  ) {
+    return;
+  }
+  peerPairedHosts.set(list);
+}
+
+/** Keeps PC's left REMOTE sidebar synchronized when a phone reverse-registers after QR / 6-digit pairing. */
+export function ensureOwlPeerPairedAutoRefresh(intervalMs = 4000) {
+  if (owlPeerPairedBgTimer !== undefined || !backendLive()) return;
+  owlPeerPairedBgTimer = setInterval(() => {
+    if (!backendLive() || !peerHostStatus()?.running) return;
+    backend
+      .peerPairedList()
+      .then((list) => applyPeerPairedListIfChanged(list))
+      .catch(() => {});
+  }, intervalMs);
+}
+
+/** While the Remote dialog is open, refresh host status and paired peers every 3 s so relay
+ *  reconnects, firewall checks, and newly paired phones show up immediately (live bridge only). */
 export function startOwlPeerPolling(intervalMs = 3000) {
+  ensureOwlPeerPairedAutoRefresh();
   if (owlPeerTimer !== undefined || !backendLive()) return;
   owlPeerTimer = setInterval(() => {
     if (activeDialog()?.kind !== "remoteSftp") {
@@ -7817,6 +7859,10 @@ export function startOwlPeerPolling(intervalMs = 3000) {
     backend
       .peerHostStatus()
       .then((st) => peerHostStatus.set(st))
+      .catch(() => {});
+    backend
+      .peerPairedList()
+      .then((list) => applyPeerPairedListIfChanged(list))
       .catch(() => {});
   }, intervalMs);
 }
@@ -8020,8 +8066,9 @@ export function generatePeerOffer(): Promise<PeerOfferDto | null> {
     return Promise.resolve(null);
   }
   if (!backendLive()) {
-    const offer = {
+    const offer: PeerOfferDto = {
       uri: mockOwlPeerOffer(peerRelayUrls()),
+      pairCode: "482916",
       expiresAt: Math.floor(Date.now() / 1000) + 600,
     };
     peerOffer.set(offer);
@@ -8037,6 +8084,18 @@ export function generatePeerOffer(): Promise<PeerOfferDto | null> {
       owlPeerError.set(err.message);
       return null;
     });
+}
+
+/** Copies the active 6-digit short pairing code to the clipboard. */
+export function copyPeerPairCode(): Promise<void> {
+  const code = peerOffer()?.pairCode?.trim();
+  if (!code) return Promise.resolve();
+  return copyWithFeedback(
+    "pairCode",
+    code,
+    t("Pairing code copied"),
+    t("Single-use 6-digit code (valid 10 min, locks after 5 wrong attempts)."),
+  );
 }
 
 /** Generates a fresh offer and copies it to the clipboard. */

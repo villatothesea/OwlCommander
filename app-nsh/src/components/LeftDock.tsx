@@ -43,6 +43,7 @@ import {
   owlPeerStatusTone,
   peerPairedHosts,
   removePairedHost,
+  removeVfsLocation,
   reorderDockItem,
   restoreSystemPlaces,
   setDockGroupIcon,
@@ -1226,6 +1227,30 @@ export function LeftDock() {
                     active={() => activePath() === item().path}
                     badge={() => item().badge}
                     onPress={() => navigatePane(activePaneId(), item().path)}
+                    extraMenu={() => (
+                      <>
+                        <MenuSeparator
+                          style={{
+                            height: 1,
+                            backgroundColor: tokens().border,
+                            marginTop: 2,
+                            marginBottom: 2,
+                          }}
+                        />
+                        <MenuItem
+                          testID={`leftdock-remote-${item().id}-remove`}
+                          destructive
+                          onSelect={() => removeVfsLocation(item().id)}
+                          hoverStyle={{ backgroundColor: tokens().dangerSoft }}
+                          style={dockCtxRowStyle()}
+                        >
+                          <SvgIcon name="trash" size={15} color={tokens().danger} />
+                          <Text style={{ flex: 1, color: tokens().danger, fontSize: 12 }}>
+                            {t("Remove")}
+                          </Text>
+                        </MenuItem>
+                      </>
+                    )}
                   />
                 )}
               </Each>

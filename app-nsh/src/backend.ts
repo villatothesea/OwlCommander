@@ -606,6 +606,7 @@ export interface PeerHostStatusDto {
 
 export interface PeerOfferDto {
   uri: string;
+  pairCode?: string;
   expiresAt: number;
 }
 

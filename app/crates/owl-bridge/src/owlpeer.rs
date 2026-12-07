@@ -395,14 +395,26 @@ impl PairedStore {
 /// `relay` is the endpoint the host is registered on; `relays` (only when
 /// there is more than one) lists every endpoint in preference order.
 /// Older readers ignore `relays`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub struct Offer {
     pub host_id: String,
     pub pub_key: [u8; 32],
     pub direct: Vec<String>,
     pub relays: Vec<String>,
     pub token: String,
+    pub short_code: String,
     pub name: String,
+}
+
+impl PartialEq for Offer {
+    fn eq(&self, other: &Self) -> bool {
+        self.host_id == other.host_id
+            && self.pub_key == other.pub_key
+            && self.direct == other.direct
+            && self.relays == other.relays
+            && self.token == other.token
+            && self.name == other.name
+    }
 }
 
 fn query_encode(s: &str) -> String {
@@ -498,6 +510,7 @@ impl Offer {
             direct,
             relays,
             token,
+            short_code: String::new(),
             name: kv.get("name").cloned().unwrap_or_default(),
         })
     }
@@ -781,7 +794,7 @@ pub struct PeerNode {
     identity: Arc<Identity>,
     name: String,
     authorized: Arc<AuthorizedStore>,
-    paired: PairedStore,
+    paired: Arc<PairedStore>,
     sessions: Mutex<HashMap<String, Arc<ClientSession>>>,
     last_error: Mutex<HashMap<String, String>>,
     dialing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -827,7 +840,7 @@ impl PeerNode {
         Ok(Arc::new(Self {
             identity: Arc::new(Identity::load_or_create(dir)?),
             authorized: Arc::new(AuthorizedStore::open(dir)),
-            paired: PairedStore::open(dir),
+            paired: Arc::new(PairedStore::open(dir)),
             dir: dir.to_path_buf(),
             rt,
             name: computer_name(),
@@ -954,6 +967,7 @@ impl PeerNode {
             Arc::clone(&self.authorized),
             Arc::clone(&self.relay_tokens),
         );
+        shared.set_paired(Arc::clone(&self.paired));
         let listener = self
             .rt
             .block_on(tokio::net::TcpListener::bind((
@@ -982,6 +996,27 @@ impl PeerNode {
             self.rt
                 .spawn(host::accept_loop(Arc::clone(&shared), listener)),
         )];
+        if !cfg.loopback_only {
+            match self.rt.block_on(tokio::net::UdpSocket::bind((
+                "0.0.0.0",
+                host::DISCOVERY_UDP_PORT,
+            ))) {
+                Ok(udp) => {
+                    let _ = udp.set_broadcast(true);
+                    guards.push(AbortOnDrop(self.rt.spawn(host::discovery_loop(
+                        Arc::clone(&shared),
+                        udp,
+                        port,
+                    ))));
+                }
+                Err(e) => {
+                    log::warn!(
+                        "owlpeer: UDP LAN discovery on port {} unavailable (TCP host unaffected): {e}",
+                        host::DISCOVERY_UDP_PORT
+                    );
+                }
+            }
+        }
         let relays = canonical_relays(&cfg.relays);
         if !relays.is_empty() {
             let urls = relays
@@ -1213,12 +1248,14 @@ impl PeerNode {
         };
         let mut relays = h.relays.clone();
         relays.sort_by_key(rank);
+        let (token, short_code) = h.shared.issue_token_pair(OFFER_TTL)?;
         Ok(Offer {
             host_id: self.identity.host_id().to_string(),
             pub_key: *self.identity.public_key(),
             direct: h.shared.advertise(),
             relays,
-            token: h.shared.issue_token(OFFER_TTL)?,
+            token,
+            short_code,
             name: name
                 .map(str::trim)
                 .filter(|n| !n.is_empty())

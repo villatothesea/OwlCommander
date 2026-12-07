@@ -88,6 +88,7 @@ fn offer_uri_round_trips_and_rejects_forgery() {
         direct: vec!["192.168.1.5:19427".into(), "100.64.0.2:19427".into()],
         relays: vec![EXAMPLE_RELAY.into()],
         token: "tok-_123".into(),
+        short_code: String::new(),
         name: "Studio PC & Co".into(),
     };
     let uri = offer.to_uri();
@@ -1813,4 +1814,201 @@ fn peer_cli_pairs_lists_and_transfers_direct_and_over_relay() {
     );
     assert!(err.contains("relay token required"), "{err}");
     node.host_stop();
+}
+
+#[test]
+fn udp_discovery_replies_with_public_identity_only_and_no_secrets() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let dir = temp("udp-disc");
+        let id = Arc::new(Identity::load_or_create(&dir).unwrap());
+        let auth = Arc::new(AuthorizedStore::open(&dir));
+        let tokens = Arc::new(RelayTokens::default());
+        let scope = host::Scope::new(None).unwrap();
+        let shared = host::HostShared::new(Arc::clone(&id), "DeskPC".into(), scope, auth, tokens);
+        shared.set_advertise_fixed(vec!["192.168.1.42:19427".into()]);
+        let (secret_tok, secret_code) = shared.issue_token_pair(Duration::from_secs(600)).unwrap();
+
+        let host_udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let disc_addr = host_udp.local_addr().unwrap();
+        let task = tokio::spawn(host::discovery_loop(Arc::clone(&shared), host_udp, 19427));
+
+        let client_udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let probe = json!({ "t": "owlpeer_discover_v1", "nonce": "n-7741" });
+        client_udp
+            .send_to(&serde_json::to_vec(&probe).unwrap(), disc_addr)
+            .await
+            .unwrap();
+
+        let mut buf = [0u8; 2048];
+        let (n, _) = tokio::time::timeout(Duration::from_secs(2), client_udp.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        let raw = String::from_utf8(buf[..n].to_vec()).unwrap();
+        let reply: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(reply["t"], "owlpeer_here_v1");
+        assert_eq!(reply["nonce"], "n-7741");
+        assert_eq!(reply["hostId"], id.host_id());
+        assert_eq!(reply["name"], "DeskPC");
+        assert_eq!(reply["pub"], id.public_b64());
+        assert_eq!(reply["port"], 19427);
+        assert_eq!(reply["direct"], json!(["192.168.1.42:19427"]));
+        // Zero secret leakage invariant
+        assert!(!raw.contains(&secret_tok));
+        assert!(!raw.contains(&secret_code));
+        task.abort();
+    });
+}
+
+#[test]
+fn six_digit_short_code_pairs_via_e2ee_and_is_single_use() {
+    let (host, share, _full_uri) = loopback_host(None, true);
+    fs::write(share.join("hello.txt"), b"paired by 6 digits").unwrap();
+
+    let offer = host.host_offer(None).unwrap();
+    assert_eq!(offer.short_code.len(), 6);
+    assert!(offer.short_code.bytes().all(|b| b.is_ascii_digit()));
+
+    // Client constructs an offer carrying ONLY the 6-digit short code (as from LAN discovery)
+    let short_offer = Offer {
+        host_id: offer.host_id.clone(),
+        pub_key: offer.pub_key,
+        direct: offer.direct.clone(),
+        relays: vec![],
+        token: offer.short_code.clone(),
+        short_code: String::new(),
+        name: offer.name.clone(),
+    };
+    let cli = client(false);
+    let paired = cli
+        .pair(&short_offer.to_uri())
+        .expect("pair using 6-digit code");
+    assert_eq!(paired["hostId"], offer.host_id);
+    assert_eq!(paired["status"], "direct");
+
+    // Reusing either the 6-digit code or the full token from a second device must fail (single-use)
+    let intruder = client(false);
+    assert!(intruder.pair(&short_offer.to_uri()).is_err());
+    assert!(intruder.pair(&offer.to_uri()).is_err());
+
+    host.host_stop();
+}
+
+#[test]
+fn six_digit_short_code_revokes_offer_after_five_wrong_attempts() {
+    let dir = temp("brute-host");
+    let id = Arc::new(Identity::load_or_create(&dir).unwrap());
+    let auth = Arc::new(AuthorizedStore::open(&dir));
+    let tokens = Arc::new(RelayTokens::default());
+    let scope = host::Scope::new(None).unwrap();
+    let shared = host::HostShared::new(id, "VaultPC".into(), scope, auth, tokens);
+
+    let (full_tok, code) = shared.issue_token_pair(Duration::from_secs(600)).unwrap();
+    let wrong_code = if code == "000000" { "999999" } else { "000000" };
+    let attacker_pub = [7u8; 32];
+
+    // 4 wrong attempts: still rejected, offer remains alive
+    for _ in 0..4 {
+        assert!(!crypto::HostAuth::admit(
+            shared.as_ref(),
+            &attacker_pub,
+            Some(wrong_code)
+        ));
+    }
+    assert!(crypto::HostAuth::admit(
+        shared.as_ref(),
+        &attacker_pub,
+        Some(&code)
+    ));
+
+    // 5th wrong attempt triggers immediate invalidation of BOTH short code and full token
+    assert!(!crypto::HostAuth::admit(
+        shared.as_ref(),
+        &attacker_pub,
+        Some(wrong_code)
+    ));
+    assert!(!crypto::HostAuth::admit(
+        shared.as_ref(),
+        &attacker_pub,
+        Some(&code)
+    ));
+    assert!(!crypto::HostAuth::admit(
+        shared.as_ref(),
+        &attacker_pub,
+        Some(&full_tok)
+    ));
+}
+
+#[test]
+fn bidirectional_reverse_registration_adds_mobile_peer_to_pc_paired_store_and_allows_browse() {
+    // 1. Start PC Host
+    let (pc, _pc_share, pc_uri) = loopback_host(None, true);
+    let pc_hid = pc.identity().host_id().to_string();
+
+    // 2. Start simulated Mobile PeerNode acting as BOTH client & mobile Host
+    let mobile = PeerNode::open(&temp("mobile-cfg")).unwrap();
+    let mobile_storage = temp("mobile-storage");
+    fs::create_dir_all(mobile_storage.join("DCIM")).unwrap();
+    fs::write(
+        mobile_storage.join("DCIM").join("IMG_001.jpg"),
+        b"mobile-photo-bytes",
+    )
+    .unwrap();
+    mobile
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![],
+            share_root: Some(mobile_storage.clone()),
+            advertise: Some(vec!["127.0.0.1:0".into()]),
+            loopback_only: true,
+        })
+        .unwrap();
+    let mobile_port = mobile.host_port().expect("mobile host port");
+    let mobile_hid = mobile.identity().host_id().to_string();
+
+    // Mobile authorizes PC's public key before reverse-registering
+    mobile
+        .authorized
+        .add(pc.identity().public_key(), "Test Host")
+        .unwrap();
+
+    // 3. Mobile pairs with PC via QR / 6-digit offer URI, then sends `register_reverse`
+    let paired = mobile.pair(&pc_uri).unwrap();
+    assert_eq!(paired["hostId"], pc_hid);
+    let (rev_resp, _) = mobile
+        .call(
+            &pc_hid,
+            json!({
+                "op": "register_reverse",
+                "name": "我的 Android 手机",
+                "port": mobile_port,
+                "direct": [format!("127.0.0.1:{mobile_port}")],
+            }),
+        )
+        .expect("register_reverse should succeed over authenticated session");
+    assert_eq!(rev_resp["ok"], true);
+    assert_eq!(rev_resp["hostId"], mobile_hid);
+    assert_eq!(rev_resp["name"], "我的 Android 手机");
+
+    // 4. PC's paired store IMMEDIATELY contains the phone (powers PC's left REMOTE sidebar)
+    let pc_paired = pc.paired_list();
+    let phone_entry = pc_paired
+        .as_array()
+        .expect("paired_list must be JSON array")
+        .iter()
+        .find(|p| p["hostId"] == mobile_hid)
+        .expect("phone must appear in PC paired_list immediately");
+    assert_eq!(phone_entry["name"], "我的 Android 手机");
+
+    // 5. PC connects directly back to Mobile Host and browses & reads mobile files!
+    let dcim = pc.list(&mobile_hid, "/DCIM").unwrap();
+    assert!(dcim.iter().any(|it| it.name == "IMG_001.jpg"));
+    let out_file = temp("pc-dl").join("IMG_001.jpg");
+    pc.download(&mobile_hid, "/DCIM/IMG_001.jpg", &out_file, None, true)
+        .unwrap();
+    assert_eq!(fs::read(&out_file).unwrap(), b"mobile-photo-bytes");
+
+    mobile.host_stop();
+    pc.host_stop();
 }

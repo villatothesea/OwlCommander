@@ -374,6 +374,8 @@ pub(crate) fn rule_name(port: u16) -> String {
 pub(crate) fn allow_script(exe: &str, port: u16) -> String {
     let q = exe.replace('\'', "''");
     let name = rule_name(port);
+    let udp_port = super::host::DISCOVERY_UDP_PORT;
+    let udp_name = format!("OwlCommander OwlPeer Discovery (UDP {udp_port})");
     format!(
         "$ErrorActionPreference = 'Stop'\n\
          try {{\n\
@@ -381,11 +383,15 @@ pub(crate) fn allow_script(exe: &str, port: u16) -> String {
          \x20 Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue |\n\
          \x20   Where-Object {{ $_.Program -eq $exe }} |\n\
          \x20   Get-NetFirewallRule -ErrorAction SilentlyContinue |\n\
-         \x20   Where-Object {{ $_.Direction -eq 'Inbound' -and ($_.Action -eq 'Block' -or $_.DisplayName -like 'OwlCommander OwlPeer Direct*') }} |\n\
+         \x20   Where-Object {{ $_.Direction -eq 'Inbound' -and ($_.Action -eq 'Block' -or $_.DisplayName -like 'OwlCommander OwlPeer Direct*' -or $_.DisplayName -like 'OwlCommander OwlPeer Discovery*') }} |\n\
          \x20   Remove-NetFirewallRule -ErrorAction SilentlyContinue\n\
          \x20 New-NetFirewallRule -DisplayName '{name}' -Group 'OwlCommander' \
          -Description 'OwlPeer direct transfers (paired devices only, end-to-end encrypted)' \
          -Direction Inbound -Action Allow -Program $exe -Protocol TCP -LocalPort {port} \
+         -Profile Any -Enabled True | Out-Null\n\
+         \x20 New-NetFirewallRule -DisplayName '{udp_name}' -Group 'OwlCommander' \
+         -Description 'OwlPeer LAN auto-discovery (public identity only, no secrets)' \
+         -Direction Inbound -Action Allow -Program $exe -Protocol UDP -LocalPort {udp_port} \
          -Profile Any -Enabled True | Out-Null\n\
          \x20 exit 0\n\
          }} catch {{ exit 3 }}\n"
@@ -583,8 +589,10 @@ mod tests {
         let s = allow_script(r"D:\O'Neil\OwlCommander.exe", 19427);
         assert!(s.contains(r"$exe = 'D:\O''Neil\OwlCommander.exe'"), "{s}");
         assert!(s.contains("-Program $exe -Protocol TCP -LocalPort 19427"));
+        assert!(s.contains("-Program $exe -Protocol UDP -LocalPort 19428"));
         assert!(s.contains("-Direction Inbound -Action Allow"));
         assert!(s.contains("'OwlCommander OwlPeer Direct (TCP 19427)'"));
+        assert!(s.contains("'OwlCommander OwlPeer Discovery (UDP 19428)'"));
         assert!(s.contains("$_.Action -eq 'Block'"));
         // Round-trips through the UTF-16LE base64 used for -EncodedCommand.
         assert!(!crate::elevate::encode_ps_command(&s).is_empty());

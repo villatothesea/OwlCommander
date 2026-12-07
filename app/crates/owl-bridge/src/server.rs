@@ -1597,6 +1597,7 @@ fn handle_peer(method: &str, p: &Value) -> Result<Value> {
             let offer = node.host_offer(str_opt(p, "name").as_deref())?;
             Ok(json!({
                 "uri": offer.to_uri(),
+                "pairCode": offer.short_code,
                 "expiresAt": owlpeer::now_secs() + owlpeer::PeerNode::offer_ttl().as_secs(),
             }))
         }
@@ -2916,6 +2917,9 @@ mod tests {
             .expect("offer");
         let uri = offer["uri"].as_str().unwrap();
         assert!(uri.starts_with("owlpeer://offer?v=1&id=owl_"), "{uri}");
+        let code = offer["pairCode"].as_str().unwrap();
+        assert_eq!(code.len(), 6, "{code}");
+        assert!(code.bytes().all(|b| b.is_ascii_digit()), "{code}");
         assert!(offer["expiresAt"].as_u64().unwrap() > 0);
         assert!(owlpeer::Offer::parse(uri).is_ok());
         // Firewall state is always reported; a loopback test listener needs no rule.

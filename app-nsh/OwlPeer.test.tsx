@@ -151,9 +151,13 @@ test("OwlPeer (ADR 0079): host, pair, browse a paired host from REMOTE and copy 
   await app.press("id:owlpeer-autostart");
   expect(app.accessibility("id:owlpeer-autostart")?.value).toBe("active");
 
-  // 3. Copy Pairing Offer → the single-use owlpeer://offer?… URI is shown
+  // 3. Copy Pairing Offer → the single-use owlpeer://offer?… URI, standard QR code & 6-digit pairCode are shown
   await app.press("id:owlpeer-offer-copy");
   expect(app.texts()).toContain(mockOwlPeerOffer(["wss://relay.example.com"]));
+  expect(app.shows("id:owlpeer-offer-qr-card")).toBe(true);
+  expect(app.shows("id:owlpeer-offer-qr")).toBe(true);
+  expect(app.shows("id:owlpeer-offer-pair-code")).toBe(true);
+  expect(app.texts()).toContain("482 916");
   expect(app.texts().join("\n").includes("s3cret-relay-token")).toBe(false);
 
   // 4. Pair: a non-offer is rejected inline, a valid offer saves the host
