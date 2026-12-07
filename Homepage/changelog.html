@@ -43,7 +43,27 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.2.02</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-06</time></div>
+          <div class="tl-head"><span class="tl-ver">0.2.03</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-07</time></div>
+          <ul class="tl-list">
+            <li>OwlPeer LAN auto-discovery, 6-digit pairing PIN and standard QR code: adds UDP <code>19428</code> zero-secret LAN discovery, single-use 6-digit pairing codes (10 min expiry, 5-attempt lockout), large ISO/IEC 18004 QR codes (EC Level L, <code>244×244 px</code> with quiet zone) for instant phone scanning, and updates the one-click Windows Firewall rule to allow both the TCP port and UDP <code>19428</code>.</li>
+            <li>Bidirectional PC ↔ Android pairing and reverse registration: when an Android phone pairs with your PC, the phone's <code>OwlPeer Host</code> automatically registers into the PC's left-dock <b>REMOTE</b> list with background online-status refresh so you can browse and drag files in both directions.</li>
+            <li>Left-dock REMOTE cleanup and Remove action: clears stale demo entries (<code>prod-web (SFTP)</code>, <code>owl-v0.1.0.zip</code>) on real desktop startups when no remote bookmarks are saved, and adds a right-click <b>Remove</b> action to REMOTE rows.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">Android 0.1.0</span><span class="tl-tag">android</span><time class="tl-date">2026-12-07</time></div>
+          <ul class="tl-list">
+            <li>Initial public release of OwlCommander for Android (<code>arm64-v8a</code>, <code>15.67 MiB</code>): adaptive single-pane phone and dual-pane foldable UI with USB OTG / SSD / SD card top-tab switching, multi-select All/Invert, ZIP pack/extract, and PC-reused search engine (Smart Case, Regex, guided tokens).</li>
+            <li>In-app media, PDF and APK previewers: swipe image gallery, native <code>PdfRenderer</code> PDF viewer, APK icon extraction &amp; install, and video/audio player with long-press <code>2x–5x</code> fast playback, seamless landscape fullscreen, interactive audio waveform seekbar, and persistent playlists.</li>
+            <li>Native 1280p Camera2 QR scanner, OwlPeer Host &amp; 4+1 multi-mirror updates: live <code>1280×720</code> tap-to-focus QR scanning with 3-pass <code>rqrr</code> decoding, bidirectional mobile <code>OwlPeer Host</code>, one-click All-Files permission deep-link, and automatic multi-mirror failover for signed OTA and in-app base APK updates.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.2.02</span><time class="tl-date">2026-12-06</time></div>
           <ul class="tl-list">
             <li>Cross-protocol remote and tailcat transfer: copy and move in both directions between local panes and SFTP, FTP/FTPS/FTPES, WebDAV(S), SMB, OwlPeer (<code>owlpeer://</code>) and tailcat panes, and between two remote panes (cross-server via temp staging; same-server move via remote rename), with task progress, Rename/Skip/Replace conflict policies and cancellation. Moves delete the source only after arrival; remote deletes remain permanent. (Automated unit, dispatcher and mock-UI tests pass; live external SFTP/FTP/WebDAV server transfers remain to be manually verified.)</li>
             <li>OwlPeer persistent peer connections (<code>owlpeer://</code>): pair once with Ed25519 keys and stream listings and 256 KiB SHA-256-verified chunks with ChaCha20-Poly1305 end-to-end encryption over direct LAN/Tailscale TCP or a self-hosted, token-gated Cloudflare Worker/Pages relay (<code>relay/owl-relay</code> and <code>relay/owl-relay-pages</code>; no built-in relay ships). Includes adapter-ranked candidate discovery, Windows Firewall check and explicit UAC allow rule action, HTTP/HTTPS proxy support, and headless <code>owl-bridge --host</code> / <code>--peer</code> CLI. (Automated and single-PC relay/direct tests pass; two-PC validation over a deployed relay remains to be verified.)</li>

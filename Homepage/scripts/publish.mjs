@@ -152,6 +152,27 @@ if (setupRel || zipRel) {
     }
   }
 
+  // dl/android/ — Android APK + signed OTA manifests/packages (v0.1.0+)
+  const androidOtaDir = join(repo, 'app-android', '.nsh', 'ota-dist');
+  const androidApk = join(repo, 'app-android', '.nsh', 'out', 'OwlCommander.apk');
+  if (existsSync(androidOtaDir) || existsSync(androidApk)) {
+    const dlAndroid = join(dl, 'android');
+    mkdirSync(dlAndroid, { recursive: true });
+    if (existsSync(androidApk)) {
+      copyFileSync(androidApk, join(dlAndroid, 'OwlCommander.apk'));
+      console.log(`dl/android/OwlCommander.apk (${statSync(join(dlAndroid, 'OwlCommander.apk')).size} bytes)`);
+    }
+    if (existsSync(androidOtaDir)) {
+      for (const f of readdirSync(androidOtaDir)) {
+        const src = join(androidOtaDir, f);
+        if (statSync(src).isFile()) {
+          copyFileSync(src, join(dlAndroid, f));
+        }
+      }
+      console.log(`dl/android/: synced OTA dist from ${androidOtaDir}`);
+    }
+  }
+
   // Keep the landing page's DOWNLOAD block in sync with the shipped release.
   const idx = join(out, 'index.html');
   if (existsSync(idx)) {
