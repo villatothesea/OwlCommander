@@ -81,10 +81,13 @@ import {
   paneClickMode,
   paneCount,
   pasteToActivePane,
+  pendingScrollReveal,
   addEntryToLeftDock,
   addPathToDockBlock,
   freeDockGroups,
   isLaunchableEntryName,
+  isProgramEntryName,
+  menuItemAppliesToScene,
   pushToast,
   quickLookOpen,
   refreshPane,
@@ -93,6 +96,7 @@ import {
   resetPaneColumns,
   restoreSelectedFromTrash,
   revealEntryInExplorer,
+  runEntryAsAdmin,
   roundedCorners,
   rowStripes,
   selectAllInActivePane,
@@ -534,6 +538,597 @@ function EntryRowContextMenu(props: {
     );
   };
 
+  const isTrashPane = () =>
+    detectProvider(currentPath(getPaneState(props.paneId()))) === "trash";
+
+  type ResolvedMenuSlot = {
+    key: string;
+    kind: "verb" | "separator";
+    id: string;
+  };
+
+  // Follows Settings → Menus order, enabled toggles, scene scope, and custom
+  // separators 1:1 so the real right-click menu matches the live preview.
+  const orderedEntryMenuSlots = (): ResolvedMenuSlot[] => {
+    const entry = props.entry();
+    const isFolder = entry.kind === "folder";
+    const scene = isFolder
+      ? "folders"
+      : isProgramEntryName(entry.name)
+        ? "programs"
+        : "files";
+    const isArch = isArchiveFile();
+    const inTrash = isTrashPane();
+    const raw: ResolvedMenuSlot[] = [];
+    let quickAccessEmitted = false;
+
+    for (const item of contextMenuItems()) {
+      if (item.kind === "separator") {
+        if (item.enabled !== false) {
+          raw.push({ key: item.id, kind: "separator", id: item.id });
+        }
+        continue;
+      }
+      if (!item.enabled) continue;
+      if (!menuItemAppliesToScene(item, scene)) continue;
+      if (item.id === "extract-here" && !isArch) continue;
+      if (item.id === "permanent-delete" && inTrash) continue;
+      if (
+        item.id === "pin-places" ||
+        item.id === "send-file-dock" ||
+        item.id === "send-apps-dock"
+      ) {
+        if (quickAccessEmitted) continue;
+        quickAccessEmitted = true;
+        raw.push({ key: "quick-access-submenu", kind: "verb", id: "quick-access-submenu" });
+        continue;
+      }
+      raw.push({ key: item.id, kind: "verb", id: item.id });
+    }
+
+    // Collapse consecutive, leading, and trailing separators.
+    const clean: ResolvedMenuSlot[] = [];
+    for (const slot of raw) {
+      if (slot.kind === "separator") {
+        if (clean.length === 0 || clean[clean.length - 1].kind === "separator") continue;
+      }
+      clean.push(slot);
+    }
+    while (clean.length > 0 && clean[clean.length - 1].kind === "separator") {
+      clean.pop();
+    }
+    return clean;
+  };
+
+  const renderOrderedSlot = (slot: () => ResolvedMenuSlot): JSX.Element => {
+    const s = slot();
+    if (s.kind === "separator") {
+      return (
+        <MenuSeparator
+          style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+        />
+      );
+    }
+    switch (s.id) {
+      case "open":
+        return (
+          <MenuItem
+            onSelect={() =>
+              openEntry(props.paneId(), props.entry(), props.overrideParentDir?.())
+            }
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="open" size={15} color={tokens().accent} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12, fontWeight: 600 }}>
+              {t("Open")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>
+              Enter
+            </Text>
+          </MenuItem>
+        );
+      case "run-as-admin":
+        return (
+          <MenuItem
+            onSelect={() =>
+              runEntryAsAdmin(
+                props.paneId(),
+                props.entry(),
+                props.overrideParentDir?.(),
+              )
+            }
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="alert" size={15} color={tokens().amber} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Run as Administrator")}
+            </Text>
+          </MenuItem>
+        );
+      case "open-with":
+        return (
+          <Submenu
+            offset={4}
+            trigger={
+              <View
+                hoverStyle={{ backgroundColor: tokens().hover }}
+                style={ctxItemStyle()}
+              >
+                <SvgIcon name="open" size={15} color={tokens().blue} />
+                <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+                  {t("Open with")}
+                </Text>
+                <SvgIcon name="chevronRight" size={12} color={tokens().muted} />
+              </View>
+            }
+          >
+            <Each of={openWithApps()} key={(app) => `${app.progId ?? ""}-${app.name}`}>
+              {(app) => (
+                <MenuItem
+                  onSelect={() => invokeOpenWithApp(fullPath(), app())}
+                  hoverStyle={{ backgroundColor: tokens().hover }}
+                  style={ctxItemStyle()}
+                >
+                  <If
+                    when={Boolean(app().iconUri)}
+                    else={<SvgIcon name="open" size={14} color={tokens().iconFg} />}
+                  >
+                    <Image
+                      src={app().iconUri!}
+                      style={{ width: 15, height: 15, objectFit: "contain", flexShrink: 0 }}
+                    />
+                  </If>
+                  <Text
+                    style={{
+                      flex: 1,
+                      numberOfLines: 1,
+                      color: tokens().text,
+                      fontSize: 12,
+                      fontWeight: app().isDefault ? 600 : 400,
+                    }}
+                  >
+                    {app().name}
+                  </Text>
+                  <If when={app().isDefault}>
+                    <Text style={{ color: tokens().accent, fontFamily: FONT_MONO, fontSize: 10, fontWeight: 700 }}>
+                      {t("Default")}
+                    </Text>
+                  </If>
+                </MenuItem>
+              )}
+            </Each>
+            <If when={openWithApps().length > 0}>
+              <MenuSeparator
+                style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+              />
+            </If>
+            <MenuItem
+              onSelect={() =>
+                openWithEntry(props.paneId(), props.entry(), props.overrideParentDir?.())
+              }
+              hoverStyle={{ backgroundColor: tokens().hover }}
+              style={ctxItemStyle()}
+            >
+              <SvgIcon name="settings" size={14} color={tokens().accent} />
+              <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+                {t("Choose another app...")}
+              </Text>
+            </MenuItem>
+            <MenuItem
+              onSelect={() =>
+                invokeOpenWithApp(fullPath(), null, { systemDialog: true })
+              }
+              hoverStyle={{ backgroundColor: tokens().hover }}
+              style={ctxItemStyle()}
+            >
+              <SvgIcon name="sliders" size={14} color={tokens().muted} />
+              <Text style={{ flex: 1, color: tokens().muted, fontSize: 12 }}>
+                Windows Open With Dialog...
+              </Text>
+            </MenuItem>
+          </Submenu>
+        );
+      case "open-other-pane":
+        return (
+          <MenuItem
+            onSelect={() => openPathInOtherPane(targetDir(), props.paneId())}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="splitRight" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Open in Other Pane")}
+            </Text>
+          </MenuItem>
+        );
+      case "open-new-tab":
+        return (
+          <MenuItem
+            onSelect={() => addWorkspaceTab(targetDir())}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="plusBare" size={15} color={tokens().blue} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Open in New Tab")}
+            </Text>
+          </MenuItem>
+        );
+      case "split-right":
+        return (
+          <MenuItem
+            onSelect={() => addPaneRelative("right", targetDir(), props.paneId())}
+            disabled={paneCount() >= MAX_PANES}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="paneAdd" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Split Right with Path")}
+            </Text>
+          </MenuItem>
+        );
+      case "quick-look":
+        return (
+          <MenuItem
+            onSelect={() => quickLookOpen.set(true)}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="quickLook" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Quick Look")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>
+              Space
+            </Text>
+          </MenuItem>
+        );
+      case "edit-file":
+        return (
+          <MenuItem
+            onSelect={() => activeDialog.set({ kind: "fileEditor", editable: true })}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="editFile" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Edit File")}
+            </Text>
+          </MenuItem>
+        );
+      case "reveal":
+        return (
+          <MenuItem
+            onSelect={() =>
+              revealEntryInExplorer(
+                props.paneId(),
+                props.entry(),
+                props.overrideParentDir?.(),
+              )
+            }
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="folder" size={15} color={tokens().amber} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Reveal in Explorer")}
+            </Text>
+          </MenuItem>
+        );
+      case "properties":
+        return (
+          <MenuItem
+            onSelect={() =>
+              showEntryProperties(
+                props.paneId(),
+                props.entry(),
+                props.overrideParentDir?.(),
+              )
+            }
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="info" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Properties")}
+            </Text>
+          </MenuItem>
+        );
+      case "copy-path":
+        return (
+          <MenuItem
+            onSelect={() => copyTextToClipboard(fullPath(), "Copied full path")}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="copyPath" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Copy Path")}
+            </Text>
+          </MenuItem>
+        );
+      case "copy-name":
+        return (
+          <MenuItem
+            onSelect={() => copyTextToClipboard(props.entry().name, "Copied name")}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="copy" size={15} color={tokens().muted} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Copy Name")}
+            </Text>
+          </MenuItem>
+        );
+      case "quick-access-submenu":
+        return (
+          <Submenu
+            offset={4}
+            trigger={
+              <View
+                testID="ctx-add-to-quick-access"
+                hoverStyle={{ backgroundColor: tokens().hover }}
+                style={ctxItemStyle()}
+              >
+                <SvgIcon name="pin" size={15} color={tokens().blue} />
+                <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+                  {t("Add to Quick Access")}
+                </Text>
+                <SvgIcon name="chevronRight" size={12} color={tokens().muted} />
+              </View>
+            }
+          >
+            <Each of={freeDockGroups()} key={(g) => g.blockId}>
+              {(g) => (
+                <MenuItem
+                  testID={`ctx-add-to-group-${g().blockId}`}
+                  onSelect={() => addPathToDockBlock(g().blockId, fullPath(), props.entry())}
+                  hoverStyle={{ backgroundColor: tokens().hover }}
+                  style={ctxItemStyle()}
+                >
+                  <SvgIcon
+                    name={g().icon ?? (g().kind === "apps" ? "terminal" : "fileText")}
+                    size={15}
+                    color={g().color ?? tokens().iconFg}
+                  />
+                  <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{g().label}</Text>
+                </MenuItem>
+              )}
+            </Each>
+            <MenuSeparator
+              style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
+            />
+            <MenuItem
+              testID="ctx-add-to-new-group"
+              onSelect={() =>
+                activeDialog.set({
+                  kind: "newDockGroup",
+                  groupKind: isLaunchableEntryName(props.entry().name) ? "apps" : "file",
+                  addPath: fullPath(),
+                  addEntry: props.entry(),
+                })
+              }
+              hoverStyle={{ backgroundColor: tokens().hover }}
+              style={ctxItemStyle()}
+            >
+              <SvgIcon name="plusBare" size={15} color={tokens().accent} />
+              <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("New group...")}</Text>
+            </MenuItem>
+          </Submenu>
+        );
+      case "copy":
+        return (
+          <MenuItem
+            onSelect={() => copyOrCutSelection("copy")}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="copy" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Copy")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Ctrl+C</Text>
+          </MenuItem>
+        );
+      case "cut":
+        return (
+          <MenuItem
+            onSelect={() => copyOrCutSelection("cut")}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="cut" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Cut")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Ctrl+X</Text>
+          </MenuItem>
+        );
+      case "paste":
+        return (
+          <MenuItem
+            onSelect={pasteToActivePane}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="paste" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Paste")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Ctrl+V</Text>
+          </MenuItem>
+        );
+      case "rename":
+        return (
+          <MenuItem
+            onSelect={() =>
+              startInlineRename(
+                props.paneId(),
+                props.entry().name,
+                props.overrideParentDir?.(),
+              )
+            }
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="rename" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Rename")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>F2</Text>
+          </MenuItem>
+        );
+      case "new-folder":
+        return (
+          <MenuItem
+            onSelect={() => createFolderInline(props.paneId())}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="newFolder" size={15} color={tokens().amber} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("New Folder")}
+            </Text>
+          </MenuItem>
+        );
+      case "pack-files":
+        return (
+          <MenuItem
+            onSelect={() => activeDialog.set({ kind: "packFiles" })}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="zip" size={15} color={tokens().violet} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Compress to ZIP...")}
+            </Text>
+          </MenuItem>
+        );
+      case "extract-here":
+        return (
+          <MenuItem
+            onSelect={() => activeDialog.set({ kind: "extractArchive" })}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="extract" size={15} color={tokens().violet} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Extract Here / Extract To...")}
+            </Text>
+          </MenuItem>
+        );
+      case "checksums":
+        return (
+          <MenuItem
+            onSelect={() => activeDialog.set({ kind: "checksums", mode: "create" })}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="checksum" size={15} color={tokens().emerald} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Create Checksums...")}
+            </Text>
+          </MenuItem>
+        );
+      case "open-powershell":
+        return (
+          <MenuItem
+            onSelect={() => openTerminalInDir(targetDir(), "powershell")}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="terminal" size={15} color={tokens().blue} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Open PowerShell Here")}
+            </Text>
+          </MenuItem>
+        );
+      case "open-terminal":
+        return (
+          <MenuItem
+            onSelect={() => openTerminalInDir(targetDir(), "terminal")}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="terminal" size={15} color={tokens().emerald} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Open in Terminal")}
+            </Text>
+          </MenuItem>
+        );
+      case "refresh":
+        return (
+          <MenuItem
+            onSelect={() => refreshPane(props.paneId())}
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="refresh" size={15} color={tokens().iconFg} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Refresh")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>F5</Text>
+          </MenuItem>
+        );
+      case "open-system-menu":
+        return (
+          <MenuItem
+            onSelect={() =>
+              openSystemShellMenu(
+                props.paneId(),
+                props.entry(),
+                props.overrideParentDir?.(),
+              )
+            }
+            hoverStyle={{ backgroundColor: tokens().hover }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="sliders" size={15} color={tokens().muted} />
+            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+              {t("Open system menu...")}
+            </Text>
+          </MenuItem>
+        );
+      case "delete":
+        return (
+          <MenuItem
+            destructive
+            onSelect={() => trashSelected(false)}
+            hoverStyle={{ backgroundColor: tokens().dangerSoft }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="trash" size={15} color={tokens().danger} />
+            <Text style={{ flex: 1, color: tokens().danger, fontSize: 12, fontWeight: 600 }}>
+              {isTrashPane()
+                ? t("Delete Permanently")
+                : t("Move to Recycle Bin")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Del</Text>
+          </MenuItem>
+        );
+      case "permanent-delete":
+        return (
+          <MenuItem
+            destructive
+            onSelect={() => trashSelected(true)}
+            hoverStyle={{ backgroundColor: tokens().dangerSoft }}
+            style={ctxItemStyle()}
+          >
+            <SvgIcon name="alert" size={15} color={tokens().danger} />
+            <Text style={{ flex: 1, color: tokens().danger, fontSize: 12 }}>
+              {t("Delete Permanently...")}
+            </Text>
+            <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Shift+Del</Text>
+          </MenuItem>
+        );
+      default:
+        return <View style={{ height: 0 }} />;
+    }
+  };
+
   return (
     <ContextMenu
       popupStyle={ctxPopupStyle(246)}
@@ -566,504 +1161,24 @@ function EntryRowContextMenu(props: {
       trigger={props.children}
     >
       <If when={menuOpen()}>
-      <If when={menuVerbEnabled("open")}>
-        <MenuItem
-          onSelect={() =>
-            openEntry(props.paneId(), props.entry(), props.overrideParentDir?.())
-          }
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="open" size={15} color={tokens().accent} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12, fontWeight: 600 }}>
-            {props.entry().kind === "folder" ? t("Open") : t("Open")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>
-            Enter
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={props.entry().kind === "file" && menuVerbEnabled("open-with")}>
-        <Submenu
-          offset={4}
-          trigger={
-            <View
-              hoverStyle={{ backgroundColor: tokens().hover }}
-              style={ctxItemStyle()}
-            >
-              <SvgIcon name="open" size={15} color={tokens().blue} />
-              <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                {t("Open with")}
-              </Text>
-              <SvgIcon name="chevronRight" size={12} color={tokens().muted} />
-            </View>
-          }
-        >
-          <Each of={openWithApps()} key={(app) => `${app.progId ?? ""}-${app.name}`}>
-            {(app) => (
-              <MenuItem
-                onSelect={() => invokeOpenWithApp(fullPath(), app())}
-                hoverStyle={{ backgroundColor: tokens().hover }}
-                style={ctxItemStyle()}
-              >
-                <If
-                  when={Boolean(app().iconUri)}
-                  else={<SvgIcon name="open" size={14} color={tokens().iconFg} />}
-                >
-                  <Image
-                    src={app().iconUri!}
-                    style={{ width: 15, height: 15, objectFit: "contain", flexShrink: 0 }}
-                  />
-                </If>
-                <Text
-                  style={{
-                    flex: 1,
-                    numberOfLines: 1,
-                    color: tokens().text,
-                    fontSize: 12,
-                    fontWeight: app().isDefault ? 600 : 400,
-                  }}
-                >
-                  {app().name}
-                </Text>
-                <If when={app().isDefault}>
-                  <Text style={{ color: tokens().accent, fontFamily: FONT_MONO, fontSize: 10, fontWeight: 700 }}>
-                    {t("Default")}
-                  </Text>
-                </If>
-              </MenuItem>
-            )}
-          </Each>
-          <If when={openWithApps().length > 0}>
-            <MenuSeparator
-              style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
-            />
-          </If>
+        <If when={isTrashPane()}>
           <MenuItem
-            onSelect={() =>
-              openWithEntry(props.paneId(), props.entry(), props.overrideParentDir?.())
-            }
+            onSelect={restoreSelectedFromTrash}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={ctxItemStyle()}
           >
-            <SvgIcon name="settings" size={14} color={tokens().accent} />
-            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-              {t("Choose another app...")}
+            <SvgIcon name="undo" size={15} color={tokens().emerald} />
+            <Text style={{ flex: 1, color: tokens().emerald, fontSize: 12, fontWeight: 600 }}>
+              {t("Restore from Recycle Bin")}
             </Text>
           </MenuItem>
-          <MenuItem
-            onSelect={() =>
-              invokeOpenWithApp(fullPath(), null, { systemDialog: true })
-            }
-            hoverStyle={{ backgroundColor: tokens().hover }}
-            style={ctxItemStyle()}
-          >
-            <SvgIcon name="sliders" size={14} color={tokens().muted} />
-            <Text style={{ flex: 1, color: tokens().muted, fontSize: 12 }}>
-              Windows Open With Dialog...
-            </Text>
-          </MenuItem>
-        </Submenu>
-      </If>
-      <If when={menuVerbEnabled("open-other-pane")}>
-        <MenuItem
-          onSelect={() => openPathInOtherPane(targetDir(), props.paneId())}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="splitRight" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Open in Other Pane")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={props.entry().kind === "folder" && menuVerbEnabled("open-new-tab")}>
-        <MenuItem
-          onSelect={() => addWorkspaceTab(targetDir())}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="plusBare" size={15} color={tokens().blue} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Open in New Tab")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("split-right")}>
-        <MenuItem
-          onSelect={() => addPaneRelative("right", targetDir(), props.paneId())}
-          disabled={paneCount() >= MAX_PANES}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="paneAdd" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Split Right with Path")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("quick-look")}>
-        <MenuItem
-          onSelect={() => quickLookOpen.set(true)}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="quickLook" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Quick Look")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>
-            Space
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={props.entry().kind === "file" && menuVerbEnabled("edit-file")}>
-        <MenuItem
-          onSelect={() => activeDialog.set({ kind: "fileEditor", editable: true })}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="editFile" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Edit File")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("reveal")}>
-        <MenuItem
-          onSelect={() =>
-            revealEntryInExplorer(
-              props.paneId(),
-              props.entry(),
-              props.overrideParentDir?.(),
-            )
-          }
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="folder" size={15} color={tokens().amber} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Reveal in Explorer")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("properties")}>
-        <MenuItem
-          onSelect={() =>
-            showEntryProperties(
-              props.paneId(),
-              props.entry(),
-              props.overrideParentDir?.(),
-            )
-          }
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="info" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Properties")}
-          </Text>
-        </MenuItem>
-      </If>
-      <MenuSeparator
-        style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
-      />
-      <If when={menuVerbEnabled("copy-path")}>
-        <MenuItem
-          onSelect={() => copyTextToClipboard(fullPath(), "Copied full path")}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="copyPath" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Copy Path")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("copy-name")}>
-        <MenuItem
-          onSelect={() => copyTextToClipboard(props.entry().name, "Copied name")}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="copy" size={15} color={tokens().muted} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Copy Name")}
-          </Text>
-        </MenuItem>
-      </If>
-      {/* Add to Quick Access ▸ <free group> (roadmap v0.2.02 item 3): files, folders and
-          programs alike go to the exact group the user picks, or to a new one. */}
-      <If
-        when={
-          menuVerbEnabled("pin-places") ||
-          menuVerbEnabled("send-file-dock") ||
-          menuVerbEnabled("send-apps-dock")
-        }
-      >
-        <Submenu
-          offset={4}
-          trigger={
-            <View
-              testID="ctx-add-to-quick-access"
-              hoverStyle={{ backgroundColor: tokens().hover }}
-              style={ctxItemStyle()}
-            >
-              <SvgIcon name="pin" size={15} color={tokens().blue} />
-              <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-                {t("Add to Quick Access")}
-              </Text>
-              <SvgIcon name="chevronRight" size={12} color={tokens().muted} />
-            </View>
-          }
-        >
-          <Each of={freeDockGroups()} key={(g) => g.blockId}>
-            {(g) => (
-              <MenuItem
-                testID={`ctx-add-to-group-${g().blockId}`}
-                onSelect={() => addPathToDockBlock(g().blockId, fullPath(), props.entry())}
-                hoverStyle={{ backgroundColor: tokens().hover }}
-                style={ctxItemStyle()}
-              >
-                <SvgIcon
-                  name={g().icon ?? (g().kind === "apps" ? "terminal" : "fileText")}
-                  size={15}
-                  color={g().color ?? tokens().iconFg}
-                />
-                <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{g().label}</Text>
-              </MenuItem>
-            )}
-          </Each>
           <MenuSeparator
             style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
           />
-          <MenuItem
-            testID="ctx-add-to-new-group"
-            onSelect={() =>
-              activeDialog.set({
-                kind: "newDockGroup",
-                groupKind: isLaunchableEntryName(props.entry().name) ? "apps" : "file",
-                addPath: fullPath(),
-                addEntry: props.entry(),
-              })
-            }
-            hoverStyle={{ backgroundColor: tokens().hover }}
-            style={ctxItemStyle()}
-          >
-            <SvgIcon name="plusBare" size={15} color={tokens().accent} />
-            <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("New group...")}</Text>
-          </MenuItem>
-        </Submenu>
-      </If>
-      <If when={menuVerbEnabled("copy")}>
-        <MenuItem
-          onSelect={() => copyOrCutSelection("copy")}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="copy" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Copy")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Ctrl+C</Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("cut")}>
-        <MenuItem
-          onSelect={() => copyOrCutSelection("cut")}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="cut" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Cut")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Ctrl+X</Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("paste")}>
-        <MenuItem
-          onSelect={pasteToActivePane}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="paste" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Paste")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Ctrl+V</Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("rename")}>
-        <MenuItem
-          onSelect={() =>
-            startInlineRename(
-              props.paneId(),
-              props.entry().name,
-              props.overrideParentDir?.(),
-            )
-          }
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="rename" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Rename")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>F2</Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("new-folder")}>
-        <MenuItem
-          onSelect={() => createFolderInline(props.paneId())}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="newFolder" size={15} color={tokens().amber} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("New Folder")}
-          </Text>
-        </MenuItem>
-      </If>
-      <MenuSeparator
-        style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
-      />
-      <If when={menuVerbEnabled("pack-files")}>
-        <MenuItem
-          onSelect={() => activeDialog.set({ kind: "packFiles" })}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="zip" size={15} color={tokens().violet} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Compress to ZIP...")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={isArchiveFile() && menuVerbEnabled("extract-here")}>
-        <MenuItem
-          onSelect={() => activeDialog.set({ kind: "extractArchive" })}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="extract" size={15} color={tokens().violet} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Extract Here / Extract To...")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("checksums")}>
-        <MenuItem
-          onSelect={() => activeDialog.set({ kind: "checksums", mode: "create" })}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="checksum" size={15} color={tokens().emerald} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Create Checksums...")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("open-powershell")}>
-        <MenuItem
-          onSelect={() => openTerminalInDir(targetDir(), "powershell")}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="terminal" size={15} color={tokens().blue} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Open PowerShell Here")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("open-terminal")}>
-        <MenuItem
-          onSelect={() => openTerminalInDir(targetDir(), "terminal")}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="terminal" size={15} color={tokens().emerald} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Open in Terminal")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("refresh")}>
-        <MenuItem
-          onSelect={() => refreshPane(props.paneId())}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="refresh" size={15} color={tokens().iconFg} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Refresh")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>F5</Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("open-system-menu")}>
-        <MenuItem
-          onSelect={() =>
-            openSystemShellMenu(
-              props.paneId(),
-              props.entry(),
-              props.overrideParentDir?.(),
-            )
-          }
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="sliders" size={15} color={tokens().muted} />
-          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
-            {t("Open system menu...")}
-          </Text>
-        </MenuItem>
-      </If>
-      <MenuSeparator
-        style={{ height: 1, backgroundColor: tokens().border, marginTop: 2, marginBottom: 2 }}
-      />
-      <If when={detectProvider(currentPath(getPaneState(props.paneId()))) === "trash"}>
-        <MenuItem
-          onSelect={restoreSelectedFromTrash}
-          hoverStyle={{ backgroundColor: tokens().hover }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="undo" size={15} color={tokens().emerald} />
-          <Text style={{ flex: 1, color: tokens().emerald, fontSize: 12, fontWeight: 600 }}>
-            {t("Restore from Recycle Bin")}
-          </Text>
-        </MenuItem>
-      </If>
-      <If when={menuVerbEnabled("delete")}>
-        <MenuItem
-          destructive
-          onSelect={() => trashSelected(false)}
-          hoverStyle={{ backgroundColor: tokens().dangerSoft }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="trash" size={15} color={tokens().danger} />
-          <Text style={{ flex: 1, color: tokens().danger, fontSize: 12, fontWeight: 600 }}>
-            {detectProvider(currentPath(getPaneState(props.paneId()))) === "trash"
-              ? t("Delete Permanently")
-              : t("Move to Recycle Bin")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Del</Text>
-        </MenuItem>
-      </If>
-      <If when={detectProvider(currentPath(getPaneState(props.paneId()))) !== "trash" && menuVerbEnabled("permanent-delete")}>
-        <MenuItem
-          destructive
-          onSelect={() => trashSelected(true)}
-          hoverStyle={{ backgroundColor: tokens().dangerSoft }}
-          style={ctxItemStyle()}
-        >
-          <SvgIcon name="alert" size={15} color={tokens().danger} />
-          <Text style={{ flex: 1, color: tokens().danger, fontSize: 12 }}>
-            {t("Delete Permanently...")}
-          </Text>
-          <Text style={{ color: tokens().muted, fontFamily: FONT_MONO, fontSize: 11 }}>Shift+Del</Text>
-        </MenuItem>
-      </If>
+        </If>
+        <Each of={orderedEntryMenuSlots()} key={(slot) => slot.key}>
+          {(slot) => renderOrderedSlot(slot)}
+        </Each>
       </If>
     </ContextMenu>
   );
@@ -1326,6 +1441,38 @@ function FilesPaneBody(props: { paneId: () => string }) {
     if (cur.dirPath.toLowerCase() !== path().toLowerCase()) return;
     const idx = entries().findIndex((e) => e.name === cur.name);
     if (idx >= 0) queueMicrotask(() => revealIndex(idx));
+  });
+  effect(() => {
+    const rev = pendingScrollReveal();
+    if (!rev || rev.paneId !== props.paneId()) return;
+    if (
+      rev.dirPath.replace(/[\\/]+$/, "").toLowerCase() !==
+      path().replace(/[\\/]+$/, "").toLowerCase()
+    ) {
+      return;
+    }
+    const idx = entries().findIndex(
+      (e) => e.name.toLowerCase() === rev.name.toLowerCase(),
+    );
+    if (idx >= 0) {
+      queueMicrotask(() => {
+        if (!zone.box || zone.box.h <= 0) {
+          void measureView(zoneRef).then((m) => {
+            if (m) {
+              zone.box = {
+                x: m.pagePosition.x,
+                y: m.pagePosition.y,
+                w: m.bounds.size.width,
+                h: m.bounds.size.height,
+              };
+            }
+            revealIndex(idx);
+          });
+        } else {
+          revealIndex(idx);
+        }
+      });
+    }
   });
   const dropHere = () => {
     if (externalOver()) return true;
@@ -3281,10 +3428,12 @@ function FilesPaneBody(props: { paneId: () => string }) {
                           each={entries()}
                           keyExtractor={(entry) => entryRowKey(path(), entry)}
                           ref={(r) => { scrollerRef = r; }}
+                          estimatedItemSize={rowH()}
                           onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
                           onWheel={() => clearActiveTooltip(280)}
-                          style={{ flex: 1 }}
-                          contentStyle={{ paddingBottom: MARQUEE_STRIP_PX }}
+                          style={{ flex: 1, minHeight: 0 }}
+                          contentStyle={{ padding: 0, gap: 0 }}
+                          footer={<View style={{ height: MARQUEE_STRIP_PX }} />}
                         >
                           {(entryAccessor, index) => {
                             const selected = () =>

@@ -1551,6 +1551,8 @@ const EXTRA_DICT: Record<string, readonly [string, string, string, string, strin
   "Shows for": ["作用对象", "適用對象", "Anzeigen für", "Afficher pour", "表示対象", "표시 대상"],
   "Order / On": ["顺序 / 启用", "順序 / 啟用", "Reihenfolge / An", "Ordre / Activé", "順序 / オン", "순서 / 켜기"],
   "Files & Folders": ["文件和文件夹", "檔案與資料夾", "Dateien & Ordner", "Fichiers et dossiers", "ファイルとフォルダー", "파일 및 폴더"],
+  "Programs": ["程序", "程式", "Programme", "Programmes", "プログラム", "프로그램"],
+  "Run as Administrator": ["以管理员身份运行", "以系統管理員身分執行", "Als Administrator ausführen", "Exécuter en tant qu'administrateur", "管理者として実行", "관리자 권한으로 실행"],
   "Insert separator below": ["在下方插入分隔线", "在下方插入分隔線", "Trennlinie darunter einfügen", "Insérer un séparateur en dessous", "下に区切り線を挿入", "아래에 구분선 삽입"],
   "Move down": ["下移", "下移", "Nach unten verschieben", "Déplacer vers le bas", "下へ移動", "아래로 이동"],
   "LIVE MENU PREVIEW": ["实时菜单预览", "即時選單預覽", "LIVE-MENÜVORSCHAU", "APERÇU DU MENU EN DIRECT", "ライブ メニュー プレビュー", "실시간 메뉴 미리 보기"],

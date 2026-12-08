@@ -1471,16 +1471,66 @@ impl PeerNode {
         lock(&self.last_error).remove(&offer.host_id);
         // Learn the host's current addresses right away.
         self.rt.block_on(self.refresh_host_info(&s));
+        // If this PC also runs an OwlPeer Host, mutually authorize the remote
+        // PC and reverse-register our Host into its REMOTE sidebar (best-effort).
+        self.try_reverse_register(&s, &offer.pub_key, &record.name);
         let record = self.paired.get(&offer.host_id).unwrap_or(record);
         Ok(self.paired_view(&record))
     }
 
+    fn try_reverse_register(
+        &self,
+        s: &Arc<ClientSession>,
+        remote_pub: &[u8; 32],
+        remote_name: &str,
+    ) {
+        let host_info = {
+            let g = lock(&self.host);
+            g.as_ref()
+                .map(|h| (h.port, h.shared.advertise(), h.relays.clone()))
+        };
+        let Some((port, direct, relays)) = host_info else {
+            return;
+        };
+        if let Err(e) = self.authorized.add(remote_pub, remote_name) {
+            log::warn!("owlpeer: failed to mutually authorize remote peer: {e:#}");
+            return;
+        }
+        let req = json!({
+            "op": "register_reverse",
+            "name": self.name,
+            "port": port,
+            "direct": direct,
+            "relays": relays,
+        });
+        match self.rt.block_on(s.call(req, &[])) {
+            Ok(_) => {
+                log::info!(
+                    "owlpeer: reverse-registered local host ({}:{}) with {}",
+                    self.name,
+                    port,
+                    s.host_id
+                );
+            }
+            Err(e) => {
+                // Best-effort: older hosts without register_reverse still work one-way.
+                log::debug!(
+                    "owlpeer: reverse registration skipped for {}: {e:#}",
+                    s.host_id
+                );
+            }
+        }
+    }
+
     pub fn connect(&self, host_id: &str) -> Result<Value> {
-        self.session(host_id)?;
+        let s = self.session(host_id)?;
         let p = self
             .paired
             .get(host_id)
             .context("OwlPeer host is not paired")?;
+        if let Ok(pk) = crypto::unb64_32(&p.pub_key) {
+            self.try_reverse_register(&s, &pk, &p.name);
+        }
         let mut v = self.paired_view(&p);
         v["url"] = json!(format!("owlpeer://{host_id}/"));
         Ok(v)

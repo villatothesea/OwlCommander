@@ -178,7 +178,7 @@ export type {
   OwlPose,
 };
 
-export const APP_VERSION = "0.2.03";
+export const APP_VERSION = "0.2.04";
 export const INSTALLER_TRACK = "0.6.6";
 
 export type ViewMode = "details" | "list" | "grid" | "tree";
@@ -370,18 +370,60 @@ export type YaziSortBy =
   | "extension";
 export type YaziLinemode = "size" | "mtime" | "none";
 
+export type ContextMenuScene = "all" | "files" | "folders" | "programs" | "background";
+
 export interface ContextMenuSchemeItem {
   id: string;
   kind: "verb" | "separator";
   label: string;
   category: string;
-  scope: "all" | "files" | "folders" | "background";
+  scope: ContextMenuScene;
   enabled: boolean;
   shortcut?: string;
 }
 
+const PROGRAM_EXT_RE = /\.(exe|msi|bat|cmd|ps1|lnk|com|msc)$/i;
+
+export function isProgramEntryName(name: string): boolean {
+  return PROGRAM_EXT_RE.test(name.trim());
+}
+
+/** Verbs that apply when right-clicking empty pane background space. */
+export const BACKGROUND_CONTEXT_VERB_IDS = new Set([
+  "refresh",
+  "paste",
+  "new-folder",
+  "open-powershell",
+  "open-terminal",
+  "open-system-menu",
+  "bg-splits",
+]);
+
+/** Single source of truth for whether a menu verb belongs to a given scene. */
+export function menuItemAppliesToScene(
+  item: ContextMenuSchemeItem,
+  scene: ContextMenuScene,
+): boolean {
+  if (item.kind === "separator") return true;
+  if (scene === "all") return true;
+  if (scene === "background") {
+    return item.scope === "background" || BACKGROUND_CONTEXT_VERB_IDS.has(item.id);
+  }
+  if (item.scope === "background") return false;
+  if (scene === "folders") {
+    return item.scope === "all" || item.scope === "folders";
+  }
+  if (scene === "programs") {
+    if (item.id === "edit-file" || item.id === "extract-here") return false;
+    return item.scope === "all" || item.scope === "files" || item.scope === "programs";
+  }
+  // scene === "files" (documents / regular files)
+  return item.scope === "all" || item.scope === "files";
+}
+
 export const DEFAULT_CONTEXT_MENU_ITEMS: ContextMenuSchemeItem[] = [
   { id: "open", kind: "verb", label: "Open / Preview", category: "Open", scope: "all", enabled: true, shortcut: "Enter" },
+  { id: "run-as-admin", kind: "verb", label: "Run as Administrator", category: "Open", scope: "programs", enabled: true },
   { id: "open-other-pane", kind: "verb", label: "Open in Other Pane", category: "Open", scope: "all", enabled: true },
   { id: "open-new-tab", kind: "verb", label: "Open in New Tab", category: "Navigation", scope: "folders", enabled: true },
   { id: "split-right", kind: "verb", label: "Split Right with Path", category: "Navigation", scope: "all", enabled: true },
@@ -417,19 +459,52 @@ export const DEFAULT_CONTEXT_MENU_ITEMS: ContextMenuSchemeItem[] = [
 
 const RENAMED_MENU_VERBS = new Set(["pin-places", "send-file-dock", "send-apps-dock"]);
 
+const LEGACY_MENU_VERB_ALIASES: Record<string, string> = {
+  compress: "pack-files",
+  extract: "extract-here",
+  edit: "edit-file",
+  preview: "quick-look",
+  "open-in-terminal": "open-terminal",
+  "open-file-location": "reveal",
+  "open-opposite": "open-other-pane",
+  "pin-quick-access": "pin-places",
+  "send-to-files": "send-file-dock",
+  "send-to-apps": "send-apps-dock",
+};
+
 export function ensureContextMenuCatalog(
   loaded: ContextMenuSchemeItem[],
 ): ContextMenuSchemeItem[] {
-  const existingIds = new Set(loaded.map((it) => it.id));
-  // Built-in verbs renamed by ADR 0065 (unified LeftDock) take the current
-  // label; order, enabled state and shortcuts stay the user's.
-  const merged = loaded.map((it) => {
-    if (!RENAMED_MENU_VERBS.has(it.id)) return it;
-    const def = DEFAULT_CONTEXT_MENU_ITEMS.find((d) => d.id === it.id);
-    return def ? { ...it, label: def.label } : it;
-  });
+  const defaultById = new Map(DEFAULT_CONTEXT_MENU_ITEMS.map((d) => [d.id, d]));
+  const seen = new Set<string>();
+  const merged: ContextMenuSchemeItem[] = [];
+
+  for (const raw of loaded) {
+    if (raw.kind === "separator") {
+      if (!seen.has(raw.id)) {
+        seen.add(raw.id);
+        merged.push({ ...raw });
+      }
+      continue;
+    }
+    const canonicalId = LEGACY_MENU_VERB_ALIASES[raw.id] ?? raw.id;
+    const def = defaultById.get(canonicalId);
+    // Drop dead v0.1.x verbs that have no v0.2 handler so Settings → Menus
+    // and its live preview always match the real right-click menu 1:1.
+    if (!def) continue;
+    if (seen.has(canonicalId)) continue;
+    seen.add(canonicalId);
+    merged.push({
+      ...def,
+      enabled: raw.enabled,
+      label: RENAMED_MENU_VERBS.has(canonicalId) || raw.id !== canonicalId ? def.label : (raw.label || def.label),
+      shortcut: raw.shortcut ?? def.shortcut,
+    });
+  }
+
   for (const def of DEFAULT_CONTEXT_MENU_ITEMS) {
-    if (!existingIds.has(def.id)) {
+    if (!seen.has(def.id)) {
+      seen.add(def.id);
       merged.push({ ...def });
     }
   }
@@ -4694,6 +4769,52 @@ export function treeSelectRow(
   refreshActivePreview();
 }
 
+/**
+ * Case-insensitive natural comparison matching Windows Explorer:
+ * treats uppercase and lowercase letters equally (`disktree` next to `Doubao`,
+ * `geek` next to `GrokBot`) and compares embedded digit runs numerically
+ * (`file2` < `file10`), falling back to raw code-unit order only on exact ties.
+ */
+export function compareNamesNatural(a: string, b: string): number {
+  const al = a.toLowerCase();
+  const bl = b.toLowerCase();
+  let ia = 0;
+  let ib = 0;
+  const na = al.length;
+  const nb = bl.length;
+  while (ia < na && ib < nb) {
+    const ca = al.charCodeAt(ia);
+    const cb = bl.charCodeAt(ib);
+    const da = ca >= 48 && ca <= 57;
+    const db = cb >= 48 && cb <= 57;
+    if (da && db) {
+      let ja = ia;
+      while (ja < na && al.charCodeAt(ja) >= 48 && al.charCodeAt(ja) <= 57) ja++;
+      let jb = ib;
+      while (jb < nb && bl.charCodeAt(jb) >= 48 && bl.charCodeAt(jb) <= 57) jb++;
+      let za = ia;
+      while (za < ja - 1 && al.charCodeAt(za) === 48) za++;
+      let zb = ib;
+      while (zb < jb - 1 && bl.charCodeAt(zb) === 48) zb++;
+      const lenDiff = (ja - za) - (jb - zb);
+      if (lenDiff !== 0) return lenDiff;
+      for (let k = 0; k < ja - za; k++) {
+        const d = al.charCodeAt(za + k) - bl.charCodeAt(zb + k);
+        if (d !== 0) return d;
+      }
+      if (ja - ia !== jb - ib) return (ja - ia) - (jb - ib);
+      ia = ja;
+      ib = jb;
+      continue;
+    }
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    ia++;
+    ib++;
+  }
+  if (na !== nb) return na < nb ? -1 : 1;
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
 export function sortEntriesForPane(
   raw: FsEntry[],
   pane: PaneState,
@@ -4740,7 +4861,7 @@ export function sortEntriesForPane(
     }
     switch (pane.sortKey) {
       case "ext":
-        return (a.ext ?? a.tag).localeCompare(b.ext ?? b.tag) * dir;
+        return compareNamesNatural(a.ext ?? a.tag, b.ext ?? b.tag) * dir;
       case "size":
         return (a.sizeBytes - b.sizeBytes) * dir;
       case "modified":
@@ -4748,11 +4869,11 @@ export function sortEntriesForPane(
       case "created":
         return ((a.createdOrder ?? 0) - (b.createdOrder ?? 0)) * dir;
       case "attributes":
-        return (a.attributes ?? "").localeCompare(b.attributes ?? "") * dir;
+        return compareNamesNatural(a.attributes ?? "", b.attributes ?? "") * dir;
       case "type":
-        return a.type.localeCompare(b.type) * dir;
+        return compareNamesNatural(a.type, b.type) * dir;
       default:
-        return a.name.localeCompare(b.name) * dir;
+        return compareNamesNatural(a.name, b.name) * dir;
     }
   });
 }
@@ -8374,6 +8495,45 @@ export function clearAddressError(paneId: string) {
  * pane commits to it: a nonexistent or inaccessible location leaves the pane
  * on its previous directory and surfaces the reason (roadmap v0.2.02 item 9).
  */
+export const pendingScrollReveal = signal<{
+  paneId: string;
+  dirPath: string;
+  name: string;
+  seq: number;
+} | null>(null);
+let scrollRevealSeq = 0;
+
+/**
+ * Navigate a pane to `dirPath` (if needed), then select `name` and scroll it
+ * into view once the directory listing has settled.
+ */
+export async function revealEntryInPane(
+  paneId: string,
+  dirPath: string,
+  name: string,
+): Promise<boolean> {
+  const targetDir = dirPath.trim();
+  const targetName = name.trim();
+  if (!targetDir) return false;
+  const cur = getPaneState(paneId);
+  const alreadyHere =
+    cur.path.replace(/[\\/]+$/, "").toLowerCase() ===
+    targetDir.replace(/[\\/]+$/, "").toLowerCase();
+  const ok = alreadyHere ? true : await navigatePane(paneId, targetDir);
+  if (!ok) return false;
+  if (targetName) {
+    selectEntry(paneId, targetName);
+    scrollRevealSeq += 1;
+    pendingScrollReveal.set({
+      paneId,
+      dirPath: getPaneState(paneId).path || targetDir,
+      name: targetName,
+      seq: scrollRevealSeq,
+    });
+  }
+  return true;
+}
+
 export function navigatePane(
   paneId: string,
   rawPath: string,
@@ -8630,6 +8790,23 @@ export function copyTextToClipboard(text: string, label = "Copied path") {
     backend.setClipboardText(text).catch(() => {});
   }
   pushToast(label, text, "ok");
+}
+
+export function runEntryAsAdmin(
+  paneId: string,
+  entry: FsEntry,
+  parentPathOverride?: string,
+) {
+  const base = parentPathOverride ?? currentPath(getPaneState(paneId));
+  const full = entryFullPath(base, entry);
+  if (backendLive() && detectProvider(base) === "local") {
+    backend
+      .shellRunAdmin(full)
+      .then(() => addLog(`[shell] runas ${full}`))
+      .catch((err) => pushToast("Run as Administrator failed", err.message, "danger"));
+  } else {
+    pushToast("Run as Administrator", full, "info");
+  }
 }
 
 export function revealEntryInExplorer(

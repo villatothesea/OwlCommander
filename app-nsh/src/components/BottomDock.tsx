@@ -18,6 +18,7 @@ import {
   globalSearchResults,
   navigatePane,
   openSearchHitsInPane,
+  revealEntryInPane,
   runGlobalSearch,
   selectEntry,
   showBottomDock,
@@ -539,8 +540,7 @@ export function BottomDock() {
               {(hit) => (
                 <View
                   onPress={() => {
-                    navigatePane(activePaneId(), hit().dirPath);
-                    selectEntry(activePaneId(), hit().name);
+                    void revealEntryInPane(activePaneId(), hit().dirPath, hit().name);
                   }}
                   role="button"
                   tooltip={tip(tf("Jump to {name} in {path}", { name: hit().name, path: hit().dirPath }))}

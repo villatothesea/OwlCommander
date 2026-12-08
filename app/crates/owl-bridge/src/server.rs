@@ -795,6 +795,10 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             shell_win::shell_open(&str_param(p, "path")?)?;
             Ok(json!({ "opened": true }))
         }
+        "shell.run_admin" => {
+            shell_win::shell_run_as_admin(&str_param(p, "path")?)?;
+            Ok(json!({ "opened": true }))
+        }
         "shell.reveal" => {
             shell_win::reveal_in_explorer(&str_param(p, "path")?)?;
             Ok(json!({ "revealed": true }))

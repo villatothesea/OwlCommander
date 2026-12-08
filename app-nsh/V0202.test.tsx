@@ -446,7 +446,7 @@ test("item 6 (ADR 0076): drag, drop, marquee and clipboard-ownership helpers", (
 test("item 6: a band dragged from blank list space selects the rows it covers", async () => {
   const app = await open("./App.tsx", { width: 1440, height: 1200, platform: "windows" });
   const list = app.layout("id:file-list-pane-1")!;
-  const lastRow = app.layout("id:center-panes-container >> text:owl-v0.1.0.zip")!;
+  const lastRow = app.layout("id:center-panes-container >> text:UPSTREAM_LOCK.json")!;
   expect(lastRow.y + lastRow.height).toBeLessThan(list.y + list.height / 2); // middle is blank
   // From the blank middle up to the top of "Cargo.toml"'s row.
   const cargo = app.layout("id:center-panes-container >> text:Cargo.toml")!;
@@ -456,9 +456,10 @@ test("item 6: a band dragged from blank list space selects the rows it covers", 
   expect(app.accessibility("id:file-list-pane-1")?.value).toBe("marquee");
   await app.drop();
   expect(app.shows("id:marquee-pane-1")).toBe(false);
-  // Cargo.toml, UPSTREAM_LOCK.json, architecture-spec.pdf, night-owl-shell.png, notify-owl.mp3, owl-v0.1.0.zip
+  // Case-insensitive natural sort places architecture-spec.pdf before Cargo.toml and UPSTREAM_LOCK.json last:
+  // Cargo.toml, night-owl-shell.png, notify-owl.mp3, owl-v0.1.0.zip, UPSTREAM_LOCK.json (5 items)
   const texts = app.texts();
-  expect(texts[texts.indexOf("Selected") + 1]).toBe("6");
+  expect(texts[texts.indexOf("Selected") + 1]).toBe("5");
 });
 
 test("item 6: dragging rows onto the other pane moves within a drive; onto a folder row targets that folder", async () => {

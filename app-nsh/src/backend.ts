@@ -1450,6 +1450,10 @@ export class OwlBackendClient {
     return this.call("shell.open", { path });
   }
 
+  shellRunAdmin(path: string) {
+    return this.call("shell.run_admin", { path });
+  }
+
   shellReveal(path: string) {
     return this.call("shell.reveal", { path });
   }

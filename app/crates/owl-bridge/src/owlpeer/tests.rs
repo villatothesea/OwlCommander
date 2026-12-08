@@ -2012,3 +2012,59 @@ fn bidirectional_reverse_registration_adds_mobile_peer_to_pc_paired_store_and_al
     mobile.host_stop();
     pc.host_stop();
 }
+
+#[test]
+fn pc_to_pc_pair_auto_reverse_registers_when_both_hosts_run() {
+    let dir_a = temp("pc-a-root");
+    let dir_b = temp("pc-b-root");
+    fs::write(dir_a.join("from-a.txt"), b"hello-from-pc-a").unwrap();
+    fs::write(dir_b.join("from-b.txt"), b"hello-from-pc-b").unwrap();
+
+    let pc_a = PeerNode::open(&temp("pc-a-node")).unwrap();
+    let pc_b = PeerNode::open(&temp("pc-b-node")).unwrap();
+    let a_hid = pc_a.identity().host_id();
+    let b_hid = pc_b.identity().host_id();
+
+    let st_a = pc_a
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![],
+            share_root: Some(dir_a.clone()),
+            advertise: Some(vec!["127.0.0.1:0".into()]),
+            loopback_only: true,
+        })
+        .unwrap();
+    let st_b = pc_b
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![],
+            share_root: Some(dir_b.clone()),
+            advertise: Some(vec!["127.0.0.1:0".into()]),
+            loopback_only: true,
+        })
+        .unwrap();
+    let _port_a = st_a["port"].as_u64().unwrap() as u16;
+    let _port_b = st_b["port"].as_u64().unwrap() as u16;
+    let b_uri = pc_b.host_offer(None).unwrap().to_uri();
+
+    // PC A pairs with PC B using a single offer — no manual second pair!
+    let paired_b = pc_a.pair(&b_uri).unwrap();
+    assert_eq!(paired_b["hostId"], b_hid);
+
+    // PC B's paired_list AUTOMATICALLY contains PC A so PC B's REMOTE sidebar shows PC A!
+    let b_paired = pc_b.paired_list();
+    let a_on_b = b_paired
+        .as_array()
+        .expect("paired_list array")
+        .iter()
+        .find(|p| p["hostId"] == a_hid)
+        .expect("PC A must auto-register into PC B's paired_list");
+    assert!(!a_on_b["name"].as_str().unwrap_or("").is_empty());
+
+    // PC B can immediately browse PC A without a second offer.
+    let a_entries = pc_b.list(&a_hid, "/").unwrap();
+    assert!(a_entries.iter().any(|it| it.name == "from-a.txt"));
+
+    pc_a.host_stop();
+    pc_b.host_stop();
+}

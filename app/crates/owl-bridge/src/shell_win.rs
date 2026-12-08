@@ -34,9 +34,9 @@ use windows::Win32::UI::Shell::{
     SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GCLP_HICON, GCLP_HICONSM, GetWindowTextW, ICON_BIG, ICON_SMALL, IMAGE_ICON,
-    LR_DEFAULTSIZE, LR_LOADFROMFILE, LoadImageW, SW_SHOWNORMAL, SendMessageW, SetClassLongPtrW,
-    WM_SETICON,
+    ASFW_ANY, AllowSetForegroundWindow, EnumWindows, GCLP_HICON, GCLP_HICONSM, GetWindowTextW,
+    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE, LoadImageW, SW_SHOWNORMAL,
+    SendMessageW, SetClassLongPtrW, WM_SETICON,
 };
 use windows::core::PCWSTR;
 use windows_core::{BOOL, GUID};
@@ -575,11 +575,21 @@ fn spawn_detached_command(exe: &OsStr, args: &[String], cwd: Option<&Path>) -> R
     Ok(())
 }
 
+/// Hands our foreground activation right to the app we are about to launch
+/// (or to `explorer.exe` when delegating via `IShellDispatch2::ShellExecute`),
+/// so double-clicked files, terminals, Open With handlers, and Explorer windows
+/// pop straight to the front instead of flashing behind OwlCommander.
+#[inline]
+fn grant_foreground_activation() {
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
 pub fn shell_open(raw_path: &str) -> Result<()> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         bail!("Empty launch path");
     }
+    grant_foreground_activation();
 
     // Bare command names (e.g. "wt.exe", "notepad.exe") or local filesystem paths.
     let path = normalize_local_path(trimmed);
@@ -638,7 +648,46 @@ pub fn shell_open(raw_path: &str) -> Result<()> {
     Ok(())
 }
 
+/// Launches an executable or script elevated via Windows UAC (`runas` verb).
+pub fn shell_run_as_admin(raw_path: &str) -> Result<()> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        bail!("Empty launch path");
+    }
+    grant_foreground_activation();
+    let path = normalize_local_path(trimmed);
+    let target_str = if path.exists() || trimmed.contains('\\') || trimmed.contains('/') {
+        local_path_string(&path)
+    } else {
+        trimmed.to_string()
+    };
+    let work_dir = path.parent().filter(|p| p.exists()).map(local_path_string);
+    let file_w = wide_null(&target_str);
+    let verb_w = wide_null("runas");
+    let dir_w = work_dir.as_deref().map(wide_null);
+    let dir_ptr = dir_w
+        .as_ref()
+        .map(|w| PCWSTR(w.as_ptr()))
+        .unwrap_or(PCWSTR::null());
+
+    let h = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb_w.as_ptr()),
+            PCWSTR(file_w.as_ptr()),
+            PCWSTR::null(),
+            dir_ptr,
+            SW_SHOWNORMAL,
+        )
+    };
+    if (h.0 as isize) <= 32 {
+        bail!("ShellExecuteW runas failed (code {})", h.0 as isize);
+    }
+    Ok(())
+}
+
 pub fn open_terminal_at(raw_dir: &str, kind: &str) -> Result<()> {
+    grant_foreground_activation();
     let dir = normalize_local_path(raw_dir);
     let dir_str = local_path_string(&dir);
     let use_wt = kind.eq_ignore_ascii_case("terminal") || kind.eq_ignore_ascii_case("wt");
@@ -728,6 +777,7 @@ pub fn eject_drive(raw_path: &str) -> Result<()> {
 }
 
 pub fn reveal_in_explorer(raw_path: &str) -> Result<()> {
+    grant_foreground_activation();
     let path = normalize_local_path(raw_path);
     let arg = format!("/select,\"{}\"", local_path_string(&path));
     if explorer_shell_execute(
@@ -753,6 +803,7 @@ pub fn reveal_in_explorer(raw_path: &str) -> Result<()> {
 }
 
 pub fn show_properties(raw_path: &str) -> Result<()> {
+    grant_foreground_activation();
     let path = normalize_local_path(raw_path);
     let path_owned = path.clone();
     std::thread::Builder::new()
@@ -1105,6 +1156,7 @@ pub fn invoke_open_with(
     if prog_id.is_none() && invoke_name.is_empty() {
         return shell_open(raw_path);
     }
+    grant_foreground_activation();
     let path_str = local_path_string(&path);
     let prog_owned = prog_id.map(String::from);
     let name_owned = invoke_name.to_string();

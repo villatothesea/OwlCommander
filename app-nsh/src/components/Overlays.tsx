@@ -82,13 +82,17 @@ import {
   legacySourceDir,
   middleClickFolder,
   monoFont,
+  menuItemAppliesToScene,
   moveContextMenuItem,
+  type ContextMenuScene,
+  type ContextMenuSchemeItem,
   navigatePane,
   newItemModal,
   openConfigDirectory,
   openKeymapFile,
   openSearchHitsInPane,
   openSearchPopup,
+  revealEntryInPane,
   setPaneViewMode,
   formatCount,
   formatLatencyMs,
@@ -944,6 +948,7 @@ export function SettingsDialogOverlay() {
   const editingKeyId = signal<string | null>(null);
   const editingKeyDraft = signal("");
   const updateStatus = signal("");
+  const menuScene = signal<ContextMenuScene>("all");
 
   const navItems: { id: SettingsPage; label: string; icon: IconName }[] = [
     { id: "appearance", label: "Appearance", icon: "palette" },
@@ -989,12 +994,70 @@ export function SettingsDialogOverlay() {
       ? t("Files")
       : s === "folders"
         ? t("Folders")
-        : s === "background"
-          ? t("Background")
-          : t("Files & Folders");
+        : s === "programs"
+          ? t("Programs")
+          : s === "background"
+            ? t("Background")
+            : t("Files & Folders");
 
-  const previewCustomItems = () =>
-    contextMenuItems().filter((it) => it.enabled && it.scope !== "background");
+  const menuSceneTabs: { id: ContextMenuScene; label: string }[] = [
+    { id: "all", label: "All" },
+    { id: "files", label: "Files" },
+    { id: "folders", label: "Folders" },
+    { id: "programs", label: "Programs" },
+    { id: "background", label: "Background" },
+  ];
+
+  const filteredMenuItems = () => {
+    const sc = menuScene();
+    const all = contextMenuItems();
+    if (sc === "all") return all;
+    return all.filter((it) => menuItemAppliesToScene(it, sc));
+  };
+
+  const activePreviewScene = (): Exclude<ContextMenuScene, "all"> => {
+    const sc = menuScene();
+    return sc === "all" ? "files" : sc;
+  };
+
+  const previewCustomItems = () => {
+    const sc = activePreviewScene();
+    const raw: ContextMenuSchemeItem[] = [];
+    let qaAdded = false;
+    for (const it of contextMenuItems()) {
+      if (it.kind === "separator") {
+        if (it.enabled !== false) raw.push(it);
+        continue;
+      }
+      if (!it.enabled) continue;
+      if (!menuItemAppliesToScene(it, sc)) continue;
+      if (
+        sc !== "background" &&
+        (it.id === "pin-places" || it.id === "send-file-dock" || it.id === "send-apps-dock")
+      ) {
+        if (qaAdded) continue;
+        qaAdded = true;
+        raw.push({
+          ...it,
+          id: "quick-access-submenu",
+          label: "Add to Quick Access",
+        });
+        continue;
+      }
+      raw.push(it);
+    }
+    const clean: ContextMenuSchemeItem[] = [];
+    for (const it of raw) {
+      if (it.kind === "separator") {
+        if (clean.length === 0 || clean[clean.length - 1].kind === "separator") continue;
+      }
+      clean.push(it);
+    }
+    while (clean.length > 0 && clean[clean.length - 1].kind === "separator") {
+      clean.pop();
+    }
+    return clean;
+  };
 
   return (
     <CenteredDialog
@@ -1235,6 +1298,59 @@ export function SettingsDialogOverlay() {
                   }}
                 >
                   <View
+                    testID="settings-menus-scene-tabs"
+                    style={{
+                      flexShrink: 0,
+                      height: 34,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      paddingLeft: 14,
+                      paddingRight: 10,
+                      backgroundColor: tokens().surface,
+                      borderBottomWidth: 1,
+                      borderColor: tokens().border,
+                    }}
+                  >
+                    <Each of={menuSceneTabs} key={(tab) => tab.id}>
+                      {(tab) => {
+                        const active = () => menuScene() === tab().id;
+                        return (
+                          <View
+                            testID={`settings-menus-scene-${tab().id}`}
+                            onPress={() => menuScene.set(tab().id)}
+                            role="button"
+                            hoverStyle={{ backgroundColor: tokens().hover }}
+                            style={{
+                              height: 22,
+                              paddingLeft: 10,
+                              paddingRight: 10,
+                              borderRadius: uiRadius(5),
+                              borderWidth: 1,
+                              borderColor: active() ? tokens().accent : tokens().border,
+                              backgroundColor: active() ? tokens().sel : tokens().raised,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              cursor: "pointer",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color: active() ? tokens().accent : tokens().text,
+                                fontFamily: activeSansFont(),
+                                fontSize: 11,
+                                fontWeight: active() ? 700 : 500,
+                                textAlignVertical: "center",
+                              }}
+                            >
+                              {t(tab().label)}
+                            </Text>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                  </View>
+                  <View
                     testID="settings-menus-table-header"
                     style={{
                       flexShrink: 0,
@@ -1272,12 +1388,14 @@ export function SettingsDialogOverlay() {
                     style={{ flex: 1, minHeight: 0 }}
                     contentStyle={{ padding: 0, gap: 0 }}
                   >
-                  <Each of={contextMenuItems()} key={(it) => it.id}>
+                  <Each of={filteredMenuItems()} key={(it) => it.id}>
                     {(it, idx) => {
                       const isSep = () => it().kind === "separator";
-                      const canUp = () => idx() > 0;
+                      const fullIdx = () =>
+                        contextMenuItems().findIndex((x) => x.id === it().id);
+                      const canUp = () => fullIdx() > 0;
                       const canDown = () =>
-                        idx() < contextMenuItems().length - 1;
+                        fullIdx() >= 0 && fullIdx() < contextMenuItems().length - 1;
                       return (
                         <View
                           style={{
@@ -1547,16 +1665,28 @@ export function SettingsDialogOverlay() {
                     flexShrink: 0,
                   }}
                 >
-                  <Text
-                    style={{
-                      color: tokens().muted,
-                      fontFamily: activeSansFont(),
-                      fontSize: 11,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {t("LIVE MENU PREVIEW")}
-                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                    <Text
+                      style={{
+                        color: tokens().muted,
+                        fontFamily: activeSansFont(),
+                        fontSize: 11,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {t("LIVE MENU PREVIEW")}
+                    </Text>
+                    <Text
+                      style={{
+                        color: tokens().accent,
+                        fontFamily: activeSansFont(),
+                        fontSize: 11,
+                        fontWeight: 600,
+                      }}
+                    >
+                      {scopeLabel(activePreviewScene())}
+                    </Text>
+                  </View>
                   <If when={showSystemShellMenu()}>
                     <View
                       style={{
@@ -3782,7 +3912,7 @@ export function SettingsDialogOverlay() {
                   >
                     <OwlCompanion
                       tokens={() => tokens()}
-                      pose={() => owlPose()}
+                      pose={() => ({ ...owlPose(), opacity: 1 })}
                       bank={() => 0}
                       palette={() => owlPaletteFor(tokens())}
                       tooltip={tip(t("Click the Owl Companion"))}
@@ -3982,6 +4112,7 @@ export function SettingsDialogOverlay() {
                     height: 28,
                     flexDirection: "row",
                     alignItems: "center",
+                    gap: 16,
                     paddingLeft: 20,
                     paddingRight: 20,
                     backgroundColor: tokens().headerBg,
@@ -3989,10 +4120,10 @@ export function SettingsDialogOverlay() {
                     borderColor: tokens().border,
                   }}
                 >
-                  <Text style={{ width: 164, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
+                  <Text style={{ width: 196, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
                     {t("Component")}
                   </Text>
-                  <Text style={{ width: 108, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
+                  <Text style={{ width: 128, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
                     {t("License")}
                   </Text>
                   <Text style={{ flex: 1, color: tokens().muted, fontFamily: activeSansFont(), fontSize: 11, fontWeight: 700 }}>
@@ -4003,9 +4134,12 @@ export function SettingsDialogOverlay() {
                   {(res) => (
                     <View
                       style={{
-                        height: 32,
+                        minHeight: 34,
                         flexDirection: "row",
                         alignItems: "center",
+                        gap: 16,
+                        paddingTop: 6,
+                        paddingBottom: 6,
                         paddingLeft: 20,
                         paddingRight: 20,
                         borderBottomWidth: 1,
@@ -4015,7 +4149,7 @@ export function SettingsDialogOverlay() {
                     >
                       <Text
                         style={{
-                          width: 164,
+                          width: 196,
                           color: tokens().text,
                           fontFamily: activeSansFont(),
                           fontSize: 12,
@@ -4027,7 +4161,7 @@ export function SettingsDialogOverlay() {
                       </Text>
                       <Text
                         style={{
-                          width: 108,
+                          width: 128,
                           color: tokens().muted,
                           fontFamily: activeMonoFont(),
                           fontSize: 11,
@@ -5161,22 +5295,19 @@ export function MultiSearchOverlay() {
   const openHit = (hit: SearchHitDto) => {
     searchPopupOpen.set(false);
     if (hit.isDir) {
-      navigatePane(activePaneId(), hit.path);
+      void navigatePane(activePaneId(), hit.path);
     } else if (backendLive()) {
       backend.shellOpen(hit.path).catch(() => {
-        navigatePane(activePaneId(), hit.dirPath);
-        selectEntry(activePaneId(), hit.name);
+        void revealEntryInPane(activePaneId(), hit.dirPath, hit.name);
       });
     } else {
-      navigatePane(activePaneId(), hit.dirPath);
-      selectEntry(activePaneId(), hit.name);
+      void revealEntryInPane(activePaneId(), hit.dirPath, hit.name);
     }
   };
 
   const jumpToHit = (hit: SearchHitDto) => {
     searchPopupOpen.set(false);
-    navigatePane(activePaneId(), hit.dirPath);
-    selectEntry(activePaneId(), hit.name);
+    void revealEntryInPane(activePaneId(), hit.dirPath, hit.name);
   };
 
   const revealHit = (hit: SearchHitDto) => {
