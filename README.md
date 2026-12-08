@@ -8,7 +8,7 @@ A native Windows file manager (and companion Android edition) built with [Native
   - **Windows Setup Installer** (`OwlCommander-setup.exe`) — Inno Setup installer with Start Menu & optional desktop shortcut.
   - **Green Portable ZIP** (`OwlCommander-portable.zip`) — extract and run `OwlCommander.exe`; settings, workspaces, and caches stay beside the executable in `Data\`.
   - **Android Edition (`v0.1.0`, arm64-v8a)** (`OwlCommander.apk`) — phone & foldable dual-pane file manager with USB OTG/SSD/SD support, built-in media/PDF/ZIP previewers, 1280p live QR pairing, and multi-mirror in-app updates.
-- **[GitHub Releases](../../releases)** — Windows (`v0.2.03`) and Android (`android-v0.1.0`) release archives and checksums.
+- **[GitHub Releases](../../releases)** — Windows (`v0.2.04`) and Android (`android-v0.1.0`) release archives and checksums.
 
 The app checks `https://owlcommander.pages.dev/dl/latest.json` on startup (and via **Settings → About**); when an update is available, the title-bar Owl turns green and downloads the matching installer or portable ZIP with SHA-256 verification.
 

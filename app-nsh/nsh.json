@@ -1,7 +1,7 @@
 {
   "name": "OwlCommander",
   "id": "com.owlcommander.app",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "build": 1,
   "icon": "assets/owl-logo.png",
   "singleInstance": true,

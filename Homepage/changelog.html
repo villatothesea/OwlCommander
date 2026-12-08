@@ -43,7 +43,19 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.2.03</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-07</time></div>
+          <div class="tl-head"><span class="tl-ver">0.2.04</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-08</time></div>
+          <ul class="tl-list">
+            <li>PC ↔ PC OwlPeer automatic bidirectional recognition: pairing or connecting while the local <code>OwlPeer Host</code> is running automatically trusts each other's Ed25519 keys and sends <code>register_reverse</code> so the peer PC's left-dock <b>REMOTE</b> list displays this machine without manual re-adding.</li>
+            <li>Foreground window activation and Run as Administrator: calls <code>AllowSetForegroundWindow(ASFW_ANY)</code> when opening files, terminals, Open With, and Reveal in Explorer so launched apps surface in front of OwlCommander, and adds <b>Run as Administrator</b> (<code>ShellExecuteW("runas")</code>) for executable files.</li>
+            <li>Scene-scoped custom context menus and legacy cleanup: <b>Settings → Menus</b> adds <b>All / Files / Folders / Programs / Background</b> tabs with a 1:1 live preview, real right-click menus follow custom item order, toggles and separators, and <code>ensureContextMenuCatalog</code> automatically deduplicates legacy <code>v0.1.x</code> menu IDs.</li>
+            <li>Case-insensitive natural sorting and search reveal scroll: aligns file and folder sorting with Windows Explorer so lowercase-initial names sort alphabetically alongside uppercase ones, and clicking or feeding search hits automatically selects and scrolls the target entry into view.</li>
+            <li>Short-list clipping fix and About page polish: switches the detail file list to footer-backed virtualized sizing to eliminate bottom-row clipping in short folders, keeps the About-page owl visible at full opacity, and widens the open-source license table for cleaner wrapping.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.2.03</span><time class="tl-date">2026-12-07</time></div>
           <ul class="tl-list">
             <li>OwlPeer LAN auto-discovery, 6-digit pairing PIN and standard QR code: adds UDP <code>19428</code> zero-secret LAN discovery, single-use 6-digit pairing codes (10 min expiry, 5-attempt lockout), large ISO/IEC 18004 QR codes (EC Level L, <code>244×244 px</code> with quiet zone) for instant phone scanning, and updates the one-click Windows Firewall rule to allow both the TCP port and UDP <code>19428</code>.</li>
             <li>Bidirectional PC ↔ Android pairing and reverse registration: when an Android phone pairs with your PC, the phone's <code>OwlPeer Host</code> automatically registers into the PC's left-dock <b>REMOTE</b> list with background online-status refresh so you can browse and drag files in both directions.</li>
