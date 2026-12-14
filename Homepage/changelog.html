@@ -43,7 +43,15 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.2.04</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-08</time></div>
+          <div class="tl-head"><span class="tl-ver">0.2.05</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-14</time></div>
+          <ul class="tl-list">
+            <li>Virtualized file list scroll clamping and directory reset: remounts the details list and grid scroller per directory so each folder opens at the top, and clamps the tracked scroll offset to actual content height whenever the viewport grows (window restore/maximize, dock close) or listing changes so scrolled panes never leave a blank gap below the last rows.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.2.04</span><time class="tl-date">2026-12-08</time></div>
           <ul class="tl-list">
             <li>PC ↔ PC OwlPeer automatic bidirectional recognition: pairing or connecting while the local <code>OwlPeer Host</code> is running automatically trusts each other's Ed25519 keys and sends <code>register_reverse</code> so the peer PC's left-dock <b>REMOTE</b> list displays this machine without manual re-adding.</li>
             <li>Foreground window activation and Run as Administrator: calls <code>AllowSetForegroundWindow(ASFW_ANY)</code> when opening files, terminals, Open With, and Reveal in Explorer so launched apps surface in front of OwlCommander, and adds <b>Run as Administrator</b> (<code>ShellExecuteW("runas")</code>) for executable files.</li>
