@@ -147,6 +147,44 @@ export function applyMarquee(
   return [...kept, ...added];
 }
 
+/**
+ * Scrollable content height of a pane's file view: details rows plus the
+ * blank strip kept below the last row, or the grid's card rows with padding.
+ * Tree mode scrolls its own (variable) rows, so it reports null.
+ */
+export function paneContentHeight(
+  mode: "details" | "grid" | "tree",
+  geo: { rowH: number; width: number; count: number; footer: number },
+): number | null {
+  const count = Math.max(0, geo.count);
+  if (mode === "details") return count * geo.rowH + geo.footer;
+  if (mode === "grid") {
+    const rows = Math.ceil(count / gridColumns(geo.width));
+    return rows === 0 ? 0 : 2 * GRID_PAD + rows * GRID_CARD_H + (rows - 1) * GRID_GAP;
+  }
+  return null;
+}
+
+/**
+ * The scroll offset a list may rest at once its content or viewport changed:
+ * never past the end, so a grown viewport (window restored or maximized, a
+ * dock closed) or a shorter listing cannot leave the last rows stranded at the
+ * top over blank space. Offsets within `slack` of the end are left alone.
+ */
+export function clampScrollOffset(
+  offset: number,
+  contentH: number,
+  viewportH: number,
+  slack = 0,
+): number {
+  if (!Number.isFinite(offset) || offset <= 0) return 0;
+  if (!Number.isFinite(contentH) || !Number.isFinite(viewportH) || viewportH <= 0) return offset;
+  const max = Math.max(0, contentH - viewportH);
+  // `slack` absorbs a content estimate a little shorter than the real one, so
+  // an offset resting at the true end is never pulled back.
+  return offset > max + Math.max(0, slack) ? max : offset;
+}
+
 /** Auto-scroll step while a band's pointer is near the list's top/bottom edge (negative = up). */
 export function autoScrollStep(pointerY: number, top: number, height: number): number {
   const fromTop = pointerY - top;

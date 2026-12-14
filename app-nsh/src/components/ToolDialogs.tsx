@@ -503,6 +503,7 @@ function BulkCreateDialog() {
             }}
           >
             <Input
+              testID="bulk-create-input"
               value={text()}
               multiline
               onChange={(e) => text.set(e.value)}

@@ -134,6 +134,7 @@ import {
 import {
   applyMarquee,
   autoScrollStep,
+  clampScrollOffset,
   FILE_DRAG_THRESHOLD_PX,
   GRID_CARD_H,
   GRID_GAP,
@@ -142,6 +143,7 @@ import {
   gridColumns,
   itemIndexAt,
   outsideWindow,
+  paneContentHeight,
   pointInRect,
   rectFromPoints,
   rowsInBand,
@@ -1376,6 +1378,10 @@ function FilesPaneBody(props: { paneId: () => string }) {
   let scrollerRef: { scrollTo(o: { x?: number; y?: number; animated?: boolean }): void } | null =
     null;
   const scrollTop = signal(0);
+  /** Remounts the details list / grid scroller per directory (fresh offset 0). */
+  const listMountKey = () => path().toLowerCase();
+  /** The list viewport's measured size (the drop zone the list fills). */
+  const viewport = signal<{ w: number; h: number } | null>(null);
   const externalOver = signal(false);
   const marquee = signal<{
     x0: number;
@@ -1404,6 +1410,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
       zone.box = m
         ? { x: m.pagePosition.x, y: m.pagePosition.y, w: m.bounds.size.width, h: m.bounds.size.height }
         : null;
+      if (zone.box) viewport.set({ w: zone.box.w, h: zone.box.h });
     });
   };
   // Pane ids repeat across workspace tabs, and only the active tab's panes
@@ -1413,6 +1420,59 @@ function FilesPaneBody(props: { paneId: () => string }) {
     zoneDisposed = true;
     zone.box = null;
     unregisterPaneDropZone(zone);
+  });
+  // Keep the scroll offset inside the content. A virtualized list that keeps
+  // an offset past its end, after its viewport grew (window restored or
+  // maximized, a dock closed, a split dragged) or its listing got shorter,
+  // shows only its last couple of rows at the top over blank space.
+  const scrollToY = (y: number) => {
+    if (pane().viewMode !== "tree") {
+      try {
+        scrollerRef?.scrollTo({ y, animated: false });
+      } catch {}
+    }
+    scrollTop.set(y);
+  };
+  /** The offset clamped to the current content, or null when it already fits. */
+  const clampedScrollTop = (): number | null => {
+    const vp = viewport();
+    const st = scrollTop();
+    if (!vp || st <= 0) return null;
+    const mode = pane().viewMode as "details" | "grid" | "tree";
+    const contentH = paneContentHeight(mode, {
+      rowH: rowH(),
+      width: vp.w,
+      count: entries().length,
+      footer: MARQUEE_STRIP_PX,
+    });
+    if (contentH === null) return null;
+    const slack = mode === "grid" ? GRID_CARD_H + GRID_GAP : rowH();
+    const next = clampScrollOffset(st, contentH, vp.h, slack);
+    return next < st ? next : null;
+  };
+  effect(() => {
+    if (clampedScrollTop() === null) return;
+    // Decided again when it runs: a directory change in between resets the
+    // offset to 0, and a stale clamp must not scroll the fresh list back down.
+    queueMicrotask(() => {
+      if (zoneDisposed) return;
+      const next = clampedScrollTop();
+      if (next !== null) scrollToY(next);
+    });
+  });
+  // A directory opens at its top (its scroller is remounted, see
+  // `listMountKey`), and a view switch mounts a fresh scroller at offset 0:
+  // the tracked offset follows both instead of carrying over.
+  let lastScrollKey: string | null = null;
+  effect(() => {
+    const key = `${path().toLowerCase()}|${pane().viewMode}`;
+    if (lastScrollKey === null) {
+      lastScrollKey = key;
+      return;
+    }
+    if (key === lastScrollKey) return;
+    lastScrollKey = key;
+    queueMicrotask(() => scrollToY(0));
   });
   // Inline rename (F2, New Folder) scrolls its row into view, so a new
   // folder sorted below the fold still shows its selected name.
@@ -3424,6 +3484,11 @@ function FilesPaneBody(props: { paneId: () => string }) {
                     <If
                       when={pane().viewMode === "tree"}
                       else={
+                        // One list per directory: a fresh scroller opens each listing
+                        // at its top instead of inheriting the last one's offset,
+                        // which a shorter listing showed as two rows over blank space.
+                        <Each of={[listMountKey()]} key={(k) => k}>
+                          {() => (
                         <List
                           each={entries()}
                           keyExtractor={(entry) => entryRowKey(path(), entry)}
@@ -3936,6 +4001,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
                             );
                           }}
                         </List>
+                          )}
+                        </Each>
                       }
                     >
                       {/* File Tree View Mode (Recursive DFS up to MAX_DEPTH = 6, Chevron + Double-Click Expand/Collapse) */}
@@ -4231,6 +4298,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
                   }
                 >
                   {/* Modern Rounded Grid Cards View (HiDPI 128px icons) */}
+                  <Each of={[listMountKey()]} key={(k) => k}>
+                    {() => (
                   <Scroll
                     ref={(r) => { scrollerRef = r; }}
                     onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
@@ -4469,6 +4538,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
                       }}
                     </Each>
                   </Scroll>
+                    )}
+                  </Each>
                 </If>
               }
             >
