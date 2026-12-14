@@ -187,7 +187,9 @@ import {
   toggleDockSectionCollapsed,
   togglePinWorkspaceTab,
   tooltipDelayMs,
+  shouldAnnounceUpdate,
   uiRadius,
+  UPDATE_RECHECK_MS,
   updateInfo,
   updatePane,
   workspaceTabs,
@@ -1857,6 +1859,29 @@ test("lays out Theme Palette Surface Tone buttons in a non-overlapping 2x2 grid,
   expect(app.shows("id:settings-update-status-text")).toBe(true);
   expect(app.texts().some((txt) => txt.includes("0.2.04 is up to date"))).toBe(true);
   await app.keyboard.press("Escape");
+});
+
+test("re-checks for updates in the background and announces each new version once", () => {
+  // The owl must turn green for a release published while the app runs.
+  expect(UPDATE_RECHECK_MS).toBe(10 * 60 * 1000);
+  const dto = (latestVersion: string, updateAvailable: boolean) => ({
+    currentVersion: "0.2.04",
+    latestVersion,
+    updateAvailable,
+    installMode: "portable",
+    assetKind: "portable-zip",
+    assetUrl: "https://owlcommander.pages.dev/dl/OwlCommander-portable.zip",
+    assetSize: 0,
+  });
+  // First sighting after launch or after an up-to-date check: announce.
+  expect(shouldAnnounceUpdate(null, dto("0.2.05", true))).toBe(true);
+  expect(shouldAnnounceUpdate(dto("0.2.04", false), dto("0.2.05", true))).toBe(true);
+  // A periodic re-check finding the same version stays quiet (owl stays green).
+  expect(shouldAnnounceUpdate(dto("0.2.05", true), dto("0.2.05", true))).toBe(false);
+  // A newer release while one is pending: announce again.
+  expect(shouldAnnounceUpdate(dto("0.2.05", true), dto("0.2.06", true))).toBe(true);
+  // Nothing to announce when up to date.
+  expect(shouldAnnounceUpdate(dto("0.2.05", true), dto("0.2.05", false))).toBe(false);
 });
 
 test("deduplicates RECENT search history, deletes chips via hover x without re-running search, expands empty scope, and resolves execPath sibling bridge", async () => {

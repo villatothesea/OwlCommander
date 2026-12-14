@@ -677,6 +677,12 @@ export const updateInfo = signal<UpdateCheckDto | null>(null);
 export const updateChecking = signal<boolean>(false);
 export const updateInstalling = signal<boolean>(false);
 export const updateStatusMessage = signal<string>("");
+/**
+ * Silent re-check cadence (ADR 0037): a file manager stays open for days, so
+ * the title-bar owl must turn green for a release published after launch,
+ * and a failed startup check (network not up yet) must not stay final.
+ */
+export const UPDATE_RECHECK_MS = 10 * 60 * 1000;
 export const dependenciesLoading = signal<boolean>(false);
 export type PreviewTab = "preview" | "details";
 export const previewTab = signal<PreviewTab>("preview");
@@ -6103,6 +6109,7 @@ export async function bootstrapBackend() {
   // Run real environment dependency probe and silent self-update check in background
   probeDependencies().catch(() => {});
   checkForUpdates(false).catch(() => {});
+  startUpdateRecheckLoop();
   // OwlPeer (ADR 0079): load host/paired state; auto-start the host if enabled.
   initOwlPeer().catch(() => {});
 
@@ -8859,18 +8866,21 @@ export async function checkForUpdates(
       return mockInfo;
     }
 
+    const prev = updateInfo();
     const res = await backend.checkUpdate();
     updateInfo.set(res);
     if (res.updateAvailable) {
       const msg = `Update v${res.latestVersion} ready (${res.installMode})`;
       updateStatusMessage.set(msg);
-      addLog(`[update] ${msg} -> ${res.assetUrl}`);
-      pushToast(
-        "Update available",
-        `v${res.latestVersion} (${res.installMode})`,
-        "ok",
-        "titlebar",
-      );
+      if (interactive || shouldAnnounceUpdate(prev, res)) {
+        addLog(`[update] ${msg} -> ${res.assetUrl}`);
+        pushToast(
+          "Update available",
+          `v${res.latestVersion} (${res.installMode})`,
+          "ok",
+          "titlebar",
+        );
+      }
     } else {
       const msg = `OwlCommander ${res.currentVersion} is up to date.`;
       if (interactive) {
@@ -8890,6 +8900,36 @@ export async function checkForUpdates(
   } finally {
     updateChecking.set(false);
   }
+}
+
+/** A silent check toasts only for a version it has not announced yet. */
+export function shouldAnnounceUpdate(
+  prev: UpdateCheckDto | null,
+  next: UpdateCheckDto,
+): boolean {
+  if (!next.updateAvailable) return false;
+  return !prev?.updateAvailable || prev.latestVersion !== next.latestVersion;
+}
+
+let updateRecheckTimer: ReturnType<typeof setInterval> | undefined;
+
+/**
+ * Re-runs the silent update check every `UPDATE_RECHECK_MS` while the live
+ * bridge is up, so the title-bar owl turns green without a restart.
+ * Idempotent; skipped while an install is running.
+ */
+export function startUpdateRecheckLoop(intervalMs = UPDATE_RECHECK_MS) {
+  if (updateRecheckTimer !== undefined) return;
+  updateRecheckTimer = setInterval(() => {
+    if (!backendLive() || updateInstalling()) return;
+    checkForUpdates(false).catch(() => {});
+  }, intervalMs);
+}
+
+export function stopUpdateRecheckLoop() {
+  if (updateRecheckTimer === undefined) return;
+  clearInterval(updateRecheckTimer);
+  updateRecheckTimer = undefined;
 }
 
 export async function installAvailableUpdate(): Promise<UpdateApplyDto | null> {
@@ -8915,6 +8955,7 @@ export async function installAvailableUpdate(): Promise<UpdateApplyDto | null> {
     updateStatusMessage.set(`Installing v${res.version} (${res.installMode})...`);
     pushToast("Installing update...", `v${res.version} (${res.installMode})`, "ok");
     if (res.restartRequired) {
+      stopUpdateRecheckLoop();
       flushPersistSettings();
       backend.shutdown();
       setTimeout(() => {

@@ -52,3 +52,21 @@ hash, and a readme failure never blocks the exe swap.
   `%APPDATA%` are untouched).
 - First-time users who want portable `Data/` layout still get
   `portable.flag` via the zip, linked as the secondary download.
+
+## Amendment (2026-12-14) — NSH shell re-checks in the background
+
+The NSH UI (`app-nsh`) ran the silent check only once, right after the
+bridge connected. An OwlCommander window left open across a release (v0.2.05
+was published while a v0.2.04 session was running) — or one whose startup
+check failed before the network was up — never turned the title-bar owl
+green until restarted. `startUpdateRecheckLoop()` now repeats the silent
+`update.check` every `UPDATE_RECHECK_MS` (10 min) while the live bridge is up
+and no install is running. A silent check toasts only when it sees a version
+it has not announced yet (`shouldAnnounceUpdate`); the owl tint follows
+`updateInfo.updateAvailable` and a failed re-check keeps the last result.
+
+Validation: Windows 11 Home 10.0.26300, `nsh test --target windows` with a
+real `owl-bridge.exe` — a v0.2.04 bridge against the live manifest (0.2.05)
+tints `titlebar-owl-button` `ok` green within ~1 s of launch; with the
+re-check interval shortened, a manifest that turns newer after launch
+tints the owl without a restart.
