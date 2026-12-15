@@ -179,7 +179,7 @@ export type {
   OwlPose,
 };
 
-export const APP_VERSION = "0.2.05";
+export const APP_VERSION = "0.2.06";
 export const INSTALLER_TRACK = "0.6.6";
 
 /** Canonical display version: prefers the live Rust bridge's `APP_DISPLAY_VERSION`. */

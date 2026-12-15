@@ -43,7 +43,17 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.2.05</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-14</time></div>
+          <div class="tl-head"><span class="tl-ver">0.2.06</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-15</time></div>
+          <ul class="tl-list">
+            <li>Portable self-updater fix and periodic update checks: removes <code>DETACHED_PROCESS</code> from the hidden PowerShell 5.1 updater launch so portable updates swap reliably instead of exiting silently, adds a temp helper script with job breakaway, atomic retry/rollback, <code>Data\</code> &amp; <code>tools\</code> preservation, and <code>update.log</code> diagnostics, aligns <code>APP_VERSION</code> with <code>bridge.ping.appVersion</code>, and re-checks for updates every 10 minutes while running so the title-bar owl turns green without restarting.</li>
+            <li>Copy-paste stability hardening and crash logging: eliminates six copy/paste crash vectors (waits for cancelled <code>ReadDirectoryChangesW</code> IRPs before dropping buffers, serializes STA clipboard access with RAII guards and <code>HDROP</code>/<code>HGLOBAL</code> bounds checks, adds <code>FOF_SILENT</code> and panic isolation to <code>IFileOperation</code>, recovers poisoned dispatcher mutexes, coalesces <code>WatchManager</code> bursts with clean shutdown, and guards worker thread spawning) and records panics and Win32 SEH crashes to rotating <code>logs/crash.log</code> files.</li>
+            <li>Right-click New menu (Office/OOXML) and background shell menu fix: adds Windows <code>ShellNew</code> template discovery (supporting Office C2R VFS and WPS/ProgId associations) with minimal valid OOXML/RTF/ZIP fallbacks, wires the <b>New</b> submenu directly into file panes, and fixes the native system background context menu via <code>IShellFolder::CreateViewObject</code>.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.2.05</span><time class="tl-date">2026-12-14</time></div>
           <ul class="tl-list">
             <li>Virtualized file list scroll clamping and directory reset: remounts the details list and grid scroller per directory so each folder opens at the top, and clamps the tracked scroll offset to actual content height whenever the viewport grows (window restore/maximize, dock close) or listing changes so scrolled panes never leave a blank gap below the last rows.</li>
           </ul>
