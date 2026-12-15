@@ -666,13 +666,14 @@ pub fn list_system_places() -> Vec<PlaceDto> {
 }
 
 type EventCallback = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
-type ActiveWatchMap = HashMap<String, (String, Box<dyn DirectoryWatcher>)>;
+type ActiveWatchMap = HashMap<String, (u64, String, Box<dyn DirectoryWatcher>)>;
 
 /// Manages active `WindowsDirectoryWatcher` streams keyed by pane ID and forwards
 /// coalesced `watch.changed` notifications to the JSON-RPC event callback.
 pub struct WatchManager {
     factory: WindowsDirectoryWatchFactory,
     active: Mutex<ActiveWatchMap>,
+    next_gen: std::sync::atomic::AtomicU64,
 }
 
 impl Default for WatchManager {
@@ -686,26 +687,47 @@ impl WatchManager {
         Self {
             factory: WindowsDirectoryWatchFactory,
             active: Mutex::new(HashMap::new()),
+            next_gen: std::sync::atomic::AtomicU64::new(1),
         }
     }
 
     pub fn watch_pane(&self, pane_id: String, raw_path: String, emit: EventCallback) {
-        let mut guard = self.active.lock().unwrap();
-        if let Some((prev_path, prev_watcher)) = guard.remove(&pane_id) {
-            if prev_path == raw_path {
-                guard.insert(pane_id, (prev_path, prev_watcher));
-                return;
-            }
-            let _ = prev_watcher.stop();
-        }
-        if raw_path.starts_with("trash://")
+        let is_virtual = raw_path.starts_with("trash://")
             || raw_path.starts_with("archive://")
             || crate::remote::is_remote_url(&raw_path)
-            || raw_path.starts_with("search://")
-        {
+            || raw_path.starts_with("search://");
+        let norm = if is_virtual {
+            String::new()
+        } else {
+            local_path_string(&normalize_local_path(&raw_path))
+        };
+
+        // Detach any prior watcher under lock, then stop it OUTSIDE the lock so
+        // blocking CancelIoEx/join never stalls other panes or risks deadlock.
+        let prev_to_stop = {
+            let mut guard = self
+                .active
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((prev_gen, prev_path, prev_watcher)) = guard.remove(&pane_id) {
+                if !is_virtual && prev_path.eq_ignore_ascii_case(&norm) {
+                    guard.insert(pane_id, (prev_gen, prev_path, prev_watcher));
+                    return;
+                }
+                Some(prev_watcher)
+            } else {
+                None
+            }
+        };
+        if let Some(prev_watcher) = prev_to_stop {
+            let _ = prev_watcher.stop();
+        }
+        if is_virtual {
             return;
         }
-        let norm = local_path_string(&normalize_local_path(&raw_path));
+        let gen_id = self
+            .next_gen
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Ok(thread_loc) = Location::file(&norm) else {
             return;
         };
@@ -715,7 +737,7 @@ impl WatchManager {
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let pane_clone = pane_id.clone();
         let path_clone = norm.clone();
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name(format!("owl-watch-{pane_id}"))
             .spawn(move || {
                 let mut last_rev = 0u64;
@@ -728,28 +750,64 @@ impl WatchManager {
                         .recv_timeout(std::time::Duration::from_millis(250))
                     {
                         Ok(ev) => {
-                            let rev = match ev {
+                            let mut latest_rev = match ev {
                                 PlatformWatchEvent::Changed { revision, .. }
                                 | PlatformWatchEvent::RefreshRequired { revision, .. } => revision,
                             };
-                            if rev != last_rev {
-                                last_rev = rev;
-                                // Drain burst events for 80ms coalescing.
-                                let deadline = std::time::Instant::now()
-                                    + std::time::Duration::from_millis(80);
-                                while std::time::Instant::now() < deadline {
-                                    if thread_watcher.events().try_recv().is_err() {
+                            // Properly coalesce burst events (e.g. large copy/paste) for 100ms
+                            // while staying responsive to stop signals.
+                            let deadline =
+                                std::time::Instant::now() + std::time::Duration::from_millis(100);
+                            let mut stopped = false;
+                            loop {
+                                if stop_rx.try_recv().is_ok() {
+                                    stopped = true;
+                                    break;
+                                }
+                                let now = std::time::Instant::now();
+                                if now >= deadline {
+                                    break;
+                                }
+                                let rem =
+                                    (deadline - now).min(std::time::Duration::from_millis(25));
+                                match thread_watcher.events().recv_timeout(rem) {
+                                    Ok(next_ev) => {
+                                        latest_rev = match next_ev {
+                                            PlatformWatchEvent::Changed { revision, .. }
+                                            | PlatformWatchEvent::RefreshRequired {
+                                                revision,
+                                                ..
+                                            } => revision,
+                                        };
+                                    }
+                                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                                        stopped = true;
                                         break;
                                     }
                                 }
-                                emit(
-                                    "watch.changed",
-                                    serde_json::json!({
-                                        "paneId": pane_clone,
-                                        "path": path_clone,
-                                        "revision": rev,
-                                    }),
-                                );
+                            }
+                            if stopped {
+                                break;
+                            }
+                            if latest_rev != last_rev {
+                                last_rev = latest_rev;
+                                let emit_res =
+                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                        emit(
+                                            "watch.changed",
+                                            serde_json::json!({
+                                                "paneId": pane_clone,
+                                                "path": path_clone,
+                                                "revision": latest_rev,
+                                            }),
+                                        );
+                                    }));
+                                if let Err(payload) = emit_res {
+                                    let msg = crate::server::panic_message(payload.as_ref());
+                                    log::error!("owl-watch: emit panicked: {msg}");
+                                    crate::crash_log::record_caught_panic("owl-watch", &msg);
+                                }
                             }
                         }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -758,33 +816,79 @@ impl WatchManager {
                 }
                 let _ = thread_watcher.stop();
             });
+        if spawned.is_err() {
+            return;
+        }
 
         // Store a sentinel watcher that sends stop_tx on Drop/stop.
-        guard.insert(pane_id, (norm, Box::new(StopSignalWatcher { stop_tx })));
+        let replaced = {
+            let mut guard = self
+                .active
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((existing_gen, _, _)) = guard.get(&pane_id)
+                && *existing_gen > gen_id
+            {
+                // A newer watch_pane call already superseded us; tear down our thread.
+                let _ = stop_tx.send(());
+                return;
+            }
+            guard.insert(
+                pane_id,
+                (gen_id, norm, Box::new(StopSignalWatcher { stop_tx })),
+            )
+        };
+        if let Some((_, _, old_watcher)) = replaced {
+            let _ = old_watcher.stop();
+        }
+    }
+
+    /// Stop every active directory watcher (called on `Bridge::shutdown`).
+    pub fn stop_all(&self) {
+        let watchers: Vec<Box<dyn DirectoryWatcher>> = {
+            let mut guard = self
+                .active
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.drain().map(|(_, (_, _, w))| w).collect()
+        };
+        for w in watchers {
+            let _ = w.stop();
+        }
     }
 
     /// Stop any active pane watcher whose directory sits on `letter:` and
     /// return `true` if at least one watcher was removed.
     pub fn unwatch_drive(&self, letter: char) -> bool {
         let target = letter.to_ascii_uppercase();
-        let mut guard = self.active.lock().unwrap();
-        let keys: Vec<String> = guard
-            .iter()
-            .filter_map(|(pane_id, (path, _))| {
-                let mut chars = path.trim().chars();
-                match (chars.next(), chars.next()) {
-                    (Some(c), Some(':')) if c.to_ascii_uppercase() == target => {
-                        Some(pane_id.clone())
+        let to_stop: Vec<Box<dyn DirectoryWatcher>> = {
+            let mut guard = self
+                .active
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let keys: Vec<String> = guard
+                .iter()
+                .filter_map(|(pane_id, (_, path, _))| {
+                    let mut chars = path.trim().chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(c), Some(':')) if c.to_ascii_uppercase() == target => {
+                            Some(pane_id.clone())
+                        }
+                        _ => None,
                     }
-                    _ => None,
+                })
+                .collect();
+            let mut removed = Vec::with_capacity(keys.len());
+            for key in keys {
+                if let Some((_, _, watcher)) = guard.remove(&key) {
+                    removed.push(watcher);
                 }
-            })
-            .collect();
-        let removed = !keys.is_empty();
-        for key in keys {
-            if let Some((_, watcher)) = guard.remove(&key) {
-                let _ = watcher.stop();
             }
+            removed
+        };
+        let removed = !to_stop.is_empty();
+        for watcher in to_stop {
+            let _ = watcher.stop();
         }
         removed
     }

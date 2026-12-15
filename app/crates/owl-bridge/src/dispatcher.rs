@@ -17,7 +17,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 use yazi_gui_bridge::{
     DispatchError, DispatchRouter, ExecutorKind, NormalizedTaskEvent, OperationKind, OperationPlan,
     TaskCenter, VfsExecutionError, VfsOperationExecutor,
@@ -90,7 +96,7 @@ impl BridgeVfsExecutor {
     }
 
     fn transport(&self) -> Arc<dyn RemoteTransport> {
-        Arc::clone(&self.transport.lock().unwrap())
+        Arc::clone(&lock_or_recover(&self.transport))
     }
 }
 
@@ -111,7 +117,7 @@ impl VfsOperationExecutor for BridgeVfsExecutor {
                 .map(|l| l.as_str().to_string())
                 .collect();
             if remote_transfer::involves_remote(&sources, dest.as_str()) {
-                let ctl = self.control.lock().unwrap().clone();
+                let ctl = lock_or_recover(&self.control).clone();
                 let transport = self.transport();
                 let report = remote_transfer::transfer(
                     transport.as_ref(),
@@ -121,7 +127,7 @@ impl VfsOperationExecutor for BridgeVfsExecutor {
                     &ctl,
                 )
                 .map_err(|e| VfsExecutionError(format!("{e:#}")))?;
-                *self.last_report.lock().unwrap() = Some(report);
+                *lock_or_recover(&self.last_report) = Some(report);
                 return Ok(());
             }
         }
@@ -214,19 +220,16 @@ impl BridgeDispatcher {
 
     pub fn register_cancel(&self, task_id: &str) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
-        self.cancel_flags
-            .lock()
-            .unwrap()
-            .insert(task_id.to_string(), Arc::clone(&flag));
+        lock_or_recover(&self.cancel_flags).insert(task_id.to_string(), Arc::clone(&flag));
         flag
     }
 
     pub fn unregister_cancel(&self, task_id: &str) {
-        self.cancel_flags.lock().unwrap().remove(task_id);
+        lock_or_recover(&self.cancel_flags).remove(task_id);
     }
 
     pub fn cancel_task(&self, task_id: &str) -> bool {
-        if let Some(flag) = self.cancel_flags.lock().unwrap().get(task_id) {
+        if let Some(flag) = lock_or_recover(&self.cancel_flags).get(task_id) {
             flag.store(true, Ordering::SeqCst);
             true
         } else {
@@ -236,24 +239,24 @@ impl BridgeDispatcher {
 
     pub fn undo_redo_counts(&self) -> (usize, usize) {
         (
-            self.undo_stack.lock().unwrap().len(),
-            self.redo_stack.lock().unwrap().len(),
+            lock_or_recover(&self.undo_stack).len(),
+            lock_or_recover(&self.redo_stack).len(),
         )
     }
 
     fn push_undo(&self, action: UndoAction) {
-        let mut u = self.undo_stack.lock().unwrap();
+        let mut u = lock_or_recover(&self.undo_stack);
         u.push(action);
         if u.len() > 24 {
             u.remove(0);
         }
-        self.redo_stack.lock().unwrap().clear();
+        lock_or_recover(&self.redo_stack).clear();
     }
 
     /// Swap the remote transport (tests use an in-memory server).
     #[cfg(test)]
     pub(crate) fn set_remote_transport(&self, transport: Arc<dyn RemoteTransport>) {
-        *self.vfs.transport.lock().unwrap() = transport;
+        *lock_or_recover(&self.vfs.transport) = transport;
     }
 
     /// Detect destination collisions before dispatching Copy or Move.
@@ -301,8 +304,8 @@ impl BridgeDispatcher {
     }
 
     fn execute_plan(&self, plan: OperationPlan) -> Result<u64> {
-        let mut router = self.router.lock().unwrap();
-        let mut tc = self.task_center.lock().unwrap();
+        let mut router = lock_or_recover(&self.router);
+        let mut tc = lock_or_recover(&self.task_center);
         let res = match plan.executor {
             ExecutorKind::WindowsShell => {
                 router.execute_windows_into_task_center(plan, self.shell.as_ref(), &mut tc)
@@ -384,7 +387,7 @@ impl BridgeDispatcher {
                         // so IFileOperation does not create "name (2)" under FOF_RENAMEONCOLLISION.
                         let target_loc = to_location(&local_path_string(&target_path))?;
                         let plan = {
-                            let mut router = self.router.lock().unwrap();
+                            let mut router = lock_or_recover(&self.router);
                             router
                                 .plan(OperationKind::Delete, vec![target_loc], None)
                                 .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
@@ -416,7 +419,7 @@ impl BridgeDispatcher {
             OperationKind::Copy
         };
         let plan = {
-            let mut router = self.router.lock().unwrap();
+            let mut router = lock_or_recover(&self.router);
             router
                 .plan(kind, filtered_sources, Some(dst_loc))
                 .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
@@ -455,7 +458,7 @@ impl BridgeDispatcher {
             OperationKind::Copy
         };
         let plan = {
-            let mut router = self.router.lock().unwrap();
+            let mut router = lock_or_recover(&self.router);
             router
                 .plan(kind, locations, Some(dst_loc))
                 .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
@@ -463,16 +466,12 @@ impl BridgeDispatcher {
         if plan.executor != ExecutorKind::YaziVfs {
             bail!("Remote transfers must run on the remote executor");
         }
-        *self.vfs.control.lock().unwrap() = control;
-        *self.vfs.last_report.lock().unwrap() = None;
+        *lock_or_recover(&self.vfs.control) = control;
+        *lock_or_recover(&self.vfs.last_report) = None;
         let res = self.execute_plan(plan);
-        *self.vfs.control.lock().unwrap() = TransferControl::default();
+        *lock_or_recover(&self.vfs.control) = TransferControl::default();
         let task_id = res?;
-        let count = self
-            .vfs
-            .last_report
-            .lock()
-            .unwrap()
+        let count = lock_or_recover(&self.vfs.last_report)
             .take()
             .map(|r| r.items)
             .unwrap_or(0);
@@ -498,7 +497,7 @@ impl BridgeDispatcher {
         };
 
         let plan = {
-            let mut router = self.router.lock().unwrap();
+            let mut router = lock_or_recover(&self.router);
             router
                 .plan(
                     OperationKind::Rename,
@@ -534,7 +533,7 @@ impl BridgeDispatcher {
             OperationKind::Delete
         };
         let plan = {
-            let mut router = self.router.lock().unwrap();
+            let mut router = lock_or_recover(&self.router);
             let p = router
                 .plan(kind, locs, None)
                 .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?;
@@ -599,7 +598,7 @@ impl BridgeDispatcher {
         let src_loc = to_location(&local_path_string(&src_path))?;
         let dst_loc = to_location(&local_path_string(&dst_path))?;
         let plan = {
-            let mut router = self.router.lock().unwrap();
+            let mut router = lock_or_recover(&self.router);
             router
                 .plan(op_kind, vec![src_loc], Some(dst_loc))
                 .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
@@ -666,9 +665,32 @@ impl BridgeDispatcher {
         Ok(created)
     }
 
+    /// Create a file from a Windows `ShellNew` or minimal valid OOXML template,
+    /// recording it on the undo stack through the single write authority.
+    pub fn create_from_template(
+        &self,
+        dir_path: &str,
+        ext: &str,
+        requested_name: Option<&str>,
+    ) -> Result<crate::shell_new::CreatedTemplateFile> {
+        if dir_path.starts_with("archive://")
+            || dir_path.starts_with("trash://")
+            || dir_path.starts_with("search://")
+            || remote::is_remote_url(dir_path)
+        {
+            bail!("Cannot create template files inside read-only or virtual location: {dir_path}");
+        }
+        let base = normalize_local_path(dir_path);
+        let created = crate::shell_new::create_from_template(&base, ext, requested_name)?;
+        self.push_undo(UndoAction::DeleteCreated {
+            created: vec![created.path.clone()],
+        });
+        Ok(created)
+    }
+
     pub fn undo(&self) -> Result<String> {
         let action = {
-            let mut u = self.undo_stack.lock().unwrap();
+            let mut u = lock_or_recover(&self.undo_stack);
             u.pop().context("Nothing to undo")?
         };
         match action {
@@ -676,13 +698,13 @@ impl BridgeDispatcher {
                 let to_loc = to_location(&local_path_string(&to))?;
                 let from_loc = to_location(&local_path_string(&from))?;
                 let plan = {
-                    let mut router = self.router.lock().unwrap();
+                    let mut router = lock_or_recover(&self.router);
                     router
                         .plan(OperationKind::Rename, vec![to_loc], Some(from_loc))
                         .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
                 };
                 self.execute_plan(plan)?;
-                self.redo_stack.lock().unwrap().push(UndoAction::Rename {
+                lock_or_recover(&self.redo_stack).push(UndoAction::Rename {
                     from: from.clone(),
                     to: to.clone(),
                 });
@@ -700,7 +722,7 @@ impl BridgeDispatcher {
                         let cur_loc = to_location(&local_path_string(current))?;
                         let dst_loc = to_location(&local_path_string(orig_dir))?;
                         let plan = {
-                            let mut router = self.router.lock().unwrap();
+                            let mut router = lock_or_recover(&self.router);
                             router
                                 .plan(OperationKind::Move, vec![cur_loc], Some(dst_loc))
                                 .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
@@ -709,10 +731,7 @@ impl BridgeDispatcher {
                     }
                 }
                 let n = moved.len();
-                self.redo_stack
-                    .lock()
-                    .unwrap()
-                    .push(UndoAction::MoveBack { moved });
+                lock_or_recover(&self.redo_stack).push(UndoAction::MoveBack { moved });
                 Ok(format!("Moved {n} item(s) back"))
             }
             UndoAction::DeleteCreated { created } => {
@@ -723,7 +742,7 @@ impl BridgeDispatcher {
                     .collect();
                 if !existing.is_empty() {
                     let plan = {
-                        let mut router = self.router.lock().unwrap();
+                        let mut router = lock_or_recover(&self.router);
                         router
                             .plan(OperationKind::Delete, existing, None)
                             .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
@@ -737,7 +756,7 @@ impl BridgeDispatcher {
 
     pub fn redo(&self) -> Result<String> {
         let action = {
-            let mut r = self.redo_stack.lock().unwrap();
+            let mut r = lock_or_recover(&self.redo_stack);
             r.pop().context("Nothing to redo")?
         };
         match action {
@@ -745,13 +764,13 @@ impl BridgeDispatcher {
                 let from_loc = to_location(&local_path_string(&from))?;
                 let to_loc = to_location(&local_path_string(&to))?;
                 let plan = {
-                    let mut router = self.router.lock().unwrap();
+                    let mut router = lock_or_recover(&self.router);
                     router
                         .plan(OperationKind::Rename, vec![from_loc], Some(to_loc))
                         .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
                 };
                 self.execute_plan(plan)?;
-                self.undo_stack.lock().unwrap().push(UndoAction::Rename {
+                lock_or_recover(&self.undo_stack).push(UndoAction::Rename {
                     from: from.clone(),
                     to: to.clone(),
                 });
@@ -769,7 +788,7 @@ impl BridgeDispatcher {
                         let src_loc = to_location(&local_path_string(orig))?;
                         let dst_loc = to_location(&local_path_string(target_dir))?;
                         let plan = {
-                            let mut router = self.router.lock().unwrap();
+                            let mut router = lock_or_recover(&self.router);
                             router
                                 .plan(OperationKind::Move, vec![src_loc], Some(dst_loc))
                                 .map_err(|e| anyhow::anyhow!(format_dispatch_error(e)))?
@@ -778,10 +797,7 @@ impl BridgeDispatcher {
                     }
                 }
                 let n = moved.len();
-                self.undo_stack
-                    .lock()
-                    .unwrap()
-                    .push(UndoAction::MoveBack { moved });
+                lock_or_recover(&self.undo_stack).push(UndoAction::MoveBack { moved });
                 Ok(format!("Redid move of {n} item(s)"))
             }
             UndoAction::DeleteCreated { .. } => {

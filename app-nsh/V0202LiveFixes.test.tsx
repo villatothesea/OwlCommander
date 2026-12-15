@@ -13,6 +13,11 @@ import {
   unregisterPaneDropZone,
   type PaneDropZone,
 } from "./src/components/FilePane";
+import {
+  createFileFromTemplate,
+  DEFAULT_NEW_TEMPLATES,
+  inlineRename,
+} from "./src/state";
 
 const center = (app: Awaited<ReturnType<typeof open>>, sel: string) => {
   const b = app.layout(sel)!;
@@ -257,4 +262,23 @@ test("after switching workspace tabs and back, a same-pane row dropped on a fold
   expect(app.shows("id:file-drag-ghost-effect")).toBe(false);
   expect(app.shows("id:file-list-pane-1 >> text:AGENTS.md")).toBe(false);
   expect(app.shows("id:file-list-pane-1 >> text:docs")).toBe(true);
+});
+
+test("New template menu exposes Office formats and creates non-colliding files inline", async () => {
+  const app = await open("./App.tsx", { width: 1440, height: 1200, platform: "windows" });
+  const exts = DEFAULT_NEW_TEMPLATES.map((t) => t.ext);
+  expect(exts).toContain(".docx");
+  expect(exts).toContain(".xlsx");
+  expect(exts).toContain(".pptx");
+
+  await app.rightClick("id:file-list-pane-1");
+  expect(app.texts()).toContain("New");
+  await app.keyboard.press("Escape");
+
+  const docx = DEFAULT_NEW_TEMPLATES.find((t) => t.ext === ".docx")!;
+  createFileFromTemplate("pane-1", docx);
+  expect(inlineRename()?.name).toBe("New Microsoft Word Document.docx");
+
+  createFileFromTemplate("pane-1", docx);
+  expect(inlineRename()?.name).toBe("New Microsoft Word Document (2).docx");
 });

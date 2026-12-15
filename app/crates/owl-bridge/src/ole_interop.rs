@@ -41,13 +41,15 @@ use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::Ole::{
-    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DoDragDrop,
-    IDropSource, IDropSource_Impl, OleGetClipboard, OleInitialize, OleUninitialize,
+    CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
+    DoDragDrop, IDropSource, IDropSource_Impl, OleGetClipboard, OleInitialize, OleUninitialize,
     ReleaseStgMedium,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-use windows::Win32::UI::Shell::{DROPFILES, ILClone, ILFindLastID, ILFree, ILRemoveLastID};
+use windows::Win32::UI::Shell::{
+    DROPFILES, DragQueryFileW, HDROP, ILClone, ILFindLastID, ILFree, ILRemoveLastID,
+};
 use windows::Win32::UI::Shell::{SHCreateDataObject, SHParseDisplayName};
 use windows::core::{BOOL, HRESULT, PCWSTR};
 use windows_core::implement;
@@ -62,9 +64,14 @@ type Job = Box<dyn FnOnce() + Send + 'static>;
 
 static OLE_STA: OnceLock<Option<Mutex<mpsc::Sender<Job>>>> = OnceLock::new();
 
-/// How long a non-modal OLE job (clipboard reads, virtual-file staging) may
+/// How long a non-modal OLE job (virtual-file staging) may
 /// take before the caller gets an error. A drag has no timeout.
 pub const OLE_JOB_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Timeout for fast Win32 clipboard operations serialized on `owl-ole-sta`.
+pub const CLIPBOARD_JOB_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_HGLOBAL_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CLIPBOARD_FILES: u32 = 65_536;
+const MAX_CLIPBOARD_PATH_CHARS: usize = 32_768;
 
 fn ole_sender() -> Result<mpsc::Sender<Job>> {
     let slot = OLE_STA.get_or_init(|| {
@@ -76,7 +83,13 @@ fn ole_sender() -> Result<mpsc::Sender<Job>> {
                 let inited = unsafe { OleInitialize(None) }.is_ok();
                 for job in rx {
                     // A panicking job must not take the broker down with it.
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                    if let Err(payload) =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                    {
+                        let msg = crate::server::panic_message(payload.as_ref());
+                        log::error!("owl-ole-sta: job panicked: {msg}");
+                        crate::crash_log::record_caught_panic("owl-ole-sta", &msg);
+                    }
                 }
                 if inited {
                     unsafe { OleUninitialize() };
@@ -382,10 +395,20 @@ fn register_format(name: &str) -> u32 {
     unsafe { RegisterClipboardFormatW(PCWSTR(w.as_ptr())) }
 }
 
-fn open_clipboard_retry() -> Result<()> {
+struct ClipboardGuard;
+
+impl Drop for ClipboardGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+fn open_clipboard_retry() -> Result<ClipboardGuard> {
     for _ in 0..50 {
         if unsafe { OpenClipboard(None) }.is_ok() {
-            return Ok(());
+            return Ok(ClipboardGuard);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -393,15 +416,66 @@ fn open_clipboard_retry() -> Result<()> {
 }
 
 unsafe fn hglobal_bytes(h: HGLOBAL, limit: Option<usize>) -> Vec<u8> {
+    if h.0.is_null() {
+        return Vec::new();
+    }
     unsafe {
         let total = GlobalSize(h);
-        let len = limit.map_or(total, |l| l.min(total));
+        if total == 0 {
+            return Vec::new();
+        }
+        let cap = limit.map_or(MAX_HGLOBAL_BYTES, |l| l.min(MAX_HGLOBAL_BYTES));
+        let len = total.min(cap);
+        if len == 0 {
+            return Vec::new();
+        }
         let ptr = GlobalLock(h) as *const u8;
         if ptr.is_null() {
             return Vec::new();
         }
         let out = std::slice::from_raw_parts(ptr, len).to_vec();
         let _ = GlobalUnlock(h);
+        out
+    }
+}
+
+/// Read `CF_HDROP` paths from an already-open clipboard session with strict bounds checks.
+unsafe fn read_hdrop_from_open_clipboard() -> Vec<String> {
+    unsafe {
+        if IsClipboardFormatAvailable(u32::from(CF_HDROP.0)).is_err() {
+            return Vec::new();
+        }
+        let Ok(handle) = GetClipboardData(u32::from(CF_HDROP.0)) else {
+            return Vec::new();
+        };
+        if handle.is_invalid() || handle.0.is_null() {
+            return Vec::new();
+        }
+        let hglobal = HGLOBAL(handle.0);
+        if GlobalSize(hglobal) < std::mem::size_of::<DROPFILES>() {
+            return Vec::new();
+        }
+        let hdrop = HDROP(handle.0);
+        let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+        if count == 0 || count == u32::MAX {
+            return Vec::new();
+        }
+        let bounded = count.min(MAX_CLIPBOARD_FILES);
+        let mut out = Vec::with_capacity((bounded as usize).min(256));
+        for i in 0..bounded {
+            let len = DragQueryFileW(hdrop, i, None) as usize;
+            if len == 0 || len > MAX_CLIPBOARD_PATH_CHARS {
+                continue;
+            }
+            let mut buf = vec![0u16; len + 1];
+            let written = DragQueryFileW(hdrop, i, Some(&mut buf));
+            if written == 0 || (written as usize) > len {
+                continue;
+            }
+            buf.truncate(written as usize);
+            let os = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&buf);
+            out.push(local_path_string(&PathBuf::from(os)));
+        }
         out
     }
 }
@@ -445,8 +519,8 @@ fn hdrop_bytes(paths: &[PathBuf]) -> Vec<u8> {
 }
 
 /// Put files on the clipboard as `CF_HDROP` + `Preferred DropEffect`
-/// (`"copy"` or `"move"`) in one clipboard session. Returns the clipboard
-/// sequence number after the write, which the frontend uses for ownership.
+/// (`"copy"` or `"move"`) in one clipboard session on `owl-ole-sta`.
+/// Returns the clipboard sequence number after the write, which the frontend uses for ownership.
 pub fn set_clipboard_files_with_effect(paths: &[String], effect: &str) -> Result<u32> {
     let effect_value = parse_drop_effect(effect)?;
     let bufs: Vec<PathBuf> = paths
@@ -457,8 +531,14 @@ pub fn set_clipboard_files_with_effect(paths: &[String], effect: &str) -> Result
     if bufs.is_empty() {
         bail!("No files to put on the clipboard");
     }
+    run_on_ole_sta(Some(CLIPBOARD_JOB_TIMEOUT), move || {
+        set_clipboard_files_with_effect_sta(&bufs, effect_value)
+    })?
+}
+
+fn set_clipboard_files_with_effect_sta(bufs: &[PathBuf], effect_value: u32) -> Result<u32> {
     let drop_fmt = register_format("Preferred DropEffect");
-    let hdrop = alloc_hglobal(&hdrop_bytes(&bufs))?;
+    let hdrop = alloc_hglobal(&hdrop_bytes(bufs))?;
     let heffect = match alloc_hglobal(&effect_value.to_le_bytes()) {
         Ok(h) => h,
         Err(e) => {
@@ -468,50 +548,115 @@ pub fn set_clipboard_files_with_effect(paths: &[String], effect: &str) -> Result
             return Err(e);
         }
     };
-    if let Err(e) = open_clipboard_retry() {
-        unsafe {
-            let _ = GlobalFree(Some(hdrop));
-            let _ = GlobalFree(Some(heffect));
-        }
-        return Err(e);
-    }
-    let result = unsafe {
-        (|| -> Result<()> {
-            EmptyClipboard().context("EmptyClipboard")?;
-            // On success the clipboard owns the memory.
-            if SetClipboardData(u32::from(CF_HDROP.0), Some(HANDLE(hdrop.0))).is_err() {
+    let _guard = match open_clipboard_retry() {
+        Ok(g) => g,
+        Err(e) => {
+            unsafe {
                 let _ = GlobalFree(Some(hdrop));
                 let _ = GlobalFree(Some(heffect));
-                bail!("SetClipboardData CF_HDROP failed");
             }
-            if SetClipboardData(drop_fmt, Some(HANDLE(heffect.0))).is_err() {
-                let _ = GlobalFree(Some(heffect));
-                bail!("SetClipboardData Preferred DropEffect failed");
-            }
-            Ok(())
-        })()
+            return Err(e);
+        }
     };
     unsafe {
-        let _ = CloseClipboard();
+        if let Err(e) = EmptyClipboard().context("EmptyClipboard") {
+            let _ = GlobalFree(Some(hdrop));
+            let _ = GlobalFree(Some(heffect));
+            return Err(e);
+        }
+        // On success the clipboard owns the memory.
+        if SetClipboardData(u32::from(CF_HDROP.0), Some(HANDLE(hdrop.0))).is_err() {
+            let _ = GlobalFree(Some(hdrop));
+            let _ = GlobalFree(Some(heffect));
+            bail!("SetClipboardData CF_HDROP failed");
+        }
+        if SetClipboardData(drop_fmt, Some(HANDLE(heffect.0))).is_err() {
+            let _ = GlobalFree(Some(heffect));
+            bail!("SetClipboardData Preferred DropEffect failed");
+        }
     }
-    result?;
+    drop(_guard);
     Ok(unsafe { GetClipboardSequenceNumber() })
 }
 
-/// Read-only snapshot of the system clipboard's file content.
+/// Put Unicode text on the system clipboard, serialized on `owl-ole-sta`.
+pub fn set_clipboard_text(text: &str) -> Result<()> {
+    let owned = text.to_string();
+    run_on_ole_sta(Some(CLIPBOARD_JOB_TIMEOUT), move || {
+        set_clipboard_text_sta(&owned)
+    })?
+}
+
+fn set_clipboard_text_sta(text: &str) -> Result<()> {
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut bytes = Vec::with_capacity(wide.len() * 2);
+    for u in wide {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    let hmem = alloc_hglobal(&bytes)?;
+    let _guard = match open_clipboard_retry() {
+        Ok(g) => g,
+        Err(e) => {
+            unsafe {
+                let _ = GlobalFree(Some(hmem));
+            }
+            return Err(e);
+        }
+    };
+    unsafe {
+        if let Err(e) = EmptyClipboard().context("EmptyClipboard") {
+            let _ = GlobalFree(Some(hmem));
+            return Err(e);
+        }
+        if SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(hmem.0))).is_err() {
+            let _ = GlobalFree(Some(hmem));
+            bail!("SetClipboardData CF_UNICODETEXT failed");
+        }
+    }
+    Ok(())
+}
+
+/// Read `CF_HDROP` file paths from the clipboard, serialized on `owl-ole-sta`.
+pub fn get_clipboard_files() -> Vec<String> {
+    run_on_ole_sta(Some(CLIPBOARD_JOB_TIMEOUT), || {
+        if let Ok(_guard) = open_clipboard_retry() {
+            unsafe { read_hdrop_from_open_clipboard() }
+        } else {
+            Vec::new()
+        }
+    })
+    .unwrap_or_default()
+}
+
+/// Read-only snapshot of the system clipboard's file content, serialized on
+/// `owl-ole-sta` in a single `OpenClipboard` session.
 pub fn clipboard_info() -> ClipboardInfo {
+    run_on_ole_sta(Some(CLIPBOARD_JOB_TIMEOUT), clipboard_info_sta).unwrap_or_else(|_| {
+        ClipboardInfo {
+            sequence: unsafe { GetClipboardSequenceNumber() },
+            paths: Vec::new(),
+            effect: "copy",
+            has_virtual: false,
+            virtual_names: Vec::new(),
+        }
+    })
+}
+
+fn clipboard_info_sta() -> ClipboardInfo {
     let sequence = unsafe { GetClipboardSequenceNumber() };
-    let paths = crate::shell_win::get_clipboard_files();
     let drop_fmt = register_format("Preferred DropEffect");
     let fgd_fmt = register_format("FileGroupDescriptorW");
+    let mut paths = Vec::new();
     let mut effect = "copy";
     let mut has_virtual = false;
     let mut virtual_names = Vec::new();
-    if open_clipboard_retry().is_ok() {
+    if let Ok(_guard) = open_clipboard_retry() {
         unsafe {
+            paths = read_hdrop_from_open_clipboard();
             if IsClipboardFormatAvailable(drop_fmt).is_ok()
                 && let Ok(h) = GetClipboardData(drop_fmt)
                 && !h.is_invalid()
+                && !h.0.is_null()
             {
                 let bytes = hglobal_bytes(HGLOBAL(h.0), Some(4));
                 if let Some(v) = u32_at(&bytes, 0) {
@@ -522,12 +667,12 @@ pub fn clipboard_info() -> ClipboardInfo {
                 has_virtual = true;
                 if let Ok(h) = GetClipboardData(fgd_fmt)
                     && !h.is_invalid()
+                    && !h.0.is_null()
                 {
                     let bytes = hglobal_bytes(HGLOBAL(h.0), None);
                     virtual_names = top_level_names(&parse_file_group_descriptor(&bytes));
                 }
             }
-            let _ = CloseClipboard();
         }
     }
     ClipboardInfo {

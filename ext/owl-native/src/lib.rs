@@ -152,6 +152,7 @@ fn guard_line(id: u64, f: impl FnOnce() -> String) -> String {
         Err(payload) => {
             let msg = panic_message(payload.as_ref());
             log::error!("owl-native: request {id} panicked: {msg}");
+            owl_bridge::crash_log::record_caught_panic(&format!("owl-native-rpc-{id}"), &msg);
             error_line(id, &format!("internal panic: {msg}"))
         }
     }
@@ -223,10 +224,22 @@ impl OwlNativeBridge {
         };
         // One worker per request, like the sidecar: long scans and shell
         // commands never stall listings or cancellations.
-        let spawned = std::thread::Builder::new()
+        let req_id = req.id;
+        let mailbox_err = mailbox.clone();
+        match std::thread::Builder::new()
             .name("owl-native-req".into())
-            .spawn(move || mailbox.push(guarded_response_line(&bridge, &req)));
-        spawned.is_ok()
+            .spawn(move || mailbox.push(guarded_response_line(&bridge, &req)))
+        {
+            Ok(_) => true,
+            Err(e) => {
+                log::error!("owl-native: failed to spawn worker thread: {e}");
+                mailbox_err.push(error_line(
+                    req_id,
+                    &format!("worker thread spawn failed: {e}"),
+                ));
+                false
+            }
+        }
     }
 
     /// Stops the backend's background threads and ends `pump()`. Requests

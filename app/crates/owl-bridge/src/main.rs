@@ -18,6 +18,7 @@
 //! (see `owlpeer::cli::USAGE`).
 
 fn main() -> anyhow::Result<()> {
+    owl_bridge::crash_log::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == owl_bridge::elevate::WORKER_FLAG) {
         let code = match owl_bridge::elevate::parse_worker_args(args) {

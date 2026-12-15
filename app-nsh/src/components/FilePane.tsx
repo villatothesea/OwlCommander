@@ -71,7 +71,9 @@ import {
   isCompactPaneColumns,
   navigatePane,
   clearAddressError,
+  createFileFromTemplate,
   newItemModal,
+  newTemplates,
   openEntry,
   openPathInOtherPane,
   openSystemShellMenu,
@@ -90,6 +92,7 @@ import {
   menuItemAppliesToScene,
   pushToast,
   quickLookOpen,
+  refreshNewTemplates,
   refreshPane,
   registerOwlPerch,
   renameSelectionEnd,
@@ -3386,7 +3389,10 @@ function FilesPaneBody(props: { paneId: () => string }) {
         style={{ flex: 1, minHeight: 0 }}
         popupStyle={ctxPopupStyle(232)}
         onOpenChange={(ev) => {
-          if (ev.open) activePaneId.set(props.paneId());
+          if (ev.open) {
+            activePaneId.set(props.paneId());
+            refreshNewTemplates().catch(() => {});
+          }
         }}
         trigger={
           <View style={{ flex: 1, minHeight: 0 }}>
@@ -4639,6 +4645,70 @@ function FilesPaneBody(props: { paneId: () => string }) {
           <SvgIcon name="newFile" size={15} color={tokens().blue} />
           <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("New File")}</Text>
         </MenuItem>
+        <Submenu
+          offset={4}
+          trigger={
+            <View
+              hoverStyle={{ backgroundColor: tokens().hover }}
+              style={ctxItemStyle()}
+            >
+              <SvgIcon name="newFile" size={15} color={tokens().emerald} />
+              <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+                {t("New")}
+              </Text>
+              <SvgIcon name="chevronRight" size={12} color={tokens().muted} />
+            </View>
+          }
+        >
+          <Each of={newTemplates()} key={(tpl) => tpl.ext}>
+            {(tpl) => {
+              const badgeColor = () => {
+                const ext = tpl().ext.toLowerCase();
+                if (ext === ".docx" || ext === ".doc") return "#2b7cd3";
+                if (ext === ".xlsx" || ext === ".xls") return "#21a366";
+                if (ext === ".pptx" || ext === ".ppt") return "#d24726";
+                if (ext === ".zip") return tokens().amber;
+                return tokens().blue;
+              };
+              return (
+                <MenuItem
+                  onSelect={() => createFileFromTemplate(props.paneId(), tpl())}
+                  hoverStyle={{ backgroundColor: tokens().hover }}
+                  style={ctxItemStyle()}
+                >
+                  <If
+                    when={Boolean(tpl().iconUri)}
+                    else={<SvgIcon name="newFile" size={14} color={badgeColor()} />}
+                  >
+                    <Image
+                      src={tpl().iconUri!}
+                      style={{ width: 15, height: 15, objectFit: "contain", flexShrink: 0 }}
+                    />
+                  </If>
+                  <Text
+                    style={{
+                      flex: 1,
+                      numberOfLines: 1,
+                      color: tokens().text,
+                      fontSize: 12,
+                    }}
+                  >
+                    {tpl().label}
+                  </Text>
+                  <Text
+                    style={{
+                      color: tokens().muted,
+                      fontFamily: FONT_MONO,
+                      fontSize: 10,
+                    }}
+                  >
+                    {tpl().ext}
+                  </Text>
+                </MenuItem>
+              );
+            }}
+          </Each>
+        </Submenu>
         <MenuItem
           onSelect={() => activeDialog.set({ kind: "bulkCreate" })}
           hoverStyle={{ backgroundColor: tokens().hover }}

@@ -16,6 +16,7 @@
 pub mod app_update;
 pub mod archive;
 pub mod content_search;
+pub mod crash_log;
 pub mod data_paths;
 pub mod dispatcher;
 pub mod elevate;
@@ -32,6 +33,7 @@ pub mod remote;
 pub mod remote_transfer;
 pub mod search_progress;
 pub mod server;
+pub mod shell_new;
 pub mod shell_win;
 pub mod startup_window;
 pub mod storage;

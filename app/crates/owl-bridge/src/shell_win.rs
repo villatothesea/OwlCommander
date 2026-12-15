@@ -22,11 +22,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-};
-use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_READ, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
 };
@@ -40,7 +35,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PCWSTR;
 use windows_core::{BOOL, GUID};
-use yazi_gui_platform_windows::{clipboard_get_hdrop, clipboard_set_hdrop};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -78,6 +72,7 @@ const IID_ICONTEXT_MENU2: GUID = GUID::from_u128(0x000214f4_0000_0000_c000_00000
 const IID_ICONTEXT_MENU3: GUID = GUID::from_u128(0xbcfce0a0_ec17_11d0_8d10_00a0c90f2719);
 const IID_IDATA_OBJECT: GUID = GUID::from_u128(0x0000010e_0000_0000_c000_000000000046);
 const BHID_DATA_OBJECT: GUID = GUID::from_u128(0x3981e226_f559_11d3_8e3a_00c04f6837d5);
+const BHID_SF_OBJECT: GUID = GUID::from_u128(0x3981e224_f559_11d3_8e3a_00c04f6837d5);
 
 const CMF_NORMAL: u32 = 0x0000_0000;
 const CMF_EXPLORE: u32 = 0x0000_0004;
@@ -1297,41 +1292,15 @@ fn invoke_open_with_sta(
 }
 
 pub fn set_clipboard_files(paths: &[String]) -> Result<()> {
-    let bufs: Vec<PathBuf> = paths.iter().map(|p| normalize_local_path(p)).collect();
-    clipboard_set_hdrop(&bufs)
+    crate::ole_interop::set_clipboard_files_with_effect(paths, "copy").map(|_| ())
 }
 
 pub fn get_clipboard_files() -> Vec<String> {
-    clipboard_get_hdrop()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| local_path_string(&p))
-        .collect()
+    crate::ole_interop::get_clipboard_files()
 }
 
 pub fn set_clipboard_text(text: &str) -> Result<()> {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let byte_len = wide.len() * std::mem::size_of::<u16>();
-
-    unsafe {
-        OpenClipboard(None).context("OpenClipboard failed")?;
-        let _ = EmptyClipboard();
-        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len).context("GlobalAlloc failed")?;
-        let ptr = GlobalLock(hmem);
-        if ptr.is_null() {
-            let _ = CloseClipboard();
-            bail!("GlobalLock failed");
-        }
-        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, ptr as *mut u8, byte_len);
-        let _ = GlobalUnlock(hmem);
-        let res = SetClipboardData(
-            CF_UNICODETEXT.0 as u32,
-            Some(windows::Win32::Foundation::HANDLE(hmem.0)),
-        );
-        let _ = CloseClipboard();
-        res.context("SetClipboardData CF_UNICODETEXT failed")?;
-    }
-    Ok(())
+    crate::ole_interop::set_clipboard_text(text)
 }
 
 /// Apply `owl-logo.ico` onto the running OwlCommander window (`WM_SETICON` +
@@ -1516,21 +1485,80 @@ pub fn validate_context_menu_path(raw_path: &str) -> Result<PathBuf> {
 
 /// Display the real Windows Explorer native `IContextMenu` at the current cursor position
 /// on a dedicated STA thread (non-blocking for `owl-bridge` JSON-RPC stdin/stdout).
-pub fn show_shell_context_menu(raw_path: &str) -> Result<()> {
+///
+/// When `background` is `true` and `raw_path` is a directory, binds the folder's
+/// `IShellFolder` and calls `CreateViewObject(IID_IContextMenu)` to obtain the
+/// genuine folder-background context menu (View, Sort, Refresh, New >, Paste, Properties).
+pub fn show_shell_context_menu(raw_path: &str, background: bool) -> Result<()> {
     let target = validate_context_menu_path(raw_path)?;
+    let use_background = background && target.is_dir();
     let target_str = local_path_string(&target);
 
     std::thread::Builder::new()
         .name("owl-shell-ctxmenu".into())
         .spawn(move || {
-            let _ = show_shell_context_menu_sta(&target_str);
+            let _ = show_shell_context_menu_sta(&target_str, use_background);
         })
         .context("Spawn STA Windows Shell context menu thread")?;
 
     Ok(())
 }
 
-fn show_shell_context_menu_sta(path_str: &str) -> Result<()> {
+/// Bind `path_str` to its folder `IShellFolder` and call `CreateViewObject(IID_IContextMenu)`
+/// to obtain the real Windows Explorer folder background context menu.
+unsafe fn query_folder_background_context_menu(hwnd: isize, path_str: &str) -> *mut c_void {
+    unsafe {
+        let wide_path = wide_null(path_str);
+        let mut item: *mut c_void = std::ptr::null_mut();
+        let hr = SHCreateItemFromParsingName(
+            wide_path.as_ptr(),
+            std::ptr::null_mut(),
+            &IID_ISHELL_ITEM,
+            &mut item,
+        );
+        if hr < 0 || item.is_null() {
+            return std::ptr::null_mut();
+        }
+        // IShellItem::BindToHandler is vtable slot 3.
+        type BindToHandlerFn = unsafe extern "system" fn(
+            *mut c_void,
+            *mut c_void,
+            *const GUID,
+            *const GUID,
+            *mut *mut c_void,
+        ) -> i32;
+        let ivt = *(item as *const *const *const c_void);
+        let bind_to_handler: BindToHandlerFn = std::mem::transmute(*ivt.add(3));
+        let mut folder: *mut c_void = std::ptr::null_mut();
+        let bind_hr = bind_to_handler(
+            item,
+            std::ptr::null_mut(),
+            &BHID_SF_OBJECT,
+            &IID_ISHELL_FOLDER,
+            &mut folder,
+        );
+        com_release(item);
+        if bind_hr < 0 || folder.is_null() {
+            return std::ptr::null_mut();
+        }
+
+        // IShellFolder::CreateViewObject is vtable slot 8.
+        type CreateViewObjectFn =
+            unsafe extern "system" fn(*mut c_void, isize, *const GUID, *mut *mut c_void) -> i32;
+        let sf_vt = *(folder as *const *const *const c_void);
+        let create_view_obj: CreateViewObjectFn = std::mem::transmute(*sf_vt.add(8));
+        let mut ctx_menu: *mut c_void = std::ptr::null_mut();
+        let vo_hr = create_view_obj(folder, hwnd, &IID_ICONTEXT_MENU, &mut ctx_menu);
+        com_release(folder);
+        if vo_hr < 0 {
+            std::ptr::null_mut()
+        } else {
+            ctx_menu
+        }
+    }
+}
+
+fn show_shell_context_menu_sta(path_str: &str, background: bool) -> Result<()> {
     unsafe {
         let ole_hr = OleInitialize(std::ptr::null_mut());
         let should_uninit_ole = ole_hr == 0 || ole_hr == 1;
@@ -1579,59 +1607,66 @@ fn show_shell_context_menu_sta(path_str: &str) -> Result<()> {
             }
 
             let inner = (|| -> Result<()> {
-                let wide_path = wide_null(path_str);
-                let mut pidl: *mut c_void = std::ptr::null_mut();
-                let hr = SHParseDisplayName(
-                    wide_path.as_ptr(),
-                    std::ptr::null_mut(),
-                    &mut pidl,
-                    0,
-                    std::ptr::null_mut(),
-                );
-                if hr < 0 || pidl.is_null() {
-                    bail!("SHParseDisplayName failed ({hr:#x}) for {path_str}");
-                }
+                let mut ctx_menu: *mut c_void = if background {
+                    query_folder_background_context_menu(hwnd, path_str)
+                } else {
+                    std::ptr::null_mut()
+                };
 
-                let mut parent_folder: *mut c_void = std::ptr::null_mut();
-                let mut child_pidl: *const c_void = std::ptr::null();
-                let bind_hr = SHBindToParent(
-                    pidl,
-                    &IID_ISHELL_FOLDER,
-                    &mut parent_folder,
-                    &mut child_pidl,
-                );
-                if bind_hr < 0 || parent_folder.is_null() || child_pidl.is_null() {
+                if ctx_menu.is_null() {
+                    let wide_path = wide_null(path_str);
+                    let mut pidl: *mut c_void = std::ptr::null_mut();
+                    let hr = SHParseDisplayName(
+                        wide_path.as_ptr(),
+                        std::ptr::null_mut(),
+                        &mut pidl,
+                        0,
+                        std::ptr::null_mut(),
+                    );
+                    if hr < 0 || pidl.is_null() {
+                        bail!("SHParseDisplayName failed ({hr:#x}) for {path_str}");
+                    }
+
+                    let mut parent_folder: *mut c_void = std::ptr::null_mut();
+                    let mut child_pidl: *const c_void = std::ptr::null();
+                    let bind_hr = SHBindToParent(
+                        pidl,
+                        &IID_ISHELL_FOLDER,
+                        &mut parent_folder,
+                        &mut child_pidl,
+                    );
+                    if bind_hr < 0 || parent_folder.is_null() || child_pidl.is_null() {
+                        CoTaskMemFree(pidl.cast());
+                        bail!("SHBindToParent failed ({bind_hr:#x})");
+                    }
+
+                    // IShellFolder::GetUIObjectOf is vtable slot 10.
+                    type GetUiObjectOfFn = unsafe extern "system" fn(
+                        *mut c_void,
+                        isize,
+                        u32,
+                        *const *const c_void,
+                        *const GUID,
+                        *mut u32,
+                        *mut *mut c_void,
+                    ) -> i32;
+                    let sf_vt = *(parent_folder as *const *const *const c_void);
+                    let get_ui_obj: GetUiObjectOfFn = std::mem::transmute(*sf_vt.add(10));
+                    let ui_hr = get_ui_obj(
+                        parent_folder,
+                        hwnd,
+                        1,
+                        &child_pidl,
+                        &IID_ICONTEXT_MENU,
+                        std::ptr::null_mut(),
+                        &mut ctx_menu,
+                    );
+                    com_release(parent_folder);
                     CoTaskMemFree(pidl.cast());
-                    bail!("SHBindToParent failed ({bind_hr:#x})");
-                }
 
-                // IShellFolder::GetUIObjectOf is vtable slot 10.
-                type GetUiObjectOfFn = unsafe extern "system" fn(
-                    *mut c_void,
-                    isize,
-                    u32,
-                    *const *const c_void,
-                    *const GUID,
-                    *mut u32,
-                    *mut *mut c_void,
-                ) -> i32;
-                let sf_vt = *(parent_folder as *const *const *const c_void);
-                let get_ui_obj: GetUiObjectOfFn = std::mem::transmute(*sf_vt.add(10));
-                let mut ctx_menu: *mut c_void = std::ptr::null_mut();
-                let ui_hr = get_ui_obj(
-                    parent_folder,
-                    hwnd,
-                    1,
-                    &child_pidl,
-                    &IID_ICONTEXT_MENU,
-                    std::ptr::null_mut(),
-                    &mut ctx_menu,
-                );
-                com_release(parent_folder);
-                CoTaskMemFree(pidl.cast());
-
-                if ui_hr < 0 || ctx_menu.is_null() {
-                    bail!("IShellFolder::GetUIObjectOf(IContextMenu) failed ({ui_hr:#x})");
+                    if ui_hr < 0 || ctx_menu.is_null() {
+                        bail!("IShellFolder::GetUIObjectOf(IContextMenu) failed ({ui_hr:#x})");
+                    }
                 }
 
                 let hmenu = CreatePopupMenu();
@@ -1677,20 +1712,30 @@ fn show_shell_context_menu_sta(path_str: &str) -> Result<()> {
 
                     if cmd > 0 {
                         let offset = (cmd - 1) as usize;
+                        let dir_w = background.then(|| wide_null(path_str));
+                        let dir_a = background
+                            .then(|| std::ffi::CString::new(path_str).ok())
+                            .flatten();
                         let info = CmInvokeCommandInfoEx {
                             cbSize: std::mem::size_of::<CmInvokeCommandInfoEx>() as u32,
                             fMask: CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE,
                             hwnd,
                             lpVerb: offset as *const u8,
                             lpParameters: std::ptr::null(),
-                            lpDirectory: std::ptr::null(),
+                            lpDirectory: dir_a
+                                .as_ref()
+                                .map(|c| c.as_ptr().cast())
+                                .unwrap_or(std::ptr::null()),
                             nShow: SW_SHOWNORMAL.0,
                             dwHotKey: 0,
                             hIcon: 0,
                             lpTitle: std::ptr::null(),
                             lpVerbW: offset as *const u16,
                             lpParametersW: std::ptr::null(),
-                            lpDirectoryW: std::ptr::null(),
+                            lpDirectoryW: dir_w
+                                .as_ref()
+                                .map(|w| w.as_ptr())
+                                .unwrap_or(std::ptr::null()),
                             lpTitleW: std::ptr::null(),
                             ptInvoke: pt,
                         };

@@ -9,6 +9,7 @@ import {
   type DependencyStatusDto,
   type LegacyImportPayloadDto,
   type LegacyImportSummaryDto,
+  type NewTemplateDto,
   type OpenWithAppDto,
   type PreviewResult,
   type RemoteBookmarkDto,
@@ -178,8 +179,13 @@ export type {
   OwlPose,
 };
 
-export const APP_VERSION = "0.2.04";
+export const APP_VERSION = "0.2.05";
 export const INSTALLER_TRACK = "0.6.6";
+
+/** Canonical display version: prefers the live Rust bridge's `APP_DISPLAY_VERSION`. */
+export function appDisplayVersion(): string {
+  return bridgeInfo()?.appVersion?.trim() || APP_VERSION;
+}
 
 export type ViewMode = "details" | "list" | "grid" | "tree";
 export type SortKey =
@@ -3910,9 +3916,9 @@ export function buildDiagnosticsText(): string {
   const info = bridgeInfo();
   const deps = dependenciesStatus();
   return [
-    `OwlCommander ${APP_VERSION} (Installer track ${INSTALLER_TRACK})`,
+    `OwlCommander ${appDisplayVersion()} (Installer track ${INSTALLER_TRACK})`,
     `Platform: Windows ${info?.arch ?? "x64"} · NSH Desktop + owl-bridge`,
-    `Bridge: ${backendLive() ? `Connected (PID ${info?.pid ?? "?"}, v${info?.version ?? APP_VERSION})` : "Offline (Mock mode)"}`,
+    `Bridge: ${backendLive() ? `Connected (PID ${info?.pid ?? "?"}, v${info?.version ?? appDisplayVersion()})` : "Offline (Mock mode)"}`,
     `STA COM Broker: ${backendLive() ? (info?.staBroker ?? "active") : "inactive"}`,
     `Config Dir: ${info?.configDir ?? "%APPDATA%\\OwlCommander"}`,
     `Theme: ${themeFamilyId()} (${colorMode()})`,
@@ -5992,12 +5998,45 @@ export async function bootstrapBackend() {
   setTimeout(() => applyOfficialWindowIcon(), 450);
   setTimeout(() => applyOfficialWindowIcon(), 1400);
 
-  // Subscribe to real watcher & task events
+  // Subscribe to real watcher & task events (debounced + single-flight per pane
+  // so copy/paste bursts never trigger overlapping fs.list storms).
+  const watchTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const watchInFlight = new Set<string>();
+  const watchDirty = new Map<string, string>();
+  const flushWatchRefresh = (paneId: string, expectedPath: string) => {
+    const pane = getPaneState(paneId);
+    if (!pane || pane.path.toLowerCase() !== expectedPath.toLowerCase()) return;
+    if (watchInFlight.has(paneId)) {
+      watchDirty.set(paneId, expectedPath);
+      return;
+    }
+    watchInFlight.add(paneId);
+    loadDirectoryFromBackend(pane.path, paneId)
+      .catch(() => {})
+      .finally(() => {
+        watchInFlight.delete(paneId);
+        const pendingPath = watchDirty.get(paneId);
+        if (pendingPath) {
+          watchDirty.delete(paneId);
+          const cur = getPaneState(paneId);
+          if (cur && cur.path.toLowerCase() === pendingPath.toLowerCase()) {
+            flushWatchRefresh(paneId, pendingPath);
+          }
+        }
+      });
+  };
   backend.on("watch.changed", (ev: WatchChangedEvent) => {
     const pane = getPaneState(ev.paneId);
-    if (pane && pane.path.toLowerCase() === ev.path.toLowerCase()) {
-      loadDirectoryFromBackend(pane.path, ev.paneId).catch(() => {});
-    }
+    if (!pane || pane.path.toLowerCase() !== ev.path.toLowerCase()) return;
+    const prev = watchTimers.get(ev.paneId);
+    if (prev !== undefined) clearTimeout(prev);
+    watchTimers.set(
+      ev.paneId,
+      setTimeout(() => {
+        watchTimers.delete(ev.paneId);
+        flushWatchRefresh(ev.paneId, ev.path);
+      }, 150),
+    );
   });
 
   backend.on("task.update", (t: TaskUpdateDto) => {
@@ -6106,10 +6145,11 @@ export async function bootstrapBackend() {
       colorMode.set(pingInfo.systemColorMode);
     }
   }
-  // Run real environment dependency probe and silent self-update check in background
+  // Run real environment dependency probe, silent self-update check, and ShellNew template discovery
   probeDependencies().catch(() => {});
   checkForUpdates(false).catch(() => {});
   startUpdateRecheckLoop();
+  refreshNewTemplates().catch(() => {});
   // OwlPeer (ADR 0079): load host/paired state; auto-start the host if enabled.
   initOwlPeer().catch(() => {});
 
@@ -8843,9 +8883,10 @@ export async function checkForUpdates(
   }
   try {
     if (!backendLive()) {
+      const ver = appDisplayVersion();
       const mockInfo: UpdateCheckDto = {
-        currentVersion: APP_VERSION,
-        latestVersion: APP_VERSION,
+        currentVersion: ver,
+        latestVersion: ver,
         updateAvailable: false,
         installMode: "portable",
         assetKind: "portable-zip",
@@ -8859,7 +8900,7 @@ export async function checkForUpdates(
       };
       updateInfo.set(mockInfo);
       if (interactive) {
-        const msg = `OwlCommander ${APP_VERSION} is up to date.`;
+        const msg = `OwlCommander ${ver} is up to date.`;
         updateStatusMessage.set(msg);
         pushToast("Update Check", msg, "ok");
       }
@@ -8984,11 +9025,12 @@ export function openSystemShellMenu(
 ) {
   const base = parentPathOverride ?? currentPath(getPaneState(paneId));
   const full = entry ? entryFullPath(base, entry) : base;
+  const isBackground = !entry;
   if (backendLive() && detectProvider(base) === "local") {
     const invoke = () => {
       backend
-        .shellContextMenu(full)
-        .then(() => addLog(`[shell] context menu ${full}`))
+        .shellContextMenu(full, isBackground)
+        .then(() => addLog(`[shell] context menu (${isBackground ? "bg" : "item"}) ${full}`))
         .catch((err) => pushToast("System menu failed", err.message, "danger"));
     };
     if (deferMs > 0) {
@@ -9577,6 +9619,159 @@ export function nextUniqueFolderName(
     if (!taken.has(candidate.toLowerCase())) return candidate;
     i++;
   }
+}
+
+export const DEFAULT_NEW_TEMPLATES: NewTemplateDto[] = [
+  {
+    id: "docx",
+    ext: ".docx",
+    label: "Microsoft Word Document",
+    defaultName: "New Microsoft Word Document.docx",
+    source: "ooxml-fallback",
+    category: "office",
+  },
+  {
+    id: "xlsx",
+    ext: ".xlsx",
+    label: "Microsoft Excel Worksheet",
+    defaultName: "New Microsoft Excel Worksheet.xlsx",
+    source: "ooxml-fallback",
+    category: "office",
+  },
+  {
+    id: "pptx",
+    ext: ".pptx",
+    label: "Microsoft PowerPoint Presentation",
+    defaultName: "New Microsoft PowerPoint Presentation.pptx",
+    source: "ooxml-fallback",
+    category: "office",
+  },
+  {
+    id: "txt",
+    ext: ".txt",
+    label: "Text Document",
+    defaultName: "New Text Document.txt",
+    source: "builtin",
+    category: "document",
+  },
+  {
+    id: "md",
+    ext: ".md",
+    label: "Markdown Document",
+    defaultName: "New Markdown Document.md",
+    source: "builtin",
+    category: "document",
+  },
+  {
+    id: "rtf",
+    ext: ".rtf",
+    label: "Rich Text Document",
+    defaultName: "New Rich Text Document.rtf",
+    source: "builtin",
+    category: "document",
+  },
+  {
+    id: "zip",
+    ext: ".zip",
+    label: "Compressed (zipped) Folder",
+    defaultName: "New Compressed (zipped) Folder.zip",
+    source: "builtin",
+    category: "archive",
+  },
+];
+
+export const newTemplates = signal<NewTemplateDto[]>(DEFAULT_NEW_TEMPLATES);
+let newTemplatesLoadedFromBridge = false;
+
+export async function refreshNewTemplates(force = false): Promise<NewTemplateDto[]> {
+  if (!backendLive()) return newTemplates();
+  if (newTemplatesLoadedFromBridge && !force) return newTemplates();
+  try {
+    const list = await backend.shellNewTemplates();
+    if (Array.isArray(list) && list.length > 0) {
+      newTemplates.set(list);
+      newTemplatesLoadedFromBridge = true;
+    }
+  } catch {}
+  return newTemplates();
+}
+
+function nextUniqueTemplateName(existingNames: string[], defaultName: string, ext: string): string {
+  const taken = new Set(existingNames.map((n) => n.toLowerCase()));
+  if (!taken.has(defaultName.toLowerCase())) return defaultName;
+  const stem = defaultName.toLowerCase().endsWith(ext.toLowerCase())
+    ? defaultName.slice(0, defaultName.length - ext.length)
+    : defaultName;
+  let i = 2;
+  while (true) {
+    const candidate = `${stem} (${i})${ext}`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+    i++;
+  }
+}
+
+export function createFileFromTemplate(
+  paneId: string = activePaneId(),
+  template: Pick<NewTemplateDto, "ext" | "label" | "defaultName">,
+) {
+  const pane = getPaneState(paneId);
+  const path = currentPath(pane);
+  const prov = detectProvider(path);
+  if (prov === "archive" || prov === "trash" || prov === "search" || prov === "sftp") {
+    pushToast(t("Destination is read-only"), path, "warn");
+    return;
+  }
+
+  if (backendLive()) {
+    backend
+      .createFromTemplate(path, template.ext)
+      .then(async (res) => {
+        realCanUndo.set(res.canUndo);
+        realCanRedo.set(res.canRedo);
+        await loadDirectoryFromBackend(path, paneId).catch(() => {});
+        addLog(`[ops] create template (${res.source}) ${res.name}`);
+        selectEntry(paneId, res.name);
+        startInlineRename(paneId, res.name, path);
+      })
+      .catch((err) => pushToast("Create failed", err.message, "danger"));
+    return;
+  }
+
+  pushUndoSnapshot();
+  const existing = (dirs()[path] ?? []).map((e) => e.name);
+  const name = nextUniqueTemplateName(existing, template.defaultName, template.ext);
+  const extKey = template.ext.replace(/^\./, "").toLowerCase();
+  const extCat: FsEntry["extCategory"] =
+    extKey === "docx" || extKey === "rtf"
+      ? "doc"
+      : extKey === "xlsx"
+        ? "sheet"
+        : extKey === "pptx"
+          ? "slide"
+          : extKey === "zip"
+            ? "archive"
+            : "text";
+  const entry: FsEntry = {
+    id: `new-tpl-${Date.now()}`,
+    name,
+    kind: "file",
+    sizeBytes: extKey === "docx" || extKey === "xlsx" || extKey === "pptx" ? 2048 : 0,
+    sizeLabel: extKey === "docx" || extKey === "xlsx" || extKey === "pptx" ? "2.0 KB" : "0 B",
+    modified: "Just now",
+    modifiedOrder: 120,
+    ext: extKey,
+    type: template.label,
+    extCategory: extCat,
+    tag: extKey.toUpperCase(),
+    permissions: "-rw-r--r--",
+  };
+  dirs.update((prev) => ({
+    ...prev,
+    [path]: [entry, ...(prev[path] ?? [])],
+  }));
+  updatePane(paneId, (p) => ({ ...p, selectedNames: [name] }));
+  startInlineRename(paneId, name, path);
+  addLog(`[ops] create template (mock) ${name}`);
 }
 
 export function createFolderInline(paneId: string = activePaneId()) {

@@ -15,7 +15,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_IO_PENDING, WAIT_OBJECT_0},
+        Foundation::{CloseHandle, ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR, WAIT_OBJECT_0},
         Storage::FileSystem::{
             CreateFileW, CreateSymbolicLinkW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED,
             FILE_ACTION_REMOVED, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
@@ -29,7 +29,7 @@ use windows::{
         },
         System::{
             IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
-            Threading::{CreateEventW, WaitForSingleObject},
+            Threading::{CreateEventW, ResetEvent, WaitForSingleObject},
         },
         UI::{
             Shell::{
@@ -89,6 +89,7 @@ pub fn shell_open_recycle_bin() -> anyhow::Result<()> {
 }
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const OPERATION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
 const WATCH_BUFFER_BYTES: usize = 64 * 1024;
 const WATCH_POLL_INTERVAL: u32 = 50;
@@ -223,6 +224,7 @@ fn watch_directory(
     let mut ready = Some(ready);
     let mut buffer = vec![0_u8; WATCH_BUFFER_BYTES];
     loop {
+        let _ = unsafe { ResetEvent(completion) };
         let mut overlapped = OVERLAPPED {
             hEvent: completion,
             ..Default::default()
@@ -254,19 +256,27 @@ fn watch_directory(
         if let Some(ready) = ready.take() {
             let _ = ready.send(Ok(()));
         }
+        let mut cancelled = false;
         loop {
             match stop.try_recv() {
                 Ok(()) | Err(TryRecvError::Disconnected) => {
+                    // CancelIoEx is asynchronous: we MUST wait for the IRP to
+                    // finish via GetOverlappedResult(..., true) before dropping
+                    // `overlapped` (stack) and `buffer` (heap) to prevent kernel UAF.
                     let _ = unsafe { CancelIoEx(handle, Some(&overlapped)) };
-                    let _ = unsafe { CloseHandle(completion) };
-                    let _ = unsafe { CloseHandle(handle) };
-                    return;
+                    let mut drained = 0u32;
+                    let _ = unsafe { GetOverlappedResult(handle, &overlapped, &mut drained, true) };
+                    cancelled = true;
+                    break;
                 }
                 Err(TryRecvError::Empty) => {}
             }
             if unsafe { WaitForSingleObject(completion, WATCH_POLL_INTERVAL) } == WAIT_OBJECT_0 {
                 break;
             }
+        }
+        if cancelled {
+            break;
         }
         let mut bytes = 0;
         if let Err(error) = unsafe { GetOverlappedResult(handle, &overlapped, &mut bytes, false) } {
@@ -275,7 +285,10 @@ fn watch_directory(
                 revision,
                 reason: format!("read directory notification: {error}"),
             });
-            continue;
+            if error.code() == ERROR_NOTIFY_ENUM_DIR.to_hresult() {
+                continue;
+            }
+            break;
         }
         revision += 1;
         if bytes == 0 {
@@ -285,7 +298,8 @@ fn watch_directory(
             });
             continue;
         }
-        for event in parse_notify_buffer(&root, &buffer[..bytes as usize], revision) {
+        let byte_len = (bytes as usize).min(buffer.len());
+        for event in parse_notify_buffer(&root, &buffer[..byte_len], revision) {
             let _ = events.send(event);
         }
     }
@@ -398,7 +412,7 @@ impl WindowsShellExecutor {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.requests.send(Request::Execute(operation, reply_tx))?;
         reply_rx
-            .recv_timeout(REQUEST_TIMEOUT)
+            .recv_timeout(OPERATION_TIMEOUT)
             .context("Windows Shell operation timed out")?
     }
 
@@ -466,7 +480,20 @@ fn sta_main(requests: Receiver<Request>, ready: mpsc::SyncSender<Result<()>>) {
         pump_messages();
         match requests.recv_timeout(PUMP_INTERVAL) {
             Ok(Request::Execute(operation, reply)) => {
-                let _ = reply.send(execute_sta(operation));
+                let outcome = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    execute_sta(operation)
+                })) {
+                    Ok(res) => res,
+                    Err(payload) => {
+                        let msg = payload
+                            .downcast_ref::<&str>()
+                            .copied()
+                            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                            .unwrap_or("non-string panic");
+                        Err(anyhow::anyhow!("Windows Shell STA panicked: {msg}"))
+                    }
+                };
+                let _ = reply.send(outcome);
             }
             Ok(Request::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
@@ -550,10 +577,13 @@ fn execute_sta(operation: PlatformOperation) -> Result<()> {
                 .context("rename destination has no file name")?
                 .to_os_string();
             let name = wide_null(name);
-            perform(FOF_NOCONFIRMATION | FOF_NOERRORUI, |operation| {
-                unsafe { operation.RenameItem(&source, PCWSTR(name.as_ptr()), None) }
-                    .context("queue IFileOperation rename")
-            })
+            perform(
+                FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
+                |operation| {
+                    unsafe { operation.RenameItem(&source, PCWSTR(name.as_ptr()), None) }
+                        .context("queue IFileOperation rename")
+                },
+            )
         }
         PlatformOperation::Recycle { sources } => perform(
             FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOFX_RECYCLEONDELETE,
@@ -643,7 +673,11 @@ fn queue_copy_or_move(
         )
     })?;
     perform(
-        FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI | FOF_RENAMEONCOLLISION,
+        FOF_NOCONFIRMATION
+            | FOF_NOCONFIRMMKDIR
+            | FOF_NOERRORUI
+            | FOF_RENAMEONCOLLISION
+            | FOF_SILENT,
         |operation| {
             for source in sources {
                 let source_path = source.file_path()?;
@@ -874,5 +908,34 @@ mod tests {
         let result = executor.execute_inner(PlatformOperation::Recycle { sources: vec![] });
         assert!(result.is_err());
         executor.shutdown().expect("shutdown STA");
+    }
+
+    #[test]
+    fn watcher_rapid_cancel_during_active_writes_never_crashes() {
+        let root =
+            std::env::temp_dir().join(format!("yazi-directory-cancel-uaf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("watch fixture");
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer_done = std::sync::Arc::clone(&done);
+        let writer_root = root.clone();
+        let writer = std::thread::spawn(move || {
+            let mut i = 0u64;
+            while !writer_done.load(std::sync::atomic::Ordering::Relaxed) {
+                let p = writer_root.join(format!("f-{}.tmp", i % 16));
+                let _ = std::fs::write(&p, b"burst");
+                let _ = std::fs::remove_file(&p);
+                i = i.wrapping_add(1);
+            }
+        });
+        let loc = Location::file(root.to_string_lossy()).expect("watch location");
+        for _ in 0..40 {
+            let watcher = WindowsDirectoryWatcher::start(loc.clone()).expect("start watcher");
+            std::thread::sleep(Duration::from_millis(2));
+            watcher.stop().expect("stop watcher cleanly");
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.join().expect("writer thread");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

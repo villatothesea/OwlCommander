@@ -23,6 +23,7 @@ import {
   activeSelectedEntry,
   addPaneRelative,
   APP_VERSION,
+  appDisplayVersion,
   applyNewOrRename,
   applyYaziMgrToPanes,
   backendLive,
@@ -3938,7 +3939,7 @@ export function SettingsDialogOverlay() {
                         fontWeight: 600,
                       }}
                     >
-                      {tf("Version {version} · Installer track {track} · Windows {arch}", { version: APP_VERSION, track: INSTALLER_TRACK, arch: bridgeInfo()?.arch ?? "x64" })}
+                      {tf("Version {version} · Installer track {track} · Windows {arch}", { version: appDisplayVersion(), track: INSTALLER_TRACK, arch: bridgeInfo()?.arch ?? "x64" })}
                     </Text>
                     <Text
                       style={{

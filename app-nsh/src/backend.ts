@@ -140,6 +140,24 @@ export interface ConflictItemDto {
   targetModified: string;
 }
 
+export interface NewTemplateDto {
+  id: string;
+  ext: string;
+  label: string;
+  defaultName: string;
+  source: string;
+  iconUri?: string | null;
+  category: string;
+}
+
+export interface CreateFromTemplateResult {
+  path: string;
+  name: string;
+  source: string;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
 export interface OpenWithAppDto {
   name: string;
   progId?: string;
@@ -703,6 +721,7 @@ export interface LegacyImportPayloadDto {
 
 export interface BridgePingResult {
   version: string;
+  appVersion?: string;
   pid: number;
   arch?: string;
   os?: string;
@@ -1462,8 +1481,20 @@ export class OwlBackendClient {
     return this.call("shell.properties", { path });
   }
 
-  shellContextMenu(path: string) {
-    return this.call("shell.contextMenu", { path });
+  shellContextMenu(path: string, background = false) {
+    return this.call("shell.contextMenu", { path, background });
+  }
+
+  shellNewTemplates() {
+    return this.call<NewTemplateDto[]>("shell.newTemplates", {});
+  }
+
+  createFromTemplate(dirPath: string, ext: string, name?: string) {
+    return this.call<CreateFromTemplateResult>("ops.createFromTemplate", {
+      dirPath,
+      ext,
+      name,
+    });
   }
 
   checkUpdate() {

@@ -90,6 +90,10 @@ pub struct Bridge {
 impl Bridge {
     /// Start the STA broker, dispatcher, watcher and drive monitor.
     pub fn start(sink: Arc<dyn EventSink>) -> Result<Arc<Self>> {
+        crate::crash_log::install();
+        if !cfg!(test) {
+            crate::app_update::cleanup_stale_update_artifacts(&crate::app_update::detect_app_dir());
+        }
         let shell =
             Arc::new(WindowsShellExecutor::start().context("Start WindowsShellExecutor STA")?);
         let dispatcher = Arc::new(BridgeDispatcher::new(Arc::clone(&shell)));
@@ -153,6 +157,8 @@ impl Bridge {
     /// Stop background threads owned by the bridge (idempotent).
     pub fn shutdown(&self) {
         self.shutdown.store(true, Ordering::Relaxed);
+        // Stop all active ReadDirectoryChangesW watchers cleanly.
+        self.watcher.stop_all();
         // Cancel and join background index builds / warm-ups (ADR 0061).
         self.search_index.shutdown();
         // Kill tailcat share/forward children (ADR 0063).
@@ -276,6 +282,7 @@ fn respond_guarded(id: u64, f: impl FnOnce() -> Result<Value>) -> RpcResponse {
         Err(payload) => {
             let msg = crate::tailcat::redact(&panic_message(payload.as_ref()));
             log::error!("owl-bridge: request {id} panicked: {msg}");
+            crate::crash_log::record_caught_panic(&format!("rpc-{id}"), &msg);
             RpcResponse {
                 id,
                 ok: false,
@@ -349,9 +356,21 @@ pub fn run_stdio() -> Result<()> {
         // commands never stall fast directory listings or cancellation requests.
         let bridge_bg = Arc::clone(&bridge);
         let out_bg = Arc::clone(&stdout);
-        workers.push(std::thread::spawn(move || {
-            write_line(&out_bg, &bridge_bg.respond_line(&req));
-        }));
+        let req_id = req.id;
+        match std::thread::Builder::new()
+            .name("owl-rpc-req".into())
+            .spawn(move || {
+                write_line(&out_bg, &bridge_bg.respond_line(&req));
+            }) {
+            Ok(h) => workers.push(h),
+            Err(e) => {
+                log::error!("owl-bridge: failed to spawn worker thread: {e}");
+                write_line(
+                    &stdout,
+                    &error_line(req_id, &format!("worker thread spawn failed: {e}")),
+                );
+            }
+        }
     }
     bridge.shutdown();
     for h in workers {
@@ -438,6 +457,7 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
     match req.method.as_str() {
         "bridge.ping" => Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "appVersion": app_update::APP_DISPLAY_VERSION,
             "pid": std::process::id(),
             "arch": std::env::consts::ARCH,
             "os": std::env::consts::OS,
@@ -727,6 +747,23 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             let (u, r) = state.dispatcher.undo_redo_counts();
             Ok(json!({ "created": created, "canUndo": u > 0, "canRedo": r > 0 }))
         }
+        "ops.createFromTemplate" => {
+            let dir_path = str_param(p, "dirPath")?;
+            let ext = str_param(p, "ext")?;
+            let name = str_opt(p, "name");
+            let created =
+                state
+                    .dispatcher
+                    .create_from_template(&dir_path, &ext, name.as_deref())?;
+            let (u, r) = state.dispatcher.undo_redo_counts();
+            Ok(json!({
+                "path": fs_provider::local_path_string(&created.path),
+                "name": created.name,
+                "source": created.source,
+                "canUndo": u > 0,
+                "canRedo": r > 0,
+            }))
+        }
         "ops.link" => {
             let source = str_param(p, "source")?;
             let dest_dir = str_param(p, "destDir")?;
@@ -808,8 +845,16 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             Ok(json!({ "opened": true }))
         }
         "shell.contextMenu" => {
-            shell_win::show_shell_context_menu(&str_param(p, "path")?)?;
-            Ok(json!({ "opened": true }))
+            let background = p
+                .get("background")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            shell_win::show_shell_context_menu(&str_param(p, "path")?, background)?;
+            Ok(json!({ "opened": true, "background": background }))
+        }
+        "shell.newTemplates" => {
+            let templates = crate::shell_new::list_new_templates();
+            Ok(serde_json::to_value(templates)?)
         }
         "update.check" => {
             let info = app_update::check_for_update()?;
@@ -911,11 +956,11 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             &str_vec(p, "paths"),
         )?)?),
         "clipboard.getFiles" => {
-            let paths = shell_win::get_clipboard_files();
+            let paths = crate::ole_interop::get_clipboard_files();
             Ok(json!({ "paths": paths }))
         }
         "clipboard.setText" => {
-            shell_win::set_clipboard_text(&str_param(p, "text")?)?;
+            crate::ole_interop::set_clipboard_text(&str_param(p, "text")?)?;
             Ok(json!({ "ok": true }))
         }
         // One clean launch transition (ADR 0073): in-process only, one-shot.

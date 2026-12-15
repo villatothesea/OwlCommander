@@ -108,6 +108,8 @@ import {
   activeWorkspaceTabId,
   addWorkspaceTab,
   APP_VERSION,
+  appDisplayVersion,
+  bridgeInfo,
   checkForUpdates,
   clickOwl,
   closeOtherWorkspaceTabs,
@@ -376,7 +378,7 @@ test("renders OwlCommander layout with the unified LeftDock (Places + file + app
 
   await app.press("About");
   const aboutTexts = app.texts();
-  expect(aboutTexts.some((t) => t.includes("Version 0.2.04"))).toBe(true);
+  expect(aboutTexts.some((t) => t.includes("Version 0.2.05"))).toBe(true);
   expect(aboutTexts).toContain("Open Data Folder");
   expect(aboutTexts).toContain("Copy Diagnostics");
   expect(aboutTexts).toContain("Import Legacy Config");
@@ -1806,14 +1808,19 @@ test("eliminates pane flash on active/switched tab click, centers PathBar pills/
   expect(clampTooltipDelayMs(Number.NaN)).toBe(500);
 });
 
-test("lays out Theme Palette Surface Tone buttons in a non-overlapping 2x2 grid, bumps version to 0.2.04, and wires self-update UI", async () => {
-  expect(APP_VERSION).toBe("0.2.04");
+test("lays out Theme Palette Surface Tone buttons in a non-overlapping 2x2 grid, aligns APP_VERSION to 0.2.05, and wires self-update UI", async () => {
+  expect(APP_VERSION).toBe("0.2.05");
+  expect(appDisplayVersion()).toBe("0.2.05");
+  const prevBridge = bridgeInfo();
+  bridgeInfo.set({ version: "0.2.2", appVersion: "0.2.06", pid: 1, configDir: "C:\\tmp" });
+  expect(appDisplayVersion()).toBe("0.2.06");
+  bridgeInfo.set(prevBridge);
   const mockCheck = await checkForUpdates(false);
   expect(mockCheck).not.toBeNull();
-  expect(mockCheck!.currentVersion).toBe("0.2.04");
+  expect(mockCheck!.currentVersion).toBe("0.2.05");
   expect(mockCheck!.installerUrl).toContain("OwlCommander-setup.exe");
   expect(mockCheck!.portableZipUrl).toContain("OwlCommander-portable.zip");
-  expect(updateInfo()?.latestVersion).toBe("0.2.04");
+  expect(updateInfo()?.latestVersion).toBe("0.2.05");
 
   const app = await open("./App.tsx", {
     width: 1440,
@@ -1852,12 +1859,12 @@ test("lays out Theme Palette Surface Tone buttons in a non-overlapping 2x2 grid,
   expect(bDefault.y + bDefault.height).toBeLessThan(bSoft.y);
   await app.keyboard.press("Escape");
 
-  // 2. Settings -> About displays 0.2.04 and real Check for Updates flow
+  // 2. Settings -> About displays 0.2.05 and real Check for Updates flow
   await app.press("id:titlebar-owl-button");
-  expect(app.texts().some((txt) => txt.includes("Version 0.2.04"))).toBe(true);
+  expect(app.texts().some((txt) => txt.includes("Version 0.2.05"))).toBe(true);
   await app.press("id:settings-check-updates-btn");
   expect(app.shows("id:settings-update-status-text")).toBe(true);
-  expect(app.texts().some((txt) => txt.includes("0.2.04 is up to date"))).toBe(true);
+  expect(app.texts().some((txt) => txt.includes("0.2.05 is up to date"))).toBe(true);
   await app.keyboard.press("Escape");
 });
 
@@ -1994,7 +2001,7 @@ test("reliably toggles Quick Look via Space after pointer-clicking different fil
 
 test("v0.2.01 batch 1: unified 5px radius, invariant workspace tab widths, compact multi-pane columns, icon fallback, and command wiring matrix", async () => {
   // 1. Version
-  expect(APP_VERSION).toBe("0.2.04");
+  expect(APP_VERSION).toBe("0.2.05");
 
   // 2. Unified radius helper: Rounded -> 5px everywhere, Square -> 0px
   roundedCorners.set(true);

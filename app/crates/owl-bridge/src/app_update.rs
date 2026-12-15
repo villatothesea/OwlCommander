@@ -18,6 +18,7 @@ pub const UPDATE_API_URL_ENV: &str = "OWL_UPDATE_API_URL";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallMode {
@@ -385,6 +386,231 @@ fn ps_single_quote(s: &str) -> String {
     s.replace('\'', "''")
 }
 
+/// Remove stale `*.owl-old` backup artifacts left by a prior atomic portable update.
+pub fn cleanup_stale_update_artifacts(app_dir: &Path) {
+    let Ok(entries) = fs::read_dir(app_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".owl-old") {
+            let p = entry.path();
+            if p.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+            } else {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+/// Build the detached PowerShell 5.1 script that waits for the running
+/// OwlCommander / owl-bridge process to exit, atomically swaps every payload
+/// file/directory (with retry & rollback) while preserving `Data/` and `tools/`,
+/// removes `.owl-update`, logs every step, and optionally relaunches the exe.
+pub fn build_portable_update_script(
+    app_dir: &Path,
+    payload_root: &Path,
+    staging_dir: &Path,
+    target_exe: &Path,
+    log_path: &Path,
+    wait_pid: u32,
+    relaunch: bool,
+) -> String {
+    let app_dir_q = ps_single_quote(&app_dir.to_string_lossy());
+    let payload_q = ps_single_quote(&payload_root.to_string_lossy());
+    let staging_q = ps_single_quote(&staging_dir.to_string_lossy());
+    let target_exe_q = ps_single_quote(&target_exe.to_string_lossy());
+    let log_q = ps_single_quote(&log_path.to_string_lossy());
+    let relaunch_flag = if relaunch { "$true" } else { "$false" };
+
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+$appDir = [IO.Path]::GetFullPath('{app_dir_q}')
+$payload = [IO.Path]::GetFullPath('{payload_q}')
+$staging = [IO.Path]::GetFullPath('{staging_q}')
+$targetExe = [IO.Path]::GetFullPath('{target_exe_q}')
+$logFile = '{log_q}'
+$relaunch = {relaunch_flag}
+$waitPid = {wait_pid}
+
+function Write-Log([string]$msg) {{
+  try {{
+    $dir = Split-Path -Parent $logFile
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {{
+      New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }}
+    $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
+    Add-Content -LiteralPath $logFile -Value "[$ts] $msg" -Encoding UTF8
+  }} catch {{}}
+}}
+
+function Invoke-WithRetry([string]$label, [scriptblock]$action, [int]$attempts = 20, [int]$delayMs = 300) {{
+  for ($a = 1; $a -le $attempts; $a++) {{
+    try {{
+      & $action
+      return
+    }} catch {{
+      if ($a -eq $attempts) {{
+        Write-Log "FAILED $label after $attempts attempts: $($_.Exception.Message)"
+        throw
+      }}
+      Start-Sleep -Milliseconds $delayMs
+    }}
+  }}
+}}
+
+Write-Log "Starting portable update: appDir=$appDir payload=$payload waitPid=$waitPid"
+
+# 1. Wait for the launching process and any OwlCommander instance in this folder to exit.
+for ($i = 0; $i -lt 120; $i++) {{
+  $pidAlive = $null
+  if ($waitPid -gt 0) {{
+    $pidAlive = Get-Process -Id $waitPid -ErrorAction SilentlyContinue
+  }}
+  $exeAlive = Get-Process -ErrorAction SilentlyContinue | Where-Object {{
+    try {{
+      $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq $targetExe)
+    }} catch {{ $false }}
+  }}
+  if (-not $pidAlive -and -not $exeAlive) {{ break }}
+  Start-Sleep -Milliseconds 500
+}}
+Start-Sleep -Milliseconds 400
+
+# 2. Swap every runtime file & directory from $payload while preserving Data/, tools/, and .owl-update/.
+$preserve = @('data', 'tools', '.owl-update')
+$swapOk = $true
+try {{
+  $items = Get-ChildItem -LiteralPath $payload -Force
+  foreach ($item in $items) {{
+    $name = $item.Name
+    if ($preserve -contains $name.ToLowerInvariant()) {{ continue }}
+    $src = $item.FullName
+    $dst = Join-Path $appDir $name
+    $backup = "$dst.owl-old"
+    if ($item.PSIsContainer) {{
+      $stageNew = "$dst.owl-new"
+      Invoke-WithRetry "stage dir $name" {{
+        if (Test-Path -LiteralPath $stageNew) {{ Remove-Item -LiteralPath $stageNew -Recurse -Force }}
+        Copy-Item -LiteralPath $src -Destination $stageNew -Recurse -Force
+      }}
+      Invoke-WithRetry "swap dir $name" {{
+        if (Test-Path -LiteralPath $backup) {{ Remove-Item -LiteralPath $backup -Recurse -Force }}
+        $hadOld = Test-Path -LiteralPath $dst
+        if ($hadOld) {{ Move-Item -LiteralPath $dst -Destination $backup -Force }}
+        try {{
+          Move-Item -LiteralPath $stageNew -Destination $dst -Force
+        }} catch {{
+          if ($hadOld -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $dst)) {{
+            Move-Item -LiteralPath $backup -Destination $dst -Force
+          }}
+          throw
+        }}
+      }}
+      if (Test-Path -LiteralPath $backup) {{
+        try {{ Remove-Item -LiteralPath $backup -Recurse -Force }} catch {{}}
+      }}
+      Write-Log "Replaced directory: $name"
+    }} else {{
+      Invoke-WithRetry "swap file $name" {{
+        if (Test-Path -LiteralPath $backup) {{
+          try {{ Remove-Item -LiteralPath $backup -Force }} catch {{}}
+        }}
+        $hadOld = Test-Path -LiteralPath $dst
+        if ($hadOld) {{ Move-Item -LiteralPath $dst -Destination $backup -Force }}
+        try {{
+          Copy-Item -LiteralPath $src -Destination $dst -Force
+        }} catch {{
+          if ($hadOld -and (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $dst)) {{
+            Move-Item -LiteralPath $backup -Destination $dst -Force
+          }}
+          throw
+        }}
+      }}
+      if (Test-Path -LiteralPath $backup) {{
+        try {{ Remove-Item -LiteralPath $backup -Force }} catch {{}}
+      }}
+      Write-Log "Replaced file: $name"
+    }}
+  }}
+}} catch {{
+  $swapOk = $false
+  Write-Log "Portable update swap failed: $($_.Exception.Message)"
+}}
+
+if ($swapOk) {{
+  try {{
+    if (Test-Path -LiteralPath $staging) {{
+      Remove-Item -LiteralPath $staging -Recurse -Force
+    }}
+    Write-Log "Cleaned staging directory: $staging"
+  }} catch {{
+    Write-Log "Warning: could not remove staging directory: $($_.Exception.Message)"
+  }}
+}}
+
+if ($relaunch -and (Test-Path -LiteralPath $targetExe)) {{
+  Write-Log "Relaunching $targetExe"
+  try {{
+    Start-Process -FilePath $targetExe -WorkingDirectory $appDir
+  }} catch {{
+    Write-Log "Failed to relaunch ${{targetExe}}: $($_.Exception.Message)"
+  }}
+}}
+
+# Self-delete this temporary helper script outside $staging.
+try {{
+  if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {{
+    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+  }}
+}} catch {{}}
+"#
+    )
+}
+
+fn spawn_detached_powershell_script(script_path: &Path) -> Result<()> {
+    let args = [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        &script_path.to_string_lossy(),
+    ];
+    let temp_dir = std::env::temp_dir();
+    // Try with CREATE_BREAKAWAY_FROM_JOB first so exiting OwlCommander.exe
+    // never terminates the updater when launched under a parent Job Object.
+    let with_breakaway = Command::new("powershell.exe")
+        .args(args)
+        .current_dir(&temp_dir)
+        .creation_flags(
+            CREATE_NO_WINDOW
+                | DETACHED_PROCESS
+                | CREATE_NEW_PROCESS_GROUP
+                | CREATE_BREAKAWAY_FROM_JOB,
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if with_breakaway.is_ok() {
+        return Ok(());
+    }
+    Command::new("powershell.exe")
+        .args(args)
+        .current_dir(&temp_dir)
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("Failed to launch detached portable update helper")?;
+    Ok(())
+}
+
 pub fn apply_update() -> Result<UpdateApplyResult> {
     let info = check_for_update()?;
     if !info.update_available {
@@ -420,29 +646,35 @@ pub fn apply_update() -> Result<UpdateApplyResult> {
     if info.asset_kind == "portable-zip" {
         let extract_dir = staging.join("extract");
         fs::create_dir_all(&extract_dir)?;
-        let ps_expand = format!(
-            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
-            ps_single_quote(&downloaded.to_string_lossy()),
-            ps_single_quote(&extract_dir.to_string_lossy())
-        );
-        let out = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                &ps_expand,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .context("Failed to extract portable update archive")?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            bail!("Failed to extract portable update archive: {stderr}");
+        // Extract in-process via native Rust ZIP extractor first; fall back to
+        // .NET ZipFile if an archive uses an unsupported ZIP feature.
+        if crate::archive::extract_zip(&downloaded, &extract_dir).is_err() {
+            let _ = fs::remove_dir_all(&extract_dir);
+            fs::create_dir_all(&extract_dir)?;
+            let ps_expand = format!(
+                "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('{}', '{}')",
+                ps_single_quote(&downloaded.to_string_lossy()),
+                ps_single_quote(&extract_dir.to_string_lossy())
+            );
+            let out = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &ps_expand,
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .context("Failed to extract portable update archive")?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                bail!("Failed to extract portable update archive: {stderr}");
+            }
         }
 
         let payload_root = find_extracted_app_root(&extract_dir);
@@ -451,71 +683,30 @@ pub fn apply_update() -> Result<UpdateApplyResult> {
         }
 
         let bridge_pid = std::process::id();
-        let script_path = staging.join("apply-portable-update.ps1");
-        let app_dir_q = ps_single_quote(&app_dir.to_string_lossy());
-        let payload_q = ps_single_quote(&payload_root.to_string_lossy());
-        let staging_q = ps_single_quote(&staging.to_string_lossy());
-        let target_exe_q = ps_single_quote(&app_dir.join("OwlCommander.exe").to_string_lossy());
+        // Place the helper script in %TEMP% (outside `.owl-update`) so the
+        // staging directory has zero open handles when deleted after swap.
+        let script_path =
+            std::env::temp_dir().join(format!("owl-portable-update-{bridge_pid}.ps1"));
+        let target_exe = app_dir.join("OwlCommander.exe");
+        let log_path = if app_dir.join("Data").is_dir() {
+            app_dir.join("Data").join("logs").join("update.log")
+        } else {
+            std::env::temp_dir().join("owl-portable-update.log")
+        };
 
-        let script = format!(
-            r#"$ErrorActionPreference = 'SilentlyContinue'
-$appDir = '{app_dir_q}'
-$payload = '{payload_q}'
-$staging = '{staging_q}'
-$targetExe = '{target_exe_q}'
-
-# Wait for owl-bridge and OwlCommander.exe inside this install folder to exit
-for ($i = 0; $i -lt 60; $i++) {{
-  $bridgeAlive = Get-Process -Id {bridge_pid} -ErrorAction SilentlyContinue
-  $appAlive = Get-Process -Name 'OwlCommander' -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq $targetExe }}
-  if (-not $bridgeAlive -and -not $appAlive) {{ break }}
-  Start-Sleep -Milliseconds 500
-}}
-Start-Sleep -Milliseconds 300
-
-# Swap binaries & runtime assets while preserving Data/ and tools/
-foreach ($f in @('OwlCommander.exe', 'owl-bridge.exe', 'README.txt')) {{
-  $src = Join-Path $payload $f
-  if (Test-Path -LiteralPath $src) {{
-    Copy-Item -LiteralPath $src -Destination (Join-Path $appDir $f) -Force
-  }}
-}}
-$srcNsh = Join-Path $payload 'nsh'
-$dstNsh = Join-Path $appDir 'nsh'
-if (Test-Path -LiteralPath $srcNsh) {{
-  if (Test-Path -LiteralPath $dstNsh) {{
-    Remove-Item -LiteralPath $dstNsh -Recurse -Force
-  }}
-  Copy-Item -LiteralPath $srcNsh -Destination $dstNsh -Recurse -Force
-}}
-
-if (Test-Path -LiteralPath $targetExe) {{
-  Start-Process -FilePath $targetExe -WorkingDirectory $appDir
-}}
-Start-Sleep -Seconds 1
-Remove-Item -LiteralPath $staging -Recurse -Force
-"#
+        let script = build_portable_update_script(
+            &app_dir,
+            &payload_root,
+            &staging,
+            &target_exe,
+            &log_path,
+            bridge_pid,
+            true,
         );
         fs::write(&script_path, script)
             .with_context(|| format!("Failed to write update helper {}", script_path.display()))?;
 
-        Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                &script_path.to_string_lossy(),
-            ])
-            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("Failed to launch detached portable update helper")?;
+        spawn_detached_powershell_script(&script_path)?;
     } else {
         crate::shell_win::shell_open(&downloaded.to_string_lossy())
             .context("Failed to launch OwlCommander installer")?;
@@ -671,5 +862,106 @@ mod tests {
         assert!(verify_file_sha256_against_text(&tmp, bad_sidecar).is_err());
         assert!(parse_sha256_sidecar("not-a-hash").is_err());
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn portable_update_script_replaces_payload_preserves_data_and_cleans_staging() {
+        let base =
+            std::env::temp_dir().join(format!("owl-portable-swap-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let app_dir = base.join("app");
+        let staging = app_dir.join(".owl-update");
+        let payload = staging.join("extract").join("OwlCommander");
+        fs::create_dir_all(app_dir.join("nsh")).unwrap();
+        fs::create_dir_all(app_dir.join("Data")).unwrap();
+        fs::create_dir_all(app_dir.join("tools")).unwrap();
+        fs::create_dir_all(payload.join("nsh")).unwrap();
+
+        // Existing v0.2.05 portable layout
+        fs::write(app_dir.join("OwlCommander.exe"), b"old-exe-v0205").unwrap();
+        fs::write(app_dir.join("nsh").join("app.bundle"), b"old-bundle").unwrap();
+        fs::write(
+            app_dir.join("Data").join("settings.json"),
+            b"{\"keep\":true}",
+        )
+        .unwrap();
+        fs::write(app_dir.join("tools").join("custom.txt"), b"keep-tool").unwrap();
+
+        // New v0.2.06 extracted payload
+        fs::write(payload.join("OwlCommander.exe"), b"new-exe-v0206").unwrap();
+        fs::write(payload.join("portable.flag"), b"portable").unwrap();
+        fs::write(payload.join("nsh").join("app.bundle"), b"new-bundle-v0206").unwrap();
+        fs::write(payload.join("extra-runtime.dll"), b"dll-v0206").unwrap();
+
+        let script_path = base.join("run-update.ps1");
+        let log_path = app_dir.join("Data").join("logs").join("update.log");
+        let script = build_portable_update_script(
+            &app_dir,
+            &payload,
+            &staging,
+            &app_dir.join("OwlCommander.exe"),
+            &log_path,
+            0,     // wait_pid = 0: do not wait on test runner PID
+            false, // headless test: never launch dummy exe
+        );
+        fs::write(&script_path, script).unwrap();
+
+        let out = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_path.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .expect("run portable update script");
+        assert!(
+            out.status.success(),
+            "script failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        assert_eq!(
+            fs::read(app_dir.join("OwlCommander.exe")).unwrap(),
+            b"new-exe-v0206"
+        );
+        assert_eq!(
+            fs::read(app_dir.join("nsh").join("app.bundle")).unwrap(),
+            b"new-bundle-v0206"
+        );
+        assert_eq!(
+            fs::read(app_dir.join("portable.flag")).unwrap(),
+            b"portable"
+        );
+        assert_eq!(
+            fs::read(app_dir.join("extra-runtime.dll")).unwrap(),
+            b"dll-v0206"
+        );
+        // User data & tools preserved
+        assert_eq!(
+            fs::read(app_dir.join("Data").join("settings.json")).unwrap(),
+            b"{\"keep\":true}"
+        );
+        assert_eq!(
+            fs::read(app_dir.join("tools").join("custom.txt")).unwrap(),
+            b"keep-tool"
+        );
+        // Staging cleaned up and update log written
+        assert!(!staging.exists(), ".owl-update staging must be cleaned up");
+        assert!(log_path.is_file(), "update.log must be written");
+        assert!(
+            !script_path.exists(),
+            "temp updater script should self-delete"
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
