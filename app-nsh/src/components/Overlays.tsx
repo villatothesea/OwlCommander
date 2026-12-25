@@ -1,10 +1,23 @@
-import { Image, Overlay, Scroll, signal, Text, View } from "nsh";
+import {
+  elevateForSearchIndex,
+  elevationBusy,
+  elevationStatus,
+} from "../sysmonState";
+import {
+  connectPairedHost,
+  copyPeerOffer,
+  startPeerHost,
+} from "../owlpeerState";
+import { OwlCompanion } from "./OwlCompanionSprite";
+import { Image, List, Overlay, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Command, ContextMenu, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { backend, type SearchHitDto, type SearchProgressDto } from "../backend";
-import { EntryIcon, OwlCompanion, ShellIcon, SvgIcon, type IconName } from "../icons";
+import { EntryIcon, ShellIcon, SvgIcon, type IconName } from "../icons";
 import { LANGS, lang, langNativeName, t, tf } from "../lang";
-import { buildRemoteUrl, detectProvider, joinPath, leafName } from "../mockFs";
+import { buildRemoteUrl, detectProvider, joinPath, leafName } from "../fsTypes";
+import { KEYBINDING_CATALOG } from "../keybindings";
+export { FileDragGhostOverlay, ToastLayer } from "./CoreOverlays";
 import { dropRefusal } from "../fileDrag";
 import {
   isMarkdownFile,
@@ -55,7 +68,6 @@ import {
   dependenciesLoading,
   dependenciesStatus,
   dirs,
-  dismissOwlBubble,
   doubleClickOpen,
   drives,
   dropDestination,
@@ -67,8 +79,6 @@ import {
   folderIconStyle,
   foldersFirst,
   followSystemColor,
-  iconCap,
-  iconStroke,
   importThemeJson,
   insertContextMenuSeparatorAfter,
   INSTALLER_TRACK,
@@ -98,9 +108,6 @@ import {
   formatCount,
   formatLatencyMs,
   lastSearchLatency,
-  elevateForSearchIndex,
-  elevationBusy,
-  elevationStatus,
   rebuildSearchIndex,
   recordSearchLatency,
   refreshSearchIndexStatus,
@@ -110,14 +117,10 @@ import {
   searchProgress,
   searchProgressView,
   owlBank,
-  owlBubble,
   owlBubbleCountdown,
-  owlBubbleLife,
   owlBubbleNotifications,
   owlFlyToTarget,
   owlMode,
-  owlPos,
-  owlPose,
   paneClickMode,
   paneMode,
   pasteToActivePane,
@@ -146,8 +149,6 @@ import {
   setAppLanguage,
   setCustomAccent,
   setCustomKeybinding,
-  setOwlBubbleHovered,
-  setOwlCompanionEnabled,
   setSurfaceTone,
   setTokenOverride,
   settingsOpen,
@@ -182,7 +183,6 @@ import {
   updateInstalling,
   updateStatusMessage,
   windowViewport,
-  workerCount,
   workspaceTabs,
   yaziLinemode,
   yaziSortBy,
@@ -191,11 +191,8 @@ import {
   type YaziSortBy,
   dataLayout,
   openDataMigration,
-  connectPairedHost,
-  copyPeerOffer,
   peerHostStatus,
   peerPairedHosts,
-  startPeerHost,
 } from "../state";
 import {
   computeOwlBubbleLayout,
@@ -206,13 +203,22 @@ import {
 } from "../owlCompanion";
 import {
   clickOwl,
-  owlColorful,
+  dismissOwlBubble,
+  owlBubble,
+  owlBubbleLife,
   owlEmotion,
-  owlMoodEnabled,
   owlPaletteFor,
+  owlPos,
+  owlPose,
+  setOwlBubbleHovered,
+  setOwlCompanionEnabled,
+  setOwlHovered,
+} from "../owlCompanionState";
+import {
+  owlColorful,
+  owlMoodEnabled,
   owlQuips,
   owlRainbowMode,
-  setOwlHovered,
 } from "../state";
 import {
   OwlMenuItems,
@@ -233,9 +239,6 @@ import {
 import { ColorPalette } from "./ColorPalette";
 import { CornerRadiusStepper } from "./CornerRadiusStepper";
 import { clearActiveTooltip, tip } from "./Tip";
-import { ToolDialogsLayer } from "./ToolDialogs";
-
-export { ToolDialogsLayer };
 
 function CenteredDialog(props: {
   open: () => boolean;
@@ -886,40 +889,7 @@ function ActionBtn(props: {
   );
 }
 
-const KEYBINDING_ROWS: {
-  id: string;
-  action: string;
-  category: string;
-  win: string;
-  yazi: string;
-  tc: string;
-}[] = [
-  { id: "palette", action: "Command palette", category: "View", win: "Ctrl+K", yazi: "Ctrl+K", tc: "Ctrl+P" },
-  { id: "find", action: "Find in pane", category: "Search", win: "Ctrl+F", yazi: "/", tc: "Ctrl+S" },
-  { id: "global-search", action: "Search in files", category: "Search", win: "Alt+F7", yazi: "s", tc: "Alt+F7" },
-  { id: "address", action: "Go to path", category: "Navigation", win: "Ctrl+L", yazi: "g /", tc: "Alt+D" },
-  { id: "parent", action: "Parent folder", category: "Navigation", win: "Backspace", yazi: "h", tc: "Backspace" },
-  { id: "enter", action: "Open / enter", category: "Navigation", win: "Enter", yazi: "l", tc: "Enter" },
-  { id: "back-fwd", action: "History Back / Forward", category: "Navigation", win: "Alt+Left / Right", yazi: "H / L", tc: "Alt+Left / Right" },
-  { id: "copy", action: "Copy", category: "Clipboard", win: "Ctrl+C", yazi: "y", tc: "F5" },
-  { id: "cut", action: "Cut", category: "Clipboard", win: "Ctrl+X", yazi: "x", tc: "F6" },
-  { id: "paste", action: "Paste", category: "Clipboard", win: "Ctrl+V", yazi: "p", tc: "Ctrl+V" },
-  { id: "rename", action: "Rename", category: "Files", win: "F2", yazi: "r", tc: "Shift+F6" },
-  { id: "recycle", action: "Move to Recycle Bin", category: "Files", win: "Delete", yazi: "d", tc: "F8" },
-  { id: "perm-delete", action: "Delete permanently", category: "Files", win: "Shift+Delete", yazi: "D", tc: "Shift+F8" },
-  { id: "new-folder", action: "New folder", category: "Files", win: "Ctrl+Shift+N", yazi: "a", tc: "F7" },
-  { id: "undo", action: "Undo", category: "Files", win: "Ctrl+Z", yazi: "u", tc: "Ctrl+Z" },
-  { id: "redo", action: "Redo", category: "Files", win: "Ctrl+Y", yazi: "Ctrl+R", tc: "Ctrl+Y" },
-  { id: "pack", action: "Pack archive", category: "Archive", win: "Alt+F5", yazi: "z p", tc: "Alt+F5" },
-  { id: "hidden", action: "Toggle hidden files", category: "View", win: "Ctrl+H", yazi: ".", tc: "Ctrl+H" },
-  { id: "sidebar", action: "Toggle Side Dock", category: "Layout", win: "Ctrl+B", yazi: "Ctrl+B", tc: "Ctrl+F8" },
-  { id: "new-tab", action: "New workspace tab", category: "Tabs & panes", win: "Ctrl+T", yazi: "t", tc: "Ctrl+T" },
-  { id: "cycle-pane", action: "Switch active pane", category: "Tabs & panes", win: "Tab", yazi: "Tab", tc: "Tab" },
-  { id: "quick-look", action: "Quick Look preview", category: "View", win: "Space", yazi: "Space", tc: "Ctrl+Q" },
-  { id: "select-all", action: "Select all visible", category: "Selection", win: "Ctrl+A", yazi: "Ctrl+A", tc: "Ctrl+A" },
-  { id: "refresh", action: "Refresh directory", category: "View", win: "F5", yazi: "Ctrl+R", tc: "Ctrl+R" },
-  { id: "shell", action: "Shell command", category: "Tools", win: ":", yazi: ";", tc: "Ctrl+O" },
-];
+const KEYBINDING_ROWS = KEYBINDING_CATALOG;
 
 /** Settings → About: the shipped v0.2.x stack (roadmap v0.2.02 item 8). */
 export const OSS_ATTRIBUTIONS = [
@@ -931,8 +901,7 @@ export const OSS_ATTRIBUTIONS = [
   { name: "ignore / walkdir / regex", license: "MIT / Unlicense", role: "Name and content search, directory walks and filters" },
   { name: "RustCrypto sha2 / sha1 / md-5", license: "MIT / Apache-2.0", role: "Checksums and duplicate-file hashing" },
   { name: "windows / serde / chrono / base64", license: "MIT / Apache-2.0", role: "Win32 bindings, bridge protocol, timestamps and data URIs" },
-  { name: "tailcat", license: "External", role: "Optional peer-transfer helper, run as a separate process" },
-  { name: "ring", license: "Apache-2.0 AND ISC", role: "OwlPeer Ed25519 identity, X25519, HKDF and ChaCha20-Poly1305 E2EE" },
+  { name: "ring", license: "Apache-2.0 AND ISC", role: "OwlPeer v2 Ed25519 identity, X25519, HKDF, AES-256-GCM & ChaCha20-Poly1305 E2EE" },
   { name: "tokio / rustls / tokio-rustls / rustls-native-certs", license: "MIT / Apache-2.0 / ISC", role: "OwlPeer async transport and TLS 1.3 to the relay edge" },
   { name: "Windows Shell COM & $MFT", license: "Win32 API", role: "STA IFileOperation, Recycle Bin, WIC image decoding and NTFS index" },
   { name: "OpenSSH / curl (System32)", license: "System", role: "SFTP, FTP(S) and WebDAV transports run as system tools" },
@@ -2869,35 +2838,6 @@ export function SettingsDialogOverlay() {
 
                   <SectionHeader label={t("ICONS")} />
                   <SettingRow
-                    title={t("Stroke weight")}
-                    desc={t("Applies to toolbar and UI glyphs")}
-                    control={
-                      <OptionPillGroup
-                        options={[
-                          { id: "thin", label: t("Thin") },
-                          { id: "regular", label: t("Regular") },
-                          { id: "bold", label: t("Bold") },
-                        ]}
-                        value={() => iconStroke()}
-                        onChange={(v) => iconStroke.set(v)}
-                      />
-                    }
-                  />
-                  <SettingRow
-                    title={t("Line ends")}
-                    desc={t("Stroke cap preference for vector icons")}
-                    control={
-                      <OptionPillGroup
-                        options={[
-                          { id: "round", label: t("Rounded") },
-                          { id: "square", label: t("Sharp") },
-                        ]}
-                        value={() => iconCap()}
-                        onChange={(v) => iconCap.set(v)}
-                      />
-                    }
-                  />
-                  <SettingRow
                     title={t("Folder icons")}
                     desc={t("Fallback folder style when native shell icons are unavailable")}
                     control={
@@ -3673,13 +3613,12 @@ export function SettingsDialogOverlay() {
                 <SectionHeader label={t("TOOLS & PERFORMANCE DEFAULTS")} />
                 <SettingRow
                   title={t("Default Pack Archive Format")}
-                  desc={t("Pre-selected container format for Pack Files (Alt+F5)")}
+                  desc={t("Pre-selected container format for Pack Files (Alt+F5, supports ZIP64 >4 GB)")}
                   control={
                     <OptionPillGroup
                       options={[
                         { id: "ZIP", label: "ZIP" },
                         { id: "TAR.GZ", label: "TAR.GZ" },
-                        { id: "7Z", label: "7Z" },
                       ]}
                       value={() => defaultPackFormat()}
                       onChange={(v) => defaultPackFormat.set(v)}
@@ -3714,21 +3653,6 @@ export function SettingsDialogOverlay() {
                       ]}
                       value={() => String(defaultSplitChunkMb())}
                       onChange={(v) => defaultSplitChunkMb.set(parseInt(v, 10) || 10)}
-                    />
-                  }
-                />
-                <SettingRow
-                  title={t("Background Worker Count")}
-                  desc={t("Concurrent worker threads for scanning, hashing, and search")}
-                  control={
-                    <OptionPillGroup
-                      options={[
-                        { id: "2", label: "2" },
-                        { id: "4", label: "4" },
-                        { id: "8", label: "8" },
-                      ]}
-                      value={() => String(workerCount())}
-                      onChange={(v) => workerCount.set(parseInt(v, 10) || 4)}
                     />
                   }
                 />
@@ -5189,7 +5113,7 @@ export function MultiSearchOverlay() {
               minSizeBytes: parsed.minBytes,
               maxSizeBytes: parsed.maxBytes,
               modifiedWithinDays: parsed.modDays,
-              maxHits: 300,
+              maxHits: 60,
               taskId: tid,
             });
       const t0 = Date.now();
@@ -5199,7 +5123,6 @@ export function MultiSearchOverlay() {
           if (activeMode === "name") {
             const meta = res as { elapsedMs?: number; source?: "index" | "walk" };
             recordSearchLatency(meta.elapsedMs ?? Date.now() - t0, meta.source ?? "walk");
-            if (meta.source === "index") refreshSearchIndexStatus().catch(() => {});
           }
           results.set(res.hits);
           truncated.set(Boolean(res.truncated));
@@ -5282,15 +5205,23 @@ export function MultiSearchOverlay() {
   const scheduleAutoSearch = (rawVal: string) => {
     clearDebounce();
     const trimmed = rawVal.trim();
-    if (trimmed.length < 2 || useRegex() || mode() === "dupes") {
+    if (!trimmed || useRegex() || mode() === "dupes") {
       return;
     }
+    const hasNonAscii = /[^\x00-\x7F]/.test(trimmed);
+    if (mode() === "name" && (hasNonAscii || trimmed.length >= 1)) {
+      if (searchPopupOpen()) {
+        executeSearch(false);
+      }
+      return;
+    }
+    if (trimmed.length < 2) return;
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined;
       if (searchPopupOpen() && query().trim().length >= 2) {
         executeSearch(false);
       }
-    }, 220);
+    }, 120);
   };
 
   const openHit = (hit: SearchHitDto) => {
@@ -5855,16 +5786,16 @@ export function MultiSearchOverlay() {
           </Text>
         </View>
 
-        {/* Live Results List */}
-        <Scroll
-          onScroll={() => clearActiveTooltip()}
-          onWheel={() => clearActiveTooltip()}
-          style={{ flex: 1 }}
-          contentStyle={{ padding: 0, gap: 0 }}
-        >
-          <If
-            when={results().length > 0}
-            else={
+        {/* Virtualized Live Results List (60-row viewport slice, <4ms render) */}
+        <If
+          when={results().length > 0}
+          else={
+            <Scroll
+              onScroll={() => clearActiveTooltip()}
+              onWheel={() => clearActiveTooltip()}
+              style={{ flex: 1 }}
+              contentStyle={{ padding: 0, gap: 0 }}
+            >
               <View style={{ padding: 36, alignItems: "center", gap: 8 }}>
                 <Text style={{ color: tokens().text, fontSize: 13, fontWeight: 600 }}>
                   {running()
@@ -5906,104 +5837,111 @@ export function MultiSearchOverlay() {
                   </View>
                 </If>
               </View>
-            }
+            </Scroll>
+          }
+        >
+          <List
+            each={results()}
+            keyExtractor={(h, i) => `${i}-${h.path}`}
+            estimatedItemSize={36}
+            onScroll={() => clearActiveTooltip()}
+            onWheel={() => clearActiveTooltip()}
+            style={{ flex: 1, minHeight: 0 }}
           >
-            <Each of={results()} key={(h, idx) => `${idx}-${h.path}`}>
-              {(hit, idx) => (
-                <View
-                  onPress={() => {
-                    selectedIdx.set(idx());
-                    openHit(hit());
-                  }}
-                  role="button"
-                  hoverStyle={{ backgroundColor: tokens().hover }}
-                  style={{
-                    minHeight: hit().line ? 46 : 34,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    paddingLeft: 14,
-                    paddingRight: 14,
-                    paddingTop: 5,
-                    paddingBottom: 5,
-                    gap: 8,
-                    backgroundColor: selectedIdx() === idx() ? tokens().selInactive : tokens().bg,
-                    borderBottomWidth: 1,
-                    borderColor: tokens().gridLine,
-                    cursor: "pointer",
-                  }}
-                >
-                  <ShellIcon
-                    path={hit().path}
-                    isDir={hit().isDir}
-                    size={16}
-                    fallbackIcon={hit().isDir ? "folderFill" : "fileText"}
-                    fallbackColor={hit().isDir ? tokens().folder : tokens().iconFg}
-                  />
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <Text
-                      style={{
-                        numberOfLines: 1,
-                        color: tokens().text,
-                        fontFamily: activeSansFont(),
-                        fontSize: 12,
-                        fontWeight: 400,
-                      }}
-                    >
-                      {hit().name}
-                    </Text>
-                    <Text
-                      style={{
-                        numberOfLines: 1,
-                        color: tokens().muted,
-                        fontFamily: activeMonoFont(),
-                        fontSize: 10,
-                      }}
-                    >
-                      {hit().line ? `${hit().line} · ${hit().dirPath}` : hit().dirPath}
-                    </Text>
-                  </View>
+            {(hit, idx) => (
+              <View
+                onPress={() => {
+                  selectedIdx.set(idx());
+                  openHit(hit());
+                }}
+                role="button"
+                hoverStyle={{ backgroundColor: tokens().hover }}
+                style={{
+                  minHeight: hit().line ? 46 : 34,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                  paddingTop: 5,
+                  paddingBottom: 5,
+                  gap: 8,
+                  backgroundColor: selectedIdx() === idx() ? tokens().selInactive : tokens().bg,
+                  borderBottomWidth: 1,
+                  borderColor: tokens().gridLine,
+                  cursor: "pointer",
+                }}
+              >
+                <ShellIcon
+                  path={hit().path}
+                  isDir={hit().isDir}
+                  size={16}
+                  fallbackIcon={hit().isDir ? "folderFill" : "fileText"}
+                  fallbackColor={hit().isDir ? tokens().folder : tokens().iconFg}
+                />
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <Text
                     style={{
-                      width: 84,
-                      color: tokens().muted,
-                      fontFamily: activeMonoFont(),
-                      fontSize: 11,
-                      textAlign: "right",
+                      numberOfLines: 1,
+                      color: tokens().text,
+                      fontFamily: activeSansFont(),
+                      fontSize: 12,
+                      fontWeight: 400,
                     }}
                   >
-                    {hit().sizeLabel}
+                    {hit().name}
                   </Text>
                   <Text
                     style={{
-                      width: 96,
                       numberOfLines: 1,
                       color: tokens().muted,
                       fontFamily: activeMonoFont(),
                       fontSize: 10,
-                      textAlign: "right",
                     }}
                   >
-                    {hit().modified ?? "—"}
+                    {hit().line ? `${hit().line} · ${hit().dirPath}` : hit().dirPath}
                   </Text>
-                  <View style={{ width: 136, flexDirection: "row", justifyContent: "flex-end", gap: 4 }}>
-                    <ActionBtn
-                      small
-                      label={t("Jump")}
-                      tooltip={t("Jump to file in active pane")}
-                      onPress={() => jumpToHit(hit())}
-                    />
-                    <ActionBtn
-                      small
-                      label={t("Reveal")}
-                      tooltip={t("Reveal in Windows Explorer")}
-                      onPress={() => revealHit(hit())}
-                    />
-                  </View>
                 </View>
-              )}
-            </Each>
-          </If>
-        </Scroll>
+                <Text
+                  style={{
+                    width: 84,
+                    color: tokens().muted,
+                    fontFamily: activeMonoFont(),
+                    fontSize: 11,
+                    textAlign: "right",
+                  }}
+                >
+                  {hit().sizeLabel}
+                </Text>
+                <Text
+                  style={{
+                    width: 96,
+                    numberOfLines: 1,
+                    color: tokens().muted,
+                    fontFamily: activeMonoFont(),
+                    fontSize: 10,
+                    textAlign: "right",
+                  }}
+                >
+                  {hit().modified ?? "—"}
+                </Text>
+                <View style={{ width: 136, flexDirection: "row", justifyContent: "flex-end", gap: 4 }}>
+                  <ActionBtn
+                    small
+                    label={t("Jump")}
+                    tooltip={t("Jump to file in active pane")}
+                    onPress={() => jumpToHit(hit())}
+                  />
+                  <ActionBtn
+                    small
+                    label={t("Reveal")}
+                    tooltip={t("Reveal in Windows Explorer")}
+                    onPress={() => revealHit(hit())}
+                  />
+                </View>
+              </View>
+            )}
+          </List>
+        </If>
       </View>
     </CenteredDialog>
   );
@@ -6203,229 +6141,5 @@ export function OwlCompanionOverlay() {
         />
       </If>
     </View>
-  );
-}
-
-export function ToastLayer() {
-  // Action-feedback floating toast popups are intentionally suppressed;
-  // operation feedback is written quietly into StatusBar `statusMsg` + activity log.
-  return null;
-}
-
-/** Floating cursor-following preview pill for in-app file drags (legacy `.dragghost` parity). */
-export function FileDragGhostOverlay() {
-  const activeDragState = () => {
-    const d = fileDrag();
-    if (!d || d.outbound || d.names.length === 0) return null;
-    return d;
-  };
-  const ghostPos = () => {
-    const d = activeDragState();
-    if (!d) return { left: 0, top: 0 };
-    const vp = windowViewport();
-    const maxW = Math.max(220, (vp?.width || 1280) - 240);
-    const maxH = Math.max(80, (vp?.height || 720) - 44);
-    return {
-      left: Math.max(8, Math.min(maxW, Math.round(d.x + 16))),
-      top: Math.max(8, Math.min(maxH, Math.round(d.y + 16))),
-    };
-  };
-  const targetHint = () => {
-    const d = activeDragState();
-    if (!d || !d.target) return null;
-    const destDir = dropDestination(d.target.paneId, d.target.folderName);
-    const entries = dirs()[d.sourceDir] ?? [];
-    const sources = d.names.map((n) => {
-      const found = entries.find((e) => e.name === n);
-      return found ? entryFullPath(d.sourceDir, found) : joinPath(d.sourceDir, n);
-    });
-    if (dropRefusal(sources, destDir, d.effect === "move")) return null;
-    const dest = leafName(destDir) || destDir;
-    return tf(
-      d.effect === "move" ? "Move {n} item(s) to {dest}" : "Copy {n} item(s) to {dest}",
-      { n: d.names.length, dest },
-    );
-  };
-  const previewItems = () => {
-    const d = activeDragState();
-    if (!d) return [];
-    const list = dirs()[d.sourceDir] ?? [];
-    return d.names.slice(0, 3).map((name) => {
-      const entry = list.find((e) => e.name === name);
-      return {
-        name,
-        kind: (entry?.kind ?? "file") as "folder" | "file",
-        extCategory: entry?.extCategory ?? "doc",
-        tag: entry?.tag ?? (name.split(".").pop() ?? "FILE").toUpperCase().slice(0, 4),
-        fullPath: entry ? entryFullPath(d.sourceDir, entry) : joinPath(d.sourceDir, name),
-      };
-    });
-  };
-  const extraCount = () => {
-    const d = activeDragState();
-    return d && d.names.length > 3 ? d.names.length - 3 : 0;
-  };
-  const isCopy = () => activeDragState()?.effect === "copy";
-
-  return (
-    <If when={activeDragState() !== null}>
-      <Overlay
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: 0,
-          bottom: 0,
-          pointerEvents: "none",
-        }}
-      >
-        <View
-          testID="file-drag-ghost"
-          style={{
-            position: "absolute",
-            left: ghostPos().left,
-            top: ghostPos().top,
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 6,
-            paddingLeft: 6,
-            paddingRight: 8,
-            paddingTop: 4,
-            paddingBottom: 4,
-            borderRadius: uiRadius(7),
-            borderWidth: 1,
-            borderColor: tokens().borderStrong,
-            backgroundColor: tokens().raised,
-            boxShadow: "0 8px 20px rgba(0,0,0,0.28)",
-            pointerEvents: "none",
-          }}
-        >
-          <View
-            testID="file-drag-ghost-effect"
-            accessibilityValue={{ text: isCopy() ? "copy" : "move" }}
-            style={{
-              height: 20,
-              minWidth: 20,
-              paddingLeft: 5,
-              paddingRight: 5,
-              borderRadius: uiRadius(5),
-              backgroundColor: isCopy() ? tokens().accent : tokens().bg,
-              borderWidth: 1,
-              borderColor: isCopy() ? tokens().accent : tokens().border,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text
-              style={{
-                color: isCopy() ? tokens().accentFg : tokens().text,
-                fontFamily: activeSansFont(),
-                fontSize: uiFs(11),
-                fontWeight: 700,
-              }}
-            >
-              {isCopy() ? "+" : "→"}
-            </Text>
-          </View>
-
-          <Each of={previewItems()} key={(item) => item.name}>
-            {(item) => (
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                  height: 22,
-                  maxWidth: 160,
-                  paddingLeft: 5,
-                  paddingRight: 6,
-                  borderRadius: uiRadius(4),
-                  borderWidth: 1,
-                  borderColor: tokens().border,
-                  backgroundColor: tokens().bg,
-                }}
-              >
-                <EntryIcon
-                  kind={item().kind}
-                  extCategory={item().extCategory}
-                  tag={item().tag}
-                  fullPath={item().fullPath}
-                  size={13}
-                  tokens={tokens()}
-                />
-                <Text
-                  style={{
-                    numberOfLines: 1,
-                    maxWidth: 130,
-                    color: tokens().text,
-                    fontFamily: activeSansFont(),
-                    fontSize: uiFs(11.5),
-                    fontWeight: 500,
-                  }}
-                >
-                  {item().name}
-                </Text>
-              </View>
-            )}
-          </Each>
-
-          <If when={extraCount() > 0}>
-            <View
-              style={{
-                height: 20,
-                paddingLeft: 6,
-                paddingRight: 6,
-                borderRadius: uiRadius(5),
-                backgroundColor: tokens().bg,
-                borderWidth: 1,
-                borderColor: tokens().border,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Text
-                style={{
-                  color: tokens().muted,
-                  fontFamily: activeSansFont(),
-                  fontSize: uiFs(11),
-                  fontWeight: 600,
-                }}
-              >
-                {`+${extraCount()}`}
-              </Text>
-            </View>
-          </If>
-
-          <If when={targetHint() !== null}>
-            <View
-              style={{
-                height: 20,
-                paddingLeft: 7,
-                paddingRight: 7,
-                borderRadius: uiRadius(5),
-                backgroundColor: isCopy() ? tokens().accent : tokens().sel,
-                borderWidth: 1,
-                borderColor: tokens().accent,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Text
-                style={{
-                  numberOfLines: 1,
-                  maxWidth: 220,
-                  color: isCopy() ? tokens().accentFg : tokens().text,
-                  fontFamily: activeSansFont(),
-                  fontSize: uiFs(11),
-                  fontWeight: 600,
-                }}
-              >
-                {targetHint() ?? ""}
-              </Text>
-            </View>
-          </If>
-        </View>
-      </Overlay>
-    </If>
   );
 }

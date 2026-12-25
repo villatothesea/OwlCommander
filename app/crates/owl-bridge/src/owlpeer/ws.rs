@@ -148,6 +148,8 @@ pub struct RelayConnectError {
     /// Something answered, but not the OwlPeer relay (a web page, a
     /// redirect): typically the relay route is not deployed at this URL.
     pub not_relay: bool,
+    /// Server advertised `X-Owl-Relay: owl-relayd-v2`.
+    pub is_v2_relay: bool,
     pub msg: String,
 }
 
@@ -165,6 +167,7 @@ impl RelayConnectError {
             stage,
             http_status: None,
             not_relay: false,
+            is_v2_relay: false,
             msg: msg.into(),
         }
     }
@@ -255,15 +258,36 @@ pub(crate) async fn connect_ex(
     token: Option<&str>,
 ) -> std::result::Result<Connected, RelayConnectError> {
     let proxy = super::proxy::for_target(&url.host, url.tls);
-    connect_with(url, path_and_query, proxy, token).await
+    connect_with_headers(url, path_and_query, proxy, token, &[]).await
+}
+
+pub(crate) async fn connect_ex_headers(
+    url: &WsUrl,
+    path_and_query: &str,
+    token: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) -> std::result::Result<Connected, RelayConnectError> {
+    let proxy = super::proxy::for_target(&url.host, url.tls);
+    connect_with_headers(url, path_and_query, proxy, token, extra_headers).await
 }
 
 /// [`connect_ex`] with an explicit proxy decision.
+#[cfg(test)]
 pub(crate) async fn connect_with(
     url: &WsUrl,
     path_and_query: &str,
     proxy: Option<super::proxy::ProxyEndpoint>,
     token: Option<&str>,
+) -> std::result::Result<Connected, RelayConnectError> {
+    connect_with_headers(url, path_and_query, proxy, token, &[]).await
+}
+
+pub(crate) async fn connect_with_headers(
+    url: &WsUrl,
+    path_and_query: &str,
+    proxy: Option<super::proxy::ProxyEndpoint>,
+    token: Option<&str>,
+    extra_headers: &[(&str, &str)],
 ) -> std::result::Result<Connected, RelayConnectError> {
     let Stream {
         r,
@@ -271,7 +295,12 @@ pub(crate) async fn connect_with(
         via_proxy,
         via,
     } = open_stream(url, proxy).await?;
-    match tokio::time::timeout(UPGRADE_TIMEOUT, upgrade(r, w, url, path_and_query, token)).await {
+    match tokio::time::timeout(
+        UPGRADE_TIMEOUT,
+        upgrade(r, w, url, path_and_query, token, extra_headers),
+    )
+    .await
+    {
         Err(_) => Err(RelayConnectError::new(
             Stage::Upgrade,
             format!("WebSocket upgrade at {}{via} timed out", url.canonical()),
@@ -310,6 +339,15 @@ pub(crate) async fn http_get(
     path_and_query: &str,
     token: Option<&str>,
 ) -> std::result::Result<HttpReply, RelayConnectError> {
+    http_get_headers(url, path_and_query, token, &[]).await
+}
+
+pub(crate) async fn http_get_headers(
+    url: &WsUrl,
+    path_and_query: &str,
+    token: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) -> std::result::Result<HttpReply, RelayConnectError> {
     let proxy = super::proxy::for_target(&url.host, url.tls);
     let Stream {
         r,
@@ -317,7 +355,12 @@ pub(crate) async fn http_get(
         via_proxy,
         via,
     } = open_stream(url, proxy).await?;
-    match tokio::time::timeout(UPGRADE_TIMEOUT, plain_get(r, w, url, path_and_query, token)).await {
+    match tokio::time::timeout(
+        UPGRADE_TIMEOUT,
+        plain_get(r, w, url, path_and_query, token, extra_headers),
+    )
+    .await
+    {
         Err(_) => Err(RelayConnectError::new(
             Stage::Upgrade,
             format!(
@@ -532,21 +575,36 @@ fn status_code(head: &str) -> u16 {
         .unwrap_or(0)
 }
 
+fn format_extra_headers(extra_headers: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    for (k, v) in extra_headers {
+        if !k.is_empty() && !v.is_empty() && !v.contains(['\r', '\n']) {
+            out.push_str(k);
+            out.push_str(": ");
+            out.push_str(v);
+            out.push_str("\r\n");
+        }
+    }
+    out
+}
+
 async fn plain_get(
     mut r: BoxRead,
     mut w: BoxWrite,
     url: &WsUrl,
     path_and_query: &str,
     token: Option<&str>,
+    extra_headers: &[(&str, &str)],
 ) -> Result<(u16, String, String)> {
     let req = format!(
         "GET {}{} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n\
-         User-Agent: OwlCommander-owlpeer/{}\r\n{}Connection: close\r\n\r\n",
+         User-Agent: OwlCommander-owlpeer/{}\r\n{}{}Connection: close\r\n\r\n",
         url.base_path,
         path_and_query,
         host_header(url),
         env!("CARGO_PKG_VERSION"),
-        auth_header(token)
+        auth_header(token),
+        format_extra_headers(extra_headers),
     );
     w.write_all(req.as_bytes()).await?;
     w.flush().await?;
@@ -609,6 +667,7 @@ async fn upgrade(
     url: &WsUrl,
     path_and_query: &str,
     token: Option<&str>,
+    extra_headers: &[(&str, &str)],
 ) -> Result<(BufReader<BoxRead>, BoxWrite)> {
     let mut key_bytes = [0u8; 16];
     SystemRandom::new()
@@ -619,13 +678,14 @@ async fn upgrade(
     let req = format!(
         "GET {}{} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n\
-         User-Agent: OwlCommander-owlpeer/{}\r\n{}\r\n",
+         User-Agent: OwlCommander-owlpeer/{}\r\n{}{}\r\n",
         url.base_path,
         path_and_query,
         host_header,
         key,
         env!("CARGO_PKG_VERSION"),
-        auth_header(token)
+        auth_header(token),
+        format_extra_headers(extra_headers),
     );
     w.write_all(req.as_bytes()).await?;
     w.flush().await?;
@@ -639,6 +699,7 @@ async fn upgrade(
         .unwrap_or(0);
     let mut accept = None;
     let mut content_length = 0usize;
+    let mut is_v2_relay = false;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let k = k.trim().to_ascii_lowercase();
@@ -646,6 +707,8 @@ async fn upgrade(
                 accept = Some(v.trim().to_string());
             } else if k == "content-length" {
                 content_length = v.trim().parse().unwrap_or(0);
+            } else if k == "x-owl-relay" && v.trim().starts_with("owl-relayd-v2") {
+                is_v2_relay = true;
             }
         }
     }
@@ -658,6 +721,7 @@ async fn upgrade(
                 stage: Stage::Upgrade,
                 http_status: Some(code),
                 not_relay: true,
+                is_v2_relay,
                 msg: not_a_relay(&url.canonical(), code, content_type),
             }
             .into());
@@ -686,6 +750,7 @@ async fn upgrade(
             stage: Stage::Upgrade,
             http_status: (code != 0).then_some(code),
             not_relay: false,
+            is_v2_relay,
             msg,
         }
         .into());

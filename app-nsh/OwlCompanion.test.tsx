@@ -1,4 +1,7 @@
-import { expect, open, test } from "nsh/test";
+import {
+  expect,
+  open,
+  test } from "nsh/test";
 import {
   applyMovePose,
   classifyOwlNotice,
@@ -30,43 +33,45 @@ import {
   rotateHue,
   type OwlPaletteTokens,
   type OwlPose,
-} from "./src/owlCompanion";
+  } from "./src/owlCompanion";
 import {
   applySettingsObject,
   buildSettingsSnapshot,
-  clickOwl,
-  coolDownOwl,
-  napOwl,
   owlBond,
-  owlBubble,
   owlColorful,
-  owlEmotion,
-  owlHeart,
-  owlHue,
   owlHuffed,
-  owlIdleTick,
   owlMode,
   owlMood,
   owlMoodEnabled,
-  owlNapping,
-  owlParticles,
   owlPlumage,
   owlQuips,
   owlRainbowMode,
-  owlReactToNotice,
   owlStreak,
+  showOwlCompanion,
+  updateOwlPointer,
+} from "./src/state";
+import {
+  clickOwl,
+  coolDownOwl,
+  napOwl,
+  owlBubble,
+  owlEmotion,
+  owlHeart,
+  owlHue,
+  owlIdleTick,
+  owlNapping,
+  owlParticles,
+  owlReactToNotice,
   owlTimersArmed,
   petOwl,
   playOwlTrick,
   resetOwlStateForTest,
   setOwlCompanionEnabled,
   setOwlLastActivityForTest,
-  showOwlCompanion,
   startOwlIdleLoop,
   stepOwl,
-  updateOwlPointer,
   wakeOwl,
-} from "./src/state";
+} from "./src/owlCompanionState";
 
 const NEW_MOVES = [
   "wing_wave",

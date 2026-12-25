@@ -1,14 +1,21 @@
+import { OwlCompanion } from "./OwlCompanionSprite";
 /**
  * Owl Companion 2.0 (ADR 0080): the owl's right-click menu, its floating
  * micro-FX layer and the Settings "Owl studio" card (live preview, feeling,
  * bond, plumage swatches). State lives in `state.ts`; geometry and pure
  * helpers in `owlCompanion.ts`.
  */
-import { Text, View, signal } from "nsh";
+import {
+  Text,
+  View,
+  signal } from "nsh";
 import type { JSX } from "nsh";
-import { MenuItem, MenuSeparator, Submenu } from "nsh/base";
-import { OwlCompanion, SvgIcon } from "../icons";
-import { t, tf } from "../lang";
+import { MenuItem,
+  MenuSeparator,
+  Submenu } from "nsh/base";
+import { SvgIcon } from "../icons";
+import { t,
+  tf } from "../lang";
 import {
   defaultOwlPose,
   OWL_BOND_THRESHOLDS,
@@ -24,34 +31,36 @@ import {
   type OwlPalette,
   type OwlParticle,
   type OwlPlumageId,
-} from "../owlCompanion";
+  } from "../owlCompanion";
 import {
   activeSansFont,
-  flyOwlToRandomPerch,
-  owlActivePlumage,
   owlBond,
   owlColorful,
+  owlPlumage,
+  schedulePersistSettings,
+  settingsOpen,
+  settingsPage,
+  showOwlCompanion,
+  tokens,
+  uiFs,
+  uiRadius,
+} from "../state";
+import {
+  flyOwlToRandomPerch,
+  owlActivePlumage,
   owlEmotion,
   owlFxClock,
   owlHeart,
   owlNapping,
   owlPaletteFor,
   owlParticles,
-  owlPlumage,
   owlPose,
   petOwl,
   playOwlTrick,
-  schedulePersistSettings,
   setOwlCompanionEnabled,
   setOwlHovered,
-  settingsOpen,
-  settingsPage,
-  showOwlCompanion,
   toggleOwlNap,
-  tokens,
-  uiFs,
-  uiRadius,
-} from "../state";
+} from "../owlCompanionState";
 import { tip } from "./Tip";
 
 /** Colour of a floating mark: hearts are rose, alerts warn, z's muted, the rest glow. */

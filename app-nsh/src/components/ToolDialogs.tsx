@@ -1,3 +1,32 @@
+import {
+  addPeerRelay,
+  allowPeerFirewall,
+  clearPeerRelayToken,
+  connectPairedHost,
+  copyPeerOffer,
+  copyPeerPairCode,
+  disconnectPairedHost,
+  owlPeerError,
+  pairWithOffer,
+  peerConnectingIds,
+  peerCopiedKey,
+  peerFirewallBusy,
+  peerHostBusy,
+  peerOffer,
+  peerPairBusy,
+  probePeerRelays,
+  refreshOwlPeer,
+  removePairedHost,
+  removePeerRelay,
+  renamePairedHost,
+  revokePeerClient,
+  setPeerForceRelay,
+  setPeerHostAutoStart,
+  setPeerRelayUseSystemProxy,
+  startOwlPeerPolling,
+  startPeerHost,
+  stopPeerHost,
+} from "../owlpeerState";
 import { effect, Image, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog, Input } from "nsh/base";
@@ -14,11 +43,10 @@ import { SvgIcon, type IconName } from "../icons";
 import { encodeQrCode, qrMatrixToRowRuns } from "../qrEncoder";
 import {
   defaultRemotePort,
-  INITIAL_DIRS,
   joinPath,
   REMOTE_SCHEMES,
   type RemoteScheme,
-} from "../mockFs";
+} from "../fsTypes";
 import {
   activeDialog,
   activePaneId,
@@ -32,50 +60,16 @@ import {
   bulkCreateItems,
   closeWorkspaceTab,
   connectRemote,
-  connectToPeer,
-  copyPeerAddress,
-  connectPairedHost,
-  copyPeerOffer,
-  copyPeerPairCode,
-  disconnectPairedHost,
-  owlPeerError,
   owlPeerStatusLabel,
   owlPeerStatusTone,
-  pairWithOffer,
-  peerConnectingIds,
+  peerForceRelay,
   peerHostAutoStart,
-  peerHostBusy,
   peerHostStatus,
-  peerOffer,
-  peerPairBusy,
   peerPairedHosts,
-  refreshOwlPeer,
-  removePairedHost,
-  renamePairedHost,
-  revokePeerClient,
-  setPeerHostAutoStart,
-  startPeerHost,
-  stopPeerHost,
-  allowPeerFirewall,
-  peerFirewallBusy,
   peerRelayUseSystemProxy,
-  setPeerRelayUseSystemProxy,
   peerRelays,
-  addPeerRelay,
-  removePeerRelay,
-  clearPeerRelayToken,
-  probePeerRelays,
   peerRelayProbeResults,
   peerRelayProbeBusy,
-  tailcatShareDir,
-  tailcatShareStable,
-  tailcatShareAllow,
-  tailcatPeerAddress,
-  tailcatClientKey,
-  peerShareReadWrite,
-  rotatePeerShareAddress,
-  copyTailcatClientKey,
-  startOwlPeerPolling,
   copyTextToClipboard,
   createDockGroup,
   addPathToDockBlock,
@@ -93,7 +87,6 @@ import {
   defaultChecksumAlgo,
   defaultPackFormat,
   defaultSplitChunkMb,
-  disconnectPeer,
   dirs,
   drives,
   emptyRecycleBin,
@@ -105,35 +98,15 @@ import {
   navigatePane,
   openSearchHitsInPane,
   otherPaneId,
-  peerConnectBusy,
-  peerConnections,
-  peerError,
-  peerShare,
-  peerShareBusy,
   pushToast,
   refreshAllVisiblePanes,
   refreshPane,
-  refreshTailcatStatus,
   remoteBookmarks,
   saveEditedSnippet,
   saveRemoteBookmark,
   schedulePersistSettings,
   selectEntry,
   sortedEntries,
-  startPeerShare,
-  stopPeerShare,
-  chooseShareFolder,
-  peerCopiedKey,
-  effectiveTailcatRegion,
-  peerShareKeyWarning,
-  TAILCAT_REGIONS,
-  tailcatAvailable,
-  tailcatDiagnostics,
-  tailcatHints,
-  tailcatRegion,
-  tailcatRegionName,
-  tailcatSuggestedRegion,
-  tailcatTransportLabel,
   tokens,
   trashSelected,
   uiRadius,
@@ -288,6 +261,7 @@ function ModalBtn(props: {
       testID={props.testID}
       onPress={props.onPress}
       role="button"
+      accessibilityLabel={flashing() ? `✓ ${t("Copied")}` : t(props.label)}
       accessibilityValue={props.flash ? { text: flashing() ? "copied" : "idle" } : undefined}
       tooltip={tip(t(props.tooltip ?? props.label))}
       hoverStyle={{ opacity: 0.9 }}
@@ -601,8 +575,8 @@ function SelectGroupDialog() {
   );
 }
 
-// 3. Remote Connection Dialog (ADR 0063): Server (SFTP/FTP/FTPS/FTPES/WebDAV(S)/SMB)
-//    and Peer Transfer (tailcat share / connect). Passwords are session-only.
+// 3. Remote Connection Dialog: Server (SFTP/FTP/FTPS/FTPES/WebDAV(S)/SMB)
+//    and OwlPeer v2 (Direct P2P + Self-Hosted Zero-Knowledge E2EE Relay). Passwords are session-only.
 function RemoteSftpDialog() {
   const isOpen = () => activeDialog()?.kind === "remoteSftp";
   const tab = signal<"server" | "peer">("server");
@@ -617,15 +591,6 @@ function RemoteSftpDialog() {
   const testStatus = signal<{ ok: boolean; msg: string } | null>(null);
   const testing = signal(false);
   const connecting = signal(false);
-  // Last-used values as form defaults only (nothing starts by itself).
-  const shareDir = signal(tailcatShareDir());
-  // Read-only unless chosen for this share (never remembered).
-  const shareRw = peerShareReadWrite;
-  const shareStable = signal(tailcatShareStable());
-  const shareAllow = signal(tailcatShareAllow());
-  const peerAddress = signal(tailcatPeerAddress());
-  /** Legacy tailcat quick share sub-section (ADR 0063), shown below OwlPeer. */
-  const legacyOpen = signal(true);
 
   const isSftp = () => scheme() === "sftp";
   const schemeLabel = () =>
@@ -710,8 +675,6 @@ function RemoteSftpDialog() {
 
   const showPeer = () => {
     tab.set("peer");
-    if (!shareDir()) shareDir.set(currentPath(activePaneState()));
-    refreshTailcatStatus();
     refreshOwlPeer();
     startOwlPeerPolling();
   };
@@ -996,414 +959,6 @@ function RemoteSftpDialog() {
           >
           <View testID="peer-transfer" style={{ gap: 12, paddingRight: 4 }}>
             <OwlPeerPanel />
-
-            <View
-              testID="owlpeer-legacy-toggle"
-              accessibilityValue={{ text: legacyOpen() ? "expanded" : "collapsed" }}
-              onPress={() => legacyOpen.set(!legacyOpen())}
-              role="button"
-              tooltip={tip(t("Show or hide the legacy tailcat quick share"))}
-              hoverStyle={{ backgroundColor: tokens().hover }}
-              style={{
-                height: 26,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                paddingLeft: 4,
-                borderRadius: uiRadius(5),
-                cursor: "pointer",
-              }}
-            >
-              <SvgIcon
-                name={legacyOpen() ? "chevronDown" : "chevronRight"}
-                size={12}
-                color={tokens().muted}
-              />
-              <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
-                {t("LEGACY QUICK SHARE (TAILCAT)")}
-              </Text>
-            </View>
-
-            <If when={legacyOpen()}>
-            <View style={{ gap: 12 }}>
-            <If when={tailcatAvailable() === false}>
-              <View
-                style={{
-                  padding: 8,
-                  borderRadius: uiRadius(5),
-                  backgroundColor: tokens().roseSoft,
-                  borderWidth: 1,
-                  borderColor: tokens().roseBorder,
-                }}
-              >
-                <Text style={{ color: tokens().danger, fontSize: 11 }}>
-                  {t("tailcat.exe not found. Place it in the tools folder next to OwlCommander.")}
-                </Text>
-              </View>
-            </If>
-
-            <If
-              when={
-                tailcatHints(tailcatDiagnostics(), peerShare(), peerConnections(), tailcatSuggestedRegion())
-                  .length > 0
-              }
-            >
-              <View testID="peer-diag" style={{ gap: 4 }}>
-                <Each
-                  of={tailcatHints(
-                    tailcatDiagnostics(),
-                    peerShare(),
-                    peerConnections(),
-                    tailcatSuggestedRegion(),
-                  )}
-                  key={(h) => h}
-                >
-                  {(h) => <Text style={{ color: tokens().amber, fontSize: 11 }}>{h()}</Text>}
-                </Each>
-              </View>
-            </If>
-            <View
-              style={{
-                gap: 8,
-                padding: 10,
-                borderRadius: uiRadius(5),
-                borderWidth: 1,
-                borderColor: tokens().border,
-              }}
-            >
-              <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
-                {t("SHARE A FOLDER")}
-              </Text>
-              <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
-                <FieldBox
-                  label="Folder"
-                  testID="peer-share-dir"
-                  value={() => shareDir()}
-                  mono
-                  onChange={(v) => shareDir.set(v)}
-                />
-                <ModalBtn
-                  testID="peer-share-choose"
-                  label="Choose Folder…"
-                  tooltip="Pick the folder to share in the Windows folder dialog"
-                  onPress={() => {
-                    chooseShareFolder(shareDir()).then((p) => {
-                      if (p) shareDir.set(p);
-                    });
-                  }}
-                />
-                <ModalBtn
-                  label="Use Current Folder"
-                  tooltip="Share the folder shown in the active pane"
-                  onPress={() => shareDir.set(currentPath(activePaneState()))}
-                />
-              </View>
-              <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                <ChipBtn
-                  label="Read-Only"
-                  testID="peer-share-ro"
-                  tooltip="Peers can browse and download only"
-                  active={() => !shareRw()}
-                  onPress={() => shareRw.set(false)}
-                />
-                <ChipBtn
-                  label="Read-Write"
-                  testID="peer-share-rw"
-                  tooltip="Peers can also upload, rename and delete"
-                  active={() => shareRw()}
-                  onPress={() => shareRw.set(true)}
-                />
-                <ChipBtn
-                  label="Same address"
-                  testID="peer-share-stable"
-                  tooltip="Keep the same tc… address every time you start (saved key)"
-                  active={() => shareStable()}
-                  onPress={() => shareStable.set(!shareStable())}
-                />
-                <View style={{ flex: 1 }} />
-                <If when={!peerShare() && shareStable()}>
-                  <ModalBtn
-                    testID="peer-share-new-address"
-                    label="New address"
-                    tooltip="Forget this folder's saved key: the old address stops working"
-                    onPress={() => {
-                      rotatePeerShareAddress(shareDir());
-                    }}
-                  />
-                </If>
-                <If when={!peerShare()}>
-                  <ModalBtn
-                    testID="peer-share-start"
-                    label={peerShareBusy() ? t("Starting...") : t("Start Sharing")}
-                    primary
-                    onPress={() => {
-                      startPeerShare(shareDir(), shareRw(), shareStable(), shareAllow());
-                    }}
-                  />
-                </If>
-                <If when={Boolean(peerShare())}>
-                  <ModalBtn
-                    testID="peer-share-stop"
-                    label="Stop Sharing"
-                    danger
-                    onPress={() => {
-                      stopPeerShare();
-                    }}
-                  />
-                </If>
-              </View>
-              <If when={!peerShare()}>
-                {/* Relay region (ADR 0063 addendum, field test): never a blind
-                    auto-pick; the default is the region nearest this PC. */}
-                <View style={{ flexDirection: "row", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                  <Text style={{ color: tokens().muted, fontSize: 11 }}>{t("Relay region")}</Text>
-                  <Each of={TAILCAT_REGIONS} key={(r) => r.code}>
-                    {(r) => (
-                      <ChipBtn
-                        label={r().name}
-                        testID={`peer-share-region-${r().code}`}
-                        tooltip={
-                          r().code === tailcatSuggestedRegion()
-                            ? "Nearest to this PC (from its time zone)"
-                            : "Both PCs meet on this relay when no direct path exists"
-                        }
-                        active={() => effectiveTailcatRegion() === r().code}
-                        onPress={() => {
-                          tailcatRegion.set(r().code);
-                          schedulePersistSettings();
-                        }}
-                      />
-                    )}
-                  </Each>
-                  <ChipBtn
-                    label="Auto (tailcat picks)"
-                    testID="peer-share-region-auto"
-                    tooltip="tailcat measures once; it may pick a far-away relay"
-                    active={() => effectiveTailcatRegion() === "auto"}
-                    onPress={() => {
-                      tailcatRegion.set("auto");
-                      schedulePersistSettings();
-                    }}
-                  />
-                </View>
-                <If when={shareStable()}>
-                  <Text style={{ color: tokens().faint, fontSize: 11 }}>
-                    {t("A saved address keeps the region it was made with; New address applies the chosen region.")}
-                  </Text>
-                </If>
-                <FieldBox
-                  label="Allowed clients (optional)"
-                  testID="peer-share-allow"
-                  value={() => shareAllow()}
-                  placeholder="nodekey:…, nodekey:…  (empty: anyone with the address)"
-                  mono
-                  onChange={(v) => shareAllow.set(v)}
-                />
-                <If when={Boolean(peerShareKeyWarning())}>
-                  <View
-                    testID="peer-share-keywarn"
-                    style={{
-                      gap: 6,
-                      padding: 8,
-                      borderRadius: uiRadius(5),
-                      borderWidth: 1,
-                      borderColor: tokens().amber,
-                    }}
-                  >
-                    <Text style={{ color: tokens().amber, fontSize: 11, fontWeight: 600 }}>
-                      {tf("{n} key file(s) in this folder would be shared:", {
-                        n: peerShareKeyWarning()?.files.length ?? 0,
-                      })}
-                    </Text>
-                    <Text
-                      testID="peer-share-keywarn-files"
-                      style={{ color: tokens().text, fontFamily: FONT_MONO, fontSize: 10 }}
-                    >
-                      {(peerShareKeyWarning()?.files ?? []).join("\n") +
-                        (peerShareKeyWarning()?.truncated ? "\n…" : "")}
-                    </Text>
-                    <View style={{ flexDirection: "row", gap: 8, justifyContent: "flex-end" }}>
-                      <ModalBtn
-                        testID="peer-share-keywarn-cancel"
-                        label="Cancel"
-                        onPress={() => peerShareKeyWarning.set(null)}
-                      />
-                      <ModalBtn
-                        testID="peer-share-anyway"
-                        label="Share anyway"
-                        danger
-                        tooltip="Anyone who can open this share can read these files"
-                        onPress={() => {
-                          startPeerShare(shareDir(), shareRw(), shareStable(), shareAllow(), true);
-                        }}
-                      />
-                    </View>
-                  </View>
-                </If>
-              </If>
-              <If when={Boolean(peerShare())}>
-                <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                  <Text
-                    testID="peer-share-address"
-                    style={{
-                      flex: 1,
-                      numberOfLines: 1,
-                      color: tokens().emerald,
-                      fontFamily: FONT_MONO,
-                      fontSize: 11,
-                    }}
-                  >
-                    {peerShare()?.address ?? ""}
-                  </Text>
-                  <ModalBtn
-                    testID="peer-share-copy"
-                    label="Copy Address"
-                    tooltip="Copy the tc… address; anyone holding it can open this share"
-                    flash={() => peerCopiedKey() === "address"}
-                    onPress={() => {
-                      copyPeerAddress();
-                    }}
-                  />
-                </View>
-                <Text style={{ color: tokens().faint, fontSize: 11 }}>
-                  {tf("Sharing {dir} ({mode}). Treat the address like a password.", {
-                    dir: peerShare()?.dir ?? "",
-                    mode: peerShare()?.readWrite ? t("read-write") : t("read-only"),
-                  })}
-                </Text>
-                <Text
-                  testID="peer-share-access"
-                  style={{
-                    color: (peerShare()?.allow?.length ?? 0) > 0 ? tokens().emerald : tokens().amber,
-                    fontSize: 11,
-                  }}
-                >
-                  {(peerShare()?.allow?.length ?? 0) > 0
-                    ? tf("Only {n} listed client key(s) can connect.", {
-                        n: peerShare()?.allow?.length ?? 0,
-                      })
-                    : peerShare()?.stable
-                      ? t("Anyone with this address can connect until you press New address: it is a standing password.")
-                      : t("Anyone with this address can connect while the share runs.")}
-                </Text>
-                <Text testID="peer-share-region" style={{ color: tokens().faint, fontSize: 11 }}>
-                  {tf("Relay region: {region}", {
-                    region: peerShare()?.region?.name ?? t("unknown"),
-                  })}
-                </Text>
-                <Text testID="peer-share-lifetime" style={{ color: tokens().faint, fontSize: 11 }}>
-                  {t("Runs until you press Stop or close OwlCommander; closing this dialog keeps it.")}
-                </Text>
-              </If>
-            </View>
-
-            <View
-              style={{
-                gap: 8,
-                padding: 10,
-                borderRadius: uiRadius(5),
-                borderWidth: 1,
-                borderColor: tokens().border,
-              }}
-            >
-              <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                <Text style={{ flex: 1, color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
-                  {t("CONNECT TO A PEER")}
-                </Text>
-                <ModalBtn
-                  testID="peer-client-key-copy"
-                  label="Copy This PC's Key"
-                  tooltip="Send this key to a sharer who limits access to listed clients"
-                  flash={() => peerCopiedKey() === "clientKey"}
-                  onPress={() => {
-                    copyTailcatClientKey();
-                  }}
-                />
-              </View>
-              <If when={tailcatClientKey() !== null}>
-                <Text
-                  testID="peer-client-key"
-                  style={{ numberOfLines: 1, color: tokens().faint, fontFamily: FONT_MONO, fontSize: 10 }}
-                >
-                  {tailcatClientKey() ?? ""}
-                </Text>
-              </If>
-              <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-end" }}>
-                <FieldBox
-                  label="Peer Address"
-                  testID="peer-address"
-                  value={() => peerAddress()}
-                  placeholder="tc…"
-                  mono
-                  onChange={(v) => peerAddress.set(v)}
-                />
-                <ModalBtn
-                  testID="peer-connect"
-                  label={peerConnectBusy() ? t("Connecting...") : t("Connect to Peer")}
-                  primary
-                  tooltip="Open the peer's shared folder in the other pane"
-                  onPress={() => {
-                    connectToPeer(peerAddress());
-                  }}
-                />
-              </View>
-              <If when={peerConnectBusy()}>
-                <Text testID="peer-connect-wait" style={{ color: tokens().faint, fontSize: 11 }}>
-                  {t("The first connection through a relay can take 15–30 s. This is normal.")}
-                </Text>
-              </If>
-              <If when={Boolean(peerError())}>
-                <Text testID="peer-error" style={{ color: tokens().danger, fontSize: 11 }}>
-                  {peerError() ?? ""}
-                </Text>
-              </If>
-              <Each of={peerConnections()} key={(p) => String(p.id)}>
-                {(p) => (
-                  <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-                    <Text
-                      style={{
-                        flex: 1,
-                        color: tokens().text,
-                        fontFamily: FONT_MONO,
-                        fontSize: 11,
-                      }}
-                    >
-                      {p().url}
-                    </Text>
-                    <Text
-                      testID={`peer-transport-${p().id}`}
-                      tooltip={tip(
-                        p().transport?.kind === "direct"
-                          ? t("Direct path between the two PCs")
-                          : t("No direct path: traffic goes through a DERP relay at ~28 KB/s at best and as low as 2.8 KB/s; large transfers are not practical"),
-                      )}
-                      style={{
-                        color: p().transport?.kind === "direct" ? tokens().emerald : tokens().amber,
-                        fontSize: 11,
-                        fontWeight: 600,
-                      }}
-                    >
-                      {tailcatTransportLabel(p())}
-                    </Text>
-                    <ModalBtn
-                      label="Open"
-                      tooltip="Open this peer in the other pane"
-                      onPress={() => navigatePane(otherPaneId(), p().url)}
-                    />
-                    <ModalBtn
-                      testID={`peer-disconnect-${p().id}`}
-                      label="Disconnect"
-                      tooltip="Stop forwarding to this peer"
-                      onPress={() => {
-                        disconnectPeer(p().id);
-                      }}
-                    />
-                  </View>
-                )}
-              </Each>
-            </View>
-            </View>
-            </If>
           </View>
           </Scroll>
         </If>
@@ -1577,6 +1132,15 @@ function OwlPeerPanel() {
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           {sectionTitle("THIS PC AS HOST")}
           <View style={{ flex: 1 }} />
+          <ChipBtn
+            label="Force E2EE Relay"
+            testID="owlpeer-force-relay"
+            tooltip="Route all transfers through your self-hosted blind E2EE relay (hides direct IP)"
+            active={() => peerForceRelay()}
+            onPress={() => {
+              setPeerForceRelay(!peerForceRelay());
+            }}
+          />
           <ChipBtn
             label="System proxy"
             testID="owlpeer-proxy"
@@ -2100,7 +1664,10 @@ function OwlPeerPanel() {
                     fontSize: 10,
                   }}
                 >
-                  {h().lastError ?? (h().via ? `${h().hostId} · ${h().via}` : h().hostId)}
+                  {h().lastError ??
+                    (h().via
+                      ? `${h().hostId} · ${h().via}${h().sas ? ` · SAS ${h().sas}` : ""}`
+                      : h().hostId)}
                 </Text>
               </View>
               <ModalBtn

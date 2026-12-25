@@ -1,25 +1,12 @@
-import { effect, keymap, mount, setColorScheme, signal, View } from "nsh";
+import { computed, effect, keymap, mount, Scroll, setColorScheme, signal, View } from "nsh";
 import type { PressEvent } from "nsh";
 import { Application, currentWindow, displays, Tray, Window } from "nsh/desktop";
 import owlLogoPng from "./assets/owl-logo.png";
 import { backend } from "./src/backend";
 import { t } from "./src/lang";
-import { BottomDock } from "./src/components/BottomDock";
 import { FilePane } from "./src/components/FilePane";
 import { LeftDock } from "./src/components/LeftDock";
-import {
-  CommandPaletteOverlay,
-  FileDragGhostOverlay,
-  KeymapHelpOverlay,
-  MultiSearchOverlay,
-  NewItemOverlay,
-  OwlCompanionOverlay,
-  QuickLookOverlay,
-  SettingsDialogOverlay,
-  ToastLayer,
-  ToolDialogsLayer,
-} from "./src/components/Overlays";
-import { PreviewPane } from "./src/components/PreviewPane";
+import { FileDragGhostOverlay, ToastLayer } from "./src/components/CoreOverlays";
 import { StatusBar } from "./src/components/StatusBar";
 import { clearActiveTooltip, CursorTooltipOverlay, tip } from "./src/components/Tip";
 import {
@@ -29,6 +16,8 @@ import {
   TitleBar,
 } from "./src/components/TitleBar";
 import { Toolbar } from "./src/components/Toolbar";
+import { resolveActiveKeybindings } from "./src/keybindings";
+import { LazyGate } from "./src/lazy";
 import {
   activeDialog,
   activeDrag,
@@ -40,21 +29,33 @@ import {
   bootstrapBackend,
   bottomDockHeight,
   bottomDockTab,
+  cancelActiveDrag,
+  clampSidebarWidth,
   commandPaletteOpen,
   copyOrCutSelection,
   createFolderInline,
+  customKeybindings,
   cycleActivePane,
   endDrag,
   flushPersistSettings,
   goBack,
   goForward,
   goUp,
+  handleWindowFocusChange,
+  handleWindowModeChange,
   inlineRename,
   keymapHelpOpen,
+  keymapProfile,
+  MIN_PANE_H,
+  MIN_PANE_W,
   moveSelectionBy,
   newItemModal,
+  openActiveFileInEditor,
   openActiveSelection,
+  owlMode,
   paneLayout,
+  paneMinCols,
+  paneMinRows,
   paneMode,
   pasteToActivePane,
   previewWidth,
@@ -77,12 +78,17 @@ import {
   settingsOpen,
   setWindowViewport,
   showBottomDock,
+  showHidden,
+  showOwlCompanion,
   showPreview,
   showSidebar,
   sidebarWidth,
   startDrag,
   startInlineRename,
+  swapActivePanes,
+  toggleMarkAndAdvance,
   tokens,
+  transferSelectionToOppositePane,
   trashSelected,
   treeHandleArrow,
   uiRadius,
@@ -92,7 +98,9 @@ import {
   updatePane,
   startupReady,
   studioCardShadow,
-  windowMaximized,
+  windowFocused,
+  windowMinimized,
+  windowViewport,
   type PaneLayoutNode,
 } from "./src/state";
 
@@ -175,6 +183,7 @@ function usePanelSlide(
   const progress = signal<number>(currentVal);
   let rafId: number | undefined;
   let stageRafId: number | undefined;
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let initialized = false;
 
   const stop = () => {
@@ -186,12 +195,28 @@ function usePanelSlide(
       cancelAnimationFrame(rafId);
       rafId = undefined;
     }
+    if (fallbackTimer !== undefined) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = undefined;
+    }
   };
 
   const setVal = (v: number) => {
     currentVal = v;
     progress.set(v);
   };
+
+  effect(() => {
+    const focused = windowFocused();
+    const minimized = windowMinimized();
+    if (currentVal <= 0 || currentVal >= 1) return;
+    if (!focused || minimized) {
+      stop();
+      setVal(open() ? 1 : 0);
+    } else if (stageRafId === undefined && rafId === undefined) {
+      setVal(open() ? 1 : 0);
+    }
+  });
 
   effect(() => {
     const target = open() ? 1 : 0;
@@ -202,13 +227,19 @@ function usePanelSlide(
     }
     stop();
     const startVal = currentVal;
-    if (Math.abs(target - startVal) < 0.001) {
+    if (Math.abs(target - startVal) < 0.001 || !windowFocused() || windowMinimized()) {
       setVal(target);
       return;
     }
     const nowFn = () =>
       typeof performance !== "undefined" ? performance.now() : Date.now();
     const durationMs = target === 1 ? openDurationMs : closeDurationMs;
+    const deadlineMs = Math.max(260, durationMs + 40);
+
+    fallbackTimer = setTimeout(() => {
+      stop();
+      setVal(target);
+    }, deadlineMs);
 
     const runAnimation = (fromVal: number) => {
       const startAt = nowFn();
@@ -218,7 +249,7 @@ function usePanelSlide(
         const eased = 1 - Math.pow(1 - t, 3);
         const next = fromVal + (target - fromVal) * eased;
         if (t >= 1) {
-          rafId = undefined;
+          stop();
           setVal(target);
           return;
         }
@@ -229,7 +260,6 @@ function usePanelSlide(
     };
 
     if (target === 1 && startVal <= 0.001) {
-      // Mount the collapsible dock first, let 1 frame of layout settle, then slide open smoothly.
       setVal(0.001);
       stageRafId = requestAnimationFrame(() => {
         stageRafId = undefined;
@@ -281,6 +311,7 @@ function DockResizeHandle(props: {
       onMouseLeave={() => hovered.set(false)}
       onPressDown={(e) => {
         clearActiveTooltip();
+        if (!windowFocused()) return;
         if (e.clickCount >= 2) {
           props.onDoubleClick();
         } else {
@@ -335,21 +366,27 @@ function PaneTreeView(props: { node: () => PaneLayoutNode }) {
     );
   };
 
+  const firstMinW = () => paneMinCols(splitNode().first) * MIN_PANE_W;
+  const secondMinW = () => paneMinCols(splitNode().second) * MIN_PANE_W;
+  const firstMinH = () => paneMinRows(splitNode().first) * MIN_PANE_H;
+  const secondMinH = () => paneMinRows(splitNode().second) * MIN_PANE_H;
+
   return (
     <If
       when={isLeaf()}
       else={
         <View
-          onLayout={(e) =>
-            boxSize.set({
-              width: Math.max(160, Math.round(e.bounds.size.width)),
-              height: Math.max(120, Math.round(e.bounds.size.height)),
-            })
-          }
+          onLayout={(e) => {
+            const w = Math.round(e.bounds.size.width);
+            const h = Math.round(e.bounds.size.height);
+            if (w >= MIN_PANE_W && h >= MIN_PANE_H) {
+              boxSize.set({ width: w, height: h });
+            }
+          }}
           style={{
             flex: 1,
-            minWidth: 0,
-            minHeight: 0,
+            minWidth: paneMinCols(splitNode()) * MIN_PANE_W,
+            minHeight: paneMinRows(splitNode()) * MIN_PANE_H,
             flexDirection: splitNode().dir === "h" ? "row" : "column",
             backgroundColor: tokens().bg,
           }}
@@ -357,8 +394,8 @@ function PaneTreeView(props: { node: () => PaneLayoutNode }) {
           <View
             style={{
               flex: splitNode().ratio,
-              minWidth: splitNode().dir === "h" ? 180 : 0,
-              minHeight: splitNode().dir === "v" ? 120 : 0,
+              minWidth: firstMinW(),
+              minHeight: splitNode().dir === "v" ? firstMinH() : 0,
               overflow: "hidden",
             }}
           >
@@ -372,14 +409,15 @@ function PaneTreeView(props: { node: () => PaneLayoutNode }) {
             tooltip={t("Drag to resize panes · Double-click to equalize")}
             onStartDrag={(e) => {
               const s = splitNode();
+              const span = s.dir === "h" ? boxSize().width : boxSize().height;
+              if (span < MIN_PANE_W) return;
               startDrag({
                 kind: "split",
                 splitId: s.id,
                 dir: s.dir,
                 startPos: s.dir === "h" ? e.pagePosition.x : e.pagePosition.y,
                 startRatio: s.ratio,
-                containerSize:
-                  s.dir === "h" ? boxSize().width : boxSize().height,
+                containerSize: span,
               });
             }}
             onDoubleClick={() => resetSplitRatio(splitNode().id)}
@@ -388,8 +426,8 @@ function PaneTreeView(props: { node: () => PaneLayoutNode }) {
           <View
             style={{
               flex: 1 - splitNode().ratio,
-              minWidth: splitNode().dir === "h" ? 180 : 0,
-              minHeight: splitNode().dir === "v" ? 120 : 0,
+              minWidth: secondMinW(),
+              minHeight: splitNode().dir === "v" ? secondMinH() : 0,
               overflow: "hidden",
             }}
           >
@@ -442,53 +480,148 @@ function OwlCommanderApp() {
     }
   });
 
-  keymap.bind({
-    "mod+k": () => {
-      clearActiveTooltip();
-      commandPaletteOpen.update((v) => !v);
-    },
-    "mod+p": () => {
-      clearActiveTooltip();
-      commandPaletteOpen.update((v) => !v);
-    },
-    "mod+f": () => {
-      clearActiveTooltip();
-      toggleSearchPopup();
-    },
-    "/": () =>
-      updatePane(activePaneId(), (p) => ({ ...p, filterOpen: true })),
-    "mod+g": () =>
-      updatePane(activePaneId(), (p) => ({ ...p, filterOpen: !p.filterOpen })),
-    "mod+b": () => showSidebar.update((v) => !v),
-    "mod+t": () => addWorkspaceTab(),
-    "mod+l": () =>
-      updatePane(activePaneId(), (p) => ({ ...p, editingAddress: true })),
-    "mod+a": () => selectAllInActivePane(),
-    "mod+c": () => copyOrCutSelection("copy"),
-    "mod+x": () => copyOrCutSelection("cut"),
-    "mod+v": () => pasteToActivePane(),
-    "mod+z": () => undoEdit(),
-    "mod+y": () => redoEdit(),
-    "mod+shift+n": () => createFolderInline(),
-    "up": () => moveSelectionBy(-1),
-    "down": () => moveSelectionBy(1),
-    "left": () => treeHandleArrow("left"),
-    "right": () => treeHandleArrow("right"),
-    "backspace": () => goUp(activePaneId()),
-    "tab": () => cycleActivePane(),
-    "f2": () => startInlineRename(activePaneId()),
-    "f5": () => refreshPane(activePaneId()),
-    "delete": () => trashSelected(false),
-    "shift+delete": () => trashSelected(true),
-    "alt+left": () => goBack(activePaneId()),
-    "alt+right": () => goForward(activePaneId()),
-    "alt+up": () => goUp(activePaneId()),
-    "alt+f5": () => activeDialog.set({ kind: "packFiles" }),
-    "alt+f7": () => {
-      bottomDockTab.set("search");
-      showBottomDock.set(true);
-    },
-    "shift+/": () => keymapHelpOpen.update((v) => !v),
+  const runKeyAction = (actionId: string) => {
+    const profile = keymapProfile();
+    switch (actionId) {
+      case "palette":
+        clearActiveTooltip();
+        commandPaletteOpen.update((v) => !v);
+        break;
+      case "search-popup":
+        clearActiveTooltip();
+        toggleSearchPopup();
+        break;
+      case "find":
+        if (profile === "windows") {
+          clearActiveTooltip();
+          toggleSearchPopup();
+        } else {
+          updatePane(activePaneId(), (p) => ({ ...p, filterOpen: true }));
+        }
+        break;
+      case "toggle-filter":
+        updatePane(activePaneId(), (p) => ({ ...p, filterOpen: !p.filterOpen }));
+        break;
+      case "global-search":
+        bottomDockTab.set("search");
+        showBottomDock.set(true);
+        break;
+      case "address":
+        updatePane(activePaneId(), (p) => ({ ...p, editingAddress: true }));
+        break;
+      case "parent":
+        goUp(activePaneId());
+        break;
+      case "view-file":
+        if (quickLookOpen()) {
+          quickLookOpen.set(false);
+        } else if (!isBlockingFileActionOverlay() && activeSelectedEntry()) {
+          clearActiveTooltip();
+          quickLookOpen.set(true);
+        }
+        break;
+      case "edit-file":
+        if (!isBlockingFileActionOverlay()) openActiveFileInEditor();
+        break;
+      case "copy":
+        if (profile === "tc") transferSelectionToOppositePane("copy");
+        else copyOrCutSelection("copy");
+        break;
+      case "cut":
+        if (profile === "tc") transferSelectionToOppositePane("move");
+        else copyOrCutSelection("cut");
+        break;
+      case "paste":
+        pasteToActivePane();
+        break;
+      case "rename":
+        startInlineRename(activePaneId());
+        break;
+      case "recycle":
+        trashSelected(false);
+        break;
+      case "perm-delete":
+        trashSelected(true);
+        break;
+      case "new-folder":
+        createFolderInline();
+        break;
+      case "mark-next":
+        toggleMarkAndAdvance();
+        break;
+      case "swap-panes":
+        swapActivePanes();
+        break;
+      case "undo":
+        undoEdit();
+        break;
+      case "redo":
+        redoEdit();
+        break;
+      case "pack":
+        activeDialog.set({ kind: "packFiles" });
+        break;
+      case "hidden":
+        showHidden.update((v) => !v);
+        break;
+      case "sidebar":
+        showSidebar.update((v) => !v);
+        break;
+      case "new-tab":
+        addWorkspaceTab();
+        break;
+      case "cycle-pane":
+        cycleActivePane();
+        break;
+      case "select-all":
+        selectAllInActivePane();
+        break;
+      case "refresh":
+        refreshPane(activePaneId());
+        break;
+      case "shell":
+        activeDialog.set({ kind: "shellCommand" });
+        break;
+      case "keymap-help":
+        keymapHelpOpen.update((v) => !v);
+        break;
+      case "move-up":
+        moveSelectionBy(-1);
+        break;
+      case "move-down":
+        moveSelectionBy(1);
+        break;
+      case "tree-left":
+        treeHandleArrow("left");
+        break;
+      case "tree-right":
+        treeHandleArrow("right");
+        break;
+      case "go-back":
+        goBack(activePaneId());
+        break;
+      case "go-forward":
+        goForward(activePaneId());
+        break;
+    }
+  };
+
+  effect(() => {
+    const profile = keymapProfile();
+    const custom = customKeybindings();
+    const resolved = resolveActiveKeybindings(profile, custom);
+    const bindings: Record<string, () => void> = {};
+    for (const [stroke, actionId] of Object.entries(resolved)) {
+      bindings[stroke] = () => runKeyAction(actionId);
+    }
+    if (!bindings["mod+p"] && profile === "windows") {
+      bindings["mod+p"] = () => runKeyAction("palette");
+    }
+    if (!bindings["/"]) {
+      bindings["/"] = () => updatePane(activePaneId(), (p) => ({ ...p, filterOpen: true }));
+    }
+    const unbind = keymap.bind(bindings);
+    return unbind;
   });
 
   // Override pointer-focused controls on Windows (e.g., clicked file rows or buttons)
@@ -517,8 +650,24 @@ function OwlCommanderApp() {
     { when: "notEditing", overFocused: "pointer" },
   );
 
+  const requiredCenterWidth = computed(() =>
+    paneMode() === "single" ? MIN_PANE_W : paneMinCols(paneLayout()) * MIN_PANE_W,
+  );
+  const availWithoutPreview = computed(() => {
+    const leftW = showSidebar() ? clampSidebarWidth(sidebarWidth()) + 12 : 0;
+    return Math.max(MIN_PANE_W, windowViewport().width - leftW - DOCK_OUTER_PADDING * 2);
+  });
+  const effectiveShowPreview = computed(() => {
+    if (!showPreview()) return false;
+    if (paneMode() === "single") return true;
+    return availWithoutPreview() - (previewWidth() + 12) >= requiredCenterWidth();
+  });
+  const needsHorizontalPaneScroll = computed(
+    () => paneMode() !== "single" && availWithoutPreview() < requiredCenterWidth(),
+  );
+
   const leftProgress = usePanelSlide(showSidebar, 230, 200);
-  const rightProgress = usePanelSlide(showPreview, 230, 200);
+  const rightProgress = usePanelSlide(effectiveShowPreview, 230, 200);
   const bottomProgress = usePanelSlide(showBottomDock, 230, 200);
 
   return (
@@ -529,13 +678,15 @@ function OwlCommanderApp() {
         setWindowViewport(e.bounds.size.width, e.bounds.size.height)
       }
       onPressDown={() => clearActiveTooltip()}
+      onTouchCancel={() => cancelActiveDrag("pointerCancel")}
+      onTouchCancelCapture={() => cancelActiveDrag("pointerCancel")}
       onMouseMove={(e) => {
         const drag = activeDrag();
         if (drag) {
           if (drag.kind === "workspaceTab" && drag.source === "pan") {
             return;
           }
-          if (e.pressedButton !== "left") {
+          if (!windowFocused() || e.pressedButton !== "left") {
             endDrag();
           } else {
             updateDrag(e.pagePosition.x, e.pagePosition.y);
@@ -645,7 +796,24 @@ function OwlCommanderApp() {
           >
             <If
               when={paneMode() === "single"}
-              else={<PaneTreeView node={() => paneLayout()} />}
+              else={
+                <If
+                  when={needsHorizontalPaneScroll()}
+                  else={<PaneTreeView node={() => paneLayout()} />}
+                >
+                  <Scroll
+                    horizontal
+                    style={{ flex: 1, minWidth: 0, minHeight: 0 }}
+                    contentStyle={{
+                      minWidth: requiredCenterWidth(),
+                      height: "100%",
+                      flexDirection: "row",
+                    }}
+                  >
+                    <PaneTreeView node={() => paneLayout()} />
+                  </Scroll>
+                </If>
+              }
             >
               <FilePane paneId={() => activePaneId()} />
             </If>
@@ -695,7 +863,11 @@ function OwlCommanderApp() {
                       : [{ translateX: Math.round((1 - rightProgress()) * 14) }],
                 }}
               >
-                <PreviewPane />
+                <LazyGate
+                  when={() => rightProgress() > 0}
+                  load={() => import("./src/components/PreviewPane")}
+                  render={(m) => <m.PreviewPane />}
+                />
               </View>
             </View>
           </If>
@@ -745,7 +917,11 @@ function OwlCommanderApp() {
                     : [{ translateY: Math.round((1 - bottomProgress()) * 10) }],
               }}
             >
-              <BottomDock />
+              <LazyGate
+                when={() => bottomProgress() > 0}
+                load={() => import("./src/components/BottomDock")}
+                render={(m) => <m.BottomDock />}
+              />
             </View>
           </View>
         </If>
@@ -778,14 +954,46 @@ function OwlCommanderApp() {
       />
       </If>
 
-      <OwlCompanionOverlay />
-      <MultiSearchOverlay />
-      <CommandPaletteOverlay />
-      <SettingsDialogOverlay />
-      <QuickLookOverlay />
-      <KeymapHelpOverlay />
-      <NewItemOverlay />
-      <ToolDialogsLayer />
+      <LazyGate
+        when={() => showOwlCompanion() || owlMode() === "leaving"}
+        load={() => import("./src/components/Overlays")}
+        render={(m) => <m.OwlCompanionOverlay />}
+      />
+      <LazyGate
+        when={() => searchPopupOpen()}
+        load={() => import("./src/components/Overlays")}
+        render={(m) => <m.MultiSearchOverlay />}
+      />
+      <LazyGate
+        when={() => commandPaletteOpen()}
+        load={() => import("./src/components/Overlays")}
+        render={(m) => <m.CommandPaletteOverlay />}
+      />
+      <LazyGate
+        when={() => settingsOpen()}
+        load={() => import("./src/components/Overlays")}
+        render={(m) => <m.SettingsDialogOverlay />}
+      />
+      <LazyGate
+        when={() => quickLookOpen()}
+        load={() => import("./src/components/Overlays")}
+        render={(m) => <m.QuickLookOverlay />}
+      />
+      <LazyGate
+        when={() => keymapHelpOpen()}
+        load={() => import("./src/components/Overlays")}
+        render={(m) => <m.KeymapHelpOverlay />}
+      />
+      <LazyGate
+        when={() => newItemModal() !== null}
+        load={() => import("./src/components/Overlays")}
+        render={(m) => <m.NewItemOverlay />}
+      />
+      <LazyGate
+        when={() => activeDialog() !== null}
+        load={() => import("./src/components/ToolDialogs")}
+        render={(m) => <m.ToolDialogsLayer />}
+      />
       <CursorTooltipOverlay />
       <FileDragGhostOverlay />
       <ToastLayer />
@@ -817,7 +1025,8 @@ function Root() {
       closable
       backdrop="none"
       shadow
-      onModeChange={(e) => windowMaximized.set(e.mode === "maximized")}
+      onFocusChange={(e) => handleWindowFocusChange(e.focused)}
+      onModeChange={(e) => handleWindowModeChange(e.mode, e.minimized)}
     >
       <OwlCommanderApp />
     </Window>

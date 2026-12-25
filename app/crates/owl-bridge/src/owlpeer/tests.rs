@@ -1302,10 +1302,14 @@ fn failed_connect_names_every_candidate_and_relay_in_order() {
         "relay ws://127.0.0.1:3: unreachable from this network: TCP connect to 127.0.0.1:3",
         "relay ws://127.0.0.1:4/relay: unreachable from this network: TCP connect to 127.0.0.1:4",
     ];
+    let timeout_prefix = format!(
+        "timed out after {:.1} s",
+        client::DIRECT_TIMEOUT.as_secs_f32()
+    );
     for direct in ["127.0.0.1:1: ", "127.0.0.1:2: "] {
         let tail = &err[err.find(direct).unwrap() + direct.len()..];
         assert!(
-            tail.starts_with("connection refused") || tail.starts_with("timed out after 1.2 s"),
+            tail.starts_with("connection refused") || tail.starts_with(&timeout_prefix),
             "{err}"
         );
     }
@@ -2062,9 +2066,492 @@ fn pc_to_pc_pair_auto_reverse_registers_when_both_hosts_run() {
     assert!(!a_on_b["name"].as_str().unwrap_or("").is_empty());
 
     // PC B can immediately browse PC A without a second offer.
-    let a_entries = pc_b.list(&a_hid, "/").unwrap();
+    let a_entries = pc_b.list(a_hid, "/").unwrap();
     assert!(a_entries.iter().any(|it| it.name == "from-a.txt"));
 
     pc_a.host_stop();
     pc_b.host_stop();
+}
+
+// ===========================================================================
+// Wave C1: OwlPeer v2 + Self-Hosted Zero-Knowledge Blind Relay (`owl-relayd`)
+// ===========================================================================
+
+use std::time::Instant;
+
+fn temp_dir(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join("owlpeer-v2-tests").join(format!(
+        "{}-{name}-{}",
+        std::process::id(),
+        now_nanos()
+    ));
+    fs::create_dir_all(&p).unwrap();
+    p
+}
+
+fn start_real_relayd(
+    secret: &str,
+    wire_tap: Option<Arc<owl_relayd::WireTap>>,
+) -> (String, owl_relayd::RelayHandle, tokio::runtime::Runtime) {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let handle = rt
+        .block_on(owl_relayd::spawn_relay_server(owl_relayd::RelayConfig {
+            listen: "127.0.0.1:0".into(),
+            udp_stun: Some("127.0.0.1:0".into()),
+            secret: Some(secret.into()),
+            wire_tap,
+            ..Default::default()
+        }))
+        .unwrap();
+    let url = handle.ws_url();
+    (url, handle, rt)
+}
+
+#[test]
+fn owlpeer_v2_zero_knowledge_wire_capture_over_owl_relayd() {
+    let secret = "owl-relayd-zk-audit-secret-2026";
+    let tap = owl_relayd::WireTap::new();
+    let (relay_url, _relay, _rt) = start_real_relayd(secret, Some(Arc::clone(&tap)));
+
+    let host_share = temp_dir("v2-zk-share");
+    fs::create_dir_all(host_share.join("保密目录")).unwrap();
+    let host_node = PeerNode::open(&temp_dir("v2-zk-host")).unwrap();
+    let client_node = PeerNode::open(&temp_dir("v2-zk-client")).unwrap();
+    host_node.set_relay_token(&relay_url, Some(secret)).unwrap();
+    client_node
+        .set_relay_token(&relay_url, Some(secret))
+        .unwrap();
+    client_node.set_relay_only(true);
+
+    host_node
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![relay_url.clone()],
+            share_root: Some(host_share.clone()),
+            advertise: Some(vec![]),
+            loopback_only: true,
+        })
+        .unwrap();
+    wait_status(&host_node, "owl-relayd online", |st| {
+        st["relayState"] == "online"
+    });
+
+    let offer = host_node.host_offer(Some("SecretVaultHost")).unwrap();
+    let pair_code = offer.short_code.clone();
+    let pair_token = offer.token.clone();
+    let offer_uri = offer.to_uri();
+
+    let paired = client_node.pair(&offer_uri).unwrap();
+    assert_eq!(paired["status"], "relay");
+
+    // Upload a sensitive CJK filename + secret payload through blind owl-relayd
+    let src_dir = temp_dir("v2-zk-src");
+    let local_src = src_dir.join("机密报表_2026.xlsx");
+    let mut payload = vec![0xA5u8; 320 * 1024];
+    let marker = b"CONFIDENTIAL_QUARTERLY_LEDGER_99887766";
+    payload[1024..1024 + marker.len()].copy_from_slice(marker);
+    fs::write(&local_src, &payload).unwrap();
+
+    let remote_rel = "/保密目录/机密报表_2026.xlsx";
+    let uploaded = client_node
+        .upload(&offer.host_id, &local_src, remote_rel, None)
+        .unwrap();
+    assert_eq!(uploaded, payload.len() as u64);
+
+    // Arrival auto-decrypted and matches byte-for-byte on host disk
+    let arrived = host_share.join("保密目录").join("机密报表_2026.xlsx");
+    assert_eq!(fs::read(&arrived).unwrap(), payload);
+
+    // Download back through owl-relayd and verify byte-for-byte SHA-256
+    let dl_dest = src_dir.join("downloaded_报表.xlsx");
+    let downloaded = client_node
+        .download(&offer.host_id, remote_rel, &dl_dest, None, true)
+        .unwrap();
+    assert_eq!(downloaded, payload.len() as u64);
+    assert_eq!(fs::read(&dl_dest).unwrap(), payload);
+
+    // ADVERSARIAL ZERO-KNOWLEDGE WIRE CAPTURE AUDIT:
+    let snap = tap.snapshot();
+    assert!(
+        snap.http_requests
+            .iter()
+            .any(|r| r.contains("/v2/ws?role=host&room=")),
+        "host must use blind v2 room URL: {:?}",
+        snap.http_requests
+    );
+    assert!(
+        snap.http_requests
+            .iter()
+            .any(|r| r.contains("/v2/ws?role=client&room=")),
+        "client must use blind v2 room URL: {:?}",
+        snap.http_requests
+    );
+    assert!(
+        snap.total_binary_bytes > payload.len() as u64,
+        "encrypted binary traffic must have traversed owl-relayd"
+    );
+
+    // Zero plaintext metadata, keys, pairing secrets, filenames, or file content anywhere on wire!
+    let forbidden: Vec<(&str, Vec<u8>)> = vec![
+        ("host_id", offer.host_id.as_bytes().to_vec()),
+        (
+            "host_pub_b64",
+            host_node.identity().public_b64().into_bytes(),
+        ),
+        (
+            "client_pub_b64",
+            client_node.identity().public_b64().into_bytes(),
+        ),
+        ("pair_token", pair_token.into_bytes()),
+        ("pair_code", pair_code.into_bytes()),
+        ("cjk_dir", "保密目录".as_bytes().to_vec()),
+        ("cjk_filename", "机密报表_2026.xlsx".as_bytes().to_vec()),
+        ("cjk_stem", "机密报表".as_bytes().to_vec()),
+        ("xlsx_ext", b".xlsx".to_vec()),
+        ("payload_marker", marker.to_vec()),
+        ("v1_json_cpub", b"\"cpub\"".to_vec()),
+        ("v1_json_shello", b"\"shello\"".to_vec()),
+    ];
+    for (label, needle) in forbidden {
+        assert!(
+            !tap.contains_bytes(&needle),
+            "ZERO-KNOWLEDGE VIOLATION: relay wiretap saw plaintext {label}!"
+        );
+    }
+
+    host_node.host_stop();
+}
+
+#[test]
+fn owlpeer_v2_aead_rejects_one_bit_tamper_on_manifest_and_chunk() {
+    let master = [0x33u8; 32];
+    let nonce = [0x77u8; 16];
+    let tid = [0x11u8; 16];
+    for cipher in [
+        v2_transfer::TransferCipher::Aes256Gcm,
+        v2_transfer::TransferCipher::ChaCha20Poly1305,
+    ] {
+        let aead = v2_transfer::FileAead::derive(&master, &nonce, tid, cipher, true).unwrap();
+        let manifest = v2_transfer::EncryptedManifest {
+            file_name: "secret.docx".into(),
+            rel_path: "/secret.docx".into(),
+            file_size: 4096,
+            chunk_size: v2_transfer::CHUNK_V2 as u32,
+            total_chunks: 1,
+            mtime: 1_765_000_000,
+            permissions: 0o644,
+            expected_sha256: "00".repeat(32),
+            cipher,
+        };
+        let sealed_m = aead.seal_manifest(1, &manifest).unwrap();
+        // 4 KiB padding envelope: 17B header + 4096B padded plaintext + 16B AEAD tag
+        assert_eq!(sealed_m.len(), 17 + 4096 + 16);
+        assert_eq!(aead.open_manifest(&sealed_m).unwrap().1, manifest);
+
+        // 1-bit flip in manifest ciphertext -> 100% AEAD rejection
+        let mut bad_m = sealed_m.clone();
+        bad_m[40] ^= 0x01;
+        assert!(aead.open_manifest(&bad_m).is_err());
+
+        // 1-bit flip in manifest auth tag -> 100% AEAD rejection
+        let mut bad_m_tag = sealed_m.clone();
+        let last = bad_m_tag.len() - 1;
+        bad_m_tag[last] ^= 0x80;
+        assert!(aead.open_manifest(&bad_m_tag).is_err());
+
+        // 1-bit flip in chunk payload, tag, and chunk_idx AAD -> 100% AEAD rejection
+        let chunk_plain = vec![0x5Au8; 64 * 1024];
+        let sealed_c = aead.seal_chunk(1, 0, true, &chunk_plain).unwrap();
+        assert_eq!(aead.open_chunk(&sealed_c).unwrap().3, chunk_plain);
+
+        let mut bad_c = sealed_c.clone();
+        bad_c[200] ^= 0x01;
+        assert!(aead.open_chunk(&bad_c).is_err());
+
+        let mut bad_c_aad = sealed_c.clone();
+        bad_c_aad[12] ^= 0x01; // flip chunk_idx AAD bit
+        assert!(aead.open_chunk(&bad_c_aad).is_err());
+    }
+
+    // End-to-end tampered chunk injection on live host leaves destination untouched
+    let share = temp_dir("v2-tamper-share");
+    let host_node = PeerNode::open(&temp_dir("v2-tamper-host")).unwrap();
+    let cli_node = PeerNode::open(&temp_dir("v2-tamper-cli")).unwrap();
+    host_node
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![],
+            share_root: Some(share.clone()),
+            advertise: Some(vec!["127.0.0.1:0".into()]),
+            loopback_only: true,
+        })
+        .unwrap();
+    let offer = host_node.host_offer(None).unwrap();
+    cli_node.pair(&offer.to_uri()).unwrap();
+    let sess = cli_node.session(&offer.host_id).unwrap();
+
+    let tid = [0x44u8; 16];
+    let tid_hex = host::hex(&tid);
+    let nonce = [0x55u8; 16];
+    let aead = v2_transfer::FileAead::derive(
+        &sess.session_master,
+        &nonce,
+        tid,
+        v2_transfer::TransferCipher::Aes256Gcm,
+        true,
+    )
+    .unwrap();
+    let manifest = v2_transfer::EncryptedManifest {
+        file_name: "clean.bin".into(),
+        rel_path: "/clean.bin".into(),
+        file_size: 16,
+        chunk_size: v2_transfer::CHUNK_V2 as u32,
+        total_chunks: 1,
+        mtime: 0,
+        permissions: 0o644,
+        expected_sha256: "aa".repeat(32),
+        cipher: v2_transfer::TransferCipher::Aes256Gcm,
+    };
+    let sealed_m = aead.seal_manifest(1, &manifest).unwrap();
+    cli_node
+        .rt
+        .block_on(sess.call(
+            json!({
+                "op": "v2_put_begin",
+                "transferId": tid_hex,
+                "nonce": b64(&nonce),
+                "cipher": "aes-256-gcm",
+                "streamId": 1,
+            }),
+            &sealed_m,
+        ))
+        .unwrap();
+    let mut bad_chunk = aead.seal_chunk(1, 0, true, b"0123456789abcdef").unwrap();
+    bad_chunk[20] ^= 0x01;
+    let chunk_res = cli_node.rt.block_on(sess.call(
+        json!({ "op": "v2_put_chunk", "transferId": tid_hex }),
+        &bad_chunk,
+    ));
+    assert!(chunk_res.is_err(), "tampered chunk must fail AEAD on host");
+    assert!(
+        !share.join("clean.bin").exists(),
+        "corrupted destination file must never be finalized"
+    );
+    host_node.host_stop();
+}
+
+#[test]
+fn owlpeer_v2_auto_fallback_from_blocked_p2p_to_owl_relayd_under_2s() {
+    let secret = "fallback-secret-999";
+    let (relay_url, _relay, _rt) = start_real_relayd(secret, None);
+
+    let host_share = temp_dir("v2-fb-share");
+    let host_node = PeerNode::open(&temp_dir("v2-fb-host")).unwrap();
+    let cli_node = PeerNode::open(&temp_dir("v2-fb-cli")).unwrap();
+    host_node.set_relay_token(&relay_url, Some(secret)).unwrap();
+    cli_node.set_relay_token(&relay_url, Some(secret)).unwrap();
+
+    // Advertise a blocked/unreachable direct port alongside real owl-relayd
+    host_node
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![relay_url.clone()],
+            share_root: Some(host_share.clone()),
+            advertise: Some(vec!["127.0.0.1:1".into()]),
+            loopback_only: true,
+        })
+        .unwrap();
+    wait_status(&host_node, "relay online", |st| {
+        st["relayState"] == "online"
+    });
+
+    let offer_uri = host_node.host_offer(None).unwrap().to_uri();
+    let t0 = Instant::now();
+    let paired = cli_node.pair(&offer_uri).unwrap();
+    let elapsed = t0.elapsed();
+    assert_eq!(paired["status"], "relay");
+    assert!(
+        elapsed <= Duration::from_millis(2000),
+        "P2P blocked -> owl-relayd fallback took {:?}, expected <= 2.0s",
+        elapsed
+    );
+
+    // Also verify STUN reflexive discovery endpoint on owl-relayd
+    let stun = cli_node
+        .rt
+        .block_on(client::discover_stun_endpoint(&relay_url, Some(secret)));
+    assert!(
+        stun.as_deref().is_some_and(|s| s.starts_with("127.0.0.1:")),
+        "expected reflexive STUN address, got {stun:?}"
+    );
+    host_node.host_stop();
+}
+
+#[test]
+fn owlpeer_v2_disconnect_at_50_percent_and_resume_remaining_chunks() {
+    let secret = "resume-secret-42";
+    let (relay_url, _relay, _rt) = start_real_relayd(secret, None);
+
+    let host_share = temp_dir("v2-res-share");
+    let host_node = PeerNode::open(&temp_dir("v2-res-host")).unwrap();
+    let cli_node = PeerNode::open(&temp_dir("v2-res-cli")).unwrap();
+    host_node.set_relay_token(&relay_url, Some(secret)).unwrap();
+    cli_node.set_relay_token(&relay_url, Some(secret)).unwrap();
+    cli_node.set_relay_only(true);
+
+    host_node
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![relay_url.clone()],
+            share_root: Some(host_share.clone()),
+            advertise: Some(vec![]),
+            loopback_only: true,
+        })
+        .unwrap();
+    wait_status(&host_node, "relay online", |st| {
+        st["relayState"] == "online"
+    });
+    let offer = host_node.host_offer(None).unwrap();
+    cli_node.pair(&offer.to_uri()).unwrap();
+
+    // 4.5 MiB payload -> 5 chunks (1 MiB each)
+    let src_dir = temp_dir("v2-res-src");
+    let src_file = src_dir.join("large_archive.bin");
+    let total_len = 4 * 1024 * 1024 + 512 * 1024;
+    let payload: Vec<u8> = (0..total_len)
+        .map(|i| ((i * 31 + 17) & 0xFF) as u8)
+        .collect();
+    fs::write(&src_file, &payload).unwrap();
+
+    // Phase 1: Interrupt after 2 of 5 chunks (~44%) and hard-disconnect session!
+    let first_attempt = cli_node.upload_v2(
+        &offer.host_id,
+        &src_file,
+        "/large_archive.bin",
+        v2_transfer::TransferCipher::ChaCha20Poly1305,
+        None,
+        Some(2),
+    );
+    assert!(first_attempt.is_err());
+    cli_node.disconnect(&offer.host_id);
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(
+        !host_share.join("large_archive.bin").exists(),
+        "incomplete upload must not be finalized"
+    );
+    assert!(
+        host_share.join(".owlpeer-staging").exists(),
+        "staging files must survive disconnect for 24h resume"
+    );
+
+    // Phase 2: Reconnect and resume — ONLY the remaining 3 chunks must be transmitted!
+    let (sz, chunks_sent) = cli_node
+        .upload_v2(
+            &offer.host_id,
+            &src_file,
+            "/large_archive.bin",
+            v2_transfer::TransferCipher::ChaCha20Poly1305,
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(sz, total_len as u64);
+    assert_eq!(
+        chunks_sent, 3,
+        "breakpoint resume must skip 2 completed chunks and send only 3 remaining"
+    );
+    assert_eq!(
+        v2_transfer::sha256_file(&host_share.join("large_archive.bin")).unwrap(),
+        v2_transfer::sha256_file(&src_file).unwrap()
+    );
+    assert!(
+        !host_share.join(".owlpeer-staging").exists(),
+        "empty staging dir cleaned up after commit"
+    );
+    host_node.host_stop();
+}
+
+#[test]
+fn owlpeer_v2_handle_pooling_one_open_per_file_and_throughput() {
+    let secret = "bench-secret-777";
+    let (relay_url, _relay, _rt) = start_real_relayd(secret, None);
+
+    let host_share = temp_dir("v2-perf-share");
+    let host_node = PeerNode::open(&temp_dir("v2-perf-host")).unwrap();
+    let cli_node = PeerNode::open(&temp_dir("v2-perf-cli")).unwrap();
+    host_node.set_relay_token(&relay_url, Some(secret)).unwrap();
+    cli_node.set_relay_token(&relay_url, Some(secret)).unwrap();
+
+    host_node
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![relay_url.clone()],
+            share_root: Some(host_share.clone()),
+            advertise: Some(vec!["127.0.0.1:0".into()]),
+            loopback_only: true,
+        })
+        .unwrap();
+    wait_status(&host_node, "relay online", |st| {
+        st["relayState"] == "online"
+    });
+    let offer = host_node.host_offer(None).unwrap();
+    cli_node.pair(&offer.to_uri()).unwrap();
+
+    // 16 MiB file (16 chunks of 1 MiB)
+    let total_bytes = 16 * 1024 * 1024usize;
+    let data: Vec<u8> = (0..total_bytes).map(|i| ((i * 13) & 0xFF) as u8).collect();
+    fs::write(host_share.join("perf16m.bin"), &data).unwrap();
+    let dl_dir = temp_dir("v2-perf-dl");
+
+    // 1. Direct TCP download: measure open handle count (must be exactly 1!) and throughput
+    let opens_before = v2_transfer::pool_file_open_count();
+    let t_dir = Instant::now();
+    cli_node
+        .download(
+            &offer.host_id,
+            "/perf16m.bin",
+            &dl_dir.join("direct.bin"),
+            None,
+            true,
+        )
+        .unwrap();
+    let direct_ms = t_dir.elapsed().as_secs_f64() * 1000.0;
+    let opens_after = v2_transfer::pool_file_open_count();
+    assert_eq!(
+        opens_after - opens_before,
+        1,
+        "16-chunk download must open host file handle exactly ONCE"
+    );
+
+    // 2. Forced self-hosted owl-relayd E2EE download
+    cli_node.disconnect(&offer.host_id);
+    cli_node.set_relay_only(true);
+    let t_rel = Instant::now();
+    cli_node
+        .download(
+            &offer.host_id,
+            "/perf16m.bin",
+            &dl_dir.join("relay.bin"),
+            None,
+            true,
+        )
+        .unwrap();
+    let relay_ms = t_rel.elapsed().as_secs_f64() * 1000.0;
+
+    let direct_mbps = 16.0 / (direct_ms / 1000.0);
+    let relay_mbps = 16.0 / (relay_ms / 1000.0);
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    println!(
+        "OwlPeer v2 16MiB E2EE ({profile}) | Direct: {:.1} MB/s ({:.1} ms, 1 file open) | owl-relayd: {:.1} MB/s ({:.1} ms)",
+        direct_mbps, direct_ms, relay_mbps, relay_ms
+    );
+    host_node.host_stop();
 }

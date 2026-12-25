@@ -1,4 +1,5 @@
 import { cleanup, effect, Image, keymap, List, Overlay, PanResponder, Scroll, signal, Text, View, windowSize } from "nsh";
+import { BackHandler } from "nsh/mobile";
 import { measureView } from "../measureView";
 import type { InputRef, JSX, ViewRef } from "nsh";
 import {
@@ -12,7 +13,8 @@ import {
 import { backend } from "../backend";
 import { scheduleSelection, SETTLE_BLUR_MS } from "../inputSelection";
 import { EntryIcon, ShellIcon, SvgIcon } from "../icons";
-import { PaneModeMenu, SystemPane } from "./SystemPanes";
+import { LazyGate } from "../lazy";
+import { PaneModeMenu } from "./PaneModeMenu";
 import { t, tf } from "../lang";
 import {
   detectProvider,
@@ -22,7 +24,7 @@ import {
   remoteSchemeLabel,
   upPath,
   type FsEntry,
-} from "../mockFs";
+} from "../fsTypes";
 import {
   activeDialog,
   activeDrag,
@@ -419,6 +421,11 @@ function InlineRenameInput(props: { testID: string; centered?: boolean }) {
     },
     { when: "always", overFocused: true },
   );
+  BackHandler.on("press", () => {
+    if (!inlineRename()) return false;
+    cancelInlineRename();
+    return true;
+  });
   // Files: the stem (Explorer's rule); folders: the whole name.
   const nameRange = (): [number, number] | null => {
     const cur = inlineRename();
@@ -1197,7 +1204,13 @@ export function FilePane(props: { paneId: () => string }) {
   return (
     <If
       when={paneViewMode(props.paneId()) === "files"}
-      else={<SystemPane paneId={props.paneId} />}
+      else={
+        <LazyGate
+          when={() => paneViewMode(props.paneId()) !== "files"}
+          load={() => import("./SystemPanes")}
+          render={(mod) => <mod.SystemPane paneId={props.paneId} />}
+        />
+      }
     >
       <FilesPaneBody paneId={props.paneId} />
     </If>
@@ -2468,6 +2481,27 @@ function FilesPaneBody(props: { paneId: () => string }) {
                     </Text>
                   </MenuItem>
                   <MenuItem
+                    checked={pane().viewMode === "list"}
+                    onSelect={() =>
+                      updatePane(props.paneId(), (p) => ({ ...p, viewMode: "list" }))
+                    }
+                    hoverStyle={{ backgroundColor: tokens().hover }}
+                    style={ctxItemStyle()}
+                  >
+                    <SvgIcon
+                      name={pane().viewMode === "list" ? "check" : "list"}
+                      size={14}
+                      color={
+                        pane().viewMode === "list"
+                          ? tokens().accent
+                          : tokens().iconFg
+                      }
+                    />
+                    <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>
+                      {t("Compact List")}
+                    </Text>
+                  </MenuItem>
+                  <MenuItem
                     checked={pane().viewMode === "grid"}
                     onSelect={() =>
                       updatePane(props.paneId(), (p) => ({ ...p, viewMode: "grid" }))
@@ -3490,19 +3524,22 @@ function FilesPaneBody(props: { paneId: () => string }) {
                     <If
                       when={pane().viewMode === "tree"}
                       else={
-                        // One list per directory: a fresh scroller opens each listing
-                        // at its top instead of inheriting the last one's offset,
-                        // which a shorter listing showed as two rows over blank space.
-                        <Each of={[listMountKey()]} key={(k) => k}>
-                          {() => (
-                        <List
-                          each={entries()}
-                          keyExtractor={(entry) => entryRowKey(path(), entry)}
-                          ref={(r) => { scrollerRef = r; }}
-                          estimatedItemSize={rowH()}
-                          onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
-                          onWheel={() => clearActiveTooltip(280)}
-                          style={{ flex: 1, minHeight: 0 }}
+                        <If
+                          when={pane().viewMode === "list"}
+                          else={
+                            // One list per directory: a fresh scroller opens each listing
+                            // at its top instead of inheriting the last one's offset,
+                            // which a shorter listing showed as two rows over blank space.
+                            <Each of={[listMountKey()]} key={(k) => k}>
+                              {() => (
+                            <List
+                              each={entries()}
+                              keyExtractor={(entry) => entryRowKey(path(), entry)}
+                              ref={(r) => { scrollerRef = r; }}
+                              estimatedItemSize={rowH()}
+                              onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
+                              onWheel={() => clearActiveTooltip(280)}
+                              style={{ flex: 1, minHeight: 0 }}
                           contentStyle={{ padding: 0, gap: 0 }}
                           footer={<View style={{ height: MARQUEE_STRIP_PX }} />}
                         >
@@ -4009,6 +4046,125 @@ function FilesPaneBody(props: { paneId: () => string }) {
                         </List>
                           )}
                         </Each>
+                          }
+                        >
+                          <Scroll
+                            testID={`compact-list-${props.paneId()}`}
+                            onScroll={() => clearActiveTooltip(280)}
+                            onWheel={() => clearActiveTooltip(280)}
+                            style={{ flex: 1, minHeight: 0 }}
+                            contentStyle={{
+                              flexDirection: "row",
+                              flexWrap: "wrap",
+                              alignContent: "flex-start",
+                              padding: 6,
+                              gap: 4,
+                            }}
+                          >
+                            <Each
+                              of={entries()}
+                              key={(entry) => entryRowKey(path(), entry)}
+                            >
+                              {(entryAccessor) => {
+                                const selected = () =>
+                                  pane().selectedNames.includes(entryAccessor().name);
+                                const activeSel = () => selected() && isActive();
+                                const entryPath = () =>
+                                  entryFullPath(path(), entryAccessor());
+                                return (
+                                  <EntryRowContextMenu
+                                    paneId={props.paneId}
+                                    entry={entryAccessor}
+                                  >
+                                    <View
+                                      testID={`compact-item-${props.paneId()}-${entryAccessor().name}`}
+                                      onMouseUp={(e) => {
+                                        if (e.button === "right") {
+                                          highlightEntryForContextMenu(
+                                            props.paneId(),
+                                            entryAccessor(),
+                                          );
+                                        }
+                                      }}
+                                      onPress={(e) => {
+                                        if (e.clickCount >= 2 || paneClickMode() === "open") {
+                                          openEntry(props.paneId(), entryAccessor());
+                                        } else {
+                                          selectEntry(props.paneId(), entryAccessor().name, {
+                                            ctrl: e.modifiers.control,
+                                            shift: e.modifiers.shift,
+                                          });
+                                        }
+                                      }}
+                                      hoverStyle={{
+                                        backgroundColor: selected()
+                                          ? activeSel()
+                                            ? tokens().sel
+                                            : tokens().selInactive
+                                          : tokens().hover,
+                                      }}
+                                      style={{
+                                        width: 212,
+                                        height: rowH(),
+                                        flexDirection: "row",
+                                        alignItems: "center",
+                                        gap: 6,
+                                        paddingLeft: 8,
+                                        paddingRight: 8,
+                                        borderRadius: uiRadius(4),
+                                        backgroundColor: selected()
+                                          ? activeSel()
+                                            ? tokens().sel
+                                            : tokens().selInactive
+                                          : "transparent",
+                                        borderWidth: 1,
+                                        borderColor: activeSel()
+                                          ? tokens().accent
+                                          : "transparent",
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      <If when={showFileIcons()}>
+                                        <EntryIcon
+                                          kind={entryAccessor().kind}
+                                          extCategory={entryAccessor().extCategory}
+                                          tag={entryAccessor().tag}
+                                          fullPath={entryPath()}
+                                          size={15}
+                                          tokens={tokens()}
+                                        />
+                                      </If>
+                                      <Text
+                                        style={{
+                                          flex: 1,
+                                          numberOfLines: 1,
+                                          color: tokens().text,
+                                          fontFamily: activeSansFont(),
+                                          fontSize: uiFs(12),
+                                          fontWeight: entryAccessor().kind === "folder" ? 600 : 400,
+                                        }}
+                                      >
+                                        {entryAccessor().name}
+                                      </Text>
+                                      <Text
+                                        style={{
+                                          color: tokens().muted,
+                                          fontFamily: activeMonoFont(),
+                                          fontSize: 10,
+                                          flexShrink: 0,
+                                        }}
+                                      >
+                                        {entryAccessor().kind === "folder"
+                                          ? "DIR"
+                                          : entryAccessor().sizeLabel}
+                                      </Text>
+                                    </View>
+                                  </EntryRowContextMenu>
+                                );
+                              }}
+                            </Each>
+                          </Scroll>
+                        </If>
                       }
                     >
                       {/* File Tree View Mode (Recursive DFS up to MAX_DEPTH = 6, Chevron + Double-Click Expand/Collapse) */}
@@ -4728,6 +4884,15 @@ function FilesPaneBody(props: { paneId: () => string }) {
         >
           <SvgIcon name="list" size={15} color={tokens().iconFg} />
           <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("View: Details")}</Text>
+        </MenuItem>
+        <MenuItem
+          checked={pane().viewMode === "list"}
+          onSelect={() => updatePane(props.paneId(), (p) => ({ ...p, viewMode: "list" }))}
+          hoverStyle={{ backgroundColor: tokens().hover }}
+          style={ctxItemStyle()}
+        >
+          <SvgIcon name="list" size={15} color={tokens().iconFg} />
+          <Text style={{ flex: 1, color: tokens().text, fontSize: 12 }}>{t("View: Compact List")}</Text>
         </MenuItem>
         <MenuItem
           checked={pane().viewMode === "grid"}

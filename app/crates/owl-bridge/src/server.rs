@@ -9,7 +9,6 @@ use crate::protocol::{
 };
 use crate::remote::{RemoteScheme, RemoteTarget};
 use crate::sysmon::{self, SysMonitor};
-use crate::tailcat::TailcatManager;
 use crate::{
     app_update, archive, fs_provider, owlpeer, preview, recycle, remote, shell_win, storage, tools,
     win_icon,
@@ -82,7 +81,6 @@ pub struct Bridge {
     elevation: Arc<ElevationBroker>,
     /// Last whole-volume `$MFT` snapshot for instant drill-down.
     mft_cache: MftCache,
-    tailcat: TailcatManager,
     shutdown: Arc<AtomicBool>,
     drive_monitor: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -98,6 +96,8 @@ impl Bridge {
             Arc::new(WindowsShellExecutor::start().context("Start WindowsShellExecutor STA")?);
         let dispatcher = Arc::new(BridgeDispatcher::new(Arc::clone(&shell)));
         let index_sink = Arc::clone(&sink);
+        let win_sink = Arc::clone(&sink);
+        crate::startup_window::set_event_sink(Arc::new(move |ev, data| win_sink.emit(ev, data)));
         let search_index = SearchIndexService::new(
             search_index_dir(),
             Arc::new(move |ev, data| index_sink.emit(ev, data)),
@@ -115,7 +115,6 @@ impl Bridge {
             sysmon: SysMonitor::new(),
             elevation,
             mft_cache: Mutex::new(None),
-            tailcat: TailcatManager::new(),
             shutdown: Arc::new(AtomicBool::new(false)),
             drive_monitor: Mutex::new(None),
         });
@@ -154,6 +153,33 @@ impl Bridge {
         response_to_line(&self.respond(req))
     }
 
+    /// True when `req` is guaranteed to finish in microseconds purely in memory
+    /// (never triggering disk walk, content I/O, or cold index loading).
+    pub fn is_fast_path_request(&self, req: &RpcRequest) -> bool {
+        match req.method.as_str() {
+            "bridge.ping" => true,
+            "search.run" => {
+                let p = &req.params;
+                let search_content = p
+                    .get("searchContent")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let use_index = p.get("useIndex").and_then(|v| v.as_bool()).unwrap_or(true);
+                if search_content || !use_index {
+                    return false;
+                }
+                let mut roots = str_vec(p, "roots");
+                if roots.is_empty()
+                    && let Some(single) = str_opt(p, "root")
+                {
+                    roots.push(single);
+                }
+                self.search_index.has_hot_v3_coverage(&roots)
+            }
+            _ => false,
+        }
+    }
+
     /// Stop background threads owned by the bridge (idempotent).
     pub fn shutdown(&self) {
         self.shutdown.store(true, Ordering::Relaxed);
@@ -161,8 +187,6 @@ impl Bridge {
         self.watcher.stop_all();
         // Cancel and join background index builds / warm-ups (ADR 0061).
         self.search_index.shutdown();
-        // Kill tailcat share/forward children (ADR 0063).
-        self.tailcat.shutdown();
         let handle = self
             .drive_monitor
             .lock()
@@ -277,10 +301,10 @@ fn respond_guarded(id: u64, f: impl FnOnce() -> Result<Value>) -> RpcResponse {
             ok: false,
             result: None,
             // `tc…` peer addresses are bearer credentials (ADR 0063).
-            error: Some(crate::tailcat::redact(&format!("{e:#}"))),
+            error: Some(crate::crash_log::redact(&format!("{e:#}"))),
         },
         Err(payload) => {
-            let msg = crate::tailcat::redact(&panic_message(payload.as_ref()));
+            let msg = crate::crash_log::redact(&panic_message(payload.as_ref()));
             log::error!("owl-bridge: request {id} panicked: {msg}");
             crate::crash_log::record_caught_panic(&format!("rpc-{id}"), &msg);
             RpcResponse {
@@ -1016,48 +1040,7 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
                 .collect::<Vec<_>>()
         )),
 
-        // --- tailcat peer transfer (ADR 0054 / 0063) ---
-        // `dir` (optional): also whether that folder has a saved stable key.
-        "tailcat.status" => Ok(state.tailcat.status_for(str_opt(p, "dir").as_deref())),
-        "tailcat.sessions" => Ok(state.tailcat.sessions()),
-        // Read-only unless `readWrite: true`; `allow`: client nodekeys
-        // (empty = anyone holding the address); `region`: relay region code
-        // for a new key (nyc|sfo|fra|tok, "auto"/absent = tailcat's pick).
-        // A root containing the app's key folder is refused.
-        "tailcat.share_start" => {
-            let dir = str_param(p, "dir")?;
-            let rw = p.get("readWrite").and_then(Value::as_bool).unwrap_or(false);
-            let stable = p.get("stable").and_then(Value::as_bool).unwrap_or(false);
-            let region = str_opt(p, "region").unwrap_or_default();
-            state
-                .tailcat
-                .share_start(&dir, rw, stable, &str_vec(p, "allow"), &region)
-        }
-        // Preflight: `{blocked, keyFiles, truncated}` (key-like files the
-        // share would expose).
-        "tailcat.share_check" => state.tailcat.share_check(&str_param(p, "dir")?),
-        // Forget that folder's saved key: its next stable share gets a new
-        // address and the old one is dead for good.
-        "tailcat.share_new_address" => state.tailcat.share_new_address(&str_param(p, "dir")?),
-        // This PC's tailcat client key (created on first use), for a
-        // sharer's allow-list. Public key only.
-        "tailcat.client_key" => {
-            let (_, public) = state.tailcat.client_key()?;
-            Ok(json!({ "publicKey": public }))
-        }
-        "tailcat.share_stop" => {
-            let id = p.get("id").and_then(Value::as_u64).context("Missing id")?;
-            Ok(json!({ "stopped": state.tailcat.share_stop(id) }))
-        }
-        "tailcat.connect" => {
-            let address = str_param(p, "address")?;
-            state.tailcat.connect(&address)
-        }
-        "tailcat.disconnect" => {
-            let id = p.get("id").and_then(Value::as_u64).context("Missing id")?;
-            Ok(json!({ "disconnected": state.tailcat.disconnect(id) }))
-        }
-        // --- OwlPeer paired hosts, Direct TCP + E2EE relay (ADR 0079) ---
+        // --- OwlPeer v2 paired hosts, Direct TCP + Zero-Knowledge E2EE relay ---
         m if m.starts_with("peer.") => handle_peer(m, p),
         "remote.bookmarks.list" => Ok(serde_json::to_value(storage::load_remote_bookmarks())?),
         "remote.bookmarks.save" => {
@@ -1703,7 +1686,7 @@ fn handle_peer(method: &str, p: &Value) -> Result<Value> {
             }
             Ok(json!({ "results": node.probe_relays(&urls), "proxy": owlpeer::proxy::describe() }))
         }
-        // Client relay list + proxy switch (also read from settings).
+        // Client relay list + proxy + force-relay switches (also read from settings).
         "peer.relay.config" => {
             if p.get("relays").is_some()
                 || p.get("relayUrls").is_some()
@@ -1711,11 +1694,15 @@ fn handle_peer(method: &str, p: &Value) -> Result<Value> {
             {
                 node.set_client_relays(&peer_relays(&node, p, &settings)?);
             }
+            if let Some(force) = p.get("forceRelay").and_then(Value::as_bool) {
+                node.set_relay_only(force);
+            }
             Ok(json!({
                 "relayUrls": node.client_relays(),
                 // URL + whether this PC has a token; tokens never leave.
                 "relays": node.relay_config(),
                 "useSystemProxy": owlpeer::proxy::enabled(),
+                "forceRelay": node.relay_only(),
                 "proxy": owlpeer::proxy::describe(),
             }))
         }
@@ -2624,14 +2611,11 @@ mod tests {
         assert!(status["indexDir"].as_str().is_some());
         assert!(matches!(status["state"].as_str(), Some("empty" | "ready")));
 
-        // Before the scope is indexed, search.run walks and says so.
-        let walked = bridge
-            .handle(&rpc(
-                2,
-                "search.run",
-                json!({ "root": root, "query": "指南" }),
-            ))
-            .expect("walk search");
+        // Before the scope is indexed, search.run walks and says so, and fast-path is off.
+        let cold_req = rpc(2, "search.run", json!({ "root": root, "query": "指南" }));
+        assert!(bridge.is_fast_path_request(&rpc(99, "bridge.ping", Value::Null)));
+        assert!(!bridge.is_fast_path_request(&cold_req));
+        let walked = bridge.handle(&cold_req).expect("walk search");
         assert_eq!(walked["source"], "walk");
         assert_eq!(walked["hits"].as_array().unwrap().len(), 1);
 
@@ -2658,14 +2642,24 @@ mod tests {
         assert_eq!(ready["mode"], "fast-scan");
         assert!(ready["entries"].as_u64().unwrap() >= 2);
 
-        // Now the same scope is answered from the index (multi-token, CJK).
-        let indexed = bridge
-            .handle(&rpc(
-                5,
-                "search.run",
-                json!({ "root": root, "query": "owl 指南", "taskId": "q1" }),
-            ))
-            .expect("indexed search");
+        // Now the same scope is answered from the index (multi-token, CJK) and eligible for fast-path.
+        let hot_req = rpc(
+            5,
+            "search.run",
+            json!({ "root": root, "query": "owl 指南", "taskId": "q1" }),
+        );
+        assert!(bridge.is_fast_path_request(&hot_req));
+        assert!(!bridge.is_fast_path_request(&rpc(
+            50,
+            "search.run",
+            json!({ "root": root, "query": "owl", "searchContent": true }),
+        )));
+        assert!(!bridge.is_fast_path_request(&rpc(
+            51,
+            "search.run",
+            json!({ "root": root, "query": "owl", "useIndex": false }),
+        )));
+        let indexed = bridge.handle(&hot_req).expect("indexed search");
         assert_eq!(indexed["source"], "index");
         assert_eq!(indexed["indexMode"], "fast-scan");
         assert!(indexed["elapsedMs"].as_f64().unwrap() < 270.0);
@@ -2914,19 +2908,10 @@ mod tests {
             .expect("dirSize");
         assert_eq!(size["bytes"], 0);
 
-        let status = bridge
-            .handle(&rpc(6, "tailcat.status", Value::Null))
-            .expect("tailcat status");
-        assert!(status["available"].is_boolean());
-        assert!(status["sessions"]["shares"].as_array().unwrap().is_empty());
-        let bad_peer = bridge.respond(&rpc(7, "tailcat.connect", json!({ "address": "x" })));
-        assert!(!bad_peer.ok);
-        let stop = bridge
-            .handle(&rpc(8, "tailcat.share_stop", json!({ "id": 999 })))
-            .expect("stop unknown");
-        assert_eq!(stop["stopped"], false);
+        // Retired tailcat RPCs are cleanly rejected as unknown methods.
+        assert!(!bridge.respond(&rpc(6, "tailcat.status", Value::Null)).ok);
 
-        // Error responses never echo a bearer address.
+        // Error responses never echo a bearer token.
         let leaked = respond_guarded(9, || {
             bail!("dial tcAbCdEf0123456789_secret-bearer-token: refused")
         });

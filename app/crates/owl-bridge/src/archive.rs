@@ -49,6 +49,44 @@ pub fn archive_url(zip: &Path, inner: &str) -> String {
     }
 }
 
+const ZIP32_MAX: u64 = u32::MAX as u64;
+const ZIP64_PREEMPT_THRESHOLD: u64 = 0xF000_0000;
+
+fn parse_zip64_extra(
+    extra: &[u8],
+    uncomp: &mut u64,
+    comp: &mut u64,
+    offset: &mut u64,
+) -> Result<()> {
+    let mut i = 0usize;
+    while i + 4 <= extra.len() {
+        let id = u16::from_le_bytes(extra[i..i + 2].try_into()?);
+        let sz = u16::from_le_bytes(extra[i + 2..i + 4].try_into()?) as usize;
+        i += 4;
+        if i + sz > extra.len() {
+            break;
+        }
+        if id == 0x0001 {
+            let mut cur = i;
+            let end = i + sz;
+            if *uncomp == ZIP32_MAX && cur + 8 <= end {
+                *uncomp = u64::from_le_bytes(extra[cur..cur + 8].try_into()?);
+                cur += 8;
+            }
+            if *comp == ZIP32_MAX && cur + 8 <= end {
+                *comp = u64::from_le_bytes(extra[cur..cur + 8].try_into()?);
+                cur += 8;
+            }
+            if *offset == ZIP32_MAX && cur + 8 <= end {
+                *offset = u64::from_le_bytes(extra[cur..cur + 8].try_into()?);
+            }
+            break;
+        }
+        i += sz;
+    }
+    Ok(())
+}
+
 fn read_central_directory(zip: &Path) -> Result<Vec<ZipRecord>> {
     let mut f =
         File::open(zip).with_context(|| format!("Cannot open archive {}", zip.display()))?;
@@ -57,7 +95,8 @@ fn read_central_directory(zip: &Path) -> Result<Vec<ZipRecord>> {
         bail!("File is too small to be a valid ZIP archive");
     }
     let tail_len = len.min(66_000) as usize;
-    f.seek(SeekFrom::End(-(tail_len as i64)))?;
+    let tail_start = len - tail_len as u64;
+    f.seek(SeekFrom::Start(tail_start))?;
     let mut tail = vec![0u8; tail_len];
     f.read_exact(&mut tail)?;
 
@@ -66,13 +105,39 @@ fn read_central_directory(zip: &Path) -> Result<Vec<ZipRecord>> {
         .find(|&i| &tail[i..i + 4] == b"PK\x05\x06")
         .context("ZIP End-of-Central-Directory signature not found")?;
 
-    let cd_size = u32::from_le_bytes(tail[eocd_pos + 12..eocd_pos + 16].try_into()?) as u64;
-    let cd_off = u32::from_le_bytes(tail[eocd_pos + 16..eocd_pos + 20].try_into()?) as u64;
+    let entries_16 = u16::from_le_bytes(tail[eocd_pos + 10..eocd_pos + 12].try_into()?);
+    let mut cd_size = u32::from_le_bytes(tail[eocd_pos + 12..eocd_pos + 16].try_into()?) as u64;
+    let mut cd_off = u32::from_le_bytes(tail[eocd_pos + 16..eocd_pos + 20].try_into()?) as u64;
+
+    if entries_16 == u16::MAX || cd_size == ZIP32_MAX || cd_off == ZIP32_MAX {
+        let loc_pos = eocd_pos
+            .checked_sub(20)
+            .filter(|&p| &tail[p..p + 4] == b"PK\x06\x07")
+            .or_else(|| {
+                (0..eocd_pos.saturating_sub(19))
+                    .rev()
+                    .find(|&i| &tail[i..i + 4] == b"PK\x06\x07")
+            })
+            .context("ZIP64 End-of-Central-Directory Locator not found")?;
+        let zip64_eocd_off = u64::from_le_bytes(tail[loc_pos + 8..loc_pos + 16].try_into()?);
+        if zip64_eocd_off.saturating_add(56) > len {
+            bail!("Corrupted ZIP64 EOCD offset");
+        }
+        f.seek(SeekFrom::Start(zip64_eocd_off))?;
+        let mut z64 = [0u8; 56];
+        f.read_exact(&mut z64)?;
+        if &z64[0..4] != b"PK\x06\x06" {
+            bail!("Invalid ZIP64 End-of-Central-Directory signature");
+        }
+        cd_size = u64::from_le_bytes(z64[40..48].try_into()?);
+        cd_off = u64::from_le_bytes(z64[48..56].try_into()?);
+    }
+
     if cd_off.saturating_add(cd_size) > len {
-        bail!("ZIP64 or corrupted central directory offset");
+        bail!("Corrupted ZIP central directory offset");
     }
     f.seek(SeekFrom::Start(cd_off))?;
-    let mut cd = vec![0u8; cd_size as usize];
+    let mut cd = vec![0u8; usize::try_from(cd_size).context("Central directory too large")?];
     f.read_exact(&mut cd)?;
 
     let mut records = Vec::new();
@@ -82,16 +147,28 @@ fn read_central_directory(zip: &Path) -> Result<Vec<ZipRecord>> {
             break;
         }
         let compression_method = u16::from_le_bytes(cd[pos + 10..pos + 12].try_into()?);
-        let compressed_size = u32::from_le_bytes(cd[pos + 20..pos + 24].try_into()?) as u64;
-        let uncompressed_size = u32::from_le_bytes(cd[pos + 24..pos + 28].try_into()?) as u64;
+        let mut compressed_size = u32::from_le_bytes(cd[pos + 20..pos + 24].try_into()?) as u64;
+        let mut uncompressed_size = u32::from_le_bytes(cd[pos + 24..pos + 28].try_into()?) as u64;
         let nlen = u16::from_le_bytes(cd[pos + 28..pos + 30].try_into()?) as usize;
         let elen = u16::from_le_bytes(cd[pos + 30..pos + 32].try_into()?) as usize;
         let clen = u16::from_le_bytes(cd[pos + 32..pos + 34].try_into()?) as usize;
-        let local_header_offset = u32::from_le_bytes(cd[pos + 42..pos + 46].try_into()?) as u64;
+        let mut local_header_offset = u32::from_le_bytes(cd[pos + 42..pos + 46].try_into()?) as u64;
 
         let name_end = pos + 46 + nlen;
-        if name_end > cd.len() {
+        let extra_end = name_end + elen;
+        if extra_end > cd.len() {
             break;
+        }
+        if compressed_size == ZIP32_MAX
+            || uncompressed_size == ZIP32_MAX
+            || local_header_offset == ZIP32_MAX
+        {
+            parse_zip64_extra(
+                &cd[name_end..extra_end],
+                &mut uncompressed_size,
+                &mut compressed_size,
+                &mut local_header_offset,
+            )?;
         }
         let name = String::from_utf8_lossy(&cd[pos + 46..name_end])
             .replace('\\', "/")
@@ -106,7 +183,7 @@ fn read_central_directory(zip: &Path) -> Result<Vec<ZipRecord>> {
                 local_header_offset,
             });
         }
-        pos = name_end + elen + clen;
+        pos = extra_end + clen;
     }
     Ok(records)
 }
@@ -387,10 +464,11 @@ pub fn pack_files(sources: &[PathBuf], output_path: &Path, format: &str) -> Resu
     }
 
     let fmt = format.to_ascii_uppercase();
-    if fmt == "TAR.GZ" || fmt == "TGZ" {
-        return pack_tar_gz(sources, output_path);
+    match fmt.as_str() {
+        "TAR.GZ" | "TGZ" => pack_tar_gz(sources, output_path),
+        "ZIP" => pack_zip_inner(sources, output_path, false),
+        other => bail!("Unsupported archive format '{other}' (supported: ZIP, TAR.GZ)"),
     }
-    pack_zip(sources, output_path)
 }
 
 fn collect_pack_entries(sources: &[PathBuf]) -> Vec<(String, PathBuf)> {
@@ -417,52 +495,104 @@ fn collect_pack_entries(sources: &[PathBuf]) -> Vec<(String, PathBuf)> {
     items
 }
 
-fn pack_zip(sources: &[PathBuf], output_path: &Path) -> Result<usize> {
+fn write_local_header(
+    out: &mut File,
+    name_bytes: &[u8],
+    crc: u32,
+    comp_size: u64,
+    uncomp_size: u64,
+    use_zip64: bool,
+) -> Result<u64> {
+    let version_needed: u16 = if use_zip64 { 45 } else { 20 };
+    let extra_len: u16 = if use_zip64 { 20 } else { 0 };
+    let comp_32: u32 = if use_zip64 {
+        u32::MAX
+    } else {
+        comp_size as u32
+    };
+    let uncomp_32: u32 = if use_zip64 {
+        u32::MAX
+    } else {
+        uncomp_size as u32
+    };
+
+    let mut lh = Vec::with_capacity(30 + name_bytes.len() + extra_len as usize);
+    lh.extend_from_slice(b"PK\x03\x04");
+    lh.extend_from_slice(&version_needed.to_le_bytes());
+    lh.extend_from_slice(&0x0800u16.to_le_bytes());
+    lh.extend_from_slice(&8u16.to_le_bytes());
+    lh.extend_from_slice(&0u16.to_le_bytes());
+    lh.extend_from_slice(&0u16.to_le_bytes());
+    lh.extend_from_slice(&crc.to_le_bytes());
+    lh.extend_from_slice(&comp_32.to_le_bytes());
+    lh.extend_from_slice(&uncomp_32.to_le_bytes());
+    lh.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+    lh.extend_from_slice(&extra_len.to_le_bytes());
+    lh.extend_from_slice(name_bytes);
+    if use_zip64 {
+        lh.extend_from_slice(&0x0001u16.to_le_bytes());
+        lh.extend_from_slice(&16u16.to_le_bytes());
+        lh.extend_from_slice(&uncomp_size.to_le_bytes());
+        lh.extend_from_slice(&comp_size.to_le_bytes());
+    }
+    out.write_all(&lh)?;
+    Ok(lh.len() as u64)
+}
+
+fn pack_zip_inner(sources: &[PathBuf], output_path: &Path, force_zip64: bool) -> Result<usize> {
     struct CdEntry {
         name: Vec<u8>,
         crc: u32,
-        comp_size: u32,
-        uncomp_size: u32,
-        offset: u32,
+        comp_size: u64,
+        uncomp_size: u64,
+        offset: u64,
+        use_zip64: bool,
     }
 
     let items = collect_pack_entries(sources);
     let mut out = File::create(output_path)?;
-    let mut cd_entries = Vec::new();
+    let mut cd_entries = Vec::with_capacity(items.len());
     let mut cursor: u64 = 0;
+    let mut io_buf = vec![0u8; 64 * 1024];
 
     for (inner_name, path) in &items {
-        let data = fs::read(path)?;
-        let uncomp_size = data.len() as u32;
+        let mut src = File::open(path)?;
+        let expected_len = src.metadata()?.len();
+        let entry_zip64 = force_zip64 || expected_len >= ZIP64_PREEMPT_THRESHOLD;
+        let name_bytes = inner_name.as_bytes().to_vec();
+        let offset = cursor;
+
+        let lh_len = write_local_header(&mut out, &name_bytes, 0, 0, 0, entry_zip64)?;
+        let data_start = offset + lh_len;
+
         let mut hasher = crc32fast::Hasher::new();
-        hasher.update(&data);
+        let mut uncomp_size: u64 = 0;
+        let mut enc = DeflateEncoder::new(&mut out, Compression::default());
+        loop {
+            let n = src.read(&mut io_buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&io_buf[..n]);
+            enc.write_all(&io_buf[..n])?;
+            uncomp_size += n as u64;
+        }
+        let out_ref = enc.finish()?;
+        let data_end = out_ref.stream_position()?;
+        let comp_size = data_end - data_start;
         let crc = hasher.finalize();
 
-        let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
-        enc.write_all(&data)?;
-        let comp = enc.finish()?;
-        let comp_size = comp.len() as u32;
-        let name_bytes = inner_name.as_bytes().to_vec();
-        let offset = cursor as u32;
-
-        // Local file header (30 bytes)
-        let mut lh = Vec::with_capacity(30 + name_bytes.len());
-        lh.extend_from_slice(b"PK\x03\x04");
-        lh.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        lh.extend_from_slice(&0u16.to_le_bytes()); // flags
-        lh.extend_from_slice(&8u16.to_le_bytes()); // deflate
-        lh.extend_from_slice(&0u16.to_le_bytes()); // mod time
-        lh.extend_from_slice(&0u16.to_le_bytes()); // mod date
-        lh.extend_from_slice(&crc.to_le_bytes());
-        lh.extend_from_slice(&comp_size.to_le_bytes());
-        lh.extend_from_slice(&uncomp_size.to_le_bytes());
-        lh.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        lh.extend_from_slice(&0u16.to_le_bytes()); // extra len
-        lh.extend_from_slice(&name_bytes);
-
-        out.write_all(&lh)?;
-        out.write_all(&comp)?;
-        cursor += (lh.len() + comp.len()) as u64;
+        out_ref.seek(SeekFrom::Start(offset))?;
+        write_local_header(
+            out_ref,
+            &name_bytes,
+            crc,
+            comp_size,
+            uncomp_size,
+            entry_zip64,
+        )?;
+        out_ref.seek(SeekFrom::Start(data_end))?;
+        cursor = data_end;
 
         cd_entries.push(CdEntry {
             name: name_bytes,
@@ -470,45 +600,127 @@ fn pack_zip(sources: &[PathBuf], output_path: &Path) -> Result<usize> {
             comp_size,
             uncomp_size,
             offset,
+            use_zip64: entry_zip64 || offset >= ZIP32_MAX,
         });
     }
 
-    let cd_start = cursor as u32;
-    let mut cd_size: u32 = 0;
+    let cd_start = cursor;
+    let mut cd_size: u64 = 0;
     for e in &cd_entries {
-        let mut cd = Vec::with_capacity(46 + e.name.len());
+        let need_uncomp64 = e.use_zip64 || e.uncomp_size >= ZIP32_MAX;
+        let need_comp64 = e.use_zip64 || e.comp_size >= ZIP32_MAX;
+        let need_off64 = e.use_zip64 || e.offset >= ZIP32_MAX;
+        let mut extra = Vec::new();
+        if need_uncomp64 || need_comp64 || need_off64 {
+            let mut body = Vec::with_capacity(24);
+            if need_uncomp64 {
+                body.extend_from_slice(&e.uncomp_size.to_le_bytes());
+            }
+            if need_comp64 {
+                body.extend_from_slice(&e.comp_size.to_le_bytes());
+            }
+            if need_off64 {
+                body.extend_from_slice(&e.offset.to_le_bytes());
+            }
+            extra.extend_from_slice(&0x0001u16.to_le_bytes());
+            extra.extend_from_slice(&(body.len() as u16).to_le_bytes());
+            extra.extend_from_slice(&body);
+        }
+
+        let version_needed: u16 = if extra.is_empty() { 20 } else { 45 };
+        let comp_32: u32 = if need_comp64 {
+            u32::MAX
+        } else {
+            e.comp_size as u32
+        };
+        let uncomp_32: u32 = if need_uncomp64 {
+            u32::MAX
+        } else {
+            e.uncomp_size as u32
+        };
+        let off_32: u32 = if need_off64 {
+            u32::MAX
+        } else {
+            e.offset as u32
+        };
+
+        let mut cd = Vec::with_capacity(46 + e.name.len() + extra.len());
         cd.extend_from_slice(b"PK\x01\x02");
-        cd.extend_from_slice(&20u16.to_le_bytes()); // version made by
-        cd.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        cd.extend_from_slice(&0u16.to_le_bytes()); // flags
-        cd.extend_from_slice(&8u16.to_le_bytes()); // deflate
-        cd.extend_from_slice(&0u16.to_le_bytes()); // mod time
-        cd.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        cd.extend_from_slice(&version_needed.to_le_bytes());
+        cd.extend_from_slice(&version_needed.to_le_bytes());
+        cd.extend_from_slice(&0x0800u16.to_le_bytes());
+        cd.extend_from_slice(&8u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
         cd.extend_from_slice(&e.crc.to_le_bytes());
-        cd.extend_from_slice(&e.comp_size.to_le_bytes());
-        cd.extend_from_slice(&e.uncomp_size.to_le_bytes());
+        cd.extend_from_slice(&comp_32.to_le_bytes());
+        cd.extend_from_slice(&uncomp_32.to_le_bytes());
         cd.extend_from_slice(&(e.name.len() as u16).to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes()); // extra len
-        cd.extend_from_slice(&0u16.to_le_bytes()); // comment len
-        cd.extend_from_slice(&0u16.to_le_bytes()); // disk number
-        cd.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
-        cd.extend_from_slice(&0u32.to_le_bytes()); // external attrs
-        cd.extend_from_slice(&e.offset.to_le_bytes());
+        cd.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&off_32.to_le_bytes());
         cd.extend_from_slice(&e.name);
+        cd.extend_from_slice(&extra);
         out.write_all(&cd)?;
-        cd_size += cd.len() as u32;
+        cd_size += cd.len() as u64;
     }
 
-    // End of central directory (22 bytes)
-    let count = cd_entries.len() as u16;
+    let entry_count = cd_entries.len() as u64;
+    let need_zip64_eocd = force_zip64
+        || entry_count >= u16::MAX as u64
+        || cd_size >= ZIP32_MAX
+        || cd_start >= ZIP32_MAX;
+
+    if need_zip64_eocd {
+        let zip64_eocd_offset = cd_start + cd_size;
+        let mut z64 = Vec::with_capacity(56);
+        z64.extend_from_slice(b"PK\x06\x06");
+        z64.extend_from_slice(&44u64.to_le_bytes());
+        z64.extend_from_slice(&45u16.to_le_bytes());
+        z64.extend_from_slice(&45u16.to_le_bytes());
+        z64.extend_from_slice(&0u32.to_le_bytes());
+        z64.extend_from_slice(&0u32.to_le_bytes());
+        z64.extend_from_slice(&entry_count.to_le_bytes());
+        z64.extend_from_slice(&entry_count.to_le_bytes());
+        z64.extend_from_slice(&cd_size.to_le_bytes());
+        z64.extend_from_slice(&cd_start.to_le_bytes());
+        out.write_all(&z64)?;
+
+        let mut loc = Vec::with_capacity(20);
+        loc.extend_from_slice(b"PK\x06\x07");
+        loc.extend_from_slice(&0u32.to_le_bytes());
+        loc.extend_from_slice(&zip64_eocd_offset.to_le_bytes());
+        loc.extend_from_slice(&1u32.to_le_bytes());
+        out.write_all(&loc)?;
+    }
+
+    let count_16: u16 = if need_zip64_eocd {
+        u16::MAX
+    } else {
+        entry_count as u16
+    };
+    let cd_size_32: u32 = if need_zip64_eocd {
+        u32::MAX
+    } else {
+        cd_size as u32
+    };
+    let cd_start_32: u32 = if need_zip64_eocd {
+        u32::MAX
+    } else {
+        cd_start as u32
+    };
+
     let mut eocd = Vec::with_capacity(22);
     eocd.extend_from_slice(b"PK\x05\x06");
     eocd.extend_from_slice(&0u16.to_le_bytes());
     eocd.extend_from_slice(&0u16.to_le_bytes());
-    eocd.extend_from_slice(&count.to_le_bytes());
-    eocd.extend_from_slice(&count.to_le_bytes());
-    eocd.extend_from_slice(&cd_size.to_le_bytes());
-    eocd.extend_from_slice(&cd_start.to_le_bytes());
+    eocd.extend_from_slice(&count_16.to_le_bytes());
+    eocd.extend_from_slice(&count_16.to_le_bytes());
+    eocd.extend_from_slice(&cd_size_32.to_le_bytes());
+    eocd.extend_from_slice(&cd_start_32.to_le_bytes());
     eocd.extend_from_slice(&0u16.to_le_bytes());
     out.write_all(&eocd)?;
     out.flush()?;
@@ -551,4 +763,67 @@ fn pack_tar_gz(sources: &[PathBuf], output_path: &Path) -> Result<usize> {
     gz.write_all(&[0u8; 1024])?;
     gz.finish()?;
     Ok(items.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "owl_archive_{name}_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn zip64_roundtrip_pack_list_read_and_extract() {
+        let root = temp_dir("zip64");
+        let sub = root.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        let f1 = sub.join("report_中文.txt");
+        let payload = "OwlCommander ZIP64 streaming test payload\n".repeat(4096);
+        fs::write(&f1, payload.as_bytes()).unwrap();
+
+        let zip_path = root.join("archive64.zip");
+        let count = pack_zip_inner(std::slice::from_ref(&sub), &zip_path, true).unwrap();
+        assert_eq!(count, 1);
+
+        let raw = fs::read(&zip_path).unwrap();
+        assert!(raw.windows(4).any(|w| w == b"PK\x06\x06"));
+        assert!(raw.windows(4).any(|w| w == b"PK\x06\x07"));
+
+        let recs = read_central_directory(&zip_path).unwrap();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].name, "nested/report_中文.txt");
+        assert_eq!(recs[0].uncompressed_size, payload.len() as u64);
+
+        let url = archive_url(&zip_path, "nested/report_中文.txt");
+        let (preview_bytes, total) = read_archive_entry_bytes(&url, 128).unwrap();
+        assert_eq!(total, payload.len() as u64);
+        assert_eq!(&preview_bytes[..], &payload.as_bytes()[..128]);
+
+        let out_dir = root.join("out");
+        assert_eq!(extract_zip(&zip_path, &out_dir).unwrap(), 1);
+        assert_eq!(
+            fs::read(out_dir.join("nested").join("report_中文.txt")).unwrap(),
+            payload.as_bytes()
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_files_rejects_unsupported_7z_honestly() {
+        let root = temp_dir("reject7z");
+        let f = root.join("a.txt");
+        fs::write(&f, b"hello").unwrap();
+        let err = pack_files(&[f], &root.join("out.7z"), "7Z").unwrap_err();
+        assert!(err.to_string().contains("Unsupported archive format"));
+        let _ = fs::remove_dir_all(&root);
+    }
 }

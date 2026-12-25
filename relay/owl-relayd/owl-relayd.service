@@ -1,0 +1,23 @@
+[Unit]
+Description=OwlCommander Zero-Knowledge Blind E2EE Relay (owl-relayd)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=owlrelay
+Group=owlrelay
+Environment=OWL_RELAY_LISTEN=0.0.0.0:19430
+Environment=OWL_RELAY_UDP_STUN=0.0.0.0:19429
+EnvironmentFile=/etc/owl-relayd/env
+ExecStart=/usr/local/bin/owl-relayd
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

@@ -19,6 +19,7 @@ pub mod crypto;
 pub mod firewall;
 pub mod host;
 pub mod proxy;
+pub mod v2_transfer;
 pub mod ws;
 
 #[cfg(test)]
@@ -114,10 +115,10 @@ pub struct RelayEntry {
 /// How long a client waits for `info` after connecting.
 const INFO_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_PORT: u16 = 19427;
-/// Bytes per file chunk message (ADR 0079 §6).
-pub const CHUNK: usize = 256 * 1024;
-/// Chunk requests kept in flight per transfer.
-const WINDOW: usize = 8;
+/// Bytes per file chunk message (OwlPeer v2: 1 MiB streaming chunks).
+pub const CHUNK: usize = v2_transfer::CHUNK_V2;
+/// Chunk requests kept in flight per transfer (16 MiB sliding pipeline).
+const WINDOW: usize = v2_transfer::WINDOW_V2;
 /// Largest direct-TCP frame accepted.
 const MAX_TCP_FRAME: usize = 8 * 1024 * 1024;
 const OFFER_TTL: Duration = Duration::from_secs(600);
@@ -901,6 +902,10 @@ impl PeerNode {
         self.relay_only.store(on, Ordering::SeqCst);
     }
 
+    pub fn relay_only(&self) -> bool {
+        self.relay_only.load(Ordering::SeqCst)
+    }
+
     fn dial_direct_list(&self, direct: Vec<String>) -> Vec<String> {
         if self.relay_only.load(Ordering::SeqCst) {
             Vec::new()
@@ -1146,6 +1151,7 @@ impl PeerNode {
             "publicKey": self.identity.public_b64(),
             "name": self.name,
             "autoStart": self.auto_start.load(Ordering::SeqCst),
+            "forceRelay": self.relay_only.load(Ordering::SeqCst),
             "authorized": self.authorized.list(),
             "relayProxy": proxy::describe(),
             "clientRelays": self.client_relays(),
@@ -1416,6 +1422,7 @@ impl PeerNode {
             "addedAt": p.added_at,
             "status": live.as_ref().map(|s| s.via.status()).unwrap_or("offline"),
             "via": live.as_ref().map(|s| s.via.detail()),
+            "sas": live.as_ref().map(|s| s.sas_code.clone()),
             "lastError": err,
         })
     }
@@ -1641,63 +1648,86 @@ impl PeerNode {
         cancel: Option<&AtomicBool>,
         verify: bool,
     ) -> Result<u64> {
-        let (st, _) = self
-            .rt
-            .block_on(s.call(json!({ "op": "stat", "path": path }), &[]))?;
-        if st.get("exists").and_then(Value::as_bool) != Some(true) {
-            bail!("Remote file not found: {path}");
-        }
-        if st.get("isDir").and_then(Value::as_bool) == Some(true) {
-            bail!("Remote path is a folder: {path}");
-        }
-        let size = st.get("size").and_then(Value::as_u64).unwrap_or(0);
+        let tid: [u8; 16] = crypto::random_bytes()?;
+        let tid_hex = host::hex(&tid);
+        let nonce: [u8; 16] = crypto::random_bytes()?;
+        let cipher = v2_transfer::TransferCipher::Aes256Gcm;
+        let stream_id = 1u32;
+
+        let (_, manifest_frame) = self.rt.block_on(s.call(
+            json!({
+                "op": "v2_get_begin",
+                "path": path,
+                "transferId": tid_hex,
+                "nonce": b64(&nonce),
+                "cipher": cipher.as_str(),
+                "streamId": stream_id,
+                "chunkSize": CHUNK,
+                "verify": verify,
+            }),
+            &[],
+        ))?;
+        let aead = v2_transfer::FileAead::derive(&s.session_master, &nonce, tid, cipher, false)?;
+        let (_, manifest) = aead.open_manifest(&manifest_frame)?;
+        let size = manifest.file_size;
+        let chunk_size = manifest.chunk_size as usize;
+        let total_chunks = manifest.total_chunks;
+
         let leaf = local
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "download".into());
-        let part = local.with_file_name(format!(".{leaf}.owlpeer-part"));
+        let part = local.with_file_name(format!(".{leaf}.{tid_hex}.owlpart"));
         let result = (|| -> Result<()> {
             let mut file =
                 fs::File::create(&part).with_context(|| format!("Create {}", part.display()))?;
             let mut hasher = Sha256::new();
-            let mut next = 0u64;
+            let mut next_chunk = 0u64;
             let mut inflight = VecDeque::new();
-            let mut done = 0u64;
-            while done < size {
-                while inflight.len() < WINDOW && next < size {
-                    let len = CHUNK.min((size - next) as usize);
+            let mut done_chunks = 0u64;
+            while done_chunks < total_chunks {
+                while inflight.len() < WINDOW && next_chunk < total_chunks {
                     let rx = self.rt.block_on(s.start(
-                        json!({ "op": "read", "path": path, "offset": next, "len": len }),
+                        json!({
+                            "op": "v2_get_chunk",
+                            "path": path,
+                            "transferId": tid_hex,
+                            "nonce": b64(&nonce),
+                            "cipher": cipher.as_str(),
+                            "streamId": stream_id,
+                            "chunkIdx": next_chunk,
+                            "chunkSize": chunk_size,
+                        }),
                         &[],
                     ))?;
-                    inflight.push_back((len, rx));
-                    next += len as u64;
+                    inflight.push_back((next_chunk, rx));
+                    next_chunk += 1;
                 }
-                let Some((len, rx)) = inflight.pop_front() else {
+                let Some((expected_idx, rx)) = inflight.pop_front() else {
                     break;
                 };
-                let (_, data) = self.rt.block_on(client::finish(rx))?;
-                if data.len() != len {
-                    bail!("Remote file changed during download: {path}");
+                let (_, sealed_frame) = self.rt.block_on(client::finish(rx))?;
+                let (_, got_idx, _, plain) = aead.open_chunk(&sealed_frame)?;
+                if got_idx != expected_idx {
+                    bail!("Out-of-order decrypted chunk ({got_idx} != {expected_idx})");
                 }
-                file.write_all(&data)?;
-                hasher.update(&data);
-                done += len as u64;
+                file.write_all(&plain)?;
+                hasher.update(&plain);
+                done_chunks += 1;
                 if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
                     bail!("Transfer cancelled");
                 }
             }
             file.flush()?;
             drop(file);
-            if verify {
-                let (h, _) = self
-                    .rt
-                    .block_on(s.call(json!({ "op": "hash", "path": path }), &[]))?;
-                let remote = h.get("sha256").and_then(Value::as_str).unwrap_or("");
+            if verify && !manifest.expected_sha256.is_empty() {
                 let local_hash = host::hex(&hasher.finalize());
-                if !remote.eq_ignore_ascii_case(&local_hash) {
-                    bail!("SHA-256 mismatch after download of {path}");
+                if !manifest.expected_sha256.eq_ignore_ascii_case(&local_hash) {
+                    bail!("SHA-256 mismatch after decrypted download of {path}");
                 }
+            }
+            if local.exists() {
+                let _ = fs::remove_file(local);
             }
             fs::rename(&part, local).with_context(|| format!("Replace {}", local.display()))?;
             Ok(())
@@ -1708,9 +1738,8 @@ impl PeerNode {
         result.map(|_| size)
     }
 
-    /// Chunked, pipelined upload of `local` to `path`; the host writes a
-    /// `.part` file and only renames it into place after the size and
-    /// SHA-256 match.
+    /// Chunked, pipelined, per-file E2EE upload of `local` to `path` with 4 KiB-padded
+    /// `EncryptedManifest`, 1 MiB binary AEAD frames, and automatic 24h chunk-bitmap resume.
     pub fn upload(
         &self,
         host_id: &str,
@@ -1718,75 +1747,189 @@ impl PeerNode {
         path: &str,
         cancel: Option<&AtomicBool>,
     ) -> Result<u64> {
-        self.with_session(host_id, |s| self.upload_on(s, local, path, cancel))
+        self.upload_v2(
+            host_id,
+            local,
+            path,
+            v2_transfer::TransferCipher::Aes256Gcm,
+            cancel,
+            None,
+        )
+        .map(|(size, _)| size)
     }
 
-    fn upload_on(
+    /// Upload returning `(total_size, chunks_actually_sent)` — skips already-verified chunks
+    /// when resuming after a disconnect. `stop_after_chunks` is for deterministic interruption tests.
+    pub fn upload_v2(
+        &self,
+        host_id: &str,
+        local: &Path,
+        path: &str,
+        cipher: v2_transfer::TransferCipher,
+        cancel: Option<&AtomicBool>,
+        stop_after_chunks: Option<u64>,
+    ) -> Result<(u64, u64)> {
+        self.with_session(host_id, |s| {
+            self.upload_on_v2(s, local, path, cipher, cancel, stop_after_chunks)
+        })
+    }
+
+    fn upload_on_v2(
         &self,
         s: &Arc<ClientSession>,
         local: &Path,
         path: &str,
+        cipher: v2_transfer::TransferCipher,
         cancel: Option<&AtomicBool>,
-    ) -> Result<u64> {
+        stop_after_chunks: Option<u64>,
+    ) -> Result<(u64, u64)> {
         let mut file =
             fs::File::open(local).with_context(|| format!("Open {}", local.display()))?;
-        let size = file.metadata()?.len();
-        let (h, _) = self
-            .rt
-            .block_on(s.call(json!({ "op": "put_begin", "path": path }), &[]))?;
-        let handle = h
-            .get("h")
-            .and_then(Value::as_u64)
-            .context("No upload handle")?;
-        let result = (|| -> Result<()> {
-            let mut hasher = Sha256::new();
-            let mut offset = 0u64;
-            let mut inflight = VecDeque::new();
-            let mut buf = vec![0u8; CHUNK];
-            loop {
-                while inflight.len() < WINDOW && offset < size {
-                    let mut got = 0;
-                    while got < CHUNK {
-                        let n = file.read(&mut buf[got..])?;
-                        if n == 0 {
-                            break;
-                        }
-                        got += n;
-                    }
-                    if got == 0 {
-                        break;
-                    }
-                    hasher.update(&buf[..got]);
-                    let rx = self.rt.block_on(s.start(
-                        json!({ "op": "put_chunk", "h": handle, "offset": offset }),
-                        &buf[..got],
-                    ))?;
-                    inflight.push_back(rx);
-                    offset += got as u64;
+        let meta = file.metadata()?;
+        let size = meta.len();
+        let expected_sha256 = v2_transfer::sha256_file(local)?;
+        let chunk_size = CHUNK as u32;
+        let total_chunks = if size == 0 {
+            0
+        } else {
+            size.div_ceil(chunk_size as u64)
+        };
+
+        // Deterministic transferId over (host_id, dest path, size, content hash) so reconnect resumes automatically!
+        let mut tid_hasher = Sha256::new();
+        tid_hasher.update(b"owlpeer-v2-tid");
+        tid_hasher.update(s.host_id.as_bytes());
+        tid_hasher.update(b"\0");
+        tid_hasher.update(path.as_bytes());
+        tid_hasher.update(size.to_le_bytes());
+        tid_hasher.update(expected_sha256.as_bytes());
+        let tid_digest = tid_hasher.finalize();
+        let mut tid = [0u8; 16];
+        tid.copy_from_slice(&tid_digest[..16]);
+        let tid_hex = host::hex(&tid);
+
+        let nonce: [u8; 16] = crypto::random_bytes()?;
+        let stream_id = 1u32;
+        let aead = v2_transfer::FileAead::derive(&s.session_master, &nonce, tid, cipher, true)?;
+
+        let file_name = Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let manifest = v2_transfer::EncryptedManifest {
+            file_name,
+            rel_path: path.to_string(),
+            file_size: size,
+            chunk_size,
+            total_chunks,
+            mtime,
+            permissions: 0o644,
+            expected_sha256,
+            cipher,
+        };
+        let sealed_manifest = aead.seal_manifest(stream_id, &manifest)?;
+        let (begin_resp, _) = self.rt.block_on(s.call(
+            json!({
+                "op": "v2_put_begin",
+                "transferId": tid_hex,
+                "nonce": b64(&nonce),
+                "cipher": cipher.as_str(),
+                "streamId": stream_id,
+            }),
+            &sealed_manifest,
+        ))?;
+        let existing_bitmap = begin_resp
+            .get("bitmap")
+            .and_then(Value::as_str)
+            .and_then(|b| crypto::unb64(b).ok())
+            .unwrap_or_default();
+        let has_chunk = |idx: u64| -> bool {
+            let bi = (idx / 8) as usize;
+            let bit = (idx % 8) as u8;
+            existing_bitmap
+                .get(bi)
+                .is_some_and(|b| (b & (1u8 << bit)) != 0)
+        };
+
+        let mut pending_chunks: VecDeque<u64> =
+            (0..total_chunks).filter(|&i| !has_chunk(i)).collect();
+        let mut inflight = VecDeque::new();
+        let mut buf = vec![0u8; chunk_size as usize];
+        let mut sent_now = 0u64;
+
+        use std::io::{Seek as _, SeekFrom};
+        while !pending_chunks.is_empty() || !inflight.is_empty() {
+            while inflight.len() < WINDOW {
+                if let Some(limit) = stop_after_chunks
+                    && sent_now >= limit
+                {
+                    break;
                 }
-                let Some(rx) = inflight.pop_front() else {
+                let Some(chunk_idx) = pending_chunks.pop_front() else {
                     break;
                 };
-                self.rt.block_on(client::finish(rx))?;
-                if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
-                    bail!("Transfer cancelled");
+                let offset = chunk_idx * chunk_size as u64;
+                let want = (chunk_size as u64).min(size.saturating_sub(offset)) as usize;
+                file.seek(SeekFrom::Start(offset))?;
+                let mut got = 0;
+                while got < want {
+                    let n = file.read(&mut buf[got..want])?;
+                    if n == 0 {
+                        break;
+                    }
+                    got += n;
                 }
+                if got != want {
+                    bail!("Local file changed during upload: {}", local.display());
+                }
+                let is_eof = chunk_idx + 1 >= total_chunks;
+                let sealed_chunk = aead.seal_chunk(stream_id, chunk_idx, is_eof, &buf[..got])?;
+                let rx = self.rt.block_on(s.start(
+                    json!({
+                        "op": "v2_put_chunk",
+                        "transferId": tid_hex,
+                    }),
+                    &sealed_chunk,
+                ))?;
+                inflight.push_back(rx);
+                sent_now += 1;
             }
-            if offset != size {
-                bail!("Local file changed during upload: {}", local.display());
+            let Some(rx) = inflight.pop_front() else {
+                break;
+            };
+            self.rt.block_on(client::finish(rx))?;
+            if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                let _ = self.rt.block_on(s.call(
+                    json!({
+                        "op": "v2_put_abort",
+                        "transferId": tid_hex,
+                    }),
+                    &[],
+                ));
+                bail!("Transfer cancelled");
             }
-            self.rt.block_on(s.call(
-                json!({ "op": "put_end", "h": handle, "size": size, "sha256": host::hex(&hasher.finalize()) }),
-                &[],
-            ))?;
-            Ok(())
-        })();
-        if result.is_err() && s.is_alive() {
-            let _ = self
-                .rt
-                .block_on(s.call(json!({ "op": "put_abort", "h": handle }), &[]));
+            if let Some(limit) = stop_after_chunks
+                && sent_now >= limit
+                && inflight.is_empty()
+            {
+                bail!("Simulated disconnect after {sent_now} chunks");
+            }
         }
-        result.map(|_| size)
+
+        self.rt.block_on(s.call(
+            json!({
+                "op": "v2_put_commit",
+                "transferId": tid_hex,
+            }),
+            &[],
+        ))?;
+        Ok((size, sent_now))
     }
 }
 
@@ -1932,7 +2075,7 @@ pub fn settings_relays(settings: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Applies the client-side settings (relay list + tokens, proxy switch).
+/// Applies the client-side settings (relay list + tokens, proxy switch, force-relay switch).
 pub fn apply_settings(node: &PeerNode, settings: &Value) {
     let entries = settings_relay_entries(settings);
     node.relay_tokens.replace(&entries);
@@ -1943,6 +2086,9 @@ pub fn apply_settings(node: &PeerNode, settings: &Value) {
             .and_then(Value::as_bool)
             .unwrap_or(true),
     );
+    if let Some(force) = settings.get("peerForceRelay").and_then(Value::as_bool) {
+        node.set_relay_only(force);
+    }
 }
 
 /// Settings keys (`settings.json`) that drive the host at launch.

@@ -1,10 +1,43 @@
+import {
+  cancelDiskScan,
+  cancelEndTask,
+  cancelRelaunchElevated,
+  confirmEndTask,
+  confirmRelaunchElevated,
+  defaultDiskScanRoot,
+  deleteDiskScanNode,
+  diskScans,
+  diskScanTimingLine,
+  drillDiskScan,
+  expandDiskScanNode,
+  drillUpDiskScan,
+  driveRootOf,
+  elevateForMftScan,
+  elevationBusy,
+  elevationStatus,
+  findDiskScanNode,
+  openDiskScanNodeInFiles,
+  pendingEndTask,
+  pendingEndTree,
+  pendingRelaunchElevated,
+  processDescendantCount,
+  processesLoading,
+  processList,
+  refreshProcesses,
+  requestEndTask,
+  revealProcessLocation,
+  selectTaskProcess,
+  startDiskScan,
+  taskSelectedPids,
+} from "../sysmonState";
 // In-pane system modules (decisions 0062 / 0064): pane mode switcher, Task
 // Manager (Tree / List) and Disk Scanner (Tree / Treemap / Split, $MFT). Every write (treemap recycle/delete) goes through
 // `deleteDiskScanNode` -> `backend.deleteItems` -> `ops.delete` (dispatcher).
 import { computed, createAnimatedValue, Easing, effect, List, Scroll, signal, Text, View } from "nsh";
 import { ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";
 import type { DiskScanNodeDto, DiskScanResultDto, ProcessDto } from "../backend";
-import type { DriveItem } from "../mockFs";
+import type { DriveItem } from "../fsTypes";
+export { PaneModeMenu } from "./PaneModeMenu";
 import { ShellIcon, SvgIcon, type IconName } from "../icons";
 import { mixHex } from "../theme";
 import { t, tf } from "../lang";
@@ -27,38 +60,10 @@ import {
   activeSansFont,
   cardSurfaceStyle,
   DOCK_CARD_INSET,
-  cancelDiskScan,
-  cancelEndTask,
-  cancelRelaunchElevated,
   colorMode,
   copyTextToClipboard,
-  confirmEndTask,
-  confirmRelaunchElevated,
-  defaultDiskScanRoot,
-  deleteDiskScanNode,
-  diskScans,
-  diskScanTimingLine,
-  drillDiskScan,
-  expandDiskScanNode,
-  drillUpDiskScan,
-  driveRootOf,
   drives,
-  elevateForMftScan,
-  elevationBusy,
-  elevationStatus,
-  findDiskScanNode,
-  openDiskScanNodeInFiles,
   paneViewMode,
-  pendingEndTask,
-  pendingEndTree,
-  pendingRelaunchElevated,
-  processDescendantCount,
-  processesLoading,
-  processList,
-  refreshProcesses,
-  requestEndTask,
-  revealProcessLocation,
-  selectTaskProcess,
   setPaneViewMode,
   addPaneRelative,
   closePane,
@@ -68,8 +73,6 @@ import {
   MAX_PANES,
   paneCount,
   PANE_VIEW_MODES,
-  startDiskScan,
-  taskSelectedPids,
   tokens,
   uiRadius,
   type PaneViewMode,
@@ -254,70 +257,6 @@ function ToolbarConfirm(props: {
         {props.text}
       </Text>
       {props.children as never}
-    </View>
-  );
-}
-
-/** Pathbar trigger (Files mode): pick Files / Task Manager / Disk Scanner. */
-export function PaneModeMenu(props: { paneId: () => string }) {
-  return (
-    <View style={{ height: 24, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-      <Menu
-        placement="bottom"
-        align="end"
-        offset={4}
-        popupStyle={{
-          width: 196,
-          padding: 4,
-          gap: 2,
-          borderRadius: uiRadius(5),
-          backgroundColor: tokens().raised,
-          borderWidth: 1,
-          borderColor: tokens().borderStrong,
-        }}
-        trigger={
-          <View
-            testID={`pane-mode-${props.paneId()}`}
-            role="button"
-            accessibilityLabel={`Pane mode ${props.paneId()}`}
-            tooltip={tip(t("Switch pane: Files, Task Manager, Disk Scanner"))}
-            hoverStyle={{ backgroundColor: tokens().hoverStrong }}
-            style={{
-              width: 26,
-              height: 24,
-              borderRadius: uiRadius(5),
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
-          >
-            <SvgIcon name="monitor" size={15} color={tokens().iconFg} />
-          </View>
-        }
-      >
-        {(["files", "tasks", "diskscan"] as const).map((mode) => (
-          <MenuItem
-            testID={`pane-mode-item-${mode}-${props.paneId()}`}
-            onSelect={() => setPaneViewMode(props.paneId(), mode)}
-            hoverStyle={{ backgroundColor: tokens().hover }}
-            style={{
-              height: 28,
-              borderRadius: uiRadius(5),
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingLeft: 8,
-              paddingRight: 8,
-              cursor: "pointer",
-            }}
-          >
-            <SvgIcon name={MODE_META[mode].icon} size={14} color={tokens().iconFg} />
-            <Text style={{ color: tokens().text, fontFamily: activeSansFont(), fontSize: 12 }}>
-              {t(MODE_META[mode].label)}
-            </Text>
-          </MenuItem>
-        ))}
-      </Menu>
     </View>
   );
 }

@@ -484,7 +484,7 @@ mod tests {
         let exe = Path::new(EXE);
         let other = rule("Other", true, r"C:\Other\app.exe", "*");
         // No rule at all → blocked with the profile named (the user's PC).
-        let (s, d) = evaluate(&[on(4)], &[other.clone()], exe, 19427);
+        let (s, d) = evaluate(&[on(4)], std::slice::from_ref(&other), exe, 19427);
         assert_eq!(s, FirewallState::Blocked);
         assert!(
             d.contains("Public") && d.contains("OwlCommander.exe"),
@@ -498,7 +498,7 @@ mod tests {
             "19427",
         );
         assert_eq!(
-            evaluate(&[on(2)], &[ours.clone()], exe, 19427).0,
+            evaluate(&[on(2)], std::slice::from_ref(&ours), exe, 19427).0,
             FirewallState::Allowed
         );
         // Wrong port / UDP / disabled / outbound / other profile → still blocked.

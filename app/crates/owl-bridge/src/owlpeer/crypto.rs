@@ -21,6 +21,7 @@ use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use ring::agreement::{self, EphemeralPrivateKey, X25519};
 use ring::digest::{self, SHA256};
 use ring::hkdf::{self, HKDF_SHA256};
+use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,12 @@ use std::path::Path;
 use std::time::Duration;
 
 pub(crate) const PROTOCOL: &str = "owlpeer-v1";
+pub(crate) const PROTOCOL_V2: &str = "owlpeer-v2";
+const V2_MAGIC: u8 = 0x02;
+const V2_MSG_CLIENT_EPH: u8 = 0x01;
+const V2_MSG_HOST_SEALED: u8 = 0x02;
+const V2_MSG_CLIENT_SEALED: u8 = 0x03;
+const RELAY_AUTH_WINDOW_SECS: u64 = 300;
 
 pub fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
@@ -65,6 +72,35 @@ pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N]> {
 /// `deriveHostId` in `relay/owl-relay/src/index.ts`.
 pub fn host_id_for(pub_key: &[u8]) -> String {
     format!("owl_{}", b64(&sha256(pub_key)[..12]))
+}
+
+/// Blind room identifier for `owl-relayd` v2: `hex(SHA-256("owlpeer-v2-room" || host_pub))`.
+/// The relay server never sees the host's Ed25519 public key or `hostId`.
+pub fn blind_room_id(host_pub: &[u8; 32]) -> String {
+    let mut buf = Vec::with_capacity(15 + 32);
+    buf.extend_from_slice(b"owlpeer-v2-room");
+    buf.extend_from_slice(host_pub);
+    let d = sha256(&buf);
+    let mut s = String::with_capacity(64);
+    for b in d {
+        use std::fmt::Write as _;
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
+/// Time-windowed HMAC-SHA256 admission header value (`<slot>:<hmac_hex>`) for `owl-relayd`.
+pub fn relay_hmac_auth(secret: &str, room_id: &str, role: &str, now_secs: u64) -> String {
+    let slot = now_secs / RELAY_AUTH_WINDOW_SECS;
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let msg = format!("owl-relay-v2:{slot}:{room_id}:{role}");
+    let tag = hmac::sign(&key, msg.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for b in tag.as_ref() {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{b:02x}");
+    }
+    format!("{slot}:{hex}")
 }
 
 pub fn is_valid_host_id(id: &str) -> bool {
@@ -235,34 +271,126 @@ impl DirKey {
 pub(crate) struct Keys {
     pub send: DirKey,
     pub recv: DirKey,
+    pub session_master: [u8; 32],
+    pub sas_code: String,
 }
 
 const AAD_C2S: &[u8] = b"owlpeer-v1 c2s";
 const AAD_S2C: &[u8] = b"owlpeer-v1 s2c";
+const AAD_HS_C2S: &[u8] = b"owlpeer-v2 hs c2s";
+const AAD_HS_S2C: &[u8] = b"owlpeer-v2 hs s2c";
+const AAD_V2_C2S: &[u8] = b"owlpeer-v2 c2s";
+const AAD_V2_S2C: &[u8] = b"owlpeer-v2 s2c";
+
+fn sas_from_transcript(th: &[u8; 32]) -> String {
+    let mut m = b"owlpeer-v2-sas".to_vec();
+    m.extend_from_slice(th);
+    let d = sha256(&m);
+    let n = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000;
+    format!("{n:06}")
+}
+
+fn hkdf_expand_32(prk: &hkdf::Prk, info: &[u8]) -> Result<[u8; 32]> {
+    let mut out = [0u8; 32];
+    let info = [info];
+    prk.expand(&info, &CHACHA20_POLY1305)
+        .and_then(|okm| okm.fill(&mut out))
+        .map_err(|_| anyhow!("HKDF expand failed"))?;
+    Ok(out)
+}
 
 fn derive_keys(shared: &[u8], th: &[u8; 32], is_client: bool) -> Result<Keys> {
     let prk = hkdf::Salt::new(HKDF_SHA256, th).extract(shared);
-    let expand = |info: &[u8]| -> Result<[u8; 32]> {
-        let mut out = [0u8; 32];
-        let info = [info];
-        prk.expand(&info, &CHACHA20_POLY1305)
-            .and_then(|okm| okm.fill(&mut out))
-            .map_err(|_| anyhow!("HKDF expand failed"))?;
-        Ok(out)
-    };
-    let c2s = DirKey::new(&expand(b"owlpeer-v1 key c2s")?, AAD_C2S)?;
-    let s2c = DirKey::new(&expand(b"owlpeer-v1 key s2c")?, AAD_S2C)?;
+    let c2s = DirKey::new(&hkdf_expand_32(&prk, b"owlpeer-v1 key c2s")?, AAD_C2S)?;
+    let s2c = DirKey::new(&hkdf_expand_32(&prk, b"owlpeer-v1 key s2c")?, AAD_S2C)?;
+    let session_master = hkdf_expand_32(&prk, b"owlpeer-v1 master")?;
+    let sas_code = sas_from_transcript(th);
     Ok(if is_client {
         Keys {
             send: c2s,
             recv: s2c,
+            session_master,
+            sas_code,
         }
     } else {
         Keys {
             send: s2c,
             recv: c2s,
+            session_master,
+            sas_code,
         }
     })
+}
+
+fn derive_hs_keys_v2(shared: &[u8], th1: &[u8; 32], is_client: bool) -> Result<(DirKey, DirKey)> {
+    let prk = hkdf::Salt::new(HKDF_SHA256, th1).extract(shared);
+    let c2s = DirKey::new(&hkdf_expand_32(&prk, b"owlpeer-v2 hs c2s")?, AAD_HS_C2S)?;
+    let s2c = DirKey::new(&hkdf_expand_32(&prk, b"owlpeer-v2 hs s2c")?, AAD_HS_S2C)?;
+    Ok(if is_client { (c2s, s2c) } else { (s2c, c2s) })
+}
+
+fn derive_session_keys_v2(shared: &[u8], th2: &[u8; 32], is_client: bool) -> Result<Keys> {
+    let prk = hkdf::Salt::new(HKDF_SHA256, th2).extract(shared);
+    let c2s = DirKey::new(&hkdf_expand_32(&prk, b"owlpeer-v2 key c2s")?, AAD_V2_C2S)?;
+    let s2c = DirKey::new(&hkdf_expand_32(&prk, b"owlpeer-v2 key s2c")?, AAD_V2_S2C)?;
+    let session_master = hkdf_expand_32(&prk, b"owlpeer-v2 file-master")?;
+    let sas_code = sas_from_transcript(th2);
+    Ok(if is_client {
+        Keys {
+            send: c2s,
+            recv: s2c,
+            session_master,
+            sas_code,
+        }
+    } else {
+        Keys {
+            send: s2c,
+            recv: c2s,
+            session_master,
+            sas_code,
+        }
+    })
+}
+
+fn transcript_v2_hs1(ceph: &[u8], cn: &[u8; 32], heph: &[u8], sn: &[u8; 32]) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(160);
+    buf.extend_from_slice(PROTOCOL_V2.as_bytes());
+    buf.extend_from_slice(b"-hs1\0");
+    for part in [ceph, &cn[..], heph, &sn[..]] {
+        buf.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        buf.extend_from_slice(part);
+    }
+    sha256(&buf)
+}
+
+fn transcript_v2_hs2(
+    th1: &[u8; 32],
+    hpub: &[u8; 32],
+    cpub: &[u8; 32],
+    tok: Option<&str>,
+) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(160);
+    buf.extend_from_slice(PROTOCOL_V2.as_bytes());
+    buf.extend_from_slice(b"-hs2\0");
+    buf.extend_from_slice(th1);
+    buf.extend_from_slice(hpub);
+    buf.extend_from_slice(cpub);
+    let tok_hash = tok.map(|t| sha256(t.as_bytes())).unwrap_or([0u8; 32]);
+    buf.extend_from_slice(&tok_hash);
+    sha256(&buf)
+}
+
+fn host_sig_msg_v2(th1: &[u8; 32], hpub: &[u8; 32]) -> Vec<u8> {
+    let mut m = b"owlpeer-v2-hsig".to_vec();
+    m.extend_from_slice(th1);
+    m.extend_from_slice(hpub);
+    m
+}
+
+fn client_auth_msg_v2(th2: &[u8; 32]) -> Vec<u8> {
+    let mut m = b"owlpeer-v2-csig".to_vec();
+    m.extend_from_slice(th2);
+    m
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -325,8 +453,13 @@ pub(crate) struct ClientOutcome {
     pub host_name: String,
 }
 
-/// Client side. `expect_host_pub` pins the paired host key: a relay or
-/// impostor without the host's private key cannot complete this.
+/// Client side (`owlpeer-v2` zero-metadata-leak handshake):
+/// 1. Sends ONLY ephemeral X25519 public key + random nonce (`[0x02, 0x01][ceph:32][cn:32]`).
+///    Neither `cpub`, `hpub`, device `name`, nor `pairCode`/`tok` ever crosses the wire in plaintext!
+/// 2. Receives `[0x02, 0x02][heph:32][sn:32][AEAD(hpub, name, sig)]`, derives ephemeral DH keys,
+///    decrypts & pins `expect_host_pub`, verifies host Ed25519 signature.
+/// 3. Encrypts `{ cpub, name, tok?, sig }` inside AEAD ciphertext (`[0x02, 0x03][AEAD]`).
+/// 4. Derives final session keys + `session_master` + 6-digit SAS and verifies encrypted `ok`.
 pub(crate) async fn client_handshake(
     pipe: &mut Pipe,
     me: &Identity,
@@ -343,63 +476,95 @@ pub(crate) async fn client_handshake(
         .as_ref()
         .to_vec();
     let cn: [u8; 32] = random_bytes()?;
-    let mut hello = json!({
-        "t": "hello", "v": 1,
-        "cpub": me.public_b64(), "ceph": b64(&ceph), "cn": b64(&cn),
-        "name": my_name,
-    });
-    if let Some(t) = token {
-        hello["tok"] = json!(t);
-    }
-    send(pipe, serde_json::to_vec(&hello)?).await?;
 
-    let reply: Value =
-        serde_json::from_slice(&recv(pipe, timeout).await?).context("Bad host hello")?;
-    match reply.get("t").and_then(Value::as_str) {
-        Some("shello") => {}
-        Some("reject") => bail!(
-            "Host refused the connection: {}",
-            reply
-                .get("reason")
-                .and_then(Value::as_str)
-                .unwrap_or("not authorized")
-        ),
-        _ => bail!("Unexpected host handshake message"),
+    // Msg 1: Pure binary ephemeral key + nonce (zero plaintext identity/token metadata).
+    let mut m1 = Vec::with_capacity(2 + 32 + 32);
+    m1.push(V2_MAGIC);
+    m1.push(V2_MSG_CLIENT_EPH);
+    m1.extend_from_slice(&ceph);
+    m1.extend_from_slice(&cn);
+    send(pipe, m1).await?;
+
+    // Msg 2: [0x02, 0x02][heph:32][sn:32][sealed host identity & sig]
+    let m2 = recv(pipe, timeout).await?;
+    if m2.len() < 2 + 32 + 32 + 16 || m2[0] != V2_MAGIC || m2[1] != V2_MSG_HOST_SEALED {
+        bail!("Unexpected host v2 handshake message");
     }
-    let hpub = unb64_32(json_field(&reply, "hpub")?)?;
-    if &hpub != expect_host_pub {
-        bail!("Host key mismatch: this is not the paired OwlPeer host");
-    }
-    let heph = unb64(json_field(&reply, "heph")?)?;
-    let sn = unb64_32(json_field(&reply, "sn")?)?;
-    let sig = unb64(json_field(&reply, "sig")?)?;
-    let th = transcript(me.public_key(), &ceph, &cn, &hpub, &heph, &sn, token);
-    if !verify_ed25519(&hpub, &host_sig_msg(&th), &sig) {
-        bail!("Host signature is invalid");
-    }
+    let heph = &m2[2..34];
+    let mut sn = [0u8; 32];
+    sn.copy_from_slice(&m2[34..66]);
+    let sealed_host = m2[66..].to_vec();
+
     let shared = agreement::agree_ephemeral(
         eph,
-        &agreement::UnparsedPublicKey::new(&X25519, &heph),
+        &agreement::UnparsedPublicKey::new(&X25519, heph),
         |s| s.to_vec(),
     )
     .map_err(|_| anyhow!("X25519 agreement failed"))?;
-    let mut keys = derive_keys(&shared, &th, true)?;
+    let th1 = transcript_v2_hs1(&ceph, &cn, heph, &sn);
+    let (mut hs_send, mut hs_recv) = derive_hs_keys_v2(&shared, &th1, true)?;
+    let host_plain = hs_recv
+        .open(sealed_host)
+        .context("Host v2 handshake AEAD failed")?;
+    let host_info: Value =
+        serde_json::from_slice(&host_plain).context("Bad host v2 handshake payload")?;
 
-    let auth = json!({ "t": "auth", "sig": b64(&me.sign(&client_auth_msg(&th))) });
-    send(pipe, keys.send.seal(serde_json::to_vec(&auth)?)?).await?;
-    let ok = keys.recv.open(recv(pipe, timeout).await?)?;
-    let ok: Value = serde_json::from_slice(&ok).context("Bad host confirmation")?;
-    if ok.get("t").and_then(Value::as_str) != Some("ok") {
-        bail!("Host did not confirm the session");
+    let hpub = unb64_32(json_field(&host_info, "hpub")?)?;
+    if &hpub != expect_host_pub {
+        bail!("Host key mismatch: this is not the paired OwlPeer host");
     }
-    Ok(ClientOutcome {
-        keys,
-        host_name: ok
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-    })
+    let hsig = unb64(json_field(&host_info, "sig")?)?;
+    if !verify_ed25519(&hpub, &host_sig_msg_v2(&th1, &hpub), &hsig) {
+        bail!("Host signature is invalid");
+    }
+
+    // Msg 3: Encrypted client identity, device name, optional pairing token, and Ed25519 signature.
+    let th2 = transcript_v2_hs2(&th1, &hpub, me.public_key(), token);
+    let mut cpayload = json!({
+        "t": "auth2",
+        "cpub": me.public_b64(),
+        "name": my_name,
+        "sig": b64(&me.sign(&client_auth_msg_v2(&th2))),
+    });
+    if let Some(t) = token {
+        cpayload["tok"] = json!(t);
+    }
+    let sealed_client = hs_send.seal(serde_json::to_vec(&cpayload)?)?;
+    let mut m3 = Vec::with_capacity(2 + sealed_client.len());
+    m3.push(V2_MAGIC);
+    m3.push(V2_MSG_CLIENT_SEALED);
+    m3.extend_from_slice(&sealed_client);
+    send(pipe, m3).await?;
+
+    // Msg 4: Host either replies with encrypted rejection under hs_recv OR encrypted ok under final session keys.
+    let mut keys = derive_session_keys_v2(&shared, &th2, true)?;
+    let m4 = recv(pipe, timeout).await?;
+    if let Ok(plain_ok) = keys.recv.open(m4.clone()) {
+        let ok: Value = serde_json::from_slice(&plain_ok).context("Bad host confirmation")?;
+        if ok.get("t").and_then(Value::as_str) != Some("ok") {
+            bail!("Host did not confirm the session");
+        }
+        return Ok(ClientOutcome {
+            keys,
+            host_name: ok
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        });
+    }
+    if let Ok(plain_rej) = hs_recv.open(m4)
+        && let Ok(rej) = serde_json::from_slice::<Value>(&plain_rej)
+        && rej.get("t").and_then(Value::as_str) == Some("reject")
+    {
+        bail!(
+            "Host refused the connection: {}",
+            rej.get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("not authorized")
+        );
+    }
+    bail!("Host confirmation failed authentication")
 }
 
 /// Host-side authorization oracle.
@@ -424,8 +589,135 @@ pub(crate) async fn host_handshake(
     auth: &dyn HostAuth,
     timeout: Duration,
 ) -> Result<HostOutcome> {
-    let hello: Value =
-        serde_json::from_slice(&recv(pipe, timeout).await?).context("Bad client hello")?;
+    let first = recv(pipe, timeout).await?;
+    if first.len() == 2 + 32 + 32 && first[0] == V2_MAGIC && first[1] == V2_MSG_CLIENT_EPH {
+        return host_handshake_v2(pipe, me, my_name, auth, timeout, &first).await;
+    }
+    host_handshake_v1(pipe, me, my_name, auth, timeout, &first).await
+}
+
+async fn host_handshake_v2(
+    pipe: &mut Pipe,
+    me: &Identity,
+    my_name: &str,
+    auth: &dyn HostAuth,
+    timeout: Duration,
+    first: &[u8],
+) -> Result<HostOutcome> {
+    let ceph = &first[2..34];
+    let mut cn = [0u8; 32];
+    cn.copy_from_slice(&first[34..66]);
+
+    let rng = SystemRandom::new();
+    let eph = EphemeralPrivateKey::generate(&X25519, &rng).map_err(|_| anyhow!("X25519 keygen"))?;
+    let heph = eph
+        .compute_public_key()
+        .map_err(|_| anyhow!("X25519 pub"))?
+        .as_ref()
+        .to_vec();
+    let sn: [u8; 32] = random_bytes()?;
+    let shared = agreement::agree_ephemeral(
+        eph,
+        &agreement::UnparsedPublicKey::new(&X25519, ceph),
+        |s| s.to_vec(),
+    )
+    .map_err(|_| anyhow!("X25519 agreement failed"))?;
+    let th1 = transcript_v2_hs1(ceph, &cn, &heph, &sn);
+    let (mut hs_send, mut hs_recv) = derive_hs_keys_v2(&shared, &th1, false)?;
+
+    // Msg 2: Encrypt host public key, name, and Ed25519 signature under ephemeral DH key.
+    let hpayload = json!({
+        "t": "shello2",
+        "hpub": me.public_b64(),
+        "name": my_name,
+        "sig": b64(&me.sign(&host_sig_msg_v2(&th1, me.public_key()))),
+    });
+    let sealed_host = hs_send.seal(serde_json::to_vec(&hpayload)?)?;
+    let mut m2 = Vec::with_capacity(2 + 32 + 32 + sealed_host.len());
+    m2.push(V2_MAGIC);
+    m2.push(V2_MSG_HOST_SEALED);
+    m2.extend_from_slice(&heph);
+    m2.extend_from_slice(&sn);
+    m2.extend_from_slice(&sealed_host);
+    send(pipe, m2).await?;
+
+    // Msg 3: Decrypt client identity, name, optional token, and signature.
+    let m3 = recv(pipe, timeout).await?;
+    if m3.len() < 2 + 16 || m3[0] != V2_MAGIC || m3[1] != V2_MSG_CLIENT_SEALED {
+        bail!("Unexpected client v2 auth message");
+    }
+    let cplain = hs_recv
+        .open(m3[2..].to_vec())
+        .context("Client v2 auth AEAD failed")?;
+    let auth_msg: Value = serde_json::from_slice(&cplain).context("Bad client v2 auth payload")?;
+    if auth_msg.get("t").and_then(Value::as_str) != Some("auth2") {
+        bail!("Unexpected client v2 auth tag");
+    }
+    let cpub = unb64_32(json_field(&auth_msg, "cpub")?)?;
+    let tok = auth_msg
+        .get("tok")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let client_name: String = auth_msg
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    let sig = unb64(json_field(&auth_msg, "sig")?)?;
+
+    if !auth.admit(&cpub, tok.as_deref()) {
+        let reject = json!({
+            "t": "reject",
+            "reason": "This device is not paired with the host (or its pairing was revoked)"
+        });
+        if let Ok(sealed_rej) = hs_send.seal(serde_json::to_vec(&reject)?) {
+            let _ = send(pipe, sealed_rej).await;
+        }
+        bail!("Rejected unauthorized OwlPeer client {}", b64(&cpub));
+    }
+
+    let th2 = transcript_v2_hs2(&th1, me.public_key(), &cpub, tok.as_deref());
+    if !verify_ed25519(&cpub, &client_auth_msg_v2(&th2), &sig) {
+        bail!("Client failed to prove its identity key");
+    }
+    if !auth.confirm(&cpub, tok.as_deref(), &client_name) {
+        let reject = json!({
+            "t": "reject",
+            "reason": "Pairing token was already used or expired"
+        });
+        if let Ok(sealed_rej) = hs_send.seal(serde_json::to_vec(&reject)?) {
+            let _ = send(pipe, sealed_rej).await;
+        }
+        bail!("Pairing token was already used or expired");
+    }
+
+    let mut keys = derive_session_keys_v2(&shared, &th2, false)?;
+    let ok = json!({
+        "t": "ok",
+        "v": 2,
+        "name": my_name,
+        "sas": keys.sas_code,
+    });
+    send(pipe, keys.send.seal(serde_json::to_vec(&ok)?)?).await?;
+    Ok(HostOutcome {
+        keys,
+        client_pub: cpub,
+        client_name,
+    })
+}
+
+async fn host_handshake_v1(
+    pipe: &mut Pipe,
+    me: &Identity,
+    my_name: &str,
+    auth: &dyn HostAuth,
+    timeout: Duration,
+    first: &[u8],
+) -> Result<HostOutcome> {
+    let hello: Value = serde_json::from_slice(first).context("Bad client hello")?;
     if hello.get("t").and_then(Value::as_str) != Some("hello") {
         bail!("Unexpected client handshake message");
     }

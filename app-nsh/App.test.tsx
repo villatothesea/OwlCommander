@@ -1,3 +1,11 @@
+import {
+  applyDiskScanRemovals,
+  diskScanFromIndex,
+  diskScanTimingLine,
+  elevationStatus as elevationStatusSig,
+  shouldAutoElevate,
+  graftDiskScanChildren,
+} from "./src/sysmonState";
 import { expect, open, test } from "nsh/test";
 import { DOUBLE_CLICK_WAIT_MS } from "./src/inputSelection";
 import {
@@ -40,10 +48,8 @@ import {
   detectProvider,
   INITIAL_DIRS,
   isRemoteUrl,
-  isTailcatAddress,
   joinPath,
   leafName,
-  MOCK_TAILCAT,
   mockDiskScan,
   mockProcesses,
   mockSearchIndexStatus,
@@ -84,26 +90,30 @@ import {
 } from "./src/components/SystemPanes";
 import { HOME_PERCH_W } from "./src/components/StatusBar";
 import {
-  applyDiskScanRemovals,
   clampCornerRadius,
   CORNER_RADIUS_MAX,
   CORNER_RADIUS_MIN,
   cornerRadius as cornerRadiusSig,
   roundedCorners as roundedCornersSig,
   scaledRadius,
-  diskScanFromIndex,
-  diskScanTimingLine,
-  elevationStatus as elevationStatusSig,
-  shouldAutoElevate,
   shouldArmStartupGuard,
   activeDialog,
-  graftDiskScanChildren,
   middleTruncatePath,
   searchProgressView,
 } from "./src/state";
 import {
+  clickOwl,
+  coolDownOwl,
+  owlBubble,
+  owlFlight,
+  resetOwlStateForTest,
+  setOwlCompanionEnabled,
+  stepOwl,
+} from "./src/owlCompanionState";
+import {
   activePaneId,
   activePaneState,
+  ensureMockFixtures,
   remoteBadge,
   activeWorkspaceTabId,
   addWorkspaceTab,
@@ -111,7 +121,6 @@ import {
   appDisplayVersion,
   bridgeInfo,
   checkForUpdates,
-  clickOwl,
   closeOtherWorkspaceTabs,
   clampTooltipDelayMs,
   closeWorkspaceTab,
@@ -119,7 +128,6 @@ import {
   colorMode,
   COMPACT_COL_PAD,
   compactColumnWidth,
-  coolDownOwl,
   DEFAULT_COL_CREATED_W,
   DEFAULT_COL_MOD_W,
   DEFAULT_COL_SIZE_W,
@@ -134,8 +142,6 @@ import {
   MIN_COL_DATE_W,
   minColumnWidth,
   moveWorkspaceTab,
-  owlBubble,
-  owlFlight,
   owlHuffed,
   owlMode,
   owlMood,
@@ -148,7 +154,6 @@ import {
   removeSearchHistory,
   renameSelectionEnd,
   reorderWorkspaceTab,
-  resetOwlStateForTest,
   roundedCorners,
   formatCount,
   formatLatencyMs,
@@ -168,7 +173,6 @@ import {
   searchHistory,
   selectEntry,
   selectWorkspaceTab,
-  setOwlCompanionEnabled,
   setPaneColumnWidth,
   planShellIconBatches,
   SHELL_ICON_BATCH_SIZE,
@@ -183,7 +187,6 @@ import {
   showSidebar,
   sortedEntries,
   statusMsg,
-  stepOwl,
   themeFamilyId,
   toasts,
   toggleDockSectionCollapsed,
@@ -334,7 +337,7 @@ test("renders OwlCommander layout with the unified LeftDock (Places + file + app
   expect(settingsTexts).not.toContain("Studio Presets");
   expect(settingsTexts).toContain("English");
   expect(settingsTexts).toContain("Interface size");
-  expect(settingsTexts).toContain("Stroke weight");
+  expect(settingsTexts).not.toContain("Stroke weight");
   expect(settingsTexts).toContain("Show grid lines");
   expect(settingsTexts).toContain("Bubble notifications");
   expect(settingsTexts).toContain("Fly to target perch");
@@ -484,7 +487,7 @@ test("supports UI parity features: custom columns, duplicate finder, permanent d
   expect(app.texts()).toContain("[x] Same Content (MD5)");
   await app.press("Find Duplicates");
   expect(app.texts()).toContain("owl-v0.1.0.zip");
-  await app.press("Close");
+  await app.press("text:Close");
 
   // 3. Bottom Dock: Task Cancel button + Global Search (Names / Content / Dupes / To Pane)
   await app.press("2 tasks");
@@ -859,6 +862,7 @@ test("supports Square (default 0px) vs Rounded corners, symmetric docks, no empt
   expect(uiRadius(12)).toBe(12);
   roundedCorners.set(false);
 
+  await ensureMockFixtures();
   const pid = activePaneId();
   const listBefore = sortedEntries(activePaneState());
   expect(listBefore.length).toBeGreaterThan(1);
@@ -2646,6 +2650,7 @@ test("instant search index: index_status / reindex wiring, badge + count + laten
   client.shutdown();
 
   // 4. Mock-mode state actions keep the strip deterministic
+  await ensureMockFixtures();
   await refreshSearchIndexStatus();
   expect(searchIndexStatus().mode).toBe("fast-scan");
   expect(await rebuildSearchIndex()).toBe(true);
@@ -2851,7 +2856,7 @@ test("system modules: Files / Task Manager / Disk Scanner pane modes, End Task c
   expect(app.texts()).toContain("AGENTS.md");
 });
 
-test("remote providers & peer transfer: scheme URLs, default-port switching, scheme-appropriate auth, password-free bookmarks, and tailcat share/connect", async () => {
+test("remote providers & peer transfer: scheme URLs, default-port switching, scheme-appropriate auth, password-free bookmarks, and OwlPeer tab", async () => {
   // 1. Scheme detection, URL building and remote path helpers
   expect(remoteSchemeOf("ftpes://h/")).toBe("ftpes");
   expect(remoteSchemeOf("dav://h/")).toBe("webdav");
@@ -2877,9 +2882,6 @@ test("remote providers & peer transfer: scheme URLs, default-port switching, sch
   expect(remoteBadge("ftpes")).toBe("FTP");
   expect(remoteBadge("webdavs")).toBe("DAV");
   expect(remoteBadge(undefined)).toBe("SSH");
-  expect(isTailcatAddress(MOCK_TAILCAT.shareAddress)).toBe(true);
-  expect(isTailcatAddress("tcp")).toBe(false);
-  expect(isTailcatAddress("--bind=0.0.0.0")).toBe(false);
 
   const app = await open("./App.tsx", { width: 1440, height: 900, platform: "windows" });
 
@@ -2943,41 +2945,14 @@ test("remote providers & peer transfer: scheme URLs, default-port switching, sch
   const stored = JSON.stringify(app.storage());
   expect(stored.includes("S3cret-Pa55")).toBe(false);
 
-  // 3. Peer Transfer tab: share (RO default, RW toggle), copy, stop
+  // 3. Peer Transfer tab: OwlPeer v2 panel (legacy tailcat retired)
   await app.press("Remote / SFTP");
   await app.press("id:remote-tab-peer");
   expect(app.shows("id:peer-transfer")).toBe(true);
-  expect(app.accessibility("id:remote-tab-peer")?.value).toBe("active");
-  expect(app.texts()).not.toContain("tailcat.exe not found. Place it in the tools folder next to OwlCommander.");
-  expect((app.value("id:peer-share-dir") ?? "").length).toBeGreaterThan(0);
-  await app.clear("id:peer-share-dir");
-  await app.type("id:peer-share-dir", "D:\\Projects\\OwlCommander");
-  expect(app.accessibility("id:peer-share-ro")?.value).toBe("active");
-  await app.press("id:peer-share-rw");
-  expect(app.accessibility("id:peer-share-rw")?.value).toBe("active");
-  await app.press("id:peer-share-start");
-  expect(app.shows("id:peer-share-address")).toBe(true);
-  expect(app.texts()).toContain(MOCK_TAILCAT.shareAddress);
-  expect(app.texts()).toContain(
-    "Sharing D:\\Projects\\OwlCommander (read-write). Treat the address like a password.",
-  );
+  expect(app.shows("id:owlpeer-panel")).toBe(true);
+  expect(app.shows("id:owlpeer-force-relay")).toBe(true);
   expect(app.shows("id:peer-share-start")).toBe(false);
-  await app.press("id:peer-share-copy");
-  await app.press("id:peer-share-stop");
-  expect(app.shows("id:peer-share-address")).toBe(false);
-  expect(app.shows("id:peer-share-start")).toBe(true);
-
-  // Connect: invalid address is rejected inline; a tc… address opens the peer in the other pane
-  await app.type("id:peer-address", "not-an-address");
-  await app.press("id:peer-connect");
-  expect(app.shows("id:peer-error")).toBe(true);
-  expect(app.texts()).toContain("Not a tailcat address (expected tc…)");
-  await app.clear("id:peer-address");
-  await app.type("id:peer-address", MOCK_TAILCAT.shareAddress);
-  await app.press("id:peer-connect");
-  expect(app.shows("id:peer-transfer")).toBe(false);
-  expect(app.texts()).toContain("peer-notes.txt");
-  expect(app.texts()).toContain("Holiday Photos");
+  expect(app.accessibility("id:remote-tab-peer")?.value).toBe("active");
 });
 
 test("v0.2.01 polish 2: card-style workspace tabs, mode-invariant dock spacing, centered resize lines, aligned card bottoms, borderless Preview header, and host appearance sync", async () => {
@@ -3882,7 +3857,7 @@ test("startup transition guard (ADR 0073) is armed only for the in-process singl
   expect(shouldArmStartupGuard("mock")).toBe(false);
 });
 
-test("command palette: Peer Transfer (tailcat) opens the remote dialog on its Peer tab", () => {
+test("command palette: Peer Transfer (OwlPeer) opens the remote dialog on its Peer tab", () => {
   expect(PALETTE_COMMAND_IDS).toContain("peer-transfer");
   expect(runPaletteCommand("peer-transfer")).toBe(true);
   expect(activeDialog()).toEqual({ kind: "remoteSftp", tab: "peer" });

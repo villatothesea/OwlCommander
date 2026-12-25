@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+arc-swap = "=1.9.2"
 base64 = "=0.22.1"
 chrono = "=0.4.45"
 crc32fast = "=1.5.2"
@@ -23,6 +24,8 @@ flate2 = "=1.1.10"
 ignore = "=0.4.33"
 log.workspace = true
 md-5 = "=0.10.6"
+memchr = "=2.8.3"
+memmap2 = "=0.9.11"
 regex = "=1.13.1"
 ring = "=0.17.14"
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
@@ -40,6 +43,9 @@ yazi-gui-bridge = { path = "../yazi-gui-bridge" }
 yazi-gui-engine = { path = "../yazi-gui-engine" }
 yazi-gui-platform = { path = "../yazi-gui-platform" }
 yazi-gui-platform-windows = { path = "../yazi-gui-platform-windows" }
+
+[dev-dependencies]
+owl-relayd = { path = "../owl-relayd" }
 
 [build-dependencies]
 embed-resource = "=3.0.11"

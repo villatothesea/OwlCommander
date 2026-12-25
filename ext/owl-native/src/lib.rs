@@ -34,8 +34,73 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::poll_fn;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
+
+const WORKER_POOL_SIZE: usize = 8;
+
+struct WorkerQueue {
+    jobs: VecDeque<(Arc<Bridge>, Mailbox, RpcRequest)>,
+    closed: bool,
+}
+
+struct WorkerPool {
+    state: Arc<(Mutex<WorkerQueue>, Condvar)>,
+}
+
+impl WorkerPool {
+    fn start(size: usize) -> Self {
+        let state = Arc::new((
+            Mutex::new(WorkerQueue {
+                jobs: VecDeque::new(),
+                closed: false,
+            }),
+            Condvar::new(),
+        ));
+        for i in 0..size {
+            let st = Arc::clone(&state);
+            let _ = std::thread::Builder::new()
+                .name(format!("owl-native-io-{i}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let (lock, cv) = &*st;
+                            let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+                            while q.jobs.is_empty() && !q.closed {
+                                q = cv.wait(q).unwrap_or_else(|p| p.into_inner());
+                            }
+                            if q.closed && q.jobs.is_empty() {
+                                return;
+                            }
+                            q.jobs.pop_front()
+                        };
+                        if let Some((bridge, mailbox, req)) = job {
+                            mailbox.push(guarded_response_line(&bridge, &req));
+                        }
+                    }
+                });
+        }
+        Self { state }
+    }
+
+    fn submit(&self, bridge: Arc<Bridge>, mailbox: Mailbox, req: RpcRequest) {
+        let (lock, cv) = &*self.state;
+        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        if q.closed {
+            return;
+        }
+        q.jobs.push_back((bridge, mailbox, req));
+        cv.notify_one();
+    }
+
+    fn close(&self) {
+        let (lock, cv) = &*self.state;
+        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        q.closed = true;
+        q.jobs.clear();
+        cv.notify_all();
+    }
+}
 
 /// What the nshm exports to TSX, imported from `owl-native`.
 #[native_module("owl-native")]
@@ -123,6 +188,7 @@ impl EventSink for MailboxSink {
 struct Running {
     bridge: Arc<Bridge>,
     mailbox: Mailbox,
+    pool: Arc<WorkerPool>,
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
@@ -184,7 +250,12 @@ impl OwlNativeBridge {
             }
         };
         ON_LINE.with(|cell| *cell.borrow_mut() = Some(on_line));
-        *slot = Some(Running { bridge, mailbox });
+        let pool = Arc::new(WorkerPool::start(WORKER_POOL_SIZE));
+        *slot = Some(Running {
+            bridge,
+            mailbox,
+            pool,
+        });
         true
     }
 
@@ -210,8 +281,12 @@ impl OwlNativeBridge {
     /// running or the line is malformed (an `{"id":0,"ok":false}` error line
     /// is still delivered for malformed JSON, as the sidecar does).
     pub fn send(request_json: String) -> bool {
-        let (bridge, mailbox) = match running().as_ref() {
-            Some(r) => (Arc::clone(&r.bridge), r.mailbox.clone()),
+        let (bridge, mailbox, pool) = match running().as_ref() {
+            Some(r) => (
+                Arc::clone(&r.bridge),
+                r.mailbox.clone(),
+                Arc::clone(&r.pool),
+            ),
             None => return false,
         };
         let req = match parse_request_line(&request_json) {
@@ -222,24 +297,14 @@ impl OwlNativeBridge {
                 return false;
             }
         };
-        // One worker per request, like the sidecar: long scans and shell
-        // commands never stall listings or cancellations.
-        let req_id = req.id;
-        let mailbox_err = mailbox.clone();
-        match std::thread::Builder::new()
-            .name("owl-native-req".into())
-            .spawn(move || mailbox.push(guarded_response_line(&bridge, &req)))
-        {
-            Ok(_) => true,
-            Err(e) => {
-                log::error!("owl-native: failed to spawn worker thread: {e}");
-                mailbox_err.push(error_line(
-                    req_id,
-                    &format!("worker thread spawn failed: {e}"),
-                ));
-                false
-            }
+        // Fast path: lock-free hot in-memory RPCs (ping, hot-v3 indexed name search) run inline with zero thread spawn.
+        if bridge.is_fast_path_request(&req) {
+            mailbox.push(guarded_response_line(&bridge, &req));
+            return true;
         }
+        // Long-running shell / disk I/O runs on the bounded persistent worker pool (zero per-RPC OS thread spawn).
+        pool.submit(bridge, mailbox, req);
+        true
     }
 
     /// Stops the backend's background threads and ends `pump()`. Requests
@@ -247,6 +312,7 @@ impl OwlNativeBridge {
     pub fn shutdown() {
         ON_LINE.with(|cell| cell.borrow_mut().take());
         if let Some(r) = running().take() {
+            r.pool.close();
             r.bridge.shutdown();
             r.mailbox.close();
         }

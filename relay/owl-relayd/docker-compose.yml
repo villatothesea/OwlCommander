@@ -1,0 +1,18 @@
+services:
+  owl-relayd:
+    build:
+      context: ../..
+      dockerfile: relay/owl-relayd/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "19430:19430/tcp"
+      - "19429:19429/udp"
+    environment:
+      OWL_RELAY_LISTEN: "0.0.0.0:19430"
+      OWL_RELAY_UDP_STUN: "0.0.0.0:19429"
+      OWL_RELAY_SECRET: "${OWL_RELAY_SECRET:?Set OWL_RELAY_SECRET before starting}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

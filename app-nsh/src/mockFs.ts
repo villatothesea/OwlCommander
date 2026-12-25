@@ -1503,30 +1503,7 @@ export function mockRemoteListing(url: string): FsEntry[] {
   ];
 }
 
-/** Deterministic stand-in for `tailcat` in mock mode (ADR 0063). */
-export const MOCK_TAILCAT = {
-  available: true,
-  path: "D:\\Programs\\OwlCommander\\tools\\tailcat.exe",
-  shareAddress: "tc7Kq2mVx9PzR4sLw8NbT3yHf6Ju1Dc5Ea0Gk",
-  forwardPort: 50123,
-  peerUrl: "sftp://tailcat@127.0.0.1:50123/",
-  /** This PC's client key (public part) in mock mode. */
-  clientKey: "nodekey:5e1f00d7c0ffee0123456789abcdef0123456789abcdef0123456789abcdef",
-  /** The app's key folder (a share root may not contain it). */
-  keyDir: "D:\\Programs\\OwlCommander\\Data\\tailcat",
-  /** Mock key-like files per (lower-case) share root. */
-  keyFiles: {
-    "d:\\projects\\keys": [".ssh\\id_ed25519", "deploy.private.json"],
-  } as Record<string, string[]>,
-  /** Mock forwards go through DERP Tokyo after a cold 15 s dial. */
-  transport: { kind: "derp" as const, region: { code: "tok", name: "Tokyo" }, path: null },
-  dialMs: 15_400,
-  diagnostics: { proxyEnv: [] as string[], tunProxy: false },
-  /** What the mock "Choose Folder" dialog returns. */
-  pickedFolder: "D:\\Projects\\OwlCommander\\docs",
-};
-
-// --- OwlPeer (ADR 0079) ---
+// --- OwlPeer v2 (Direct & Zero-Knowledge E2EE Relay) ---
 
 /** `owl_` + 12..24 URL-safe chars (the bridge uses 16). */
 export const OWLPEER_HOST_ID_RE = /^owl_[A-Za-z0-9_-]{12,24}$/;
@@ -1668,9 +1645,7 @@ export function mockOwlPeerListings(hostId: string): Record<string, FsEntry[]> {
   };
 }
 
-export function isTailcatAddress(raw: string): boolean {
-  return /^tc[A-Za-z0-9._~+/=-]{16,4094}$/.test(raw.trim());
-}
+
 
 export function joinPath(base: string, name: string): string {
   if (base.startsWith("archive://")) {

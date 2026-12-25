@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 
-/// Per-candidate budget for the direct race (TCP connect).
-pub const DIRECT_TIMEOUT: Duration = Duration::from_millis(1200);
-/// Relay attempts start after this head start (or as soon as every direct
-/// candidate failed), so a working LAN path is still preferred.
-const RELAY_HEAD_START: Duration = Duration::from_millis(1500);
+/// Per-candidate budget for Tier 1 direct LAN/IPv6 TCP race.
+pub const DIRECT_TIMEOUT: Duration = Duration::from_millis(800);
+/// Tier 3 relay attempts start after this head start (or immediately once every
+/// direct/hole-punch candidate fails), achieving <= 1.8s failover when P2P is blocked.
+const RELAY_HEAD_START: Duration = Duration::from_millis(900);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const RELAY_PING: Duration = Duration::from_secs(20);
 /// No inbound relay frame (not even `pong`) for this long = dead link.
@@ -27,10 +27,11 @@ const RELAY_DEAD: Duration = Duration::from_secs(55);
 
 type Reply = Result<(Value, Vec<u8>)>;
 
-/// How a session reached its host.
+/// How a session reached its host (3-tier transport hierarchy).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Via {
     Direct(String),
+    HolePunch(String),
     Relay(String),
 }
 
@@ -38,13 +39,14 @@ impl Via {
     pub fn status(&self) -> &'static str {
         match self {
             Via::Direct(_) => "direct",
+            Via::HolePunch(_) => "holepunch",
             Via::Relay(_) => "relay",
         }
     }
 
     pub fn detail(&self) -> String {
         match self {
-            Via::Direct(a) | Via::Relay(a) => a.clone(),
+            Via::Direct(a) | Via::HolePunch(a) | Via::Relay(a) => a.clone(),
         }
     }
 }
@@ -54,6 +56,8 @@ pub struct ClientSession {
     pub host_id: String,
     pub host_name: String,
     pub via: Via,
+    pub session_master: [u8; 32],
+    pub sas_code: String,
     out: mpsc::Sender<Vec<u8>>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>,
     next_id: AtomicU64,
@@ -96,7 +100,12 @@ impl ClientSession {
             HANDSHAKE_TIMEOUT,
         )
         .await?;
-        let crypto::Keys { mut send, mut recv } = outcome.keys;
+        let crypto::Keys {
+            mut send,
+            mut recv,
+            session_master,
+            sas_code,
+        } = outcome.keys;
         let Pipe {
             tx: wire_tx,
             rx: mut wire_rx,
@@ -156,6 +165,8 @@ impl ClientSession {
             host_id: dial.host_id.clone(),
             host_name: outcome.host_name,
             via,
+            session_master,
+            sas_code,
             out: out_tx,
             pending,
             next_id: AtomicU64::new(1),
@@ -299,6 +310,26 @@ async fn dial_direct(
     .await
 }
 
+/// Tier 2 STUN discovery: asks a self-hosted `owl-relayd` `/stun` endpoint for our reflexive IP:port.
+pub async fn discover_stun_endpoint(relay: &str, token: Option<&str>) -> Option<String> {
+    let url = WsUrl::parse(relay).ok()?;
+    let hmac = token.map(|t| crypto::relay_hmac_auth(t, "stun", "stun", super::now_secs()));
+    let extra: Vec<(&str, &str)> = hmac
+        .as_deref()
+        .map(|h| vec![("X-Owl-Auth", h)])
+        .unwrap_or_default();
+    let reply = ws::http_get_headers(&url, "/stun", token, &extra)
+        .await
+        .ok()?;
+    if reply.status != 200 {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&reply.body).ok()?;
+    let ip = v.get("ip").and_then(Value::as_str)?;
+    let port = v.get("port").and_then(Value::as_u64)?;
+    Some(format!("{ip}:{port}"))
+}
+
 async fn dial_relay(
     me: Arc<Identity>,
     name: String,
@@ -312,8 +343,20 @@ async fn dial_relay(
             "relay token required: no token for this relay on this PC (add it under OwlPeer → Relays)"
         );
     };
-    let path = format!("/ws?role=client&hostId={}", dial.host_id);
-    let c = match ws::connect_ex(&url, &path, Some(&token)).await {
+    let room = crypto::blind_room_id(&dial.host_pub);
+    let hmac_hdr = crypto::relay_hmac_auth(&token, &room, "client", super::now_secs());
+    let v2_path = format!("/v2/ws?role=client&room={room}");
+    let v2_res =
+        ws::connect_ex_headers(&url, &v2_path, Some(&token), &[("X-Owl-Auth", &hmac_hdr)]).await;
+    let res = match v2_res {
+        Ok(c) => Ok(c),
+        Err(e) if !e.is_v2_relay && matches!(e.http_status, Some(400 | 404)) => {
+            let v1_path = format!("/ws?role=client&hostId={}", dial.host_id);
+            ws::connect_ex(&url, &v1_path, Some(&token)).await
+        }
+        Err(e) => Err(e),
+    };
+    let c = match res {
         Ok(c) => c,
         Err(e) if e.unreachable() => bail!("unreachable from this network: {e}"),
         Err(e) if e.auth_failed() => bail!("relay token required: {e}"),

@@ -1,7 +1,7 @@
 // Quick Access free groups (roadmap v0.2.02 item 3, ADR 0075 §6): pure helpers
 // shared by state.ts, LeftDock.tsx and the tests. No signals, no I/O.
 import type { IconName } from "./icons";
-import type { DriveItem, PinnedFileGroup, PinnedFileItem, PlaceItem } from "./mockFs";
+import type { DriveItem, PinnedFileGroup, PinnedFileItem, PlaceItem } from "./fsTypes";
 
 /** The free group that replaced the fixed PINNED block (folders pinned from menus land here). */
 export const PINNED_GROUP_ID = "fg-pinned";

@@ -117,7 +117,7 @@ test("item 8: About lists the real v0.2.x stack, not the legacy GPUI runtime or 
     "ignore / walkdir / regex",
     "RustCrypto sha2 / sha1 / md-5",
     "windows / serde / chrono / base64",
-    "tailcat",
+    "ring",
     "Windows Shell COM & $MFT",
   ]) {
     expect(names).toContain(want);
@@ -132,7 +132,8 @@ test("item 8: About lists the real v0.2.x stack, not the legacy GPUI runtime or 
   await app.press("About");
   const texts = app.texts();
   expect(texts).toContain("Native Shell (nsh)");
-  expect(texts).toContain("tailcat");
+  expect(texts).toContain("ring");
+  expect(texts).not.toContain("tailcat");
   expect(texts).not.toContain("gpui-component");
 });
 

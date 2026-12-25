@@ -1019,12 +1019,12 @@ fn sftp_batch(t: &RemoteTarget, commands: &[String], what: &str) -> Result<Strin
     let out = match wait_with_stall_watchdog(child, SFTP_STALL_TIMEOUT)? {
         Waited::Done(out) => out,
         Waited::Stalled(secs) => bail!(
-            "SFTP {what} stalled: no data moved for {secs} s, so it was stopped.              Over a tailcat relay the link may be too slow, or the peer stopped              answering (a read-only share also refuses uploads)."
+            "SFTP {what} stalled: no data moved for {secs} s, so it was stopped. The remote link may be too slow, or the peer stopped answering (a read-only share also refuses uploads)."
         ),
     };
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        bail!("SFTP {what} failed: {}", crate::tailcat::redact(&err));
+        bail!("SFTP {what} failed: {}", crate::crash_log::redact(&err));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -1467,7 +1467,7 @@ pub(crate) fn upload_file(local: &Path, raw_url: &str) -> Result<()> {
                 c.flag("ftp-create-dirs");
             }
             run_curl(&c)
-                .map_err(|e| anyhow!(crate::tailcat::redact(&e.to_string())))
+                .map_err(|e| anyhow!(crate::crash_log::redact(&e.to_string())))
                 .context("Remote upload failed")?;
             Ok(())
         }

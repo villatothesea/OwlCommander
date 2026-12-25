@@ -37,12 +37,9 @@ import {
   hideSystemPlace,
   removableDrives,
   removeDockItem,
-  connectPairedHost,
-  disconnectPairedHost,
   owlPeerStatusLabel,
   owlPeerStatusTone,
   peerPairedHosts,
-  removePairedHost,
   removeVfsLocation,
   reorderDockItem,
   restoreSystemPlaces,
@@ -65,7 +62,7 @@ import {
   type DockGroupKind,
 } from "../state";
 import { FONT_MONO, FONT_SANS } from "../theme";
-import { ColorPalette } from "./ColorPalette";
+import { LazyColorPalette } from "./LazyPickers";
 import {
   compactInlineInputWidth,
   DOCK_GROUP_ICON_CHOICES,
@@ -73,7 +70,7 @@ import {
   driveMediaPill,
   sortDockItems,
 } from "../dockGroups";
-import { owlPeerUrl, type DriveItem } from "../mockFs";
+import { owlPeerUrl, type DriveItem } from "../fsTypes";
 import { clearActiveTooltip, tip } from "./Tip";
 
 /**
@@ -675,7 +672,7 @@ function RailSection(props: {
             <Text style={{ color: tokens().muted, fontFamily: FONT_SANS, fontSize: 10, fontWeight: 700 }}>
               {t("Group color")}
             </Text>
-            <ColorPalette
+            <LazyColorPalette
               compact
               value={() => props.customColor?.()}
               onPick={(hex) => props.onColorChange?.(hex)}
@@ -1316,10 +1313,10 @@ export function LeftDock() {
                             }}
                           />
                           {menuRow("connect", "remote", "Connect", () => {
-                            connectPairedHost(h().hostId);
+                            void import("../owlpeerState").then((m) => m.connectPairedHost(h().hostId));
                           })}
                           {menuRow("disconnect", "close", "Disconnect", () => {
-                            disconnectPairedHost(h().hostId);
+                            void import("../owlpeerState").then((m) => m.disconnectPairedHost(h().hostId));
                           })}
                           {menuRow("rename", "rename", "Rename", () =>
                             activeDialog.set({
@@ -1333,14 +1330,14 @@ export function LeftDock() {
                             "trash",
                             "Remove",
                             () => {
-                              removePairedHost(h().hostId);
+                              void import("../owlpeerState").then((m) => m.removePairedHost(h().hostId));
                             },
                             true,
                           )}
                         </>
                       )}
                       onPress={() => {
-                        connectPairedHost(h().hostId);
+                        void import("../owlpeerState").then((m) => m.connectPairedHost(h().hostId));
                       }}
                     />
                   );

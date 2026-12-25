@@ -1,8 +1,11 @@
+import {
+  inspectedProcess,
+} from "../sysmonState";
 import { Image, Scroll, signal, Text, View } from "nsh";
 import { ContextMenu, MenuItem, MenuSeparator } from "nsh/base";
 import { entryAccentColor, EntryIcon, SvgIcon } from "../icons";
 import { t, tf } from "../lang";
-import { detectProvider } from "../mockFs";
+import { detectProvider } from "../fsTypes";
 import {
   isMarkdownFile,
   MarkdownModeToggle,
@@ -23,7 +26,6 @@ import {
   currentPath,
   DOCK_CARD_INSET,
   entryFullPath,
-  inspectedProcess,
   navigatePane,
   openWithEntry,
   pinPreview,

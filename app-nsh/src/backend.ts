@@ -11,7 +11,7 @@
 
 import process from "process";
 import type { ChildProcess } from "process";
-import type { DriveItem, ExtCategory, FsEntry, PlaceItem } from "./mockFs";
+import type { DriveItem, ExtCategory, FsEntry, PlaceItem } from "./fsTypes";
 
 export interface BackendFsEntryDto {
   id: string;
@@ -453,76 +453,7 @@ export interface RemoteConnectParams {
   password?: string;
 }
 
-export interface TailcatShareDto {
-  id: number;
-  address: string;
-  dir: string;
-  readWrite: boolean;
-  running?: boolean;
-  /** Saved key: the same address on every Start (until "New address"). */
-  stable?: boolean;
-  /** Client nodekeys allowed to connect; empty = anyone with the address. */
-  allow?: string[];
-  /** DERP relay region baked into the share's key. */
-  region?: TailcatRegionDto | null;
-  /** Unix seconds. */
-  startedAt?: number;
-}
-
-export interface TailcatRegionDto {
-  code: string;
-  name: string;
-}
-
-/** Path of a tailcat forward, from its magicsock log (ADR 0063 addendum). */
-export interface TailcatTransportDto {
-  kind: "direct" | "derp" | "unknown";
-  region: TailcatRegionDto | null;
-  /** Direct UDP path, when there is one. */
-  path: string | null;
-  /** The "direct" path is in the TUN fake-IP range: it goes through a proxy. */
-  proxied?: boolean;
-}
-
-/** Read-only network hints (the app never reads or writes proxy configuration). */
-export interface TailcatDiagnosticsDto {
-  /** Proxy environment variable names set for the app (removed for tailcat). */
-  proxyEnv: string[];
-  /** An up adapter in 198.18.0.0/15: traffic appears to go through a TUN proxy. */
-  tunProxy: boolean;
-}
-
-export interface TailcatPeerDto {
-  id: number;
-  port: number;
-  url: string;
-  running?: boolean;
-  transport?: TailcatTransportDto;
-  /** Time until the peer's SSH banner (a cold DERP dial: 13–21 s). */
-  dialMs?: number;
-  startedAt?: number;
-}
-
-/** Share preflight: a root holding the app's keys is refused; key-like files warn. */
-export interface TailcatShareCheckDto {
-  blocked: string | null;
-  keyFiles: string[];
-  truncated: boolean;
-}
-
-export interface TailcatStatusDto {
-  available: boolean;
-  path: string | null;
-  searched: string[];
-  sessions: { shares: TailcatShareDto[]; peers: TailcatPeerDto[] };
-  /** With a `dir` param: that folder has a saved stable-address key. */
-  stableKey?: boolean;
-  /** Relay region nearest this PC (from its time zone). */
-  suggestedRegion?: string;
-  diagnostics?: TailcatDiagnosticsDto;
-}
-
-// --- OwlPeer (ADR 0079) ---
+// --- OwlPeer v2 (Direct TCP + Zero-Knowledge E2EE Relay) ---
 
 export interface PeerAuthorizedDto {
   pub: string;
@@ -617,6 +548,7 @@ export interface PeerHostStatusDto {
   firewallChecking?: boolean;
   firewallProgram?: string;
   autoStart: boolean;
+  forceRelay?: boolean;
   shareRoot: string | null;
   authorized: PeerAuthorizedDto[];
   activeSessions: number;
@@ -628,7 +560,7 @@ export interface PeerOfferDto {
   expiresAt: number;
 }
 
-export type PeerLinkStatus = "direct" | "relay" | "offline";
+export type PeerLinkStatus = "direct" | "holepunch" | "relay" | "offline";
 
 export interface PeerPairedHostDto {
   hostId: string;
@@ -640,6 +572,7 @@ export interface PeerPairedHostDto {
   addedAt: number;
   status: PeerLinkStatus;
   via: string | null;
+  sas?: string | null;
   lastError: string | null;
 }
 
@@ -848,14 +781,14 @@ export function candidateBridgePaths(execPathOverride?: string): string[] {
 
   const appDir = appDirFromMeta();
   if (appDir) {
-    out.push(`${appDir}\\owl-bridge.exe`);
-    out.push(`${appDir}\\bin\\owl-bridge.exe`);
-    out.push(`${appDir}\\assets\\bin\\owl-bridge.exe`);
     const parent = appDir.replace(/\\[^\\]+$/, "");
     if (parent && parent !== appDir) {
       out.push(`${parent}\\target\\release\\owl-bridge.exe`);
       out.push(`${parent}\\target\\debug\\owl-bridge.exe`);
     }
+    out.push(`${appDir}\\owl-bridge.exe`);
+    out.push(`${appDir}\\bin\\owl-bridge.exe`);
+    out.push(`${appDir}\\assets\\bin\\owl-bridge.exe`);
   }
   out.push("owl-bridge.exe");
   return [...new Set(out)];
@@ -1618,54 +1551,6 @@ export class OwlBackendClient {
     );
   }
 
-  tailcatStatus(dir?: string) {
-    return this.call<TailcatStatusDto>("tailcat.status", dir ? { dir } : {});
-  }
-
-  /** Read-only unless `readWrite`; `allow` = client nodekeys (empty = anyone with the address). */
-  /** `region`: nyc|sfo|fra|tok, or "auto" (tailcat's own pick) — for a new key only. */
-  tailcatShareStart(
-    dir: string,
-    readWrite: boolean,
-    stable = false,
-    allow: string[] = [],
-    region = "auto",
-  ) {
-    return this.call<TailcatShareDto>("tailcat.share_start", {
-      dir,
-      readWrite,
-      stable,
-      allow,
-      region,
-    });
-  }
-
-  tailcatShareCheck(dir: string) {
-    return this.call<TailcatShareCheckDto>("tailcat.share_check", { dir });
-  }
-
-  /** This PC's tailcat client key (public part), created on first use. */
-  tailcatClientKey() {
-    return this.call<{ publicKey: string }>("tailcat.client_key");
-  }
-
-  /** Forget `dir`'s saved stable-address key (refused while that share runs). */
-  tailcatShareNewAddress(dir: string) {
-    return this.call<{ rotated: boolean }>("tailcat.share_new_address", { dir });
-  }
-
-  tailcatShareStop(id: number) {
-    return this.call<{ stopped: boolean }>("tailcat.share_stop", { id });
-  }
-
-  tailcatConnect(address: string) {
-    return this.call<TailcatPeerDto>("tailcat.connect", { address });
-  }
-
-  tailcatDisconnect(id: number) {
-    return this.call<{ disconnected: boolean }>("tailcat.disconnect", { id });
-  }
-
   peerHostStatus() {
     return this.call<PeerHostStatusDto>("peer.host.status");
   }
@@ -1707,6 +1592,7 @@ export class OwlBackendClient {
 
   peerRelayConfig(params: {
     useSystemProxy?: boolean;
+    forceRelay?: boolean;
     relayUrl?: string;
     relayUrls?: string[];
     relays?: PeerRelayEntry[];
@@ -1715,6 +1601,7 @@ export class OwlBackendClient {
       relayUrls: string[];
       relays: { url: string; hasToken: boolean }[];
       useSystemProxy: boolean;
+      forceRelay?: boolean;
     }>(
       "peer.relay.config",
       params,

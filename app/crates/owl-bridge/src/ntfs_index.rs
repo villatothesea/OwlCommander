@@ -184,6 +184,31 @@ impl VolumeIndex {
         self.len() == 0
     }
 
+    #[inline]
+    pub(crate) fn raw_record_count(&self) -> usize {
+        self.recs.len()
+    }
+
+    #[inline]
+    pub(crate) fn raw_flags(&self, i: usize) -> u16 {
+        self.recs[i].flags
+    }
+
+    #[inline]
+    pub(crate) fn raw_parent(&self, i: usize) -> u32 {
+        self.recs[i].parent
+    }
+
+    #[inline]
+    pub(crate) fn raw_size(&self, i: usize) -> u64 {
+        self.size[i]
+    }
+
+    #[inline]
+    pub(crate) fn raw_mtime(&self, i: usize) -> i64 {
+        self.mtime[i]
+    }
+
     /// Append one entry and return its index.
     pub fn push(
         &mut self,
@@ -506,11 +531,11 @@ impl IndexQuery {
         })
     }
 
-    fn has_meta_filter(&self) -> bool {
+    pub(crate) fn has_meta_filter(&self) -> bool {
         self.min_size.is_some() || self.max_size.is_some() || self.modified_after.is_some()
     }
 
-    fn is_empty_query(&self) -> bool {
+    pub(crate) fn is_empty_query(&self) -> bool {
         !self.match_all
             && self.tokens.is_empty()
             && self.regex.is_none()
@@ -1486,7 +1511,20 @@ impl VolumeIndex {
                     }
                 }
                 None => {
-                    self.push(&r.name, parent, flags, 0, 0, r.frn);
+                    let full = if parent == 0 {
+                        format!("{}\\{}", self.root.trim_end_matches(['\\', '/']), r.name)
+                    } else {
+                        format!("{}\\{}", self.path_of(parent), r.name)
+                    };
+                    let (mflags, sz, mt) = match fs::symlink_metadata(&full) {
+                        Ok(m) => (
+                            flags | FLAG_META,
+                            if flags & FLAG_DIR != 0 { 0 } else { m.len() },
+                            meta_mtime(&m).unwrap_or(0),
+                        ),
+                        Err(_) => (flags, 0, 0),
+                    };
+                    self.push(&r.name, parent, mflags, sz, mt, r.frn);
                     changed += 1;
                 }
             }
@@ -2074,6 +2112,7 @@ struct Progress {
 pub struct SearchIndexService {
     dir: PathBuf,
     volumes: RwLock<Vec<Arc<RwLock<VolumeIndex>>>>,
+    v3_snapshot: arc_swap::ArcSwap<Vec<Arc<crate::owl_index_v3::MappedVolumeV3>>>,
     loaded: Mutex<bool>,
     building: AtomicBool,
     progress: Mutex<Progress>,
@@ -2131,6 +2170,7 @@ impl SearchIndexService {
         Arc::new(Self {
             dir,
             volumes: RwLock::new(Vec::new()),
+            v3_snapshot: arc_swap::ArcSwap::from_pointee(Vec::new()),
             loaded: Mutex::new(false),
             building: AtomicBool::new(false),
             progress: Mutex::new(Progress::default()),
@@ -2388,6 +2428,65 @@ impl SearchIndexService {
         &self.dir
     }
 
+    /// Lock-free check: every requested root is already mapped in the hot v3 snapshot
+    /// (zero disk I/O, zero locks).
+    pub fn has_hot_v3_coverage(&self, roots: &[String]) -> bool {
+        if roots.is_empty() {
+            return false;
+        }
+        let snap = self.v3_snapshot.load();
+        if snap.is_empty() {
+            return false;
+        }
+        roots.iter().all(|r| {
+            let norm = trim_root(r);
+            Self::resolve_v3(&snap, norm).is_some()
+        })
+    }
+
+    fn rebuild_v3_snapshot_from_volumes(&self) {
+        let vols = self
+            .volumes
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let mut next = Vec::with_capacity(vols.len());
+        for v in vols {
+            if let Ok(g) = v.read() {
+                let v3_path = self
+                    .dir
+                    .join(crate::owl_index_v3::v3_index_file_name(&g.root));
+                let mv = crate::owl_index_v3::MappedVolumeV3::save_from_volume(&g, &v3_path)
+                    .or_else(|_| crate::owl_index_v3::MappedVolumeV3::from_volume(&g));
+                if let Ok(mv) = mv {
+                    next.push(Arc::new(mv));
+                }
+            }
+        }
+        next.sort_by_key(|v| v.root.to_lowercase());
+        self.v3_snapshot.store(Arc::new(next));
+    }
+
+    fn resolve_v3(
+        snap: &[Arc<crate::owl_index_v3::MappedVolumeV3>],
+        norm: &str,
+    ) -> Option<(Arc<crate::owl_index_v3::MappedVolumeV3>, u32)> {
+        let low = norm.to_lowercase();
+        let mut best: Option<(usize, Arc<crate::owl_index_v3::MappedVolumeV3>, u32)> = None;
+        for v in snap {
+            if !covers(&v.root, &low) {
+                continue;
+            }
+            if let Some(scope) = v.find_path(norm) {
+                let spec = v.root.len();
+                if best.as_ref().is_none_or(|(b, _, _)| spec > *b) {
+                    best = Some((spec, Arc::clone(v), scope));
+                }
+            }
+        }
+        best.map(|(_, v, s)| (v, s))
+    }
+
     /// Load persisted indexes once (first `search.*` request).
     fn ensure_loaded(&self) {
         let mut loaded = self.loaded.lock().unwrap_or_else(|p| p.into_inner());
@@ -2398,21 +2497,59 @@ impl SearchIndexService {
         let Ok(rd) = fs::read_dir(&self.dir) else {
             return;
         };
-        let mut vols = Vec::new();
+        let mut v3_vols: Vec<Arc<crate::owl_index_v3::MappedVolumeV3>> = Vec::new();
+        let mut v3_roots: HashSet<String> = HashSet::new();
+        let mut v1_paths: Vec<PathBuf> = Vec::new();
+
         for ent in rd.flatten() {
             let p = ent.path();
-            if p.extension().is_some_and(|e| e == "bin")
-                && let Ok(v) = VolumeIndex::load(&p)
-            {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.ends_with(".v3.bin") {
+                if let Ok(mv) = crate::owl_index_v3::MappedVolumeV3::open_mmap(&p) {
+                    v3_roots.insert(mv.root.to_lowercase());
+                    v3_vols.push(Arc::new(mv));
+                }
+            } else if p.extension().is_some_and(|e| e == "bin") {
+                v1_paths.push(p);
+            }
+        }
+
+        let mut vols = Vec::new();
+        for p in v1_paths {
+            if let Ok(v) = VolumeIndex::load(&p) {
+                let rk = v.root.to_lowercase();
+                if !v3_roots.contains(&rk) {
+                    let v3_path = self
+                        .dir
+                        .join(crate::owl_index_v3::v3_index_file_name(&v.root));
+                    if let Ok(mv) =
+                        crate::owl_index_v3::MappedVolumeV3::save_from_volume(&v, &v3_path)
+                            .or_else(|_| crate::owl_index_v3::MappedVolumeV3::from_volume(&v))
+                    {
+                        v3_roots.insert(rk);
+                        v3_vols.push(Arc::new(mv));
+                    }
+                }
                 vols.push(Arc::new(RwLock::new(v)));
             }
         }
         vols.sort_by_key(|v| v.read().map(|g| g.root.to_lowercase()).unwrap_or_default());
         *self.volumes.write().unwrap_or_else(|p| p.into_inner()) = vols;
+
+        v3_vols.sort_by_key(|v| v.root.to_lowercase());
+        self.v3_snapshot.store(Arc::new(v3_vols));
     }
 
     fn insert_volume(&self, vol: VolumeIndex) {
         let key = vol.root.to_lowercase();
+        let v3_path = self
+            .dir
+            .join(crate::owl_index_v3::v3_index_file_name(&vol.root));
+        let new_v3 = crate::owl_index_v3::MappedVolumeV3::save_from_volume(&vol, &v3_path)
+            .or_else(|_| crate::owl_index_v3::MappedVolumeV3::from_volume(&vol))
+            .ok()
+            .map(Arc::new);
+
         let mut vols = self.volumes.write().unwrap_or_else(|p| p.into_inner());
         vols.retain(|v| {
             let Ok(g) = v.read() else { return true };
@@ -2423,12 +2560,35 @@ impl SearchIndexService {
             // A folder index the new, wider index fully contains is redundant.
             if covers(&vol.root, &r) && vol.find_path(&g.root).is_some() {
                 let _ = fs::remove_file(self.dir.join(index_file_name(&g.root)));
+                let _ = fs::remove_file(
+                    self.dir
+                        .join(crate::owl_index_v3::v3_index_file_name(&g.root)),
+                );
                 return false;
             }
             true
         });
         vols.push(Arc::new(RwLock::new(vol)));
         vols.sort_by_key(|v| v.read().map(|g| g.root.to_lowercase()).unwrap_or_default());
+        drop(vols);
+
+        if let Some(mv) = new_v3 {
+            let mut snap: Vec<Arc<crate::owl_index_v3::MappedVolumeV3>> =
+                (**self.v3_snapshot.load()).clone();
+            snap.retain(|existing| {
+                let r = existing.root.to_lowercase();
+                if r == key {
+                    return false;
+                }
+                if covers(&mv.root, &r) && mv.find_path(&existing.root).is_some() {
+                    return false;
+                }
+                true
+            });
+            snap.push(mv);
+            snap.sort_by_key(|v| v.root.to_lowercase());
+            self.v3_snapshot.store(Arc::new(snap));
+        }
     }
 
     pub fn is_building(&self) -> bool {
@@ -2459,7 +2619,7 @@ impl SearchIndexService {
                 }
             }
         }
-        if !rebuild.is_empty() && !self.is_building() {
+        if !rebuild.is_empty() && self.auto_index_enabled() && !self.is_building() {
             let flag = Arc::new(AtomicBool::new(false));
             self.start_build(rebuild, flag, Box::new(|| {}), true);
         }
@@ -2682,10 +2842,14 @@ impl SearchIndexService {
                 changed += g.refresh_dir(path);
             }
         }
+        if changed > 0 {
+            self.rebuild_v3_snapshot_from_volumes();
+        }
         changed
     }
 
-    /// Answer a name search from the index if every root is covered.
+    /// Answer a name search from the lock-free `OwlIndex v3` snapshot if every root is covered.
+    /// Zero `tick()`, zero `RwLock::write()`, zero thread spawn, zero disk `stat()`.
     pub fn try_search(
         self: &Arc<Self>,
         opts: &SearchOptions,
@@ -2699,17 +2863,67 @@ impl SearchIndexService {
         if opts.roots.is_empty() {
             return None;
         }
-        // Resolve every requested root to (volume, scope entry).
+        let q = match IndexQuery::from_options(opts) {
+            Ok(q) => q,
+            Err(e) => return Some(Err(e)),
+        };
+
+        // Lock-free OwlIndex v3 snapshot path.
+        let snap = self.v3_snapshot.load();
+        if !snap.is_empty() {
+            let mut v3_targets: Vec<(Arc<crate::owl_index_v3::MappedVolumeV3>, u32)> =
+                Vec::with_capacity(opts.roots.len());
+            let mut all_covered = true;
+            for raw in &opts.roots {
+                let norm = local_path_string(&normalize_local_path(raw));
+                if let Some(hit) = Self::resolve_v3(&snap, &norm) {
+                    v3_targets.push(hit);
+                } else {
+                    all_covered = false;
+                    break;
+                }
+            }
+            if all_covered {
+                let mut hits = Vec::new();
+                let mut truncated = false;
+                let mut modes: Vec<&'static str> = Vec::new();
+                for (vol, scope) in v3_targets {
+                    if cancel.load(Ordering::Relaxed) || hits.len() >= q.max_hits {
+                        break;
+                    }
+                    if !modes.contains(&vol.mode.as_str()) {
+                        modes.push(vol.mode.as_str());
+                    }
+                    let (h, t) = vol.query_hits(&q, scope, cancel);
+                    truncated |= t;
+                    hits.extend(h);
+                }
+                if hits.len() > q.max_hits {
+                    hits.truncate(q.max_hits);
+                    truncated = true;
+                }
+                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                let mode = if modes.len() == 1 {
+                    modes[0].to_string()
+                } else {
+                    "mixed".to_string()
+                };
+                self.record_query(elapsed_ms, "index");
+                return Some(Ok(IndexedSearch {
+                    hits,
+                    truncated,
+                    elapsed_ms,
+                    mode,
+                }));
+            }
+        }
+
+        // Fallback to v1 volumes if a volume wasn't present in v3 snapshot.
         let mut targets: Vec<(Arc<RwLock<VolumeIndex>>, u32)> = Vec::new();
         for raw in &opts.roots {
             let norm = local_path_string(&normalize_local_path(raw));
             targets.push(self.resolve(&norm)?);
         }
-        self.tick();
-        let q = match IndexQuery::from_options(opts) {
-            Ok(q) => q,
-            Err(e) => return Some(Err(e)),
-        };
         let mut hits = Vec::new();
         let mut truncated = false;
         let mut modes: Vec<&'static str> = Vec::new();

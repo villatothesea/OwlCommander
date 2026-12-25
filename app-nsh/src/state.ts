@@ -14,9 +14,6 @@ import {
   type PreviewResult,
   type RemoteBookmarkDto,
   type RemoteConnectParams,
-  type TailcatDiagnosticsDto,
-  type TailcatPeerDto,
-  type TailcatShareDto,
   type PeerHostStatusDto,
   type PeerRelayProbeDto,
   type PeerRelayEntry,
@@ -41,40 +38,85 @@ import {
   type LockReportDto,
 } from "./backend";
 import {
-  APP_GROUPS,
   buildRemoteUrl,
-  isRemoteUrl,
-  isTailcatAddress,
-  MOCK_TAILCAT,
-  MOCK_OWLPEER,
-  mockOwlPeerListings,
-  mockOwlPeerOffer,
-  owlPeerUrl,
-  parseOwlPeerOffer,
-  mockRemoteListing,
   detectProvider,
-  DRIVES,
-  INITIAL_DIRS,
-  INITIAL_TASKS,
+  isRemoteUrl,
   joinPath,
   leafName,
-  mockDiskScan,
-  mockProcesses,
-  mockSearchIndexStatus,
-  MOCK_TELEMETRY,
-  PINNED_FILE_GROUPS,
-  PINNED_PLACES,
-  SYSTEM_LOCATIONS,
+  owlPeerUrl,
+  parseOwlPeerOffer,
   upPath,
-  VFS_LOCATIONS,
   type AppGroup,
   type DriveItem,
   type FsEntry,
   type PinnedFileGroup,
   type PlaceItem,
   type TaskItem,
-} from "./mockFs";
-import { buildProcessTree, processDescendants, processSubtree } from "./processTree";
+} from "./fsTypes";
+
+type MockFsModule = typeof import("./mockFs");
+let mockFsMod: MockFsModule | null = null;
+export function mockFsLoaded(): MockFsModule | null { return mockFsMod; }
+let mockFsPromise: Promise<MockFsModule> | null = null;
+let mockFixturesHydrated = false;
+
+function loadMockFs(): Promise<MockFsModule> {
+  if (mockFsMod) return Promise.resolve(mockFsMod);
+  if (!mockFsPromise) {
+    mockFsPromise = import("./mockFs").then((m) => {
+      mockFsMod = m;
+      return m;
+    });
+  }
+  return mockFsPromise;
+}
+
+export async function ensureMockFixtures(): Promise<MockFsModule> {
+  const m = await loadMockFs();
+  if (!mockFixturesHydrated && !backendLive()) {
+    mockFixturesHydrated = true;
+    batch(() => {
+      if (Object.keys(dirs()).length === 0) dirs.set(m.INITIAL_DIRS);
+      if (drives().length === 0) drives.set(m.DRIVES);
+      if (systemPlaces().length === 0) systemPlaces.set(m.SYSTEM_LOCATIONS);
+      if (vfsLocations().length === 0) vfsLocations.set(m.VFS_LOCATIONS);
+      if (pinnedFileGroups().length === 0) pinnedFileGroups.set(m.PINNED_FILE_GROUPS);
+      if (appGroups().length === 0) appGroups.set(m.APP_GROUPS);
+      if (tasks().length === 0) tasks.set(m.INITIAL_TASKS);
+      if (searchIndexStatus().entries === 0) {
+        searchIndexStatus.set(m.mockSearchIndexStatus(dirs()));
+      }
+      sysTelemetry.set(m.MOCK_TELEMETRY);
+      sysmonHooks.onHydrateMockProcesses?.(m.mockProcesses());
+    });
+  }
+  return m;
+}
+
+export function collectProcessSubtreePids(list: ProcessDto[], rootPid: number): number[] {
+  const childrenByParent = new Map<number, number[]>();
+  for (const p of list) {
+    const arr = childrenByParent.get(p.ppid);
+    if (arr) arr.push(p.pid);
+    else childrenByParent.set(p.ppid, [p.pid]);
+  }
+  const seen = new Set<number>([rootPid]);
+  const stack = [rootPid];
+  const out: number[] = [];
+  while (stack.length > 0) {
+    const pid = stack.pop()!;
+    out.push(pid);
+    const kids = childrenByParent.get(pid);
+    if (!kids) continue;
+    for (const k of kids) {
+      if (!seen.has(k)) {
+        seen.add(k);
+        stack.push(k);
+      }
+    }
+  }
+  return out;
+}
 import type { IconName } from "./icons";
 import {
   dockItemPath,
@@ -108,76 +150,6 @@ import {
   type SurfaceTone,
 } from "./theme";
 import { lang, parseLangCode, setLang, t, tf, type LangCode } from "./lang";
-import {
-  applyMovePose,
-  bubbleExpired,
-  bubbleLife,
-  buildFlightArc,
-  CLICK_MOVE_POOL,
-  cosineEase,
-  cubicBezier,
-  defaultOwlPose,
-  flapDeg,
-  flightDurMs,
-  moodForStreak,
-  moveDurMs,
-  OWL_H,
-  OWL_HEART_REST,
-  OWL_EXPRESSION_BLEND_MS,
-  OWL_HUE_DEG_PER_MS,
-  OWL_PARTICLE_MAX,
-  OWL_RICH_CLICK_POOL,
-  classifyOwlNotice,
-  decayOwlHeart,
-  isOwlPlumage,
-  lerpOwlPose,
-  makeOwlParticles,
-  nudgeOwlHeart,
-  owlBondLevel,
-  owlEffectiveEmotion,
-  owlExpressionPose,
-  owlMoveGlyph,
-  owlPalette,
-  owlParticleFrame,
-  owlPlumageHueShift,
-  owlPoseEqual,
-  owlReactionFor,
-  owlRestingEmotion,
-  pickMove,
-  pickOwlQuip,
-  type OwlEmotion,
-  type OwlEmotionFlash,
-  type OwlHeart,
-  type OwlNoticeKind,
-  type OwlPalette,
-  type OwlPaletteTokens,
-  type OwlParticle,
-  type OwlPlumageId,
-  type OwlQuipKind,
-  type OwlBubbleData,
-  type OwlFlight,
-  type OwlMode,
-  type OwlMood,
-  type OwlPerchId,
-  type OwlPerchRect,
-  type OwlPoint,
-  type OwlPose,
-} from "./owlCompanion";
-
-export type {
-  OwlEmotion,
-  OwlHeart,
-  OwlParticle,
-  OwlPlumageId,
-  OwlBubbleData,
-  OwlFlight,
-  OwlMode,
-  OwlMood,
-  OwlPerchId,
-  OwlPerchRect,
-  OwlPoint,
-  OwlPose,
-};
 
 export const APP_VERSION = "0.2.06";
 export const INSTALLER_TRACK = "0.6.6";
@@ -229,6 +201,30 @@ export const MAX_PANES = 6;
 export const DEFAULT_SIDEBAR_W = 232;
 export const DEFAULT_PREVIEW_W = 300;
 export const DEFAULT_BOTTOM_H = 168;
+export const MIN_SIDEBAR_W = 176;
+export const MAX_SIDEBAR_W = 380;
+export const MIN_PREVIEW_W = 220;
+export const MAX_PREVIEW_W = 500;
+export const MIN_BOTTOM_H = 100;
+export const MAX_BOTTOM_H = 360;
+export const MIN_PANE_W = 180;
+export const MIN_PANE_H = 120;
+export const DRAG_STALE_TIMEOUT_MS = 500;
+
+export function clampSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_SIDEBAR_W;
+  return Math.round(Math.max(MIN_SIDEBAR_W, Math.min(MAX_SIDEBAR_W, width)));
+}
+
+export function clampPreviewWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_PREVIEW_W;
+  return Math.round(Math.max(MIN_PREVIEW_W, Math.min(MAX_PREVIEW_W, width)));
+}
+
+export function clampBottomDockHeight(height: number): number {
+  if (!Number.isFinite(height)) return DEFAULT_BOTTOM_H;
+  return Math.round(Math.max(MIN_BOTTOM_H, Math.min(MAX_BOTTOM_H, height)));
+}
 export const DEFAULT_COL_TYPE_W = 74;
 export const DEFAULT_COL_SIZE_W = 104;
 export const DEFAULT_COL_MOD_W = 152;
@@ -363,8 +359,6 @@ export type PaneClickMode = "select" | "open";
 export type { CrossPaneDragMode } from "./fileDrag";
 export type MiddleClickFolderMode = "new_tab" | "other_pane";
 export type LaunchPrivilegesMode = "standard" | "administrator";
-export type IconStrokeWeight = "thin" | "regular" | "bold";
-export type IconLineCap = "round" | "square";
 export type FolderIconStyle = "filled" | "duotone" | "outline";
 export type FileBadgeStyle = "band" | "dot";
 export type YaziSortBy =
@@ -531,7 +525,6 @@ export interface ActiveDialogConfirmClose {
 export type ActiveDialog =
   | { kind: "bulkCreate" }
   | { kind: "selectGroup"; mode: "select" | "unselect" }
-  /** `tab: "peer"` opens straight on Peer Transfer (tailcat). */
   | { kind: "remoteSftp"; tab?: "server" | "peer" }
   /** Rename a paired OwlPeer host (ADR 0079). */
   | { kind: "renamePairedHost"; hostId: string; name: string }
@@ -641,7 +634,7 @@ function makePaneState(
   path: string,
   initialSelected?: string,
 ): PaneState {
-  const first = initialSelected ?? INITIAL_DIRS[path]?.[0]?.name ?? null;
+  const first = initialSelected ?? mockFsMod?.INITIAL_DIRS[path]?.[0]?.name ?? null;
   return {
     id,
     path,
@@ -958,16 +951,12 @@ export async function probeDependencies(): Promise<void> {
   }
 }
 
-export const drives = signal<DriveItem[]>(DRIVES);
-export const systemPlaces = signal<PlaceItem[]>(SYSTEM_LOCATIONS);
-/**
- * Legacy pinned folders (pre-ADR 0075). No block renders them any more: they are
- * folded into the "Pinned" free group on hydrate; kept only as migration input.
- */
+export const drives = signal<DriveItem[]>([]);
+export const systemPlaces = signal<PlaceItem[]>([]);
 export const pinnedPlaces = signal<PlaceItem[]>([]);
-export const vfsLocations = signal<PlaceItem[]>(VFS_LOCATIONS);
-export const pinnedFileGroups = signal<PinnedFileGroup[]>(PINNED_FILE_GROUPS);
-export const appGroups = signal<AppGroup[]>(APP_GROUPS);
+export const vfsLocations = signal<PlaceItem[]>([]);
+export const pinnedFileGroups = signal<PinnedFileGroup[]>([]);
+export const appGroups = signal<AppGroup[]>([]);
 export const remoteBookmarks = signal<RemoteBookmarkDto[]>([
   {
     id: "rm-prod-web",
@@ -1004,7 +993,15 @@ export const searchPopupOpen = signal<boolean>(false);
 // --- Instant search index (decision 0061) ---
 
 /** Latest `search.index_status`; mock mode mirrors a non-elevated Fast Scan index. */
-export const searchIndexStatus = signal<SearchIndexStatusDto>(mockSearchIndexStatus(INITIAL_DIRS));
+export const searchIndexStatus = signal<SearchIndexStatusDto>({
+  state: "empty",
+  mode: "none",
+  building: false,
+  entries: 0,
+  lastScanMs: 0,
+  volumes: [],
+  indexDir: "",
+});
 /** Live `search.index_progress` while a rebuild runs. */
 export const searchIndexProgress = signal<SearchIndexProgressDto | null>(null);
 /** Latest `search.progress` event (the overlay shows it for its active task id). */
@@ -1088,9 +1085,10 @@ export function recordSearchLatency(ms: number, source: "index" | "walk") {
  */
 export async function refreshSearchIndexStatus(autoBuild = false): Promise<SearchIndexStatusDto> {
   if (!backendLive()) {
+    const m = await ensureMockFixtures();
     const prev = searchIndexStatus();
     if (!prev.building) {
-      searchIndexStatus.set(mockSearchIndexStatus(dirs(), { lastScanMs: prev.lastScanMs }));
+      searchIndexStatus.set(m.mockSearchIndexStatus(dirs(), { lastScanMs: prev.lastScanMs }));
     }
     return searchIndexStatus();
   }
@@ -1114,9 +1112,10 @@ export async function refreshSearchIndexStatus(autoBuild = false): Promise<Searc
 /** Rebuild the index (all local fixed drives when `roots` is empty). */
 export async function rebuildSearchIndex(roots: string[] = []): Promise<boolean> {
   if (!backendLive()) {
+    const m = await ensureMockFixtures();
     const t0 = Date.now();
-    searchIndexStatus.set(mockSearchIndexStatus(dirs(), { state: "indexing" }));
-    const next = mockSearchIndexStatus(dirs(), { lastScanMs: Math.max(1, Date.now() - t0) });
+    searchIndexStatus.set(m.mockSearchIndexStatus(dirs(), { state: "indexing" }));
+    const next = m.mockSearchIndexStatus(dirs(), { lastScanMs: Math.max(1, Date.now() - t0) });
     searchIndexStatus.set(next);
     searchIndexProgress.set(null);
     addLog(`[search-index] mock rebuild -> ${next.entries} entries`);
@@ -1166,15 +1165,27 @@ export function setPaneViewMode(paneId: string, mode: PaneViewMode) {
   paneViewModes.update((prev) => ({ ...prev, [paneId]: mode }));
   activePaneId.set(paneId);
   if (mode === "tasks") {
-    refreshProcesses().catch(() => {});
-    startProcessPolling();
-  } else if (mode === "diskscan" && !diskScans()[paneId]) {
-    startDiskScan(paneId, defaultDiskScanRoot(paneId)).catch(() => {});
+    if (sysmonHooks.onEnterTasks) sysmonHooks.onEnterTasks();
+    else void import("./sysmonState").then((m) => m.sysmonHooksOnTasks());
+  } else if (mode === "diskscan") {
+    if (sysmonHooks.onEnterDiskScan) sysmonHooks.onEnterDiskScan(paneId);
+    else void import("./sysmonState").then((m) => m.startDiskScan(paneId, m.defaultDiskScanRoot(paneId)).catch(() => {}));
   }
 }
 
 /** Fixed mock values until the bridge's first `sys.telemetry` arrives. */
-export const sysTelemetry = signal<SysTelemetryDto>(MOCK_TELEMETRY);
+export const sysTelemetry = signal<SysTelemetryDto>({
+  cpuPercent: 0,
+  cpuCount: 0,
+  memUsedBytes: 0,
+  memTotalBytes: 0,
+  memPercent: 0,
+  diskReadBps: null,
+  diskWriteBps: null,
+  netRxBps: 0,
+  netTxBps: 0,
+  sampleMs: 0,
+});
 let telemetryTimer: ReturnType<typeof setInterval> | undefined;
 
 /** Poll `sys.telemetry` (live bridge only; mock / `nsh test` never starts a timer). */
@@ -1211,707 +1222,12 @@ export function formatGb(bytes: number): string {
   return (bytes / 1024 ** 3).toFixed(1);
 }
 
-// Task Manager
-let processTimer: ReturnType<typeof setInterval> | undefined;
-
-/** Refresh live processes every 3 s while any pane shows Task Manager (live only). */
-function startProcessPolling() {
-  if (processTimer !== undefined || !backendLive()) return;
-  processTimer = setInterval(() => {
-    if (!Object.values(paneViewModes()).includes("tasks")) {
-      clearInterval(processTimer);
-      processTimer = undefined;
-      return;
-    }
-    if (!pendingEndTask()) refreshProcesses().catch(() => {});
-  }, 3000);
-}
-
-export const processList = signal<ProcessDto[]>(mockProcesses());
-export const processesLoading = signal<boolean>(false);
-/** Process awaiting End Task confirmation. */
-export const pendingEndTask = signal<ProcessDto | null>(null);
-/** The pending confirmation ends the whole process tree. */
-export const pendingEndTree = signal<boolean>(false);
-const mockEndedPids = new Set<number>();
-
-/**
- * Task Manager selection per pane. The Inspector (PreviewPane) shows the
- * selected process while the active pane is in Task Manager mode.
- */
-export const taskSelectedPids = signal<Record<string, number | null>>({});
-
-export function selectTaskProcess(paneId: string, pid: number | null) {
-  taskSelectedPids.update((prev) => ({ ...prev, [paneId]: pid }));
-}
-
-/** The process the Inspector should show (active pane in Task Manager mode), else null. */
-export function inspectedProcess(): ProcessDto | null {
-  const id = activePaneId();
-  if (paneViewMode(id) !== "tasks") return null;
-  const pid = taskSelectedPids()[id];
-  if (pid === null || pid === undefined) return null;
-  return processList().find((p) => p.pid === pid) ?? null;
-}
-
-/** Descendant count of `pid` in the current (validated) process tree. */
-export function processDescendantCount(pid: number): number {
-  return processDescendants(buildProcessTree(processList()), pid);
-}
-
-export async function refreshProcesses(): Promise<ProcessDto[]> {
-  if (!backendLive()) {
-    processList.set(mockProcesses().filter((p) => !mockEndedPids.has(p.pid)));
-    return processList();
-  }
-  processesLoading.set(true);
-  try {
-    const res = await backend.sysProcesses();
-    processList.set(res.processes);
-    // The bridge answers the first call at once (no CPU baseline yet);
-    // fetch the CPU % sample shortly after instead of blocking the pane.
-    if (res.cpuSampled === false) {
-      setTimeout(() => {
-        refreshProcesses().catch(() => {});
-      }, 600);
-    }
-  } catch (err) {
-    pushToast(t("Process list failed"), (err as Error).message, "danger");
-  } finally {
-    processesLoading.set(false);
-  }
-  return processList();
-}
-
-/**
- * Ask for End Task / End Process Tree confirmation; protected processes are
- * refused up front (the bridge re-checks, including its own ancestors).
- */
-export function requestEndTask(p: ProcessDto, tree = false): boolean {
-  if (p.critical) {
-    pushToast(t("Protected process"), tf("{name} cannot be ended", { name: p.name }), "danger");
-    return false;
-  }
-  pendingEndTree.set(tree);
-  pendingEndTask.set(p);
-  return true;
-}
-
-export function cancelEndTask() {
-  pendingEndTask.set(null);
-  pendingEndTree.set(false);
-}
-
-export async function confirmEndTask(): Promise<boolean> {
-  const p = pendingEndTask();
-  if (!p) return false;
-  const tree = pendingEndTree();
-  pendingEndTask.set(null);
-  pendingEndTree.set(false);
-  if (!backendLive()) {
-    const ended = tree
-      ? processSubtree(buildProcessTree(processList()), p.pid).filter(
-          (pid) => !processList().find((x) => x.pid === pid)?.critical,
-        )
-      : [p.pid];
-    for (const pid of ended) mockEndedPids.add(pid);
-    processList.update((prev) => prev.filter((x) => !ended.includes(x.pid)));
-    addLog(`[tasks] ended ${tree ? "tree of " : ""}${p.name} (${p.pid}) [mock]`);
-    pushToast(
-      tree ? t("Process tree ended") : t("Task ended"),
-      tree ? tf("{name} and {n} child processes", { name: p.name, n: ended.length - 1 }) : `${p.name} (${p.pid})`,
-      "ok",
-    );
-    return true;
-  }
-  try {
-    if (tree) {
-      const res = await backend.killProcessTree(p.pid, p.name, true);
-      addLog(
-        `[tasks] ended tree of ${p.name} (${p.pid}): ${res.killed.length} ended, ${res.skipped.length} protected, ${res.failed.length} failed`,
-      );
-      pushToast(
-        t("Process tree ended"),
-        tf("{name} and {n} child processes", { name: p.name, n: Math.max(0, res.killed.length - 1) }),
-        res.failed.length > 0 ? "danger" : "ok",
-      );
-    } else {
-      await backend.killProcess(p.pid, p.name, true);
-      addLog(`[tasks] ended ${p.name} (${p.pid})`);
-      pushToast(t("Task ended"), `${p.name} (${p.pid})`, "ok");
-    }
-    await refreshProcesses();
-    return true;
-  } catch (err) {
-    pushToast(t("End Task failed"), (err as Error).message, "danger");
-    return false;
-  }
-}
-
-/** Switch the pane back to Files at the process binary's folder. */
-export function revealProcessLocation(paneId: string, p: ProcessDto): boolean {
-  if (!p.exeDir) return false;
-  setPaneViewMode(paneId, "files");
-  navigatePane(paneId, p.exeDir);
-  selectEntry(paneId, p.name);
-  return true;
-}
-
-// Disk Scanner elevation (decision 0064)
-export const elevationStatus = signal<ElevationStatusDto>({
-  elevated: false,
-  workerAvailable: true,
-  workerConnected: false,
-  declined: false,
-});
-/** Mock mode: "elevated" after the user grants the (simulated) UAC prompt. */
-let mockElevated = false;
-export const elevationBusy = signal<boolean>(false);
-/** Packaged single-EXE: confirm restarting the window as administrator. */
-export const pendingRelaunchElevated = signal<string | null>(null);
-
-export async function refreshElevationStatus(): Promise<ElevationStatusDto> {
-  if (!backendLive()) {
-    elevationStatus.update((s) => ({ ...s, workerConnected: mockElevated }));
-    return elevationStatus();
-  }
-  try {
-    elevationStatus.set(await backend.elevationStatus());
-  } catch {}
-  return elevationStatus();
-}
-
-/** Drive root (`C:\`) of a scan root, or null for folders/remote paths. */
-export function driveRootOf(path: string): string | null {
-  const m = /^([A-Za-z]):[\\/]?$/.exec(path.trim());
-  return m ? `${m[1].toUpperCase()}:\\` : null;
-}
-
-/**
- * "Elevate for WizTree $MFT Speed": start the UAC handle-donation worker and
- * rescan; in a packaged single-EXE build ask to restart as administrator.
- * Only ever called from an explicit click.
- */
-export async function elevateForMftScan(paneId: string): Promise<boolean> {
-  const st = diskScans()[paneId];
-  const root = driveRootOf(st?.result?.root ?? st?.root ?? "") ?? st?.root ?? "";
-  if (!backendLive()) {
-    mockElevated = true;
-    elevationStatus.update((s) => ({ ...s, workerConnected: true, declined: false }));
-    addLog("[diskscan] elevated worker connected [mock]");
-    if (root) await startDiskScan(paneId, root);
-    return true;
-  }
-  const status = await refreshElevationStatus();
-  if (!status.workerAvailable) {
-    pendingRelaunchElevated.set(root);
-    return false;
-  }
-  elevationBusy.set(true);
-  try {
-    elevationStatus.set(await backend.elevateWorker());
-    addLog("[diskscan] elevated worker connected (UAC handle donation)");
-    if (root) await startDiskScan(paneId, root);
-    return true;
-  } catch (err) {
-    await refreshElevationStatus();
-    pushToast(t("Elevation not granted"), (err as Error).message, "danger");
-    return false;
-  } finally {
-    elevationBusy.set(false);
-  }
-}
-
-/**
- * Search strip "Elevate / MFT Index": start the UAC handle-donation worker
- * (explicit click only), then rebuild the fixed drives through the $MFT so
- * the index carries real sizes / dates and follows the USN journal.
- */
-export async function elevateForSearchIndex(): Promise<boolean> {
-  if (!backendLive()) {
-    mockElevated = true;
-    elevationStatus.update((s) => ({ ...s, workerConnected: true, declined: false }));
-    addLog("[search-index] elevated worker connected [mock]");
-    return true;
-  }
-  const status = await refreshElevationStatus();
-  if (!status.elevated && !status.workerConnected) {
-    if (!status.workerAvailable) {
-      pushToast(
-        t("Elevation not granted"),
-        t("Run OwlCommander as administrator to build the MFT index"),
-        "info",
-      );
-      return false;
-    }
-    elevationBusy.set(true);
-    try {
-      elevationStatus.set(await backend.elevateWorker());
-      addLog("[search-index] elevated worker connected (UAC handle donation)");
-    } catch (err) {
-      await refreshElevationStatus();
-      pushToast(t("Elevation not granted"), (err as Error).message, "danger");
-      return false;
-    } finally {
-      elevationBusy.set(false);
-    }
-  }
-  return rebuildSearchIndex();
-}
-
-const ELEVATED_SCAN_KEY = "elevatedScan";
-
-/** Confirmed "Scan as Admin (MFT)": hand off to the waiter, then quit. */
-export async function confirmRelaunchElevated(): Promise<boolean> {
-  const root = pendingRelaunchElevated();
-  pendingRelaunchElevated.set(null);
-  if (root === null) return false;
-  if (!backendLive()) {
-    addLog(`[diskscan] would relaunch elevated for ${root} [mock]`);
-    return true;
-  }
-  try {
-    await backend.saveStorage(ELEVATED_SCAN_KEY, { root, at: Date.now() });
-    const exePath = (globalThis as { process?: { execPath?: unknown } }).process?.execPath;
-    await backend.relaunchElevated(typeof exePath === "string" ? exePath : undefined);
-    addLog(`[diskscan] relaunching elevated to scan ${root}`);
-    flushPersistSettings();
-    backend.shutdown();
-    setTimeout(() => {
-      try {
-        Application.quit();
-      } catch {}
-    }, 250);
-    return true;
-  } catch (err) {
-    pushToast(t("Elevation not granted"), (err as Error).message, "danger");
-    return false;
-  }
-}
-
-export function cancelRelaunchElevated() {
-  pendingRelaunchElevated.set(null);
-}
-
-/** After an elevated relaunch, open the Disk Scanner on the stored root. */
-async function resumeElevatedScan() {
-  try {
-    const saved = await backend.loadStorage<{ root?: string; at?: number } | null>(ELEVATED_SCAN_KEY);
-    const v = saved.value;
-    if (!v?.root || !v.at) return;
-    await backend.saveStorage(ELEVATED_SCAN_KEY, null);
-    const status = await refreshElevationStatus();
-    if (!status.elevated || Date.now() - v.at > 10 * 60 * 1000) return;
-    const paneId = activePaneId();
-    paneViewModes.update((prev) => ({ ...prev, [paneId]: "diskscan" }));
-    await startDiskScan(paneId, v.root);
-  } catch {}
-}
-
-// Disk Scanner (treemap)
-export interface DiskScanPaneState {
-  root: string;
-  scanId: string;
-  loading: boolean;
-  result: DiskScanResultDto | null;
-  progress: DiskScanProgressDto | null;
-  /** Folder currently shown by the treemap (drill-down position). */
-  focusPath: string;
-  error?: string;
-  /**
-   * Items deleted since the `$MFT` index was read (ADR 0067). Replies served
-   * from the bridge's volume cache are pruned with them, so browsing the
-   * index never brings a deleted item back and no delete re-reads the drive.
-   */
-  removed?: DiskScanRemoval[];
-  /** Frontend stage timers of the last scan (ADR 0069). */
-  uiTimings?: DiskScanUiTimings;
-}
-
-/** Frontend side of the Disk Scanner stage timers (ADR 0069). */
-export interface DiskScanUiTimings {
-  /** RPC call -> reply, end to end (bridge work + transport + parse). */
-  rpcMs: number;
-  /** Applying the reply to the pane state (signal updates). */
-  applyMs: number;
-  /** Treemap layout + tile plan of the shown folder. */
-  layoutMs?: number;
-}
-
-const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10_000 ? 1 : 2)} s` : `${Math.round(ms)} ms`);
-
-/**
- * One-line breakdown of where a scan's time went (ADR 0069), e.g.
- * `UAC 2.10 s · open 3 ms · read 1.40 s · decode 380 ms · tree 210 ms ·
- * reply 3 ms · JSON 2 ms · IPC 35 ms · UI 6 ms · layout 1 ms · total 4.12 s`.
- * `IPC` is the RPC time not spent inside the bridge handler.
- */
-export function diskScanTimingLine(
-  bridge: import("./backend").DiskScanTimingsDto | undefined,
-  ui: DiskScanUiTimings | undefined,
-): string {
-  const b = bridge ?? {};
-  const parts: string[] = [];
-  const add = (label: string, v: number | undefined, always = false) => {
-    if (typeof v === "number" && (always || v > 0)) parts.push(`${label} ${fmtMs(v)}`);
-  };
-  if (b.cacheHit) parts.push("index");
-  // The UAC wait happens inside the volume open; show them apart.
-  add("UAC", b.elevateMs);
-  add("open", typeof b.openVolumeMs === "number" ? Math.max(0, b.openVolumeMs - (b.elevateMs ?? 0)) : undefined);
-  add("read", b.mftReadIoMs);
-  add("decode", b.mftDecodeCpuMs);
-  add("walk", b.walkMs);
-  add("tree", b.treeBuildMs);
-  add("reply", b.replyMs);
-  add("JSON", b.ipcSerializeMs);
-  if (ui) {
-    const handler = (b.totalMs ?? 0) + (b.ipcSerializeMs ?? 0);
-    add("IPC", Math.max(0, ui.rpcMs - handler), true);
-    add("UI", ui.applyMs, true);
-    add("layout", ui.layoutMs);
-  }
-  const total = ui ? ui.rpcMs + ui.applyMs : b.totalMs;
-  add("total", total, true);
-  return parts.join(" · ");
-}
-
-/**
- * DumpingGround's `openVolume` behaviour (ADR 0069): a drive-root scan that
- * is not elevated asks the bridge to start the elevated worker (one UAC
- * prompt) and read the `$MFT`, instead of a ~30-45 s directory walk.
- * Declining is remembered for the session; Elevate stays available.
- */
-export function shouldAutoElevate(root: string, opts: { useCache?: boolean } = {}): boolean {
-  const st = elevationStatus();
-  return (
-    !opts.useCache &&
-    driveRootOf(root) !== null &&
-    !st.elevated &&
-    !st.declined &&
-    st.workerAvailable !== false
-  );
-}
-
-export interface DiskScanRemoval {
-  path: string;
-  sizeBytes: number;
-  allocatedBytes: number;
-  files: number;
-  dirs: number;
-}
-
-/**
- * The result came from the bridge's in-memory `$MFT` index (disktree-style
- * browse model, ADR 0067): drill, Up and expand are served from it and only
- * Rescan reads the volume again.
- */
-export function diskScanFromIndex(result: DiskScanResultDto | null | undefined): boolean {
-  return result?.method === "ntfs-mft";
-}
-
-function isUnder(path: string, parent: string): boolean {
-  const norm = (x: string) => x.replace(/[\\/]+$/, "").toLowerCase();
-  const p = norm(path);
-  const q = norm(parent);
-  return p === q || p.startsWith(`${q}\\`) || p.startsWith(`${q}/`);
-}
-
-/**
- * Copy of `tree` without the removed items: each removal is dropped where it
- * is loaded and its bytes / counts are subtracted from every loaded
- * ancestor, so totals stay consistent without a rescan.
- */
-export function applyDiskScanRemovals(tree: DiskScanNodeDto, removed: readonly DiskScanRemoval[]): DiskScanNodeDto {
-  let out = tree;
-  for (const r of removed) {
-    if (!isUnder(r.path, out.path) || samePath(r.path, out.path)) continue;
-    out = pruneOne(out, r);
-  }
-  return out;
-}
-
-function pruneOne(node: DiskScanNodeDto, r: DiskScanRemoval): DiskScanNodeDto {
-  const sub = (n: DiskScanNodeDto): DiskScanNodeDto => ({
-    ...n,
-    sizeBytes: Math.max(0, n.sizeBytes - r.sizeBytes),
-    allocatedBytes:
-      n.allocatedBytes === undefined ? undefined : Math.max(0, n.allocatedBytes - r.allocatedBytes),
-    files: n.files === undefined ? undefined : Math.max(0, n.files - r.files),
-    dirs: n.dirs === undefined ? undefined : Math.max(0, n.dirs - r.dirs),
-    // Labels are re-derived from the bytes by the view.
-    sizeLabel: "",
-    allocatedLabel: undefined,
-  });
-  if (!Array.isArray(node.children)) return sub(node);
-  const kids: DiskScanNodeDto[] = [];
-  for (const c of node.children) {
-    if (samePath(c.path, r.path) && !c.aggregate) continue;
-    kids.push(c.isDir && !c.aggregate && isUnder(r.path, c.path) ? pruneOne(c, r) : c);
-  }
-  return { ...sub(node), children: kids };
-}
-
-function removalOf(node: DiskScanNodeDto): DiskScanRemoval {
-  return {
-    path: node.path,
-    sizeBytes: node.sizeBytes,
-    allocatedBytes: node.allocatedBytes ?? node.sizeBytes,
-    files: node.isDir ? (node.files ?? 0) : 1,
-    dirs: node.isDir ? (node.dirs ?? 0) + 1 : 0,
-  };
-}
-export const diskScans = signal<Record<string, DiskScanPaneState>>({});
-
-function patchDiskScan(paneId: string, patch: Partial<DiskScanPaneState>) {
-  diskScans.update((prev) => {
-    const cur = prev[paneId];
-    if (!cur) return prev;
-    return { ...prev, [paneId]: { ...cur, ...patch } };
-  });
-}
-
-export function defaultDiskScanRoot(paneId: string): string {
-  const pane = getPaneState(paneId);
-  const cur = pane ? currentPath(pane) : "";
-  if (cur && detectProvider(cur) === "local") return cur;
-  return drives()[0]?.path ?? "C:\\";
-}
-
-function samePath(a: string, b: string): boolean {
-  const norm = (x: string) => x.replace(/[\\/]+$/, "").toLowerCase();
-  return norm(a) === norm(b);
-}
-
-export function findDiskScanNode(
-  node: DiskScanNodeDto | null | undefined,
-  path: string,
-): DiskScanNodeDto | null {
-  if (!node) return null;
-  if (node.isDir && samePath(node.path, path)) return node;
-  for (const c of node.children ?? []) {
-    if (c.isDir && !c.aggregate) {
-      const hit = findDiskScanNode(c, path);
-      if (hit) return hit;
-    }
-  }
-  return null;
-}
-
-export async function startDiskScan(
-  paneId: string,
-  root: string,
-  focusPath = root,
-  opts: { useCache?: boolean; keepPrevious?: boolean } = {},
-): Promise<DiskScanResultDto | null> {
-  const scanId = `disk-scan-${paneId}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  // Removals stay valid only while replies come from the same index.
-  const removed = opts.useCache ? (diskScans()[paneId]?.removed ?? []) : [];
-  // A drill / Up that needs a new scan keeps the folder on screen until the
-  // reply lands (ADR 0072): the treemap stays mounted, so the zoom has a
-  // camera to drive and runs from the old view to the new one, and the map
-  // never blanks (instant for `$MFT` index browses; a walk shows progress
-  // over the old map).
-  const prev = opts.keepPrevious ? diskScans()[paneId] : undefined;
-  const kept = prev?.result ? prev : undefined;
-  diskScans.update((all) => ({
-    ...all,
-    [paneId]: {
-      root,
-      scanId,
-      loading: true,
-      result: kept?.result ?? null,
-      progress: null,
-      focusPath: kept?.focusPath ?? focusPath,
-      removed,
-    },
-  }));
-  const autoElevate = shouldAutoElevate(root, opts);
-  if (!backendLive()) {
-    // Mock: the simulated UAC prompt is accepted (ADR 0069).
-    if (autoElevate) {
-      mockElevated = true;
-      elevationStatus.update((s) => ({ ...s, workerConnected: true }));
-    }
-    const res = mockDiskScan(dirs(), root, scanId, 4, { elevated: mockElevated });
-    patchDiskScan(paneId, { loading: false, result: res, focusPath, uiTimings: { rpcMs: 0, applyMs: 0 } });
-    return res;
-  }
-  try {
-    const t0 = Date.now();
-    const raw = await backend.diskScanStart({ root, scanId, useCache: opts.useCache, autoElevate });
-    const rpcMs = Date.now() - t0;
-    if (autoElevate) refreshElevationStatus().catch(() => {});
-    if (diskScans()[paneId]?.scanId !== scanId) return null;
-    const t1 = Date.now();
-    const res =
-      raw.fromCache && removed.length > 0 ? { ...raw, tree: applyDiskScanRemovals(raw.tree, removed) } : raw;
-    patchDiskScan(paneId, { loading: false, result: res, focusPath });
-    const uiTimings: DiskScanUiTimings = { rpcMs, applyMs: Date.now() - t1 };
-    patchDiskScan(paneId, { uiTimings });
-    addLog(`[diskscan] timings ${root}: ${diskScanTimingLine(res.timings, uiTimings)}`);
-    addLog(
-      `[diskscan] ${root} -> ${res.totalBytes} bytes in ${res.elapsedMs} ms via ${res.method ?? "fast-scan"}${
-        res.fromCache ? " (cached)" : ""
-      }${res.fallbackReason ? ` (fallback: ${res.fallbackReason})` : ""}`,
-    );
-    return res;
-  } catch (err) {
-    if (diskScans()[paneId]?.scanId === scanId) {
-      patchDiskScan(paneId, { loading: false, error: (err as Error).message });
-    }
-    return null;
-  }
-}
-
-export function cancelDiskScan(paneId: string) {
-  const st = diskScans()[paneId];
-  if (!st || !st.loading) return;
-  if (backendLive()) {
-    backend.diskScanCancel(st.scanId).catch(() => {});
-  } else {
-    patchDiskScan(paneId, { loading: false });
-  }
-}
-
-/** Drill into a folder: in-tree when loaded, otherwise re-scan that folder. */
-export function drillDiskScan(paneId: string, node: DiskScanNodeDto): boolean {
-  if (!node.isDir || node.aggregate) return false;
-  const st = diskScans()[paneId];
-  if (!st) return false;
-  if (node.children === null || node.children === undefined) {
-    if (!node.hasChildren) return false;
-    // An MFT scan keeps the whole volume in the bridge: drill from cache.
-    const cached = st.result?.method === "ntfs-mft";
-    startDiskScan(paneId, node.path, node.path, { useCache: cached, keepPrevious: true }).catch(() => {});
-    return true;
-  }
-  patchDiskScan(paneId, { focusPath: node.path });
-  return true;
-}
-
-/** Copy of `tree` with the folder at `path` given `children` (ADR 0066). */
-export function graftDiskScanChildren(
-  tree: DiskScanNodeDto,
-  path: string,
-  children: DiskScanNodeDto[],
-): DiskScanNodeDto {
-  if (tree.isDir && samePath(tree.path, path)) return { ...tree, children };
-  if (!Array.isArray(tree.children)) return tree;
-  let changed = false;
-  const next = tree.children.map((c) => {
-    if (!c.isDir || c.aggregate) return c;
-    const g = graftDiskScanChildren(c, path, children);
-    if (g !== c) changed = true;
-    return g;
-  });
-  return changed ? { ...tree, children: next } : tree;
-}
-
-/**
- * Expand a tree folder that lies beyond the inlined depth without moving
- * the treemap focus. `$MFT` results load it from the bridge's volume cache;
- * other scans fall back to drilling in.
- */
-export async function expandDiskScanNode(paneId: string, node: DiskScanNodeDto): Promise<boolean> {
-  const st = diskScans()[paneId];
-  if (!st?.result || !node.isDir || node.aggregate || !node.hasChildren) return false;
-  if (Array.isArray(node.children)) return true;
-  if (!backendLive() || st.result.method !== "ntfs-mft") return drillDiskScan(paneId, node);
-  const scanId = `${st.scanId}-expand-${Date.now()}`;
-  try {
-    const res = await backend.diskScanStart({ root: node.path, scanId, useCache: true });
-    const cur = diskScans()[paneId];
-    if (!cur?.result || cur.scanId !== st.scanId) return false;
-    const sub = cur.removed?.length ? applyDiskScanRemovals(res.tree, cur.removed) : res.tree;
-    patchDiskScan(paneId, {
-      result: { ...cur.result, tree: graftDiskScanChildren(cur.result.tree, node.path, sub.children ?? []) },
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Up one folder. Returns the folder that becomes the focus (the zoom target),
- * or null when there is no parent. Inside the loaded tree it only moves the
- * focus; at the returned root it scans the parent and focuses the parent in
- * the same click (ADR 0072; it used to keep the old folder focused, so the
- * first Up showed the same folder again with no transition).
- */
-export function drillUpDiskScan(paneId: string): string | null {
-  const st = diskScans()[paneId];
-  if (!st?.result) return null;
-  if (!samePath(st.focusPath, st.result.root)) {
-    const parent = upPath(st.focusPath);
-    if (!parent) return null;
-    patchDiskScan(paneId, { focusPath: parent });
-    return parent;
-  }
-  const parentRoot = upPath(st.result.root);
-  if (!parentRoot) return null;
-  // Above the returned root: an `$MFT` result is browsed from the bridge's
-  // index (instant) instead of re-reading the whole volume.
-  const cached = diskScanFromIndex(st.result);
-  startDiskScan(paneId, parentRoot, parentRoot, { useCache: cached, keepPrevious: true }).catch(() => {});
-  return parentRoot;
-}
-
-export function openDiskScanNodeInFiles(paneId: string, node: DiskScanNodeDto) {
-  setPaneViewMode(paneId, "files");
-  if (node.isDir && !node.aggregate) {
-    navigatePane(paneId, node.path);
-  } else {
-    const parent = upPath(node.path) ?? node.path;
-    navigatePane(paneId, parent);
-    selectEntry(paneId, node.name);
-  }
-}
-
-/**
- * Recycle / delete a treemap node. Live mode goes through `ops.delete`
- * (BridgeDispatcher) exactly like a file pane; the caller has already shown
- * the confirmation, so `confirmed` is true.
- */
-export async function deleteDiskScanNode(
-  paneId: string,
-  node: DiskScanNodeDto,
-  permanent: boolean,
-): Promise<boolean> {
-  const st = diskScans()[paneId];
-  if (!st?.result || node.aggregate) return false;
-  if (!backendLive()) {
-    const parent = upPath(node.path);
-    if (!parent) return false;
-    dirs.update((prev) => ({
-      ...prev,
-      [parent]: (prev[parent] ?? []).filter((e) => e.name !== node.name),
-    }));
-    addLog(`[diskscan] ${permanent ? "deleted" : "recycled"} ${node.path} [mock]`);
-  } else {
-    try {
-      await backend.deleteItems([node.path], permanent, true);
-    } catch (err) {
-      pushToast(t("Delete failed"), (err as Error).message, "danger");
-      return false;
-    }
-  }
-  pushToast(permanent ? t("Deleted permanently") : t("Moved to Recycle Bin"), node.name, "ok");
-  const cur = diskScans()[paneId];
-  if (cur?.result && diskScanFromIndex(cur.result)) {
-    // `$MFT` results: prune the tree in place and remember the removal for
-    // later cache-served replies; a volume re-read takes seconds (ADR 0067).
-    const removal = removalOf(node);
-    patchDiskScan(paneId, {
-      result: { ...cur.result, tree: applyDiskScanRemovals(cur.result.tree, [removal]) },
-      removed: [...(cur.removed ?? []), removal],
-    });
-    return true;
-  }
-  await startDiskScan(paneId, st.result.root, st.focusPath);
-  return true;
-}
+export const sysmonHooks: {
+  onEnterTasks?: () => void;
+  onEnterDiskScan?: (paneId: string) => void;
+  onDiskProgress?: (ev: DiskScanProgressDto) => void;
+  onHydrateMockProcesses?: (procs: ProcessDto[]) => void;
+} = {};
 
 export interface SearchHistoryItem {
   q: string;
@@ -2355,8 +1671,6 @@ export function bumpUiFontSize(delta: number) {
 }
 
 export const iconScale = signal<"small" | "normal" | "large">("normal");
-export const iconStroke = signal<IconStrokeWeight>("regular");
-export const iconCap = signal<IconLineCap>("round");
 export const folderIconStyle = signal<FolderIconStyle>("filled");
 export const fileBadgeStyle = signal<FileBadgeStyle>("band");
 export const showFileIcons = signal<boolean>(true);
@@ -2401,6 +1715,7 @@ export const peerHostAutoStart = signal<boolean>(false);
 export const peerRelays = signal<PeerRelayEntry[]>([]);
 /** Reach the relay through the Windows / HTTPS_PROXY proxy when one is set (default on). */
 export const peerRelayUseSystemProxy = signal<boolean>(true);
+export const peerForceRelay = signal<boolean>(false);
 /** Every relay URL this PC uses, in order. */
 export function peerRelayUrls(): string[] {
   return peerRelays().map((r) => r.url);
@@ -2457,9 +1772,6 @@ export const doubleClickOpen = signal<boolean>(true);
 
 // Menus settings (System menu gate + customizable context menu scheme)
 export const showSystemShellMenu = signal<boolean>(false);
-export const showRowQuickActions = signal<boolean>(true);
-export const showContextSplitVerbs = signal<boolean>(true);
-export const showContextArchiveVerbs = signal<boolean>(true);
 export const contextMenuItems = signal<ContextMenuSchemeItem[]>(
   DEFAULT_CONTEXT_MENU_ITEMS.map((it) => ({ ...it })),
 );
@@ -2471,12 +1783,11 @@ export const customKeybindings = signal<Record<string, string>>({});
 export const yaziSortBy = signal<YaziSortBy>("natural");
 export const yaziSortReverse = signal<boolean>(false);
 export const yaziLinemode = signal<YaziLinemode>("size");
-export const defaultPackFormat = signal<"ZIP" | "TAR.GZ" | "7Z">("ZIP");
+export const defaultPackFormat = signal<"ZIP" | "TAR.GZ">("ZIP");
 export const defaultChecksumAlgo = signal<"SHA-256" | "MD5" | "CRC32">(
   "SHA-256",
 );
 export const defaultSplitChunkMb = signal<number>(10);
-export const workerCount = signal<number>(4);
 export const previewByteLimitKb = signal<number>(256);
 export const showTelemetryBar = signal<boolean>(true);
 
@@ -2485,6 +1796,8 @@ export const windowViewport = signal<{ width: number; height: number }>({
   width: 1440,
   height: 900,
 });
+export const windowFocused = signal<boolean>(true);
+export const windowMinimized = signal<boolean>(false);
 
 export function setWindowViewport(width: number, height: number) {
   const w = Math.max(320, Math.round(width));
@@ -2492,1070 +1805,69 @@ export function setWindowViewport(width: number, height: number) {
   const cur = windowViewport();
   if (Math.abs(cur.width - w) < 2 && Math.abs(cur.height - h) < 2) return;
   windowViewport.set({ width: w, height: h });
+  if (paneMode() !== "single") {
+    const span = availableCenterPaneSpan();
+    const current = paneLayout();
+    const healed = normalizeLayoutRatios(current, span.width, span.height);
+    if (!paneLayoutEqual(current, healed)) {
+      paneLayout.set(healed);
+    }
+  }
   followOwlPerch();
 }
 
-// 1:1 Owl Companion state machine (exact parity with owl_companion.rs & main.rs:18745-18960)
+import type { OwlMode, OwlMood, OwlPerchId, OwlPerchRect, OwlPlumageId } from "./owlCompanion";
+export type { OwlMode, OwlMood, OwlPerchId, OwlPerchRect, OwlPlumageId };
+const OWL_PLUMAGE_IDS = new Set<string>(["theme", "aurora", "sakura", "cobalt", "emerald", "amber", "rainbow"]);
+function isOwlPlumage(v: unknown): v is OwlPlumageId {
+  return typeof v === "string" && OWL_PLUMAGE_IDS.has(v);
+}
+
 export const owlMode = signal<OwlMode>("home");
 export const owlPerch = signal<OwlPerchId>("home");
 export const owlMood = signal<OwlMood>("calm");
 export const owlStreak = signal<number>(0);
 export const owlBank = signal<number>(0);
 export const owlPerchRects = signal<Partial<Record<OwlPerchId, OwlPerchRect>>>({});
-export const owlFlight = signal<OwlFlight | null>(null);
-export const owlBubble = signal<OwlBubbleData | null>(null);
-export const owlBubbleLife = signal<number>(1);
-export const owlPos = signal<OwlPoint | null>({ x: 1316, y: 899 });
-export const owlPose = signal<OwlPose>(defaultOwlPose());
-// Owl Companion 2.0 live state (session-local, never persisted)
-export const owlEmotion = signal<OwlEmotion>("calm");
-export const owlHeart = signal<OwlHeart>({ ...OWL_HEART_REST });
-export const owlNapping = signal<boolean>(false);
-export const owlParticles = signal<OwlParticle[]>([]);
-/** Frame clock for particles; only advances while particles are alive. */
-export const owlFxClock = signal<number>(0);
-/** Spectrum Shift hue (degrees); only advances while the owl animates. */
-export const owlHue = signal<number>(0);
 
-let owlFlash: OwlEmotionFlash | null = null;
-let owlExprFrom: OwlPose | null = null;
-let owlExprT0 = 0;
-let owlLastActivityAt = Date.now();
-let owlHoverSince: number | null = null;
-let owlLastPetAt = Number.NEGATIVE_INFINITY;
-let owlLastQuipAt = Number.NEGATIVE_INFINITY;
-let owlQuipSeq = 0;
-let owlLastReactAt = Number.NEGATIVE_INFINITY;
-let owlLastBondAt = Number.NEGATIVE_INFINITY;
-let owlLastHeartAt = Date.now();
-let owlNextIdleLifeAt = Date.now() + 9000;
-let owlSleepSince: number | null = null;
-let owlParticleSeq = 1;
-let owlLastHueStepAt: number | null = null;
-let owlIdleLoopWanted = false;
-/** A dozing owl stops its idle life after this long, so a parked app goes fully still. */
-const OWL_DEEP_SLEEP_MS = 8 * 60_000;
+export const owlHooks: {
+  followPerch?: () => void;
+  onPointer?: (x: number, y: number) => void;
+  onNotice?: (title: string, tone: "info" | "ok" | "warn" | "danger") => void;
+  onStartIdleLoop?: () => void;
+  onHide?: () => void;
+} = {};
 
-let owlLastClickAt: number | null = null;
-let owlSaid: [boolean, boolean] = [false, false];
-let owlLastMove = "";
-let owlMoveAnim: { name: string; t0: number } | null = null;
-let owlBlinkUntil: number | null = null;
-let owlPupilTarget: [number, number] | null = null;
-let owlLeaveAt: { at: number; edgeX: number } | null = null;
-let owlPendingGreet: { text: string; pose: string; ttlMs: number } | null = null;
-let owlOpeningBubble: {
-  text: string;
-  ttlMs: number;
-  at: number;
-} | null = null;
-let owlTickTimer: number | undefined;
-let owlIdleLoopTimer: number | undefined;
-let owlBubbleSeq = 1;
-
-function fallbackPerchPoint(perch: OwlPerchId): OwlPoint {
-  const { width: vw, height: vh } = windowViewport();
-  switch (perch) {
-    case "titlebar":
-      return { x: Math.max(120, vw - 310), y: 37 };
-    case "drives":
-      return { x: 190, y: Math.min(vh - 160, 420) };
-    case "pane":
-      return { x: Math.round(vw * 0.45), y: 108 };
-    case "home":
-    default:
-      return { x: Math.max(120, vw - 92), y: vh - 1 };
-  }
-}
-
-export function resolveOwlPerchPoint(perch: OwlPerchId): OwlPoint {
-  const r = owlPerchRects()[perch];
-  if (r && r.w > 0 && r.h > 0) {
-    // Feet anchored horizontally centered, 1px above the bar's bottom edge (`owl_companion.rs:104-107`)
-    return { x: r.x + r.w / 2, y: r.y + r.h - 1 };
-  }
-  return fallbackPerchPoint(perch);
-}
-
-function followOwlPerch() {
-  const f = owlFlight();
-  const here = resolveOwlPerchPoint(owlPerch());
-  if (f && !f.exit) {
-    owlFlight.set({ ...f, to: here });
-    return;
-  }
-  const m = owlMode();
-  if (!f && (m === "home" || m === "perched")) {
-    const cur = owlPos();
-    if (!cur || Math.abs(cur.x - here.x) > 0.5 || Math.abs(cur.y - here.y) > 0.5) {
-      owlPos.set(here);
-    }
-  }
+export function followOwlPerch() {
+  owlHooks.followPerch?.();
 }
 
 export function registerOwlPerch(perch: OwlPerchId, rect: OwlPerchRect) {
-  if (rect.w <= 0 || rect.h <= 0) return;
   const prev = owlPerchRects()[perch];
   if (
     prev &&
-    Math.abs(prev.x - rect.x) < 1 &&
-    Math.abs(prev.y - rect.y) < 1 &&
-    Math.abs(prev.w - rect.w) < 1 &&
-    Math.abs(prev.h - rect.h) < 1
+    Math.abs(prev.x - rect.x) < 0.5 &&
+    Math.abs(prev.y - rect.y) < 0.5 &&
+    Math.abs(prev.w - rect.w) < 0.5 &&
+    Math.abs(prev.h - rect.h) < 0.5
   ) {
     return;
   }
   owlPerchRects.update((m) => ({ ...m, [perch]: rect }));
-  if (owlPerch() === perch) {
-    followOwlPerch();
-  }
+  owlHooks.followPerch?.();
 }
 
 export function unregisterOwlPerch(perch: OwlPerchId) {
   owlPerchRects.update((m) => {
-    if (!m[perch]) return m;
+    if (!(perch in m)) return m;
     const next = { ...m };
     delete next[perch];
     return next;
   });
 }
 
-/** `reduceMotion` is reactive in the app; tests and headless hosts may not provide it. */
-export function owlReducedMotion(): boolean {
-  try {
-    return reduceMotion() === true;
-  } catch {
-    return false;
-  }
-}
-
-function playOwlMove(name: string, now: number = Date.now()) {
-  // Reduced motion: every expressive move collapses to a single blink (ADR 0039/0080).
-  const n =
-    owlReducedMotion() && name !== "takeoff" && name !== "land" && name !== "blink"
-      ? "blink"
-      : name;
-  owlMoveAnim = { name: n, t0: now };
-  ensureOwlTickLoop();
-}
-
-export function owlSay(
-  text: string,
-  ttlMs = 1400,
-  now: number = Date.now(),
-  opts?: { passive?: boolean },
-) {
-  const cur = owlBubble();
-  if (cur && !cur.say) return;
-  owlBubble.set({
-    id: `owl-say-${owlBubbleSeq++}`,
-    title: text,
-    tone: "info",
-    say: true,
-    leftMs: ttlMs,
-    openedAt: now,
-    pausedSince: null,
-    pausedTotal: 0,
-    passive: opts?.passive === true,
-  });
-  owlBubbleLife.set(1);
-  ensureOwlTickLoop();
-}
-
-export function dismissOwlBubble() {
-  owlBubble.set(null);
-  owlBubbleLife.set(0);
-}
-
-export function setOwlBubbleHovered(hovered: boolean, now: number = Date.now()) {
-  const b = owlBubble();
-  if (!b) return;
-  if (hovered && b.pausedSince === null) {
-    owlBubble.set({ ...b, pausedSince: now });
-  } else if (!hovered && b.pausedSince !== null) {
-    owlBubble.set({
-      ...b,
-      pausedTotal: b.pausedTotal + Math.max(0, now - b.pausedSince),
-      pausedSince: null,
-    });
-  }
-}
-
-function setOwlPoseIfChanged(next: OwlPose): void {
-  if (!owlPoseEqual(owlPose(), next)) {
-    owlPose.set(next);
-  }
-}
-
-function owlNeedsAnimation(): boolean {
-  const b = owlBubble();
-  const activeBubble =
-    b !== null && Number.isFinite(b.leftMs) && b.pausedSince === null;
-  // Every source of motion is explicit, so a resting owl (whatever its
-  // emotion's static expression) requests no frames at all.
-  return (
-    owlFlight() !== null ||
-    owlMoveAnim !== null ||
-    owlBlinkUntil !== null ||
-    owlLeaveAt !== null ||
-    owlOpeningBubble !== null ||
-    owlExprFrom !== null ||
-    owlParticles().length > 0 ||
-    activeBubble
-  );
-}
-
-// --- Owl Companion 2.0: emotions, reactions, particles (ADR 0080) ---
-
-function owlRich(): boolean {
-  return owlMoodEnabled();
-}
-
-function owlPresent(): boolean {
-  const m = owlMode();
-  return showOwlCompanion() && m !== "hidden" && m !== "leaving";
-}
-
-/** Plumage actually drawn (Theme Ink while colourful plumage is off). */
-export function owlActivePlumage(): OwlPlumageId {
-  return owlColorful() ? owlPlumage() : "theme";
-}
-
-/** Palette for the live owl (and its Settings preview) over the given theme tokens. */
-export function owlPaletteFor(tk: OwlPaletteTokens, plumage?: OwlPlumageId): OwlPalette {
-  const pl = plumage ?? owlActivePlumage();
-  return owlPalette(pl, tk, owlPlumageHueShift(pl, owlRainbowMode() && !owlReducedMotion(), owlHue()));
-}
-
-function owlTargetEmotion(now: number): OwlEmotion {
-  const mood = owlMood();
-  if (!owlRich()) return mood;
-  const resting = owlRestingEmotion({
-    streakMood: mood,
-    heart: owlHeart(),
-    idleMs: now - owlLastActivityAt,
-    napping: owlNapping(),
-  });
-  return owlEffectiveEmotion(resting, owlFlash, now);
-}
-
-function owlCurrentExpression(now: number): OwlPose {
-  const target = owlExpressionPose(owlEmotion());
-  if (!owlExprFrom) return target;
-  const t = (now - owlExprT0) / OWL_EXPRESSION_BLEND_MS;
-  if (t >= 1 || t < 0) return target;
-  return lerpOwlPose(owlExprFrom, target, cosineEase(t));
-}
-
-/** Re-evaluates the emotion; a change eases the face over 280 ms. Returns true on change. */
-function refreshOwlEmotion(now: number): boolean {
-  if (owlFlash && now >= owlFlash.until) owlFlash = null;
-  const next = owlTargetEmotion(now);
-  const prev = owlEmotion();
-  if (next === prev) return false;
-  owlExprFrom = owlReducedMotion() ? null : owlCurrentExpression(now);
-  owlExprT0 = now;
-  if (next === "sleepy") owlSleepSince = now;
-  else if (prev === "sleepy") owlSleepSince = null;
-  owlEmotion.set(next);
-  return true;
-}
-
-function flashOwlEmotion(e: OwlEmotion, holdMs: number, now: number) {
-  if (!owlRich()) return;
-  owlFlash = { emotion: e, until: now + holdMs };
-}
-
-function commitOwlHeart(next: OwlHeart, now: number) {
-  owlLastHeartAt = now;
-  const cur = owlHeart();
-  if (Math.abs(cur.warmth - next.warmth) > 1e-4 || Math.abs(cur.energy - next.energy) > 1e-4) {
-    owlHeart.set(next);
-  }
-}
-
-function emitOwlParticles(glyph: string | null, count: number, now: number) {
-  if (!glyph || count <= 0 || !owlRich() || owlReducedMotion() || !owlPresent()) return;
-  const fresh = makeOwlParticles(glyph, count, now, owlParticleSeq);
-  owlParticleSeq += fresh.length;
-  owlParticles.set([...owlParticles(), ...fresh].slice(-OWL_PARTICLE_MAX));
-  owlFxClock.set(now);
-  ensureOwlTickLoop();
-}
-
-function maybeOwlQuip(kind: OwlQuipKind, now: number, minGapMs = 30_000): boolean {
-  if (!owlRich() || !owlQuips() || !owlPresent()) return false;
-  if (now - owlLastQuipAt < minGapMs) return false;
-  const cur = owlBubble();
-  // Never talk over a notification or the poke lines ("Hoo… easy.").
-  if (cur && (!cur.say || !cur.passive)) return false;
-  owlLastQuipAt = now;
-  owlSay(t(pickOwlQuip(kind, owlQuipSeq++)), 2200, now, { passive: true });
-  return true;
-}
-
-function bumpOwlBond(now: number, minGapMs = 2000) {
-  if (now - owlLastBondAt < minGapMs) return;
-  owlLastBondAt = now;
-  const before = owlBondLevel(owlBond());
-  owlBond.set(owlBond() + 1);
-  if (owlBondLevel(owlBond()) > before) {
-    emitOwlParticles("♥", 3, now);
-    maybeOwlQuip("bond", now, 0);
-  }
-  schedulePersistSettings();
-}
-
-function settleOwl(now: number) {
-  owlPose.set(computeCurrentOwlPose(now));
-  ensureOwlTickLoop();
-}
-
-/**
- * A gentle pet (context menu, double-click, resting the pointer on the owl,
- * or the Settings preview): warms its heart, cozy squint-nuzzle, a floating ♥.
- * A still-grumpy owl (mid poke streak) just scowls.
- */
-export function petOwl(
-  source: "menu" | "double" | "hover" | "settings" = "menu",
-  now: number = Date.now(),
-): boolean {
-  if (!owlPresent()) return false;
-  owlLastActivityAt = now;
-  if (owlMood() !== "calm") {
-    if (source !== "hover") {
-      playOwlMove("scowl_stare", now);
-      settleOwl(now);
-    }
-    return false;
-  }
-  owlLastPetAt = now;
-  commitOwlHeart(nudgeOwlHeart(owlHeart(), source === "hover" ? 0.1 : 0.16, -0.02), now);
-  if (owlNapping() && source === "hover") {
-    // Stroking a napping owl: it smiles in its sleep and naps on.
-    emitOwlParticles("♥", 1, now);
-    bumpOwlBond(now, 4000);
-    settleOwl(now);
-    return true;
-  }
-  const wasNapping = owlNapping();
-  if (wasNapping) owlNapping.set(false);
-  flashOwlEmotion("cozy", 3800, now);
-  playOwlMove(owlRich() ? "cozy_purr" : "nod", now);
-  emitOwlParticles("♥", source === "hover" ? 1 : 2, now);
-  bumpOwlBond(now, source === "hover" ? 4000 : 2000);
-  maybeOwlQuip(wasNapping ? "wake" : "pet", now, source === "hover" ? 60_000 : 30_000);
-  settleOwl(now);
-  return true;
-}
-
-/** Plays a named trick (context menu / Settings "Preview trick"). */
-export function playOwlTrick(move: string, now: number = Date.now()): boolean {
-  if (!owlPresent() && !settingsOpen()) return false;
-  owlLastActivityAt = now;
-  if (owlNapping()) owlNapping.set(false);
-  playOwlMove(move, now);
-  emitOwlParticles(owlMoveGlyph(move), move === "celebrate" ? 3 : 1, now);
-  flashOwlEmotion(move === "dizzy_wobble" ? "startled" : "happy", 2200, now);
-  settleOwl(now);
-  return true;
-}
-
-export function napOwl(now: number = Date.now()): boolean {
-  if (!owlPresent() || owlNapping()) return false;
-  owlFlash = null;
-  owlNapping.set(true);
-  playOwlMove("sleepy_yawn", now);
-  maybeOwlQuip("nap", now, 0);
-  owlNextIdleLifeAt = now + 2400;
-  settleOwl(now);
-  return true;
-}
-
-export function wakeOwl(now: number = Date.now(), quiet = false): boolean {
-  const dozing = owlEmotion() === "sleepy";
-  if (!owlNapping() && !dozing) return false;
-  owlNapping.set(false);
-  owlLastActivityAt = now;
-  if (owlPresent()) {
-    playOwlMove("stretch", now);
-    flashOwlEmotion("happy", 2000, now);
-    if (!quiet) maybeOwlQuip("wake", now, 0);
-  }
-  settleOwl(now);
-  return true;
-}
-
-export function toggleOwlNap(now: number = Date.now()): boolean {
-  return owlNapping() ? wakeOwl(now) : napOwl(now);
-}
-
-/** Pointer rests on / leaves the owl. Resting ~1.2 s counts as a gentle pet. */
-export function setOwlHovered(hovered: boolean, now: number = Date.now()) {
-  if (!hovered) {
-    owlHoverSince = null;
-    return;
-  }
-  owlHoverSince = now;
-  owlLastActivityAt = now;
-  if (!owlPresent() || !owlRich() || owlMood() !== "calm" || owlNapping()) return;
-  if (owlMoveAnim === null && owlFlight() === null) {
-    flashOwlEmotion("curious", 1600, now);
-    settleOwl(now);
-  }
-}
-
-/** Reacts to a notification (pushToast): pride on wins, a gasp on errors. */
-export function owlReactToNotice(
-  title: string,
-  tone: "info" | "ok" | "warn" | "danger",
-  now: number = Date.now(),
-): OwlNoticeKind | null {
-  if (!owlRich() || !owlPresent()) return null;
-  owlLastActivityAt = now;
-  const kind = classifyOwlNotice(title, tone);
-  if (owlMood() !== "calm") return kind;
-  if (now - owlLastReactAt < 650) return kind; // coalesce bursts
-  if (owlNapping()) {
-    if (kind !== "error" && kind !== "triumph") return kind; // naps through small stuff
-    owlNapping.set(false);
-  }
-  owlLastReactAt = now;
-  const r = owlReactionFor(kind);
-  commitOwlHeart(nudgeOwlHeart(owlHeart(), r.warmth, r.energy), now);
-  flashOwlEmotion(r.emotion, r.holdMs, now);
-  if (r.move && owlFlight() === null) playOwlMove(r.move, now);
-  emitOwlParticles(r.glyph, r.glyphs, now);
-  if (kind === "triumph") bumpOwlBond(now, 20_000);
-  if (r.quip) maybeOwlQuip(r.quip, now);
-  settleOwl(now);
-  return kind;
-}
-
-function owlAvailablePerches(): OwlPerchId[] {
-  const order: OwlPerchId[] = ["titlebar", "pane", "drives", "home"];
-  return order.filter(
-    (p) =>
-      p !== owlPerch() &&
-      (p === "home" || p === "titlebar" || Boolean(owlPerchRects()[p])),
-  );
-}
-
-export function flyOwlToRandomPerch(now: number = Date.now()): OwlPerchId | null {
-  if (!owlPresent()) return null;
-  const available = owlAvailablePerches();
-  if (available.length === 0) return null;
-  const next = available[Math.floor(Math.random() * available.length)];
-  owlLastActivityAt = now;
-  if (owlNapping()) owlNapping.set(false);
-  flyOwlTo(next, { now });
-  return next;
-}
-
-function computeCurrentOwlPose(now: number): OwlPose {
-  refreshOwlEmotion(now);
-  const p = owlCurrentExpression(now);
-  p.opacity = 1;
-  if (owlPupilTarget) {
-    p.pupil = [owlPupilTarget[0], owlPupilTarget[1]];
-  }
-  if (owlBlinkUntil !== null && !owlNapping()) {
-    const left = Math.max(0, owlBlinkUntil - now);
-    const t = Math.max(0, Math.min(1, 1 - left / 150));
-    const lid = Math.min(t * 2, 1, (1 - t) * 2);
-    p.lidL = Math.max(p.lidL, lid);
-    p.lidR = Math.max(p.lidR, lid);
-  }
-  if (owlMoveAnim) {
-    const dur = moveDurMs(owlMoveAnim.name);
-    const t = Math.max(0, Math.min(1, (now - owlMoveAnim.t0) / dur));
-    applyMovePose(owlMoveAnim.name, t, p);
-  }
-  const f = owlFlight();
-  if (f) {
-    const ms = Math.max(0, now - f.t0);
-    const r = flapDeg((ms / f.flapMs) % 1);
-    p.wingL = r;
-    p.wingR = r;
-    p.wingScale = 1;
-    p.wingOpacity = Math.max(0, Math.min(1, ms / 120));
-    p.lidL = 0;
-    p.lidR = 0;
-  }
-  const m = owlMode();
-  if (m === "hidden" || (!showOwlCompanion() && m !== "leaving")) {
-    p.opacity = 0;
-  }
-  return p;
-}
-
-export function beginOwlExitFlight(
-  edgeX: number,
-  angry: boolean,
-  now: number = Date.now(),
-) {
-  if (!angry) {
-    dismissOwlBubble();
-  }
-  const from = owlPos();
-  if (!from) {
-    owlMode.set("hidden");
-    owlFlight.set(null);
-    return;
-  }
-  const to: OwlPoint = { x: edgeX, y: Math.max(60, from.y - 90) };
-  const { c1, c2 } = buildFlightArc(from, to);
-  batch(() => {
-    owlFlight.set({
-      from,
-      c1,
-      c2,
-      to,
-      t0: now,
-      durMs: angry ? 650 : 800,
-      exit: true,
-      accel: angry,
-      flapMs: angry ? 180 : 260,
-    });
-    owlMode.set("leaving");
-  });
-  playOwlMove("takeoff", now);
-  owlPose.set(computeCurrentOwlPose(now));
-  ensureOwlTickLoop();
-}
-
-export function flyOwlTo(
-  target: OwlPerchId,
-  opts?: { instant?: boolean; fromPoint?: OwlPoint; now?: number },
-) {
-  const now = opts?.now ?? Date.now();
-  const to = resolveOwlPerchPoint(target);
-  owlHoverSince = null;
-  const reduced = owlReducedMotion();
-  if (opts?.instant || !showOwlCompanion() || reduced) {
-    batch(() => {
-      owlFlight.set(null);
-      owlBank.set(0);
-      owlPerch.set(target);
-      owlPos.set(to);
-      owlMode.set(target === "home" ? "home" : "perched");
-    });
-    if (reduced && showOwlCompanion() && owlPendingGreet) {
-      // Reduced motion: no flight, the greeting simply appears at the perch.
-      const g = owlPendingGreet;
-      owlPendingGreet = null;
-      owlOpeningBubble = { text: g.text, ttlMs: g.ttlMs, at: now + 120 };
-      ensureOwlTickLoop();
-    }
-    owlPose.set(computeCurrentOwlPose(now));
-    return;
-  }
-  const from = opts?.fromPoint ?? owlPos() ?? resolveOwlPerchPoint(owlPerch());
-  const { c1, c2, dist } = buildFlightArc(from, to);
-  if (dist < 2) {
-    batch(() => {
-      owlFlight.set(null);
-      owlBank.set(0);
-      owlPerch.set(target);
-      owlPos.set(to);
-      owlMode.set(target === "home" ? "home" : "perched");
-    });
-    playOwlMove("land", now);
-    owlPose.set(computeCurrentOwlPose(now));
-    return;
-  }
-  const flapMs = 240 + Math.floor(Math.random() * 120);
-  batch(() => {
-    owlPerch.set(target);
-    owlPos.set(from);
-    owlFlight.set({
-      from,
-      c1,
-      c2,
-      to,
-      t0: now,
-      durMs: flightDurMs(dist),
-      exit: false,
-      accel: false,
-      flapMs,
-    });
-    owlMode.set("flying");
-  });
-  playOwlMove("takeoff", now);
-  owlPose.set(computeCurrentOwlPose(now));
-  ensureOwlTickLoop();
-}
-
-export function setOwlCompanionEnabled(
-  enabled: boolean,
-  now: number = Date.now(),
-) {
-  if (enabled) {
-    const truce = owlHuffed();
-    const home = resolveOwlPerchPoint("home");
-    const vw = windowViewport().width;
-    const spawn: OwlPoint = {
-      x: Math.max(vw + 60, home.x + 120),
-      y: Math.max(60, home.y - 140),
-    };
-    owlLeaveAt = null;
-    owlOpeningBubble = null;
-    owlLastClickAt = null;
-    owlSaid = [false, false];
-    owlPendingGreet = {
-      text: truce
-        ? t("…Fine. Truce.")
-        : t("Hoo! I'll keep you posted."),
-      pose: truce ? "bow" : owlRich() ? "wing_wave" : "wave",
-      ttlMs: 2200,
-    };
-    owlLastActivityAt = now;
-    owlFlash = !truce && owlRich() ? { emotion: "happy", until: now + 4000 } : null;
-    batch(() => {
-      showOwlCompanion.set(true);
-      owlHuffed.set(false);
-      owlStreak.set(0);
-      owlMood.set("calm");
-      owlNapping.set(false);
-    });
-    flyOwlTo("home", { fromPoint: spawn, now });
-    if (owlIdleLoopWanted) startOwlIdleLoop();
-    schedulePersistSettings();
-  } else {
-    owlPendingGreet = null;
-    owlOpeningBubble = null;
-    owlLeaveAt = null;
-    owlHoverSince = null;
-    owlParticles.set([]);
-    showOwlCompanion.set(false);
-    const cur = owlPos();
-    const vw = windowViewport().width;
-    const edgeX = cur && cur.x <= vw / 2 ? -80 : vw + 80;
-    if (cur) {
-      beginOwlExitFlight(edgeX, false, now);
-    } else {
-      owlMode.set("hidden");
-    }
-    schedulePersistSettings();
-  }
-}
-
-export function clickOwl(now: number = Date.now()): boolean {
-  if (!showOwlCompanion() || owlMode() === "leaving") return false;
-  const prevClickAt = owlLastClickAt;
-  const quick = owlLastClickAt !== null && now - owlLastClickAt < 700;
-  const nextStreak = quick ? owlStreak() + 1 : 1;
-  owlLastClickAt = now;
-  owlLastActivityAt = now;
-  const nextMood = moodForStreak(nextStreak);
-  batch(() => {
-    owlStreak.set(nextStreak);
-    owlMood.set(nextMood);
-  });
-
-  if (nextStreak >= 16) {
-    // Huff exit: stomp + shout -> 700ms pause -> accelerated off-screen exit flight
-    owlPendingGreet = null;
-    owlOpeningBubble = null;
-    const cur = owlPos();
-    const vw = windowViewport().width;
-    const edgeX = cur ? (cur.x > vw / 2 ? vw + 80 : -80) : vw + 80;
-    batch(() => {
-      owlMode.set("leaving");
-      owlHuffed.set(true);
-      showOwlCompanion.set(false);
-      owlNapping.set(false);
-      owlParticles.set([]);
-    });
-    owlFlash = null;
-    owlHoverSince = null;
-    commitOwlHeart({ ...owlHeart(), warmth: Math.min(owlHeart().warmth, 0.1) }, now);
-    playOwlMove("stomp", now);
-    owlSay(t("That's it. I'm out!"), 2400, now);
-    owlLeaveAt = { at: now + 700, edgeX };
-    owlPose.set(computeCurrentOwlPose(now));
-    schedulePersistSettings();
-    ensureOwlTickLoop();
-    return true;
-  }
-
-  const m = owlMode();
-  if (m !== "home" && m !== "perched") {
-    owlPose.set(computeCurrentOwlPose(now));
-    return false;
-  }
-
-  if (nextMood === "angry") {
-    if (!owlSaid[1]) {
-      owlSaid[1] = true;
-      owlSay(t("Stop it!"), 1400, now);
-      emitOwlParticles("!", 2, now);
-    }
-    commitOwlHeart(nudgeOwlHeart(owlHeart(), -0.04, 0.04), now);
-    playOwlMove("stomp", now);
-  } else if (nextMood === "annoyed") {
-    if (!owlSaid[0]) {
-      owlSaid[0] = true;
-      owlSay(t("Hoo… easy."), 1400, now);
-      emitOwlParticles("!", 1, now);
-    }
-    commitOwlHeart(nudgeOwlHeart(owlHeart(), -0.03, 0.03), now);
-    playOwlMove("huff", now);
-  } else if (owlNapping()) {
-    // A click wakes a napping owl instead of a trick.
-    wakeOwl(now);
-    return false;
-  } else if (
-    owlRich() &&
-    nextStreak === 2 &&
-    prevClickAt !== null &&
-    now - prevClickAt < 380
-  ) {
-    // Double-click is a gentle pet, not a poke.
-    petOwl("double", now);
-    return false;
-  } else {
-    const pool = owlRich() ? OWL_RICH_CLICK_POOL : CLICK_MOVE_POOL;
-    const mv = pickMove(pool, owlLastMove);
-    owlLastMove = mv;
-    playOwlMove(mv, now);
-    if (owlRich() && nextStreak <= 3) {
-      commitOwlHeart(nudgeOwlHeart(owlHeart(), 0.03, 0.03), now);
-      flashOwlEmotion("happy", 1800, now);
-      emitOwlParticles(owlMoveGlyph(mv), 1, now);
-    }
-  }
-  owlPose.set(computeCurrentOwlPose(now));
-  ensureOwlTickLoop();
-  return false;
-}
-
-export function coolDownOwl(now: number = Date.now()): boolean {
-  if (owlStreak() === 0) return false;
-  if (owlLastClickAt === null || now - owlLastClickAt >= 2500) {
-    const was = owlMood();
-    owlSaid = [false, false];
-    batch(() => {
-      owlStreak.set(0);
-      owlMood.set("calm");
-    });
-    if (was !== "calm" && owlMode() !== "leaving" && owlMode() !== "hidden") {
-      owlFlash = null;
-      playOwlMove("phew", now);
-    }
-    owlPose.set(computeCurrentOwlPose(now));
-    return true;
-  }
-  return false;
-}
-
 export function updateOwlPointer(x: number, y: number) {
-  const nowMs = Date.now();
-  owlLastActivityAt = nowMs;
-  // The pointer moving again wakes an owl that dozed off on its own (not a chosen nap).
-  if (owlEmotion() === "sleepy" && !owlNapping() && owlPresent()) {
-    wakeOwl(nowMs, true);
-  }
-  if (!showOwlCompanion() || owlMode() === "flying" || owlMode() === "leaving") {
-    if (owlPupilTarget !== null) {
-      owlPupilTarget = null;
-      setOwlPoseIfChanged(computeCurrentOwlPose(Date.now()));
-    }
-    return;
-  }
-  const pos = owlPos();
-  if (!pos) return;
-  const hx = pos.x;
-  const hy = pos.y - OWL_H * 0.62;
-  const dx = x - hx;
-  const dy = y - hy;
-  const d = Math.hypot(dx, dy);
-  if (d < 140) {
-    const k = Math.min(1, d / 60) * 10;
-    const nextPx = Math.round(((dx / Math.max(1, d)) * k) * 4) / 4;
-    const nextPy = Math.round(((dy / Math.max(1, d)) * k * 0.8) * 4) / 4;
-    if (
-      owlPupilTarget &&
-      owlPupilTarget[0] === nextPx &&
-      owlPupilTarget[1] === nextPy
-    ) {
-      return;
-    }
-    owlPupilTarget = [nextPx, nextPy];
-    setOwlPoseIfChanged(computeCurrentOwlPose(Date.now()));
-  } else if (owlPupilTarget !== null) {
-    owlPupilTarget = null;
-    setOwlPoseIfChanged(computeCurrentOwlPose(Date.now()));
-  }
-}
-
-export function stepOwl(now: number = Date.now()): boolean {
-  followOwlPerch();
-
-  // Angry exit: 700ms stomp finished -> take off!
-  if (owlLeaveAt && now >= owlLeaveAt.at) {
-    const edgeX = owlLeaveAt.edgeX;
-    owlLeaveAt = null;
-    beginOwlExitFlight(edgeX, true, now);
-  }
-
-  // 120ms settle after landing -> open greeting bubble
-  if (owlOpeningBubble && now >= owlOpeningBubble.at) {
-    const { text, ttlMs } = owlOpeningBubble;
-    owlOpeningBubble = null;
-    owlSay(text, ttlMs, now);
-  }
-
-  // Advance cubic Bézier flight
-  const f = owlFlight();
-  if (f) {
-    const rawT = Math.max(0, Math.min(1, (now - f.t0) / f.durMs));
-    const e = f.accel ? rawT * rawT : cosineEase(rawT);
-    const x = cubicBezier(f.from.x, f.c1.x, f.c2.x, f.to.x, e);
-    const y = cubicBezier(f.from.y, f.c1.y, f.c2.y, f.to.y, e);
-    const prev = owlPos() ?? f.from;
-    const vx = Math.max(-12, Math.min(12, (x - prev.x) * 1.6));
-    const nextBank = owlBank() + (vx - owlBank()) * 0.2;
-
-    if (rawT >= 1) {
-      batch(() => {
-        owlFlight.set(null);
-        owlBank.set(0);
-        if (f.exit) {
-          owlPos.set(null);
-          owlMode.set("hidden");
-          dismissOwlBubble();
-        } else {
-          owlPos.set({ x: f.to.x, y: f.to.y });
-          owlMode.set(owlPerch() === "home" ? "home" : "perched");
-        }
-      });
-      if (!f.exit) {
-        playOwlMove("land", now);
-        if (owlPendingGreet) {
-          const g = owlPendingGreet;
-          owlPendingGreet = null;
-          playOwlMove(g.pose, now);
-          owlOpeningBubble = { text: g.text, ttlMs: g.ttlMs, at: now + 120 };
-        }
-      }
-    } else {
-      batch(() => {
-        owlBank.set(nextBank);
-        owlPos.set({ x, y });
-      });
-    }
-  }
-
-  if (owlBlinkUntil !== null && now >= owlBlinkUntil) {
-    owlBlinkUntil = null;
-  }
-  if (owlMoveAnim && now - owlMoveAnim.t0 > moveDurMs(owlMoveAnim.name)) {
-    owlMoveAnim = null;
-  }
-
-  const b = owlBubble();
-  if (b) {
-    if (bubbleExpired(b, now)) {
-      dismissOwlBubble();
-    } else {
-      owlBubbleLife.set(bubbleLife(b, now));
-    }
-  }
-
-  // Expression blend finished.
-  if (owlExprFrom && now - owlExprT0 >= OWL_EXPRESSION_BLEND_MS) {
-    owlExprFrom = null;
-  }
-
-  // Floating marks: advance their clock, drop the finished ones.
-  const parts = owlParticles();
-  if (parts.length > 0) {
-    const alive = parts.filter((pt) => !owlParticleFrame(pt, now).done);
-    if (alive.length !== parts.length) owlParticles.set(alive);
-    owlFxClock.set(now);
-  }
-
-  // Spectrum shift: hues drift only while something animates.
-  if (owlActivePlumage() !== "theme" && owlRainbowMode() && !owlReducedMotion()) {
-    if (owlLastHueStepAt !== null) {
-      const dt = Math.max(0, Math.min(64, now - owlLastHueStepAt));
-      if (dt > 0) owlHue.set((owlHue() + dt * OWL_HUE_DEG_PER_MS) % 360);
-    }
-    owlLastHueStepAt = now;
-  }
-
-  setOwlPoseIfChanged(computeCurrentOwlPose(now));
-  return owlNeedsAnimation();
-}
-
-function ensureOwlTickLoop() {
-  if (owlTickTimer !== undefined || !owlNeedsAnimation()) return;
-  owlTickTimer = setInterval(() => {
-    const busy = stepOwl(Date.now());
-    if (!busy && owlTickTimer !== undefined) {
-      clearInterval(owlTickTimer);
-      owlTickTimer = undefined;
-      owlLastHueStepAt = null;
-    }
-  }, 16);
-}
-
-let owlNextBlinkAt = Date.now() + 3500;
-let owlNextRestAt = Date.now() + 45000;
-
-export function startOwlIdleLoop() {
-  owlIdleLoopWanted = true;
-  if (owlIdleLoopTimer !== undefined) return;
-  owlIdleLoopTimer = setInterval(() => owlIdleTick(Date.now()), 500);
-}
-
-function stopOwlIdleLoop() {
-  if (owlIdleLoopTimer !== undefined) {
-    clearInterval(owlIdleLoopTimer);
-    owlIdleLoopTimer = undefined;
-  }
-}
-
-/** One 500 ms idle pulse: cool-down, heart drift, emotion drift, blink, idle life, rest hops. */
-export function owlIdleTick(now: number = Date.now()) {
-  coolDownOwl(now);
-  if (!showOwlCompanion() || owlMode() === "hidden" || owlMode() === "leaving") {
-    // Hidden owl: no timers at all; `setOwlCompanionEnabled(true)` re-arms the pulse.
-    if (owlMode() === "hidden" && owlStreak() === 0 && owlTickTimer === undefined) {
-      stopOwlIdleLoop();
-    }
-    return;
-  }
-  if (now - owlLastHeartAt >= 5000) {
-    commitOwlHeart(decayOwlHeart(owlHeart(), now - owlLastHeartAt), now);
-  }
-  if (refreshOwlEmotion(now)) {
-    settleOwl(now);
-  }
-  if (
-    owlHoverSince !== null &&
-    now - owlHoverSince >= 1200 &&
-    now - owlLastPetAt >= 3500 &&
-    owlMood() === "calm" &&
-    owlFlight() === null
-  ) {
-    petOwl("hover", now);
-  }
-  if (now >= owlNextBlinkAt && owlFlight() === null && !owlNapping()) {
-    owlBlinkUntil = now + 150;
-    owlNextBlinkAt = now + 3000 + Math.floor(Math.random() * 4000);
-    ensureOwlTickLoop();
-  }
-  // Idle life: a breath, a glance, a doze bob — sparse, and never under reduced motion.
-  if (
-    owlRich() &&
-    !owlReducedMotion() &&
-    now >= owlNextIdleLifeAt &&
-    owlFlight() === null &&
-    owlMoveAnim === null &&
-    owlStreak() === 0
-  ) {
-    const e = owlEmotion();
-    if (e === "sleepy") {
-      const deep = owlSleepSince !== null && now - owlSleepSince > OWL_DEEP_SLEEP_MS;
-      if (!deep) {
-        playOwlMove("doze_bob", now);
-        emitOwlParticles("z", 1, now);
-      }
-      owlNextIdleLifeAt = now + 3800 + Math.floor(Math.random() * 1800);
-    } else if (owlBubble() === null) {
-      const pool =
-        e === "cozy"
-          ? ["breathe", "breathe", "cozy_purr"]
-          : ["breathe", "glance", "double_blink", "curious_peek", "tilt"];
-      const mv = pickMove(pool, owlLastMove);
-      owlLastMove = mv;
-      playOwlMove(mv, now);
-      owlNextIdleLifeAt = now + (e === "cozy" ? 9000 : 12000) + Math.floor(Math.random() * 10000);
-    } else {
-      owlNextIdleLifeAt = now + 4000;
-    }
-  }
-  if (
-    now >= owlNextRestAt &&
-    owlFlight() === null &&
-    owlBubble() === null &&
-    owlStreak() === 0 &&
-    !owlNapping() &&
-    owlEmotion() !== "sleepy"
-  ) {
-    owlNextRestAt = now + 45000 + Math.floor(Math.random() * 45000);
-    if (owlFlyToTarget() && Math.random() < 0.35) {
-      const available = owlAvailablePerches();
-      if (available.length > 0) {
-        const next = available[Math.floor(Math.random() * available.length)];
-        flyOwlTo(next, { now });
-        return;
-      }
-    }
-    const restMoves = ["tilt", "look", "ruffle", "stretch"];
-    const mv = pickMove(restMoves, owlLastMove);
-    owlLastMove = mv;
-    playOwlMove(mv, now);
-  }
-}
-
-/** Test hook: whether the idle pulse / frame loop are currently armed. */
-export function owlTimersArmed(): { idle: boolean; tick: boolean } {
-  return { idle: owlIdleLoopTimer !== undefined, tick: owlTickTimer !== undefined };
-}
-
-/** Test hook: pretend the pointer and files have been quiet since `at`. */
-export function setOwlLastActivityForTest(at: number) {
-  owlLastActivityAt = at;
-}
-
-export function resetOwlStateForTest() {
-  if (owlTickTimer !== undefined) {
-    clearInterval(owlTickTimer);
-    owlTickTimer = undefined;
-  }
-  owlLastClickAt = null;
-  owlSaid = [false, false];
-  owlLastMove = "";
-  owlMoveAnim = null;
-  owlBlinkUntil = null;
-  owlPupilTarget = null;
-  owlLeaveAt = null;
-  owlPendingGreet = null;
-  owlOpeningBubble = null;
-  owlFlash = null;
-  owlExprFrom = null;
-  owlHoverSince = null;
-  owlLastPetAt = Number.NEGATIVE_INFINITY;
-  owlLastQuipAt = Number.NEGATIVE_INFINITY;
-  owlLastReactAt = Number.NEGATIVE_INFINITY;
-  owlLastBondAt = Number.NEGATIVE_INFINITY;
-  owlLastActivityAt = Date.now();
-  owlLastHeartAt = Date.now();
-  owlNextIdleLifeAt = Date.now() + 9000;
-  owlSleepSince = null;
-  owlLastHueStepAt = null;
-  batch(() => {
-    owlEmotion.set("calm");
-    owlHeart.set({ ...OWL_HEART_REST });
-    owlNapping.set(false);
-    owlParticles.set([]);
-    owlHue.set(0);
-    showOwlCompanion.set(true);
-    owlHuffed.set(false);
-    owlMode.set("home");
-    owlPerch.set("home");
-    owlMood.set("calm");
-    owlStreak.set(0);
-    owlBank.set(0);
-    owlFlight.set(null);
-    owlBubble.set(null);
-    owlBubbleLife.set(0);
-    owlPos.set(resolveOwlPerchPoint("home"));
-    owlPose.set(defaultOwlPose());
-  });
+  owlHooks.onPointer?.(x, y);
 }
 
 export function currentVariantKey(): string {
@@ -3927,18 +2239,6 @@ export function buildDiagnosticsText(): string {
   ].join("\n");
 }
 
-export function pokeOwl(movePerch = false) {
-  if (movePerch) {
-    const order: OwlPerchId[] = ["home", "titlebar", "drives", "pane"];
-    const cur = owlPerch();
-    const idx = order.indexOf(cur);
-    const next = order[(idx + 1) % order.length];
-    flyOwlTo(next);
-  } else {
-    clickOwl();
-  }
-}
-
 export function resetSettingsPage(page: SettingsPage) {
   if (page === "appearance") {
     themeFamilyId.set("pure");
@@ -3957,8 +2257,6 @@ export function resetSettingsPage(page: SettingsPage) {
     latinFollowCjk.set(false);
     monoFont.set("HelixMono");
     iconScale.set("normal");
-    iconStroke.set("regular");
-    iconCap.set("round");
     folderIconStyle.set("filled");
     fileBadgeStyle.set("band");
     showFileIcons.set(true);
@@ -3991,9 +2289,6 @@ export function resetSettingsPage(page: SettingsPage) {
     tooltipDelayMs.set(DEFAULT_TOOLTIP_DELAY_MS);
   } else if (page === "menus") {
     showSystemShellMenu.set(false);
-    showRowQuickActions.set(true);
-    showContextSplitVerbs.set(true);
-    showContextArchiveVerbs.set(true);
     contextMenuItems.set(DEFAULT_CONTEXT_MENU_ITEMS.map((it) => ({ ...it })));
   } else if (page === "keybindings") {
     keymapProfile.set("windows");
@@ -4007,7 +2302,6 @@ export function resetSettingsPage(page: SettingsPage) {
     defaultPackFormat.set("ZIP");
     defaultChecksumAlgo.set("SHA-256");
     defaultSplitChunkMb.set(10);
-    workerCount.set(4);
     previewByteLimitKb.set(256);
     showTelemetryBar.set(true);
     applyYaziMgrToPanes();
@@ -4048,7 +2342,7 @@ export const newItemModal = signal<NewItemModalState | null>(null);
 export const inlineRename = signal<InlineRenameState | null>(null);
 export const activeDialog = signal<ActiveDialog | null>(null);
 
-export const dirs = signal<Record<string, FsEntry[]>>(INITIAL_DIRS);
+export const dirs = signal<Record<string, FsEntry[]>>({});
 const undoStack = signal<Record<string, FsEntry[]>[]>([]);
 const redoStack = signal<Record<string, FsEntry[]>[]>([]);
 const realCanUndo = signal<boolean>(false);
@@ -4140,7 +2434,7 @@ export const clipboard = signal<{
   items: FsEntry[];
   sourceDir?: string;
 } | null>(null);
-export const tasks = signal<TaskItem[]>(INITIAL_TASKS);
+export const tasks = signal<TaskItem[]>([]);
 export const activityLogs = signal<string[]>([
   "21:20:12 [shell] NSH hot-reload connected",
   "21:20:14 [theme] Applied Pure Original (light)",
@@ -5103,7 +3397,7 @@ export function pushToast(
     addLog(`[${tone}] ${line}`);
   }
   // Owl Companion 2.0: the owl feels the result (pride, a gasp, a curious glance).
-  owlReactToNotice(title, tone);
+  owlHooks.onNotice?.(title, tone);
 }
 
 // --- Settings & Session Persistence ---
@@ -5179,8 +3473,6 @@ export function applySettingsObject(s: Record<string, any>) {
       customKeybindings.set(s.customKeybindings);
     }
     if (s.iconScale) iconScale.set(s.iconScale);
-    if (s.iconStroke) iconStroke.set(s.iconStroke);
-    if (s.iconCap) iconCap.set(s.iconCap);
     if (s.folderIconStyle) folderIconStyle.set(s.folderIconStyle);
     if (s.fileBadgeStyle) fileBadgeStyle.set(s.fileBadgeStyle);
     if (typeof s.showFileIcons === "boolean") showFileIcons.set(s.showFileIcons);
@@ -5189,7 +3481,7 @@ export function applySettingsObject(s: Record<string, any>) {
     if (typeof s.showOwlCompanion === "boolean") {
       showOwlCompanion.set(s.showOwlCompanion);
       owlMode.set(s.showOwlCompanion ? "home" : "hidden");
-      if (!s.showOwlCompanion) owlPos.set(null);
+      if (!s.showOwlCompanion) owlHooks.onHide?.();
     }
     if (typeof s.owlHuffed === "boolean") owlHuffed.set(s.owlHuffed);
     if (typeof s.owlFlyToTarget === "boolean") owlFlyToTarget.set(s.owlFlyToTarget);
@@ -5226,35 +3518,30 @@ export function applySettingsObject(s: Record<string, any>) {
     if ("peerRelays" in s) {
       peerRelays.set(parsePeerRelaySettings(s as Record<string, unknown>));
     }
-    if (typeof s.tailcatShareDir === "string") tailcatShareDir.set(s.tailcatShareDir);
-    if (typeof s.tailcatShareAllow === "string") tailcatShareAllow.set(s.tailcatShareAllow);
-    if (typeof s.tailcatShareStable === "boolean") tailcatShareStable.set(s.tailcatShareStable);
-    if (typeof s.tailcatRegion === "string" && isTailcatRegionChoice(s.tailcatRegion)) {
-      tailcatRegion.set(s.tailcatRegion);
-    }
-    if (typeof s.tailcatPeerAddress === "string") tailcatPeerAddress.set(s.tailcatPeerAddress);
-    if (s.tailcatRole === "share" || s.tailcatRole === "connect") tailcatRole.set(s.tailcatRole);
     if (typeof s.peerRelayUseSystemProxy === "boolean") {
       peerRelayUseSystemProxy.set(s.peerRelayUseSystemProxy);
+    }
+    if (typeof s.peerForceRelay === "boolean") {
+      peerForceRelay.set(s.peerForceRelay);
     }
     if (typeof s.restoreSession === "boolean") restoreSession.set(s.restoreSession);
     if (typeof s.confirmDelete === "boolean") confirmDelete.set(s.confirmDelete);
     if (typeof s.tooltipDelayMs === "number") tooltipDelayMs.set(clampTooltipDelayMs(s.tooltipDelayMs));
     if (typeof s.foldersFirst === "boolean") foldersFirst.set(s.foldersFirst);
     if (typeof s.showSystemShellMenu === "boolean") showSystemShellMenu.set(s.showSystemShellMenu);
-    if (typeof s.showRowQuickActions === "boolean") showRowQuickActions.set(s.showRowQuickActions);
-    if (typeof s.showContextSplitVerbs === "boolean") showContextSplitVerbs.set(s.showContextSplitVerbs);
-    if (typeof s.showContextArchiveVerbs === "boolean") showContextArchiveVerbs.set(s.showContextArchiveVerbs);
     if (Array.isArray(s.contextMenuItems) && s.contextMenuItems.length > 0) {
       contextMenuItems.set(ensureContextMenuCatalog(s.contextMenuItems));
     }
     if (s.yaziSortBy) yaziSortBy.set(s.yaziSortBy);
     if (typeof s.yaziSortReverse === "boolean") yaziSortReverse.set(s.yaziSortReverse);
     if (s.yaziLinemode) yaziLinemode.set(s.yaziLinemode);
-    if (s.defaultPackFormat) defaultPackFormat.set(s.defaultPackFormat);
+    if (s.defaultPackFormat === "ZIP" || s.defaultPackFormat === "TAR.GZ") {
+      defaultPackFormat.set(s.defaultPackFormat);
+    } else if (s.defaultPackFormat) {
+      defaultPackFormat.set("ZIP");
+    }
     if (s.defaultChecksumAlgo) defaultChecksumAlgo.set(s.defaultChecksumAlgo);
     if (typeof s.defaultSplitChunkMb === "number") defaultSplitChunkMb.set(s.defaultSplitChunkMb);
-    if (typeof s.workerCount === "number") workerCount.set(s.workerCount);
     if (typeof s.previewByteLimitKb === "number") previewByteLimitKb.set(s.previewByteLimitKb);
     if (typeof s.showTelemetryBar === "boolean") showTelemetryBar.set(s.showTelemetryBar);
     if (typeof s.showSidebar === "boolean") showSidebar.set(s.showSidebar);
@@ -5262,9 +3549,11 @@ export function applySettingsObject(s: Record<string, any>) {
     if (typeof s.showBottomDock === "boolean") showBottomDock.set(s.showBottomDock);
     if (typeof s.showHidden === "boolean") showHidden.set(s.showHidden);
     if (typeof s.pinPreview === "boolean") pinPreview.set(s.pinPreview);
-    if (typeof s.sidebarWidth === "number") sidebarWidth.set(s.sidebarWidth);
-    if (typeof s.previewWidth === "number") previewWidth.set(s.previewWidth);
-    if (typeof s.bottomDockHeight === "number") bottomDockHeight.set(s.bottomDockHeight);
+    if (typeof s.sidebarWidth === "number") sidebarWidth.set(clampSidebarWidth(s.sidebarWidth));
+    if (typeof s.previewWidth === "number") previewWidth.set(clampPreviewWidth(s.previewWidth));
+    if (typeof s.bottomDockHeight === "number") {
+      bottomDockHeight.set(clampBottomDockHeight(s.bottomDockHeight));
+    }
     if (s.dockSectionColors && typeof s.dockSectionColors === "object") {
       dockSectionColors.set(s.dockSectionColors);
     }
@@ -5333,7 +3622,7 @@ function entriesEqual(a: FsEntry[] | undefined, b: FsEntry[]): boolean {
 }
 
 function resolveInitialSelectionForPath(path: string): string[] {
-  const cached = dirs()[path] ?? INITIAL_DIRS[path];
+  const cached = dirs()[path] ?? mockFsMod?.INITIAL_DIRS[path];
   return cached && cached.length > 0 ? [cached[0].name] : [];
 }
 
@@ -5386,8 +3675,10 @@ function applyTabPanesAndLayout(tab: WorkspaceTab) {
     ) {
       panesMap.set(nextMap);
     }
-    if (!paneLayoutEqual(paneLayout(), tab.layout)) {
-      paneLayout.set(tab.layout);
+    const span = availableCenterPaneSpan();
+    const safeLayout = normalizeLayoutRatios(tab.layout, span.width, span.height);
+    if (!paneLayoutEqual(paneLayout(), safeLayout)) {
+      paneLayout.set(safeLayout);
     }
     const nextMode = leaves.length <= 1 ? "single" : "dual";
     if (paneMode() !== nextMode) {
@@ -5452,15 +3743,21 @@ export function applySessionObject(v: Record<string, any>, allowRestoreTabs = tr
       Array.isArray(v.workspaceTabs) &&
       v.workspaceTabs.length > 0
     ) {
-      workspaceTabs.set(v.workspaceTabs);
+      const span = availableCenterPaneSpan();
+      const sanitizedTabs: WorkspaceTab[] = v.workspaceTabs.map((tab: WorkspaceTab) =>
+        tab && tab.layout
+          ? { ...tab, layout: normalizeLayoutRatios(tab.layout, span.width, span.height) }
+          : tab,
+      );
+      workspaceTabs.set(sanitizedTabs);
       const activeId =
         typeof v.activeWorkspaceTabId === "string"
           ? v.activeWorkspaceTabId
-          : v.workspaceTabs[0].id;
+          : sanitizedTabs[0].id;
       activeWorkspaceTabId.set(activeId);
       const activeTab =
-        v.workspaceTabs.find((t: WorkspaceTab) => t.id === activeId) ??
-        v.workspaceTabs[0];
+        sanitizedTabs.find((t: WorkspaceTab) => t.id === activeId) ??
+        sanitizedTabs[0];
       applyTabPanesAndLayout(activeTab);
       restoredTabs = true;
     }
@@ -5581,8 +3878,6 @@ export function buildSettingsSnapshot() {
     keymapProfile: keymapProfile(),
     customKeybindings: customKeybindings(),
     iconScale: iconScale(),
-    iconStroke: iconStroke(),
-    iconCap: iconCap(),
     folderIconStyle: folderIconStyle(),
     fileBadgeStyle: fileBadgeStyle(),
     showFileIcons: showFileIcons(),
@@ -5610,23 +3905,13 @@ export function buildSettingsSnapshot() {
     // Local only (settings.json in the app data dir); tokens never go into offers.
     peerRelays: peerRelays().map((r) => (r.token ? { url: r.url, token: r.token } : { url: r.url })),
     peerRelayUseSystemProxy: peerRelayUseSystemProxy(),
-    // tailcat form defaults only: nothing is started from these, and
-    // read-write is never remembered (ADR 0063 addendum).
-    tailcatShareDir: tailcatShareDir(),
-    tailcatShareAllow: tailcatShareAllow(),
-    tailcatShareStable: tailcatShareStable(),
-    tailcatRegion: tailcatRegion(),
-    tailcatPeerAddress: tailcatPeerAddress(),
-    tailcatRole: tailcatRole(),
+    peerForceRelay: peerForceRelay(),
     restoreSession: restoreSession(),
     confirmDelete: confirmDelete(),
     tooltipDelayMs: tooltipDelayMs(),
     foldersFirst: foldersFirst(),
     doubleClickOpen: doubleClickOpen(),
     showSystemShellMenu: showSystemShellMenu(),
-    showRowQuickActions: showRowQuickActions(),
-    showContextSplitVerbs: showContextSplitVerbs(),
-    showContextArchiveVerbs: showContextArchiveVerbs(),
     contextMenuItems: contextMenuItems(),
     yaziSortBy: yaziSortBy(),
     yaziSortReverse: yaziSortReverse(),
@@ -5634,7 +3919,6 @@ export function buildSettingsSnapshot() {
     defaultPackFormat: defaultPackFormat(),
     defaultChecksumAlgo: defaultChecksumAlgo(),
     defaultSplitChunkMb: defaultSplitChunkMb(),
-    workerCount: workerCount(),
     previewByteLimitKb: previewByteLimitKb(),
     showTelemetryBar: showTelemetryBar(),
     showSidebar: showSidebar(),
@@ -5642,9 +3926,9 @@ export function buildSettingsSnapshot() {
     showBottomDock: showBottomDock(),
     showHidden: showHidden(),
     pinPreview: pinPreview(),
-    sidebarWidth: sidebarWidth(),
-    previewWidth: previewWidth(),
-    bottomDockHeight: bottomDockHeight(),
+    sidebarWidth: clampSidebarWidth(sidebarWidth()),
+    previewWidth: clampPreviewWidth(previewWidth()),
+    bottomDockHeight: clampBottomDockHeight(bottomDockHeight()),
     dockSectionColors: dockSectionColors(),
     collapsedDockSections: collapsedDockSections(),
     leftDockOrder: leftDockBlocks(),
@@ -5945,8 +4229,10 @@ export function beginStartup(
   }
   if (!live) {
     startupReady.set(true);
-    run().catch(() => {});
-    return Promise.resolve();
+    return Promise.all([
+      ensureMockFixtures().catch(() => {}),
+      Promise.resolve().then(() => run()).catch(() => {}),
+    ]).then(() => {});
   }
   startupReady.set(false);
   return new Promise<void>((resolve) => {
@@ -5978,6 +4264,7 @@ export async function bootstrapBackend() {
 
   const ok = await backend.connect();
   if (!ok) {
+    await ensureMockFixtures().catch(() => {});
     return;
   }
 
@@ -6025,6 +4312,12 @@ export async function bootstrapBackend() {
         }
       });
   };
+  backend.on("window.deactivated", () => {
+    handleWindowFocusChange(false);
+  });
+  backend.on("window.activated", () => {
+    handleWindowFocusChange(true);
+  });
   backend.on("watch.changed", (ev: WatchChangedEvent) => {
     const pane = getPaneState(ev.paneId);
     if (!pane || pane.path.toLowerCase() !== ev.path.toLowerCase()) return;
@@ -6076,9 +4369,7 @@ export async function bootstrapBackend() {
   });
 
   backend.on("sys.disk_scan_progress", (ev: DiskScanProgressDto) => {
-    for (const [paneId, st] of Object.entries(diskScans())) {
-      if (st.scanId === ev.scanId && st.loading) patchDiskScan(paneId, { progress: ev });
-    }
+    sysmonHooks.onDiskProgress?.(ev);
   });
   startTelemetryPolling();
 
@@ -6114,8 +4405,7 @@ export async function bootstrapBackend() {
     }
   } catch {}
 
-  refreshElevationStatus().catch(() => {});
-  resumeElevatedScan().catch(() => {});
+  void import("./sysmonState").then((m) => { m.refreshElevationStatus().catch(() => {}); m.resumeElevatedScan().catch(() => {}); }).catch(() => {});
 
   // Load persisted search history (including imported legacy searches.json)
   try {
@@ -6126,13 +4416,13 @@ export async function bootstrapBackend() {
   } catch {}
 
   // Start gentle Owl Companion blink & idle perch animation on live desktop
-  startOwlIdleLoop();
+  if (showOwlCompanion()) owlHooks.onStartIdleLoop?.();
 
   // Fetch real drives, places, and remote bookmarks
   const [pingInfo, realDrives, realPlaces, savedBookmarks] = await Promise.all([
     backend.ping().catch(() => null),
-    backend.listDrives().catch(() => DRIVES),
-    backend.listPlaces().catch(() => SYSTEM_LOCATIONS),
+    backend.listDrives().catch(() => []),
+    backend.listPlaces().catch(() => []),
     backend.listRemoteBookmarks().catch(() => []),
   ]);
 
@@ -6151,7 +4441,7 @@ export async function bootstrapBackend() {
   startUpdateRecheckLoop();
   refreshNewTemplates().catch(() => {});
   // OwlPeer (ADR 0079): load host/paired state; auto-start the host if enabled.
-  initOwlPeer().catch(() => {});
+  void import("./owlpeerState").then((m) => m.initOwlPeer().catch(() => {})).catch(() => {});
 
   const homeDir = pingInfo?.home || "C:\\Users";
   const defaultLeft = pingInfo?.cwd || homeDir;
@@ -6270,17 +4560,104 @@ export async function bootstrapBackend() {
 
 // --- Tree Operations (matching OwlCommander main.rs) ---
 
-function widthUnits(node: PaneLayoutNode): number {
+export function paneMinCols(node: PaneLayoutNode): number {
   if (node.kind === "leaf") return 1;
-  if (node.dir === "h") return widthUnits(node.first) + widthUnits(node.second);
-  return Math.max(1, widthUnits(node.first), widthUnits(node.second));
+  if (node.dir === "h") return paneMinCols(node.first) + paneMinCols(node.second);
+  return Math.max(1, paneMinCols(node.first), paneMinCols(node.second));
+}
+
+export function paneMinRows(node: PaneLayoutNode): number {
+  if (node.kind === "leaf") return 1;
+  if (node.dir === "v") return paneMinRows(node.first) + paneMinRows(node.second);
+  return Math.max(1, paneMinRows(node.first), paneMinRows(node.second));
+}
+
+function widthUnits(node: PaneLayoutNode): number {
+  return paneMinCols(node);
 }
 
 function heightUnits(node: PaneLayoutNode): number {
-  if (node.kind === "leaf") return 1;
-  if (node.dir === "v")
-    return heightUnits(node.first) + heightUnits(node.second);
-  return Math.max(1, heightUnits(node.first), heightUnits(node.second));
+  return paneMinRows(node);
+}
+
+export function availableCenterPaneSpan(): { width: number; height: number } {
+  const vp = windowViewport();
+  const leftW = showSidebar() ? clampSidebarWidth(sidebarWidth()) + 12 : 0;
+  const rightW = showPreview() ? clampPreviewWidth(previewWidth()) + 12 : 0;
+  const bottomH = showBottomDock() ? clampBottomDockHeight(bottomDockHeight()) + 12 : 0;
+  return {
+    width: Math.max(MIN_PANE_W, vp.width - leftW - rightW - DOCK_OUTER_PADDING * 2),
+    height: Math.max(MIN_PANE_H, vp.height - bottomH - 110),
+  };
+}
+
+export function minSplitRatioFor(
+  node: Extract<PaneLayoutNode, { kind: "split" }>,
+  availableSpanPx: number,
+): [number, number] {
+  const isHoriz = node.dir === "h";
+  const c1 = isHoriz ? paneMinCols(node.first) : paneMinRows(node.first);
+  const c2 = isHoriz ? paneMinCols(node.second) : paneMinRows(node.second);
+  const unitMin = isHoriz ? MIN_PANE_W : MIN_PANE_H;
+  const span = Math.max(unitMin, availableSpanPx);
+  const minFirstPx = c1 * unitMin;
+  const minSecondPx = c2 * unitMin;
+  if (minFirstPx + minSecondPx >= span) {
+    const equal = c1 / Math.max(1, c1 + c2);
+    return [equal, equal];
+  }
+  const minR = Math.max(0.15, minFirstPx / span);
+  const maxR = Math.min(0.85, 1 - minSecondPx / span);
+  if (minR >= maxR) {
+    const equal = c1 / Math.max(1, c1 + c2);
+    return [equal, equal];
+  }
+  return [minR, maxR];
+}
+
+export function normalizeLayoutRatios(
+  node: PaneLayoutNode,
+  availableW: number,
+  availableH: number,
+): PaneLayoutNode {
+  if (node.kind === "leaf") return node;
+  const isHoriz = node.dir === "h";
+  const span = isHoriz ? availableW : availableH;
+  const [minR, maxR] = minSplitRatioFor(node, span);
+  const c1 = isHoriz ? paneMinCols(node.first) : paneMinRows(node.first);
+  const c2 = isHoriz ? paneMinCols(node.second) : paneMinRows(node.second);
+  const fallback = c1 / Math.max(1, c1 + c2);
+  const raw = Number.isFinite(node.ratio) ? node.ratio : fallback;
+  const ratio = Math.max(minR, Math.min(maxR, raw));
+  const firstW = isHoriz ? availableW * ratio : availableW;
+  const secondW = isHoriz ? availableW * (1 - ratio) : availableW;
+  const firstH = isHoriz ? availableH : availableH * ratio;
+  const secondH = isHoriz ? availableH : availableH * (1 - ratio);
+  const first = normalizeLayoutRatios(node.first, firstW, firstH);
+  const second = normalizeLayoutRatios(node.second, secondW, secondH);
+  if (first === node.first && second === node.second && Math.abs(ratio - node.ratio) < 0.0001) {
+    return node;
+  }
+  return { ...node, ratio, first, second };
+}
+
+export function computeLeafBounds(
+  node: PaneLayoutNode,
+  totalW: number,
+  totalH: number,
+): Record<string, { width: number; height: number }> {
+  if (node.kind === "leaf") {
+    return { [node.paneId]: { width: totalW, height: totalH } };
+  }
+  const isHoriz = node.dir === "h";
+  const firstW = isHoriz ? totalW * node.ratio : totalW;
+  const secondW = isHoriz ? totalW * (1 - node.ratio) : totalW;
+  const firstH = isHoriz ? totalH : totalH * node.ratio;
+  const secondH = isHoriz ? totalH : totalH * (1 - node.ratio);
+  return {
+    ...computeLeafBounds(node.first, firstW, firstH),
+    ...computeLeafBounds(node.second, secondW, secondH),
+  };
 }
 
 function equalizeNode(node: PaneLayoutNode): PaneLayoutNode {
@@ -6336,15 +4713,27 @@ function updateSplitRatioNode(
   node: PaneLayoutNode,
   splitId: string,
   nextRatio: number,
+  availableW: number,
+  availableH: number,
 ): PaneLayoutNode {
   if (node.kind === "leaf") return node;
+  const isHoriz = node.dir === "h";
   if (node.id === splitId) {
-    return { ...node, ratio: Math.max(0.15, Math.min(0.85, nextRatio)) };
+    const span = isHoriz ? availableW : availableH;
+    const [minR, maxR] = minSplitRatioFor(node, span);
+    const ratio = Number.isFinite(nextRatio)
+      ? Math.max(minR, Math.min(maxR, nextRatio))
+      : (minR + maxR) / 2;
+    return normalizeLayoutRatios({ ...node, ratio }, availableW, availableH);
   }
+  const firstW = isHoriz ? availableW * node.ratio : availableW;
+  const secondW = isHoriz ? availableW * (1 - node.ratio) : availableW;
+  const firstH = isHoriz ? availableH : availableH * node.ratio;
+  const secondH = isHoriz ? availableH : availableH * (1 - node.ratio);
   return {
     ...node,
-    first: updateSplitRatioNode(node.first, splitId, nextRatio),
-    second: updateSplitRatioNode(node.second, splitId, nextRatio),
+    first: updateSplitRatioNode(node.first, splitId, nextRatio, firstW, firstH),
+    second: updateSplitRatioNode(node.second, splitId, nextRatio, secondW, secondH),
   };
 }
 
@@ -6399,7 +4788,7 @@ export function addPaneRelative(
       ...m,
       [newId]: makePaneState(newId, newPath),
     }));
-    paneLayout.update((tree) => replaceLeaf(tree, anchorId, splitNode));
+    paneLayout.update((tree) => equalizeNode(replaceLeaf(tree, anchorId, splitNode)));
     activePaneId.set(newId);
     paneMode.set("dual");
     syncActiveWorkspaceTab();
@@ -6422,8 +4811,9 @@ export function closePane(targetPaneId?: string) {
   if (!nextTree) return;
   const remaining = leafIdsOf(nextTree);
 
+  const balancedTree = equalizeNode(nextTree);
   batch(() => {
-    paneLayout.set(nextTree);
+    paneLayout.set(balancedTree);
     panesMap.update((m) => {
       const next = { ...m };
       delete next[id];
@@ -6452,7 +4842,10 @@ export function equalizePanes() {
 }
 
 export function setSplitRatio(splitId: string, ratio: number) {
-  paneLayout.update((tree) => updateSplitRatioNode(tree, splitId, ratio));
+  const span = availableCenterPaneSpan();
+  paneLayout.update((tree) =>
+    updateSplitRatioNode(tree, splitId, ratio, span.width, span.height),
+  );
 }
 
 export function resetSplitRatio(splitId: string) {
@@ -6558,31 +4951,66 @@ export function computeWorkspaceTabTargetIndex(
   return target;
 }
 
-export function startDrag(drag: ActiveDrag) {
+let dragEpoch = 0;
+let dragLastMoveTs = 0;
+
+export function getDragEpoch(): number {
+  return dragEpoch;
+}
+
+export function cancelActiveDrag(_reason?: string) {
+  dragEpoch++;
+  dragLastMoveTs = 0;
+  if (activeDrag() !== null) {
+    activeDrag.set(null);
+  }
+}
+
+export function handleWindowFocusChange(focused: boolean) {
+  windowFocused.set(focused);
+  if (!focused) {
+    cancelActiveDrag("blur");
+  }
+}
+
+export function handleWindowModeChange(mode: string, minimized: boolean) {
+  windowMaximized.set(mode === "maximized");
+  windowMinimized.set(minimized);
+  if (minimized) {
+    cancelActiveDrag("minimized");
+  }
+}
+
+export function startDrag(drag: ActiveDrag, nowMs?: number) {
+  if (!windowFocused()) return;
+  if (drag.kind === "split" && drag.containerSize < MIN_PANE_W) return;
+  dragEpoch++;
+  dragLastMoveTs = nowMs ?? Date.now();
   activeDrag.set(drag);
 }
 
-export function updateDrag(pageX: number, pageY: number) {
+export function updateDrag(pageX: number, pageY: number, nowMs?: number) {
   const d = activeDrag();
   if (!d) return;
+  if (!windowFocused()) {
+    cancelActiveDrag("unfocused");
+    return;
+  }
+  const now = nowMs ?? Date.now();
+  if (dragLastMoveTs > 0 && now - dragLastMoveTs > DRAG_STALE_TIMEOUT_MS) {
+    cancelActiveDrag("stale");
+    return;
+  }
+  dragLastMoveTs = now;
   if (d.kind === "sidebar") {
-    const next = Math.round(
-      Math.max(176, Math.min(380, d.startSize + (pageX - d.startX))),
-    );
-    sidebarWidth.set(next);
+    sidebarWidth.set(clampSidebarWidth(d.startSize + (pageX - d.startX)));
   } else if (d.kind === "preview") {
-    const next = Math.round(
-      Math.max(220, Math.min(500, d.startSize - (pageX - d.startX))),
-    );
-    previewWidth.set(next);
+    previewWidth.set(clampPreviewWidth(d.startSize - (pageX - d.startX)));
   } else if (d.kind === "bottom") {
-    const next = Math.round(
-      Math.max(100, Math.min(360, d.startSize - (pageY - d.startY))),
-    );
-    bottomDockHeight.set(next);
+    bottomDockHeight.set(clampBottomDockHeight(d.startSize - (pageY - d.startY)));
   } else if (d.kind === "split") {
     const delta = d.dir === "h" ? pageX - d.startPos : pageY - d.startPos;
-    const span = Math.max(160, d.containerSize);
+    const span = Math.max(MIN_PANE_W, d.containerSize);
     setSplitRatio(d.splitId, d.startRatio + delta / span);
   } else if (d.kind === "col") {
     const dx = pageX - d.startX;
@@ -6608,6 +5036,7 @@ export function updateDrag(pageX: number, pageY: number) {
 
 export function endDrag() {
   const d = activeDrag();
+  dragLastMoveTs = 0;
   if (!d) return;
   if (d.kind === "workspaceTab") {
     batch(() => {
@@ -6619,6 +5048,7 @@ export function endDrag() {
     return;
   }
   activeDrag.set(null);
+  syncActiveWorkspaceTab();
   schedulePersistSettings();
 }
 
@@ -7361,13 +5791,14 @@ export function connectRemote(params: RemoteConnectParams, paneId = activePaneId
   const scheme = (params.scheme || "sftp").toLowerCase();
   const fallbackUrl = buildRemoteUrl(params);
   if (!backendLive()) {
-    // Simulated server: seed a deterministic listing so the pane opens it.
-    if (!dirs()[fallbackUrl]) {
-      dirs.update((d) => ({ ...d, [fallbackUrl]: mockRemoteListing(fallbackUrl) }));
-    }
-    navigatePane(paneId, fallbackUrl);
-    addLog(`[remote] mock connect ${scheme}://${params.host}`);
-    return Promise.resolve(fallbackUrl);
+    return ensureMockFixtures().then((m) => {
+      if (!dirs()[fallbackUrl]) {
+        dirs.update((d) => ({ ...d, [fallbackUrl]: m.mockRemoteListing(fallbackUrl) }));
+      }
+      navigatePane(paneId, fallbackUrl);
+      addLog(`[remote] mock connect ${scheme}://${params.host}`);
+      return fallbackUrl;
+    });
   }
   // SFTP uses key auth through OpenSSH batch mode; navigate straight away.
   if (scheme === "sftp") {
@@ -7381,1029 +5812,33 @@ export function connectRemote(params: RemoteConnectParams, paneId = activePaneId
   });
 }
 
-// --- tailcat peer transfer (ADR 0054 / 0063) ---
-
-export const tailcatAvailable = signal<boolean | null>(null);
-export const tailcatPath = signal<string | null>(null);
-export const peerShare = signal<TailcatShareDto | null>(null);
-export const peerShareBusy = signal(false);
-export const peerConnectBusy = signal(false);
-export const peerConnections = signal<TailcatPeerDto[]>([]);
-export const peerError = signal<string | null>(null);
-/** Last-used form values (settings). Form defaults only: never auto-started. */
-export const tailcatShareDir = signal("");
-/** Keep the same tc… address across Starts (saved key per folder; default off). */
-export const tailcatShareStable = signal(false);
-/** Allowed client keys as typed (`nodekey:…`, comma separated); empty = anyone with the address. */
-export const tailcatShareAllow = signal("");
-export const tailcatPeerAddress = signal("");
-export const tailcatRole = signal<"share" | "connect">("share");
-/** Read-write choice for the next share: never saved, back to read-only after every share. */
-export const peerShareReadWrite = signal(false);
-/** This PC's tailcat client key (public), once shown. */
-export const tailcatClientKey = signal<string | null>(null);
-/**
- * Relay region for new share keys: "" = the region nearest this PC
- * (`tailcatSuggestedRegion`), "auto" = tailcat's own pick, or a code.
- * Field test: tailcat's pick landed on San Francisco for two PCs in UTC+8
- * and every dial died; Tokyo worked (ADR 0063 addendum).
- */
-export const tailcatRegion = signal("");
-export const tailcatSuggestedRegion = signal("tok");
-/** Read-only network hints from `tailcat.status` (proxy variables, TUN fake-IP). */
-export const tailcatDiagnostics = signal<TailcatDiagnosticsDto>({ proxyEnv: [], tunProxy: false });
-/**
- * Diagnostic hints for the panel: traffic that appears proxied, and relay
- * regions far from this PC. Hints only: bypassing a proxy is a system
- * setting outside OwlCommander, which never touches proxy configuration.
- */
-export function tailcatHints(
-  diag: TailcatDiagnosticsDto,
-  share: TailcatShareDto | null,
-  peers: TailcatPeerDto[],
-  nearest: string,
-): string[] {
-  const out: string[] = [];
-  if (diag.tunProxy || peers.some((p) => p.transport?.proxied)) {
-    out.push(
-      t("Traffic appears proxied: a TUN proxy adapter (198.18.0.0/15) is active. Letting tailcat bypass it is a system setting outside OwlCommander."),
-    );
-  }
-  if (diag.proxyEnv.length > 0) {
-    out.push(
-      tf("Proxy environment variables are set ({names}); OwlCommander removes them for tailcat.", {
-        names: diag.proxyEnv.join(", "),
-      }),
-    );
-  }
-  const nearName = tailcatRegionName(nearest);
-  if (share?.region && share.region.code !== nearest) {
-    out.push(
-      tf("This share's relay region {region} is far from this PC (nearest: {nearest}). A far region often fails; choose a nearer one.", {
-        region: share.region.name,
-        nearest: nearName,
-      }),
-    );
-  }
-  for (const p of peers) {
-    const r = p.transport?.kind === "derp" ? p.transport.region : null;
-    if (r && r.code !== nearest) {
-      out.push(
-        tf("This connection relays through {region}, far from this PC (nearest: {nearest}). Ask the sharing PC to choose a nearer region.", {
-          region: r.name,
-          nearest: nearName,
-        }),
-      );
-    }
-  }
-  return out;
-}
-/** Key-like files found in the folder about to be shared; "Share anyway" confirms. */
-export const peerShareKeyWarning = signal<{
-  dir: string;
-  files: string[];
-  truncated: boolean;
-} | null>(null);
-export const TAILCAT_REGIONS: { code: string; name: string }[] = [
-  { code: "tok", name: "Tokyo" },
-  { code: "fra", name: "Frankfurt" },
-  { code: "nyc", name: "New York City" },
-  { code: "sfo", name: "San Francisco" },
-];
-export function isTailcatRegionChoice(v: string): boolean {
-  return v === "" || v === "auto" || TAILCAT_REGIONS.some((r) => r.code === v);
-}
-/** The region a new share key gets ("auto" = tailcat measures once). */
-export function effectiveTailcatRegion(): string {
-  return tailcatRegion() || tailcatSuggestedRegion();
-}
-export function tailcatRegionName(code: string | null | undefined): string {
-  if (!code || code === "auto") return t("Auto (tailcat picks)");
-  return TAILCAT_REGIONS.find((r) => r.code === code)?.name ?? code;
-}
-/**
- * DERP throughput between two PCs (ADR 0063 addendum, field test): ~28 KB/s
- * is the best case seen, not a promise; a later bulk download over Tokyo
- * measured ~2.8 KB/s with a 20 s stall. Large transfers over DERP are
- * effectively unusable on such a link.
- */
-export const TAILCAT_DERP_BYTES_PER_SEC = 28 * 1024;
-export const TAILCAT_DERP_SLOW_BYTES_PER_SEC = 2.8 * 1024;
-/** Rough time for `bytes` over a DERP relay (best case unless `bps` is given). */
-export function tailcatDerpEta(bytes: number, bps = TAILCAT_DERP_BYTES_PER_SEC): string {
-  const secs = Math.max(1, Math.ceil(bytes / bps));
-  if (secs < 90) return tf("~{n} s", { n: secs });
-  if (secs < 5400) return tf("~{n} min", { n: Math.round(secs / 60) });
-  return tf("~{n} h", { n: (secs / 3600).toFixed(1) });
-}
-/** "DIRECT 1.2.3.4:41641" / "DERP relay · Tokyo" — never "fast". */
-export function tailcatTransportLabel(peer: TailcatPeerDto): string {
-  const tr = peer.transport;
-  if (tr?.kind === "direct") return tf("DIRECT {path}", { path: tr.path ?? "" }).trim();
-  if (tr?.region) return tf("DERP relay · {region}", { region: tr.region.name });
-  return t("DERP relay");
-}
-/** The tailcat peer whose loopback SFTP URL `path` is under. */
-export function tailcatPeerFor(path: string): TailcatPeerDto | null {
-  const p = path.replace(/\/+$/, "");
-  return (
-    peerConnections().find((c) => {
-      const root = c.url.replace(/\/+$/, "");
-      return p === root || p.startsWith(root + "/");
-    }) ?? null
-  );
-}
-/**
- * Non-blocking heads-up before a transfer to/from a tailcat peer without a
- * direct path: ~28 KB/s over DERP is the best case (16 MB ≈ 10 min); 2.8 KB/s
- * was also measured (16 MB ≈ 1.6 h). Returns the message shown (null when none).
- */
-export function warnSlowTailcatTransfer(sources: string[], destDir: string): string | null {
-  const peer = tailcatPeerFor(destDir) ?? sources.map(tailcatPeerFor).find(Boolean) ?? null;
-  if (!peer || peer.transport?.kind === "direct") return null;
-  let bytes = 0;
-  let folders = 0;
-  for (const src of sources) {
-    const parent = upPath(src, true) ?? "";
-    const e = (dirs()[parent] ?? []).find((x) => x.name === leafName(src));
-    if (!e || e.kind === "folder") folders++;
-    else bytes += e.sizeBytes ?? 0;
-  }
-  if (bytes < 1024 * 1024 && folders === 0) return null;
-  const msg =
-    folders > 0
-      ? tf("{via}: ~28 KB/s at best, 2.8 KB/s also measured. {size} takes {eta} at best, up to {slow}, plus the folders' contents.", {
-          via: tailcatTransportLabel(peer),
-          size: formatBytes(bytes),
-          eta: tailcatDerpEta(bytes),
-          slow: tailcatDerpEta(bytes, TAILCAT_DERP_SLOW_BYTES_PER_SEC),
-        })
-      : tf("{via}: ~28 KB/s at best, 2.8 KB/s also measured. {size} takes {eta} at best, up to {slow}.", {
-          via: tailcatTransportLabel(peer),
-          size: formatBytes(bytes),
-          eta: tailcatDerpEta(bytes),
-          slow: tailcatDerpEta(bytes, TAILCAT_DERP_SLOW_BYTES_PER_SEC),
-        });
-  pushToast(t("Slow relay link: no direct path"), msg, "warn");
-  return msg;
-}
-let mockTailcatNextId = 1;
-/** Mock: folders that have a saved stable-address key. */
-const mockTailcatStableDirs = new Set<string>();
-/** Mock: the region baked into each saved key. */
-const mockTailcatStableRegions = new Map<string, string>();
-
-const NODE_KEY_RE = /^nodekey:[0-9a-f]{64}$/;
-/** Parses the allow-list field; null when an entry is not a `nodekey:` + 64 hex. */
-export function parseTailcatAllowList(raw: string): string[] | null {
-  const out: string[] = [];
-  for (const part of raw.split(/[\s,;]+/)) {
-    const k = part.trim().toLowerCase();
-    if (!k) continue;
-    if (!NODE_KEY_RE.test(k)) return null;
-    if (!out.includes(k)) out.push(k);
-  }
-  return out;
-}
-
-export function refreshTailcatStatus(): Promise<void> {
-  if (!backendLive()) {
-    tailcatAvailable.set(MOCK_TAILCAT.available);
-    tailcatPath.set(MOCK_TAILCAT.path);
-    tailcatDiagnostics.set(MOCK_TAILCAT.diagnostics);
-    return Promise.resolve();
-  }
-  return backend
-    .tailcatStatus()
-    .then((st) => {
-      batch(() => {
-        tailcatAvailable.set(st.available);
-        tailcatPath.set(st.path);
-        if (st.suggestedRegion) tailcatSuggestedRegion.set(st.suggestedRegion);
-        if (st.diagnostics) tailcatDiagnostics.set(st.diagnostics);
-        peerShare.set(st.sessions.shares[0] ?? null);
-        peerConnections.set(st.sessions.peers);
-      });
-    })
-    .catch(() => tailcatAvailable.set(false));
-}
-
-/** Mock preflight: the app's key folder is refused; listed folders hold key files. */
-function mockShareCheck(dir: string): { blocked: string | null; keyFiles: string[]; truncated: boolean } {
-  const d = dir.toLowerCase().replace(/[\\/]+$/, "");
-  const keys = MOCK_TAILCAT.keyDir.toLowerCase();
-  const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer + "\\");
-  const blocked =
-    within(keys, d) || within(d, keys)
-      ? tf("Refusing to share {dir}: it contains OwlCommander's key folder ({keys}). Share a folder that does not include it.", {
-          dir,
-          keys: MOCK_TAILCAT.keyDir,
-        })
-      : null;
-  return { blocked, keyFiles: blocked ? [] : (MOCK_TAILCAT.keyFiles[d] ?? []), truncated: false };
-}
-
-/**
- * Explicit Start only. The share lives in the bridge until Stop or app exit.
- * Read-only unless `readWrite`; `allowRaw` limits it to listed client keys.
- * A root holding the app's keys is refused; key-like files inside it need
- * "Share anyway" (`keysConfirmed`). New keys get `effectiveTailcatRegion()`.
- */
-export function startPeerShare(
-  dir: string,
-  readWrite: boolean,
-  stable = false,
-  allowRaw = "",
-  keysConfirmed = false,
-): Promise<void> {
-  const clean = dir.trim();
-  if (!clean || peerShareBusy() || peerShare()) return Promise.resolve();
-  peerError.set(null);
-  peerShareKeyWarning.set(null);
-  const allow = parseTailcatAllowList(allowRaw);
-  if (allow === null) {
-    peerError.set(t("Not a tailcat client key (expected nodekey: followed by 64 hex digits)"));
-    return Promise.resolve();
-  }
-  const region = effectiveTailcatRegion();
-  batch(() => {
-    tailcatShareDir.set(clean);
-    tailcatShareStable.set(stable);
-    tailcatShareAllow.set(allow.join(", "));
-    tailcatRole.set("share");
-  });
-  schedulePersistSettings();
-  /** false = stop here (refused, or waiting for "Share anyway"). */
-  const preflight = (c: { blocked: string | null; keyFiles: string[]; truncated: boolean }) => {
-    if (c.blocked) {
-      peerError.set(c.blocked);
-      return false;
-    }
-    if (c.keyFiles.length > 0 && !keysConfirmed) {
-      peerShareKeyWarning.set({ dir: clean, files: c.keyFiles, truncated: c.truncated });
-      return false;
-    }
-    return true;
-  };
-  if (!backendLive()) {
-    if (!preflight(mockShareCheck(clean))) return Promise.resolve();
-    const keepsRegion = stable && mockTailcatStableDirs.has(clean.toLowerCase());
-    const code = keepsRegion
-      ? (mockTailcatStableRegions.get(clean.toLowerCase()) ?? "tok")
-      : region === "auto"
-        ? "sfo"
-        : region;
-    peerShare.set({
-      id: mockTailcatNextId++,
-      address: MOCK_TAILCAT.shareAddress,
-      dir: clean,
-      readWrite,
-      stable,
-      allow,
-      region: { code, name: tailcatRegionName(code) },
-      running: true,
-      startedAt: Math.floor(Date.now() / 1000),
-    });
-    if (stable && !keepsRegion) {
-      mockTailcatStableDirs.add(clean.toLowerCase());
-      mockTailcatStableRegions.set(clean.toLowerCase(), code);
-    }
-    pushToast(t("Peer share started"), `${clean} · ${tailcatRegionName(code)}`, "ok");
-    return Promise.resolve();
-  }
-  peerShareBusy.set(true);
-  return backend
-    .tailcatShareCheck(clean)
-    .then((check) => {
-      if (!preflight(check)) return;
-      return backend.tailcatShareStart(clean, readWrite, stable, allow, region).then((share) => {
-        peerShare.set(share);
-        const where = share.region ? ` · ${share.region.name}` : "";
-        pushToast(t("Peer share started"), share.dir + where, "ok");
-      });
-    })
-    .catch((err) => {
-      peerError.set(err.message);
-      pushToast(t("Peer share failed"), err.message, "danger");
-    })
-    .finally(() => peerShareBusy.set(false));
-}
-
-export function stopPeerShare(): Promise<void> {
-  const share = peerShare();
-  if (!share) return Promise.resolve();
-  peerShare.set(null);
-  // Read-write must be chosen again for the next share.
-  peerShareReadWrite.set(false);
-  pushToast(t("Peer share stopped"), share.dir, "ok");
-  if (!backendLive()) return Promise.resolve();
-  return backend
-    .tailcatShareStop(share.id)
-    .then(() => undefined)
-    .catch(() => undefined);
-}
-
-/** "New address": discard `dir`'s saved key; its old stable address stops working. */
-export function rotatePeerShareAddress(dir: string): Promise<void> {
-  const clean = dir.trim();
-  if (!clean) return Promise.resolve();
-  if (peerShare()?.stable && peerShare()?.dir.toLowerCase() === clean.toLowerCase()) {
-    peerError.set(t("Stop the stable-address share before creating a new address"));
-    return Promise.resolve();
-  }
-  peerError.set(null);
-  const done = (rotated: boolean) =>
-    rotated
-      ? pushToast(t("The next stable share gets a new address"), clean, "ok")
-      : pushToast(t("No saved address for this folder yet"), clean, "info");
-  if (!backendLive()) {
-    mockTailcatStableRegions.delete(clean.toLowerCase());
-    done(mockTailcatStableDirs.delete(clean.toLowerCase()));
-    return Promise.resolve();
-  }
-  return backend
-    .tailcatShareNewAddress(clean)
-    .then((r) => done(r.rotated))
-    .catch((err) => peerError.set(err.message));
-}
-
-/** Shows and copies this PC's tailcat client key for a sharer's allow-list. */
-export function copyTailcatClientKey(): Promise<void> {
-  peerError.set(null);
-  const show = (key: string) => {
-    tailcatClientKey.set(key);
-    void copyWithFeedback("clientKey", key, t("Key copied"), key);
-  };
-  if (!backendLive()) {
-    show(MOCK_TAILCAT.clientKey);
-    return Promise.resolve();
-  }
-  return backend
-    .tailcatClientKey()
-    .then((r) => show(r.publicKey))
-    .catch((err) => peerError.set(err.message));
-}
-
-/** The peer-panel copy button that just copied (highlighted ~1.6 s). */
-export const peerCopiedKey = signal<string | null>(null);
-let peerCopiedTimer: ReturnType<typeof setTimeout> | null = null;
-
-/**
- * Copies with visible feedback: a toast plus a short highlight on the
- * button (`peerCopiedKey`). A failed copy says so; nothing is silent.
- */
-export function copyWithFeedback(
-  key: string,
-  text: string,
-  label: string,
-  detail?: string,
-): Promise<void> {
-  const ok = () => {
-    pushToast(label, detail, "ok");
-    peerCopiedKey.set(key);
-    if (peerCopiedTimer) clearTimeout(peerCopiedTimer);
-    peerCopiedTimer = setTimeout(() => {
-      peerCopiedKey.set(null);
-      peerCopiedTimer = null;
-    }, 1600);
-  };
-  if (!backendLive()) {
-    ok();
-    return Promise.resolve();
-  }
-  return backend
-    .setClipboardText(text)
-    .then(ok)
-    .catch((err) => pushToast(t("Copy failed"), err.message, "danger"));
-}
-
-export function copyPeerAddress(): Promise<void> {
-  const share = peerShare();
-  if (!share) return Promise.resolve();
-  // The toast does not repeat the address: it is a bearer credential.
-  return copyWithFeedback(
-    "address",
-    share.address,
-    t("Address copied"),
-    t("Anyone holding it can open this share"),
-  );
-}
-
-/** "Choose Folder": the native picker; fills the share folder with an absolute path. */
-export function chooseShareFolder(current: string): Promise<string | null> {
-  if (!backendLive()) return Promise.resolve(MOCK_TAILCAT.pickedFolder);
-  return backend
-    .shellPickFolder(current.trim() || undefined, t("Choose a folder to share"))
-    .then((r) => r.path)
-    .catch((err) => {
-      pushToast(t("Folder picker failed"), err.message, "danger");
-      return null;
-    });
-}
-
-/** Forwards a `tc…` address to a loopback SFTP port and opens it in the
- *  other pane for side-by-side transfer. */
-export function connectToPeer(address: string): Promise<void> {
-  const addr = address.trim();
-  peerError.set(null);
-  if (!isTailcatAddress(addr)) {
-    peerError.set(t("Not a tailcat address (expected tc…)"));
-    return Promise.resolve();
-  }
-  if (peerConnectBusy()) return Promise.resolve();
-  tailcatPeerAddress.set(addr);
-  tailcatRole.set("connect");
-  schedulePersistSettings();
-  const target = otherPaneId();
-  const open = (peer: TailcatPeerDto) => {
-    peerConnections.update((prev) => [...prev, peer]);
-    navigatePane(target, peer.url);
-    // Say how the bytes travel: ~28 KB/s over DERP is the best case; never promise "fast".
-    const via = tailcatTransportLabel(peer);
-    if (peer.transport?.kind === "direct") {
-      pushToast(t("Connected to peer"), via, "ok");
-    } else {
-      pushToast(
-        t("Connected to peer"),
-        tf("{via}: ~28 KB/s at best and often far less (2.8 KB/s measured). Large transfers may not finish.", {
-          via,
-        }),
-        "warn",
-      );
-    }
-    activeDialog.set(null);
-  };
-  if (!backendLive()) {
-    open({
-      id: mockTailcatNextId++,
-      port: MOCK_TAILCAT.forwardPort,
-      url: MOCK_TAILCAT.peerUrl,
-      transport: MOCK_TAILCAT.transport,
-      dialMs: MOCK_TAILCAT.dialMs,
-    });
-    return Promise.resolve();
-  }
-  peerConnectBusy.set(true);
-  return backend
-    .tailcatConnect(addr)
-    .then(open)
-    .catch((err) => {
-      peerError.set(err.message);
-      pushToast(t("Peer connection failed"), err.message, "danger");
-    })
-    .finally(() => peerConnectBusy.set(false));
-}
-
-export function disconnectPeer(id: number): Promise<void> {
-  peerConnections.update((prev) => prev.filter((p) => p.id !== id));
-  if (!backendLive()) return Promise.resolve();
-  return backend
-    .tailcatDisconnect(id)
-    .then(() => undefined)
-    .catch(() => undefined);
-}
-
-// --- OwlPeer direct & E2EE relay (ADR 0079) ---
-
 export const peerHostStatus = signal<PeerHostStatusDto | null>(null);
 export const peerPairedHosts = signal<PeerPairedHostDto[]>([]);
-export const peerOffer = signal<PeerOfferDto | null>(null);
-export const peerHostBusy = signal(false);
-export const peerPairBusy = signal(false);
-/** Host ids with a connect in flight. */
-export const peerConnectingIds = signal<string[]>([]);
-export const owlPeerError = signal<string | null>(null);
-/** UAC firewall action in flight. */
-export const peerFirewallBusy = signal(false);
-
-/** Mock: the first relay with a token is online, later ones share its room. */
-function mockRelayEndpoints(): NonNullable<PeerHostStatusDto["relays"]> {
-  const primary = peerRelays().find((r) => r.token)?.url ?? null;
-  return peerRelays().map((r) => ({
-    url: r.url,
-    state: !r.token ? "tokenRequired" : r.url === primary ? "online" : "shared",
-    error: r.token ? null : `relay token required: no token for ${r.url} on this PC`,
-    lastError: null,
-    lastErrorAt: null,
-    onlineSince: r.url === primary ? Math.floor(Date.now() / 1000) : null,
-    viaProxy: null,
-    failures: 0,
-    reachable: Boolean(r.token),
-    sharedWith: r.token && r.url !== primary ? primary : null,
-  }));
-}
-
-function mockRelayState(): PeerHostStatusDto["relayState"] {
-  if (peerRelays().length === 0) return "notConfigured";
-  return peerRelays().some((r) => r.token) ? "online" : "tokenRequired";
-}
-
-function mockPeerHostStatus(running: boolean): PeerHostStatusDto {
-  const prev = peerHostStatus();
-  return {
-    running,
-    hostId: MOCK_OWLPEER.hostId,
-    publicKey: MOCK_OWLPEER.publicKey,
-    name: MOCK_OWLPEER.hostName,
-    port: running ? MOCK_OWLPEER.port : null,
-    directAddrs: running ? [...MOCK_OWLPEER.directAddrs] : [],
-    relayUrl: peerRelayUrls()[0] ?? "",
-    relayUrls: peerRelayUrls(),
-    relayEnabled: running && peerRelays().length > 0,
-    relayState: !running ? "off" : mockRelayState(),
-    relayError: null,
-    relayLastError: null,
-    relays: running ? mockRelayEndpoints() : [],
-    // Mock: a fresh PC has no inbound rule until "Allow Direct (UAC)".
-    firewall: !running ? "unknown" : prev?.firewall === "allowed" ? "allowed" : "blocked",
-    firewallDetail: !running
-      ? "Host not running"
-      : prev?.firewall === "allowed"
-        ? (prev.firewallDetail ?? "")
-        : "Windows Firewall: no inbound allow rule for OwlCommander.exe TCP 19427 (Private profile)",
-    firewallChecking: false,
-    autoStart: peerHostAutoStart(),
-    shareRoot: null,
-    authorized: prev?.authorized ?? [],
-    activeSessions: 0,
-  };
-}
-
-function upsertPairedHost(host: PeerPairedHostDto) {
-  peerPairedHosts.update((prev) => {
-    const idx = prev.findIndex((h) => h.hostId === host.hostId);
-    return idx >= 0 ? prev.map((h, i) => (i === idx ? host : h)) : [...prev, host];
-  });
-}
-
-function patchPairedHost(hostId: string, patch: Partial<PeerPairedHostDto>) {
-  peerPairedHosts.update((prev) =>
-    prev.map((h) => (h.hostId === hostId ? { ...h, ...patch } : h)),
-  );
-}
-
-/** Mock mode: seed the paired host's drive listings so its URL browses. */
-function seedMockOwlPeerDirs(hostId: string) {
-  if (dirs()[owlPeerUrl(hostId)]) return;
-  const listings = mockOwlPeerListings(hostId);
-  dirs.update((d) => ({ ...listings, ...d }));
-}
-
-/** Dock / dialog badge text for a paired host's link. */
 export function owlPeerStatusLabel(status: PeerPairedHostDto["status"]): string {
-  return status === "direct" ? "DIRECT" : status === "relay" ? "RELAY" : "OFFLINE";
+  return status === "direct"
+    ? "DIRECT"
+    : status === "holepunch"
+      ? "P2P NAT"
+      : status === "relay"
+        ? "E2EE RELAY"
+        : "OFFLINE";
 }
-
-/** Badge tone: green direct, violet relay, muted offline. */
 export function owlPeerStatusTone(status: PeerPairedHostDto["status"]): {
   bg: string;
   border: string;
   fg: string;
 } {
   const tk = tokens();
-  if (status === "direct") return { bg: tk.emeraldSoft, border: tk.emeraldBorder, fg: tk.emerald };
-  if (status === "relay") return { bg: tk.violetSoft, border: tk.violetBorder, fg: tk.violet };
-  return { bg: tk.neutralPillBg, border: tk.neutralPillBorder, fg: tk.faint };
-}
-
-/** Loads host status and paired hosts from the bridge (no-op data in mock mode). */
-export function refreshOwlPeer(): Promise<void> {
-  if (!backendLive()) {
-    if (!peerHostStatus()) peerHostStatus.set(mockPeerHostStatus(false));
-    return Promise.resolve();
+  if (status === "direct") {
+    return { bg: "rgba(34,197,94,0.14)", border: "rgba(34,197,94,0.45)", fg: "#16a34a" };
   }
-  ensureOwlPeerPairedAutoRefresh();
-  return Promise.all([
-    backend.peerHostStatus().then((st) => peerHostStatus.set(st)),
-    backend.peerPairedList().then((list) => applyPeerPairedListIfChanged(list)),
-  ])
-    .then(() => undefined)
-    .catch((err) => owlPeerError.set(err.message));
-}
-
-let owlPeerTimer: ReturnType<typeof setInterval> | undefined;
-let owlPeerPairedBgTimer: ReturnType<typeof setInterval> | undefined;
-
-function applyPeerPairedListIfChanged(list: PeerPairedHostDto[]) {
-  const prev = peerPairedHosts();
-  if (
-    prev.length === list.length &&
-    prev.every(
-      (p, i) =>
-        p.hostId === list[i].hostId &&
-        p.name === list[i].name &&
-        p.status === list[i].status &&
-        p.direct.join(",") === list[i].direct.join(","),
-    )
-  ) {
-    return;
+  if (status === "holepunch") {
+    return { bg: "rgba(14,165,233,0.14)", border: "rgba(14,165,233,0.45)", fg: "#0284c7" };
   }
-  peerPairedHosts.set(list);
-}
-
-/** Keeps PC's left REMOTE sidebar synchronized when a phone reverse-registers after QR / 6-digit pairing. */
-export function ensureOwlPeerPairedAutoRefresh(intervalMs = 4000) {
-  if (owlPeerPairedBgTimer !== undefined || !backendLive()) return;
-  owlPeerPairedBgTimer = setInterval(() => {
-    if (!backendLive() || !peerHostStatus()?.running) return;
-    backend
-      .peerPairedList()
-      .then((list) => applyPeerPairedListIfChanged(list))
-      .catch(() => {});
-  }, intervalMs);
-}
-
-/** While the Remote dialog is open, refresh host status and paired peers every 3 s so relay
- *  reconnects, firewall checks, and newly paired phones show up immediately (live bridge only). */
-export function startOwlPeerPolling(intervalMs = 3000) {
-  ensureOwlPeerPairedAutoRefresh();
-  if (owlPeerTimer !== undefined || !backendLive()) return;
-  owlPeerTimer = setInterval(() => {
-    if (activeDialog()?.kind !== "remoteSftp") {
-      clearInterval(owlPeerTimer);
-      owlPeerTimer = undefined;
-      return;
-    }
-    backend
-      .peerHostStatus()
-      .then((st) => peerHostStatus.set(st))
-      .catch(() => {});
-    backend
-      .peerPairedList()
-      .then((list) => applyPeerPairedListIfChanged(list))
-      .catch(() => {});
-  }, intervalMs);
-}
-
-/** Explicit user action: add the inbound firewall rule through UAC. */
-export function allowPeerFirewall(): Promise<void> {
-  if (peerFirewallBusy()) return Promise.resolve();
-  owlPeerError.set(null);
-  if (!backendLive()) {
-    const st = peerHostStatus();
-    if (st) {
-      peerHostStatus.set({
-        ...st,
-        firewall: "allowed",
-        firewallDetail: "allowed by rule 'OwlCommander OwlPeer Direct (TCP 19427)' (Private)",
-      });
-    }
-    pushToast(t("Direct allowed through Windows Firewall"), undefined, "ok");
-    return Promise.resolve();
+  if (status === "relay") {
+    return { bg: "rgba(139,92,246,0.14)", border: "rgba(139,92,246,0.45)", fg: "#7c3aed" };
   }
-  peerFirewallBusy.set(true);
-  return backend
-    .peerFirewallAllow()
-    .then((st) => {
-      peerHostStatus.set(st);
-      if (st.firewall === "allowed") {
-        pushToast(t("Direct allowed through Windows Firewall"), st.firewallDetail, "ok");
-      } else {
-        pushToast(t("Firewall rule failed"), st.firewallDetail, "warn");
-      }
-    })
-    .catch((err) => {
-      owlPeerError.set(err.message);
-      pushToast(t("Firewall rule failed"), err.message, "danger");
-    })
-    .finally(() => peerFirewallBusy.set(false));
-}
-
-/** Settings switch: tunnel the relay through the system proxy. */
-export function setPeerRelayUseSystemProxy(on: boolean): Promise<void> {
-  peerRelayUseSystemProxy.set(on);
-  schedulePersistSettings();
-  if (!backendLive()) return Promise.resolve();
-  return backend
-    .peerRelayConfig({ useSystemProxy: on })
-    .then(() => refreshOwlPeer())
-    .catch((err) => owlPeerError.set(err.message));
-}
-
-/**
- * "Test relays": DNS/TCP/TLS/WebSocket preflight from this PC to every relay
- * endpoint (and a paired host's, when given), one verdict per endpoint.
- */
-export function probePeerRelays(hostId?: string): Promise<void> {
-  if (peerRelayProbeBusy()) return Promise.resolve();
-  if (!backendLive()) {
-    peerRelayProbeResults.set(
-      peerRelays().map((r, i) => ({
-        url: r.url,
-        ok: Boolean(r.token),
-        verdict: r.token ? ("reachable" as const) : ("tokenRequired" as const),
-        stage: r.token ? "ok" : "auth",
-        error: r.token ? null : "relay token required",
-        ms: 120 + i * 40,
-        viaProxy: null,
-        hasToken: Boolean(r.token),
-      })),
-    );
-    return Promise.resolve();
-  }
-  peerRelayProbeBusy.set(true);
-  return backend
-    .peerRelayProbe({ relays: peerRelays(), ...(hostId ? { hostId } : {}) })
-    .then((r) => peerRelayProbeResults.set(r.results))
-    .catch((err) => owlPeerError.set(err.message))
-    .finally(() => peerRelayProbeBusy.set(false));
-}
-
-/**
- * Replaces this PC's relay list: saved to settings first (the bridge reads
- * relays and tokens from there), then applied; a running host re-registers.
- * Returns an error message, or null when saved.
- */
-function applyPeerRelays(next: PeerRelayEntry[]): Promise<string | null> {
-  peerRelays.set(next);
-  peerRelayProbeResults.set([]);
-  if (!backendLive()) {
-    if (peerHostStatus()?.running) peerHostStatus.set(mockPeerHostStatus(true));
-    return Promise.resolve(null);
-  }
-  return persistSettingsNow()
-    .then(() => backend.peerRelayConfig({ relays: next }))
-    .then(() => (peerHostStatus()?.running ? startPeerHost(true) : refreshOwlPeer()))
-    .then(() => null)
-    .catch((err) => err.message as string);
-}
-
-/** Adds (or updates the token of) a relay. An empty token keeps the current one. */
-export function addPeerRelay(rawUrl: string, rawToken: string): Promise<string | null> {
-  const url = normalizePeerRelayUrl(rawUrl);
-  const token = rawToken.trim();
-  if (!/^wss?:\/\/[^\s/?#]+/i.test(url)) {
-    return Promise.resolve(t("Relay URL must start with wss:// or ws://"));
-  }
-  if (token !== "" && !isValidPeerRelayToken(token)) {
-    return Promise.resolve(t("Relay token must be 1-512 printable characters without spaces"));
-  }
-  const list = peerRelays();
-  const i = list.findIndex((r) => r.url === url);
-  const next =
-    i < 0
-      ? [...list, { url, token }]
-      : list.map((r, j) => (j === i ? { url, token: token || r.token } : r));
-  return applyPeerRelays(next);
-}
-
-export function removePeerRelay(url: string): Promise<string | null> {
-  return applyPeerRelays(peerRelays().filter((r) => r.url !== url));
-}
-
-/** Clears the saved token of one relay (the URL stays). */
-export function clearPeerRelayToken(url: string): Promise<string | null> {
-  return applyPeerRelays(peerRelays().map((r) => (r.url === url ? { url, token: "" } : r)));
-}
-
-/** Startup: refresh, then honour `peerHostAutoStart`. */
-export function initOwlPeer(): Promise<void> {
-  if (backendLive()) {
-    backend
-      .peerRelayConfig({ useSystemProxy: peerRelayUseSystemProxy(), relays: peerRelays() })
-      .catch(() => {});
-  }
-  return refreshOwlPeer().then(() => {
-    if (peerHostAutoStart() && !peerHostStatus()?.running) return startPeerHost(true);
-  });
-}
-
-export function startPeerHost(quiet = false): Promise<void> {
-  if (peerHostBusy()) return Promise.resolve();
-  owlPeerError.set(null);
-  if (!backendLive()) {
-    peerHostStatus.set(mockPeerHostStatus(true));
-    if (!quiet) pushToast(t("OwlPeer host started"), MOCK_OWLPEER.directAddrs[0], "ok");
-    return Promise.resolve();
-  }
-  peerHostBusy.set(true);
-  return backend
-    .peerHostStart({
-      relays: peerRelays(),
-      relay: true,
-      useSystemProxy: peerRelayUseSystemProxy(),
-    })
-    .then((st) => {
-      peerHostStatus.set(st);
-      if (!quiet) pushToast(t("OwlPeer host started"), st.directAddrs[0] ?? st.hostId, "ok");
-    })
-    .catch((err) => {
-      owlPeerError.set(err.message);
-      if (!quiet) pushToast(t("OwlPeer host failed"), err.message, "danger");
-    })
-    .finally(() => peerHostBusy.set(false));
-}
-
-export function stopPeerHost(): Promise<void> {
-  if (peerHostBusy()) return Promise.resolve();
-  owlPeerError.set(null);
-  peerOffer.set(null);
-  if (!backendLive()) {
-    peerHostStatus.set(mockPeerHostStatus(false));
-    pushToast(t("OwlPeer host stopped"), undefined, "ok");
-    return Promise.resolve();
-  }
-  peerHostBusy.set(true);
-  return backend
-    .peerHostStop()
-    .then((st) => {
-      peerHostStatus.set(st);
-      pushToast(t("OwlPeer host stopped"), undefined, "ok");
-    })
-    .catch((err) => owlPeerError.set(err.message))
-    .finally(() => peerHostBusy.set(false));
-}
-
-export function setPeerHostAutoStart(enabled: boolean): Promise<void> {
-  peerHostAutoStart.set(enabled);
-  schedulePersistSettings();
-  const st = peerHostStatus();
-  if (st) peerHostStatus.set({ ...st, autoStart: enabled });
-  if (!backendLive()) return Promise.resolve();
-  return backend
-    .peerHostAutostart(enabled)
-    .then(() => undefined)
-    .catch((err) => owlPeerError.set(err.message));
-}
-
-/** Creates a single-use (10 min) pairing offer; the host must be running. */
-export function generatePeerOffer(): Promise<PeerOfferDto | null> {
-  owlPeerError.set(null);
-  if (!peerHostStatus()?.running) {
-    owlPeerError.set(t("Start the host before creating a pairing offer"));
-    return Promise.resolve(null);
-  }
-  if (!backendLive()) {
-    const offer: PeerOfferDto = {
-      uri: mockOwlPeerOffer(peerRelayUrls()),
-      pairCode: "482916",
-      expiresAt: Math.floor(Date.now() / 1000) + 600,
-    };
-    peerOffer.set(offer);
-    return Promise.resolve(offer);
-  }
-  return backend
-    .peerHostOffer()
-    .then((offer) => {
-      peerOffer.set(offer);
-      return offer;
-    })
-    .catch((err) => {
-      owlPeerError.set(err.message);
-      return null;
-    });
-}
-
-/** Copies the active 6-digit short pairing code to the clipboard. */
-export function copyPeerPairCode(): Promise<void> {
-  const code = peerOffer()?.pairCode?.trim();
-  if (!code) return Promise.resolve();
-  return copyWithFeedback(
-    "pairCode",
-    code,
-    t("Pairing code copied"),
-    t("Single-use 6-digit code (valid 10 min, locks after 5 wrong attempts)."),
-  );
-}
-
-/** Generates a fresh offer and copies it to the clipboard. */
-export function copyPeerOffer(): Promise<void> {
-  return generatePeerOffer().then((offer) => {
-    if (offer) {
-      return copyWithFeedback(
-        "offer",
-        offer.uri,
-        t("Pairing offer copied"),
-        t("Single-use, valid for 10 minutes. Treat it like a password."),
-      );
-    }
-  });
-}
-
-export function revokePeerClient(pub: string): Promise<void> {
-  const drop = () => {
-    const st = peerHostStatus();
-    if (st) {
-      peerHostStatus.set({ ...st, authorized: st.authorized.filter((a) => a.pub !== pub) });
-    }
-    pushToast(t("Peer access revoked"), undefined, "warn");
-  };
-  if (!backendLive()) {
-    drop();
-    return Promise.resolve();
-  }
-  return backend
-    .peerHostRevoke(pub)
-    .then(drop)
-    .catch((err) => owlPeerError.set(err.message));
-}
-
-/** Pairs with a host from its `owlpeer://offer?...` invite. */
-export function pairWithOffer(uri: string): Promise<PeerPairedHostDto | null> {
-  const raw = uri.trim();
-  owlPeerError.set(null);
-  const parsed = parseOwlPeerOffer(raw);
-  if (!parsed) {
-    owlPeerError.set(t("Not an OwlPeer pairing offer (expected owlpeer://offer?…)"));
-    return Promise.resolve(null);
-  }
-  if (peerPairBusy()) return Promise.resolve(null);
-  const done = (host: PeerPairedHostDto) => {
-    upsertPairedHost(host);
-    pushToast(t("Paired with host"), host.name, "ok");
-    return host;
-  };
-  if (!backendLive()) {
-    seedMockOwlPeerDirs(parsed.id);
-    return Promise.resolve(
-      done({
-        hostId: parsed.id,
-        name: parsed.name,
-        pub: parsed.pub,
-        direct: parsed.direct,
-        relay: parsed.relay,
-        addedAt: Math.floor(Date.now() / 1000),
-        status: "direct",
-        via: parsed.direct[0] ?? null,
-        lastError: null,
-      }),
-    );
-  }
-  peerPairBusy.set(true);
-  return backend
-    .peerPair(raw)
-    .then(done)
-    .catch((err) => {
-      owlPeerError.set(err.message);
-      pushToast(t("Pairing failed"), err.message, "danger");
-      return null;
-    })
-    .finally(() => peerPairBusy.set(false));
-}
-
-/** Connects (direct first, relay fallback) and opens the host's drives in `paneId`. */
-export function connectPairedHost(hostId: string, paneId = activePaneId()): Promise<boolean> {
-  owlPeerError.set(null);
-  if (peerConnectingIds().includes(hostId)) return Promise.resolve(false);
-  if (!backendLive()) {
-    seedMockOwlPeerDirs(hostId);
-    const host = peerPairedHosts().find((h) => h.hostId === hostId);
-    patchPairedHost(hostId, { status: "direct", via: host?.direct[0] ?? null, lastError: null });
-    return navigatePane(paneId, owlPeerUrl(hostId));
-  }
-  peerConnectingIds.update((ids) => [...ids, hostId]);
-  return backend
-    .peerConnect(hostId)
-    .then(({ url, ...host }) => {
-      upsertPairedHost(host);
-      return navigatePane(paneId, url || owlPeerUrl(hostId));
-    })
-    .catch((err) => {
-      patchPairedHost(hostId, { status: "offline", lastError: err.message });
-      owlPeerError.set(err.message);
-      pushToast(t("OwlPeer connection failed"), err.message, "danger");
-      return false;
-    })
-    .finally(() => peerConnectingIds.update((ids) => ids.filter((x) => x !== hostId)));
-}
-
-export function disconnectPairedHost(hostId: string): Promise<void> {
-  patchPairedHost(hostId, { status: "offline", via: null });
-  if (!backendLive()) return Promise.resolve();
-  return backend
-    .peerDisconnect(hostId)
-    .then(() => undefined)
-    .catch(() => undefined);
-}
-
-export function removePairedHost(hostId: string): Promise<void> {
-  const host = peerPairedHosts().find((h) => h.hostId === hostId);
-  peerPairedHosts.update((prev) => prev.filter((h) => h.hostId !== hostId));
-  if (host) pushToast(t("Removed paired host"), host.name, "warn");
-  if (!backendLive()) return Promise.resolve();
-  return backend
-    .peerRemove(hostId)
-    .then(() => undefined)
-    .catch((err) => owlPeerError.set(err.message));
-}
-
-export function renamePairedHost(hostId: string, name: string): Promise<boolean> {
-  const clean = name.trim();
-  if (!clean) return Promise.resolve(false);
-  if (!backendLive()) {
-    patchPairedHost(hostId, { name: clean });
-    return Promise.resolve(true);
-  }
-  return backend
-    .peerRename(hostId, clean)
-    .then((host) => {
-      upsertPairedHost(host);
-      return true;
-    })
-    .catch((err) => {
-      pushToast(t("Rename failed"), err.message, "danger");
-      return false;
-    });
+  return { bg: tk.surface, border: tk.border, fg: tk.muted };
 }
 
 // --- Selection & Navigation ---
@@ -9114,6 +6549,102 @@ export function copyOrCutSelection(mode: "copy" | "cut") {
   );
 }
 
+export function oppositePaneIdOf(sourceId = activePaneId()): string | null {
+  const ids = allPaneIds();
+  if (paneMode() === "single" || ids.length < 2) return null;
+  const idx = ids.indexOf(sourceId);
+  return ids[(idx + 1) % ids.length] ?? null;
+}
+
+export function transferSelectionToOppositePane(mode: "copy" | "move") {
+  const srcId = activePaneId();
+  const dstId = oppositePaneIdOf(srcId);
+  if (!dstId) {
+    copyOrCutSelection(mode === "move" ? "cut" : "copy");
+    return;
+  }
+  const srcPane = getPaneState(srcId);
+  const srcBase = currentPath(srcPane);
+  const dstDir = currentPath(getPaneState(dstId));
+  const items = sortedEntries(srcPane).filter((e) =>
+    srcPane.selectedNames.includes(e.name),
+  );
+  if (items.length === 0) return;
+  if (backendLive()) {
+    if (detectProvider(dstDir) === "archive" || detectProvider(dstDir) === "trash") {
+      pushToast("Destination is read-only", dstDir, "warn");
+      return;
+    }
+    const sources = items.map((it) => entryFullPath(srcBase, it));
+    const isMove = mode === "move";
+    backend
+      .checkConflicts(sources, dstDir)
+      .then((conflicts) => {
+        if (conflicts.length > 0) {
+          activeDialog.set({ kind: "conflict", isMove, sources, destDir: dstDir, conflicts });
+        } else {
+          executeCopyOrMove(isMove, sources, dstDir, "rename");
+        }
+      })
+      .catch((err) => {
+        pushToast("Transfer preflight failed", err.message, "danger");
+      });
+    return;
+  }
+  copyOrCutSelection(mode === "move" ? "cut" : "copy");
+  activePaneId.set(dstId);
+  pasteToActivePane();
+  activePaneId.set(srcId);
+}
+
+export function swapActivePanes() {
+  const ids = allPaneIds();
+  if (paneMode() === "single" || ids.length < 2) return;
+  const aId = ids[0];
+  const bId = ids[1];
+  const aPath = currentPath(getPaneState(aId));
+  const bPath = currentPath(getPaneState(bId));
+  if (aPath === bPath) return;
+  batch(() => {
+    navigatePane(aId, bPath);
+    navigatePane(bId, aPath);
+  });
+  addLog(`[layout] swapped panes ${aId} <-> ${bId}`);
+}
+
+export function toggleMarkAndAdvance() {
+  const id = activePaneId();
+  const pane = getPaneState(id);
+  const list = sortedEntries(pane);
+  if (list.length === 0) return;
+  const curName = pane.anchorName ?? pane.selectedNames[pane.selectedNames.length - 1] ?? list[0].name;
+  const idx = Math.max(0, list.findIndex((e) => e.name === curName));
+  const nextIdx = Math.min(list.length - 1, idx + 1);
+  const nextName = list[nextIdx].name;
+  updatePane(id, (p) => {
+    const exists = p.selectedNames.includes(curName);
+    const nextSel = exists
+      ? p.selectedNames.length > 1
+        ? p.selectedNames.filter((n) => n !== curName)
+        : [nextName]
+      : [...p.selectedNames, curName];
+    return {
+      ...p,
+      selectedNames: nextSel,
+      anchorName: nextName,
+    };
+  });
+}
+
+export function openActiveFileInEditor() {
+  const entry = activeSelectedEntry();
+  if (!entry || entry.kind !== "file") {
+    pushToast("Select a file to edit", undefined, "info");
+    return;
+  }
+  activeDialog.set({ kind: "fileEditor", editable: true });
+}
+
 export function pasteToActivePane() {
   const paneId = activePaneId();
   const destDir = currentPath(getPaneState(paneId));
@@ -9242,7 +6773,6 @@ export function executeCopyOrMove(
   destDir: string,
   policy: "rename" | "replace" | "skip",
 ) {
-  warnSlowTailcatTransfer(sources, destDir);
   const call = isMove
     ? backend.moveItems(sources, destDir, policy)
     : backend.copyItems(sources, destDir, policy);
@@ -10369,7 +7899,6 @@ export function transferIntoDir(isMove: boolean, sources: string[], destDir: str
       .catch((err) => pushToast(isMove ? "Move failed" : "Copy failed", err.message, "danger"));
     return true;
   }
-  warnSlowTailcatTransfer(sources, destDir);
   return mockTransfer(isMove, sources, destDir);
 }
 

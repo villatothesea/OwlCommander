@@ -112,7 +112,7 @@ pub fn install() {
                 "PANIC",
                 &thread_name,
                 &loc,
-                &crate::tailcat::redact(&payload),
+                &redact(&payload),
                 Some(&bt.to_string()),
             );
             let _ = append_entry_to(&crash_log_path(), &entry);
@@ -128,6 +128,40 @@ pub fn install() {
     });
 }
 
+/// Redacts bearer tokens and auth credentials before logging or returning errors.
+pub fn redact(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"Bearer ") {
+            out.push_str("Bearer [redacted]");
+            i += 7;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i..].starts_with(b"tc") && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            let mut j = i + 2;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_alphanumeric() || matches!(bytes[j], b'-' | b'_'))
+            {
+                j += 1;
+            }
+            if j - i >= 16 {
+                out.push_str("[redacted]");
+                i = j;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// Record a panic caught by `catch_unwind` (e.g. RPC handler, STA broker,
 /// watcher thread) so recovered faults still leave a forensic trace on disk.
 pub fn record_caught_panic(context: &str, message: &str) {
@@ -140,7 +174,7 @@ pub fn record_caught_panic(context: &str, message: &str) {
         "CAUGHT_PANIC",
         &thread_name,
         context,
-        &crate::tailcat::redact(message),
+        &redact(message),
         Some(&bt.to_string()),
     );
     let _ = append_entry_to(&crash_log_path(), &entry);

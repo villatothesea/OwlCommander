@@ -25,10 +25,11 @@
 
 #![allow(unsafe_code)]
 
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -49,6 +50,8 @@ pub const TITLEBAR_ACTIVATE_DIP: i32 = 48;
 const DRAG_NOACTIVATE_SUBCLASS_ID: usize = 0x4F57_4C31;
 /// Custom posted message that runs an OLE drag job synchronously on `NshWindow`'s UI thread.
 const WM_APP_UI_RUN: u32 = 0x8000 + 0x4F1;
+/// Sent when mouse capture moves away from the window (e.g. Alt+Tab or system dialog).
+const WM_CAPTURECHANGED: u32 = 0x0215;
 /// Sent when a window is being destroyed.
 const WM_NCDESTROY: u32 = 0x0082;
 /// The guard stands down when no startup maximize arrives within this time.
@@ -151,6 +154,41 @@ static PENDING_ACTIVATE_HWND: AtomicIsize = AtomicIsize::new(0);
 static PRIMARY_NSH_HWND: AtomicIsize = AtomicIsize::new(0);
 static SUBCLASSED_HWNDS: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 static SUBCLASS_ATTACHED: AtomicBool = AtomicBool::new(false);
+
+type WindowEventCallback = Arc<dyn Fn(&str, Value) + Send + Sync>;
+static WINDOW_EVENT_SINK: Mutex<Option<WindowEventCallback>> = Mutex::new(None);
+
+/// Registers the bridge event callback so Win32 deactivation / capture loss
+/// can immediately clear any in-progress frontend drag state.
+pub fn set_event_sink(sink: WindowEventCallback) {
+    *WINDOW_EVENT_SINK.lock().unwrap_or_else(|p| p.into_inner()) = Some(sink);
+}
+
+fn emit_window_event(event: &str, reason: &str) {
+    let cb = WINDOW_EVENT_SINK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    if let Some(cb) = cb {
+        cb(event, json!({ "reason": reason }));
+    }
+}
+
+/// Pure policy mapping Win32 focus/capture messages to bridge lifecycle events.
+pub fn window_focus_event(msg: u32, wparam: usize) -> Option<(&'static str, &'static str)> {
+    match msg {
+        WM_ACTIVATE => {
+            if (wparam & 0xFFFF) == 0 {
+                Some(("window.deactivated", "inactive"))
+            } else {
+                Some(("window.activated", "active"))
+            }
+        }
+        WM_CAPTURECHANGED => Some(("window.deactivated", "captureChanged")),
+        WM_CANCELMODE => Some(("window.deactivated", "cancelMode")),
+        _ => None,
+    }
+}
 
 struct UiThreadJob(Box<dyn FnOnce() + Send>);
 
@@ -352,22 +390,26 @@ unsafe extern "system" fn drag_noactivate_subclass_proc(
             return ret;
         }
         WM_ACTIVATE => {
-            if (wparam & 0xFFFF) != 0 {
-                let _ = PENDING_ACTIVATE_HWND.compare_exchange(
-                    hwnd as isize,
-                    0,
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
-                );
-            }
-        }
-        WM_CANCELMODE => {
             let _ = PENDING_ACTIVATE_HWND.compare_exchange(
                 hwnd as isize,
                 0,
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             );
+            if let Some((ev, reason)) = window_focus_event(msg, wparam) {
+                emit_window_event(ev, reason);
+            }
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            let _ = PENDING_ACTIVATE_HWND.compare_exchange(
+                hwnd as isize,
+                0,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+            if let Some((ev, reason)) = window_focus_event(msg, wparam) {
+                emit_window_event(ev, reason);
+            }
         }
         WM_APP_UI_RUN => {
             if lparam != 0 {
@@ -1057,5 +1099,30 @@ mod tests {
         *SUBCLASSED_HWNDS.lock().unwrap_or_else(|p| p.into_inner()) = None;
         assert!(find_nsh_windows(std::process::id()).is_empty());
         assert!(run_on_ui_thread_for_drag(|| 1).unwrap().is_none());
+    }
+
+    #[test]
+    fn window_focus_event_emits_deactivated_on_inactive_capture_and_cancel() {
+        assert_eq!(
+            window_focus_event(WM_ACTIVATE, 0),
+            Some(("window.deactivated", "inactive"))
+        );
+        assert_eq!(
+            window_focus_event(WM_ACTIVATE, 1),
+            Some(("window.activated", "active"))
+        );
+        assert_eq!(
+            window_focus_event(WM_ACTIVATE, 2),
+            Some(("window.activated", "active"))
+        );
+        assert_eq!(
+            window_focus_event(WM_CAPTURECHANGED, 0),
+            Some(("window.deactivated", "captureChanged"))
+        );
+        assert_eq!(
+            window_focus_event(WM_CANCELMODE, 0),
+            Some(("window.deactivated", "cancelMode"))
+        );
+        assert_eq!(window_focus_event(WM_LBUTTONDOWN, 0), None);
     }
 }

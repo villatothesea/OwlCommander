@@ -28,7 +28,7 @@ if ($VerifyOnly) {
 	# package graph in normal verification output.
 	& cargo +1.98.0 metadata --locked --offline --format-version 1 | Out-Null
 	if ($LASTEXITCODE -ne 0) { throw "cargo metadata verification failed" }
-	Invoke-Cargo @("build", "--locked", "--offline", "-p", "yazi-gui-poc")
+	Invoke-Cargo @("build", "--locked", "--offline", "-p", "owl-bridge", "-p", "owl-relayd")
 	return
 }
 
@@ -58,7 +58,7 @@ directory = ".cargo/vendor"
 
 & cargo +1.98.0 metadata --locked --offline --format-version 1 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "cargo metadata verification failed" }
-Invoke-Cargo @("build", "--locked", "--offline", "-p", "yazi-gui-poc")
+Invoke-Cargo @("build", "--locked", "--offline", "-p", "owl-bridge", "-p", "owl-relayd")
 
 $lockHash = (Get-FileHash "$root/Cargo.lock" -Algorithm SHA256).Hash.ToLowerInvariant()
 $vendorManifest = Get-ChildItem "$root/.cargo/vendor" -Recurse -File |

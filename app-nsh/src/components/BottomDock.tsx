@@ -2,7 +2,6 @@ import { Scroll, Text, View } from "nsh";
 import { Input, Progress } from "nsh/base";
 import { SvgIcon } from "../icons";
 import { t, tf } from "../lang";
-import { INITIAL_DIRS } from "../mockFs";
 import {
   activePaneId,
   activePaneState,
@@ -11,6 +10,7 @@ import {
   bottomDockTab,
   cancelTask,
   currentPath,
+  dirs,
   globalSearchLoading,
   globalSearchMode,
   globalSearchQuery,
@@ -44,7 +44,7 @@ export function BottomDock() {
     }
     const q = globalSearchQuery().trim().toLowerCase();
     const hits: { dirPath: string; name: string; type: string; size: string }[] = [];
-    for (const [dirPath, entries] of Object.entries(INITIAL_DIRS)) {
+    for (const [dirPath, entries] of Object.entries(dirs())) {
       for (const e of entries) {
         if (
           !q ||

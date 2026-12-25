@@ -3,6 +3,10 @@
 //! against the local disk with canonical path containment.
 
 use super::crypto::{self, HostAuth, Identity, b64, decode_msg, encode_msg};
+use super::v2_transfer::{
+    self, CHUNK_V2, EncryptedManifest, FileAead, OpenReadPool, ResumableUploadV2, ResumeBitmap,
+    TransferCipher,
+};
 use super::ws::{self, WsIn, WsOut, WsUrl};
 use super::{AbortOnDrop, AuthorizedStore, Pipe, now_secs, tcp_pipe};
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -10,7 +14,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -235,19 +239,26 @@ struct Upload {
     written: u64,
 }
 
-/// Per-session mutable state (open uploads).
+/// Per-session mutable state (legacy uploads, v2 resumable uploads, pooled read handles).
 #[derive(Default)]
 pub(crate) struct SessionState {
     uploads: HashMap<u64, Upload>,
+    uploads_v2: HashMap<String, ResumableUploadV2>,
+    read_pool: OpenReadPool,
+    session_master: [u8; 32],
     next_handle: u64,
 }
 
 impl Drop for SessionState {
     fn drop(&mut self) {
+        // Legacy v1 uploads are non-resumable, so clean them up.
         for (_, u) in self.uploads.drain() {
             drop(u.file);
             let _ = fs::remove_file(&u.part);
         }
+        // CRITICAL (OwlPeer v2): NEVER delete `.owlpart` / `.owlresume` staging files on disconnect;
+        // they stay intact for 24h breakpoint resume on reconnect.
+        self.uploads_v2.clear();
     }
 }
 
@@ -341,23 +352,224 @@ pub(crate) fn execute(
             };
             let offset = u64_arg(h, "offset")?;
             let len = (u64_arg(h, "len")? as usize).min(MAX_CHUNK);
-            let mut f = File::open(&p).with_context(|| format!("Cannot open {}", p.display()))?;
-            let size = f.metadata()?.len();
-            f.seek(SeekFrom::Start(offset))?;
-            let mut buf = vec![0u8; len];
-            let mut got = 0;
-            while got < len {
-                let n = f.read(&mut buf[got..])?;
-                if n == 0 {
-                    break;
-                }
-                got += n;
-            }
-            buf.truncate(got);
+            let (size, buf) = st.read_pool.read_at(&p, offset, len)?;
+            let got = buf.len();
             Ok((
                 json!({ "size": size, "eof": offset + got as u64 >= size }),
                 buf,
             ))
+        }
+        "v2_put_begin" => {
+            let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
+            let tid = v2_transfer::hex_decode_16(&tid_hex)?;
+            let nonce_vec = crypto::unb64(str_arg(h, "nonce")?)?;
+            let nonce: [u8; 16] = nonce_vec
+                .try_into()
+                .map_err(|_| anyhow!("Expected 16-byte transfer nonce"))?;
+            let cipher = TransferCipher::parse(
+                h.get("cipher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("aes-256-gcm"),
+            );
+            let aead = FileAead::derive(&st.session_master, &nonce, tid, cipher, true)?;
+            let (_stream_id, manifest) = aead.open_manifest(&data)?;
+            let dest = scope.resolve_path(&manifest.rel_path)?;
+            if dest.is_dir() {
+                bail!("A folder named {} already exists", dest.display());
+            }
+            let staging_dir = v2_transfer::staging_dir_for(&dest);
+            fs::create_dir_all(&staging_dir).ok();
+            let now = now_secs();
+            v2_transfer::gc_expired_staging(&staging_dir, now);
+            let (part_path, resume_path) = v2_transfer::staging_paths(&dest, &tid_hex);
+
+            let (file, bitmap, resumed) = if part_path.exists()
+                && let Some(rb) = v2_transfer::load_resume_bitmap(&resume_path, now)
+                && rb.file_size == manifest.file_size
+                && rb.chunk_size == manifest.chunk_size
+                && rb
+                    .expected_sha256
+                    .eq_ignore_ascii_case(&manifest.expected_sha256)
+            {
+                let f = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&part_path)
+                    .with_context(|| format!("Reopen staging {}", part_path.display()))?;
+                (f, rb, true)
+            } else {
+                let f = OpenOptions::new()
+                    .create(true)
+                    .truncate(true)
+                    .read(true)
+                    .write(true)
+                    .open(&part_path)
+                    .with_context(|| format!("Create staging {}", part_path.display()))?;
+                let rb = ResumeBitmap::new(
+                    tid_hex.clone(),
+                    str_arg(h, "nonce")?.to_string(),
+                    dest.to_string_lossy().into_owned(),
+                    &manifest,
+                    now,
+                );
+                v2_transfer::save_resume_bitmap(&resume_path, &rb)?;
+                (f, rb, false)
+            };
+            let received_chunks = bitmap.received_count();
+            let bitmap_b64 = b64(&bitmap.bitmap);
+            st.uploads_v2.insert(
+                tid_hex.clone(),
+                ResumableUploadV2 {
+                    transfer_id_hex: tid_hex,
+                    part_path,
+                    resume_path,
+                    dest_path: dest,
+                    file,
+                    aead,
+                    bitmap,
+                },
+            );
+            Ok((
+                json!({
+                    "resumed": resumed,
+                    "receivedChunks": received_chunks,
+                    "bitmap": bitmap_b64,
+                }),
+                Vec::new(),
+            ))
+        }
+        "v2_put_chunk" => {
+            let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
+            let u = st
+                .uploads_v2
+                .get_mut(&tid_hex)
+                .context("Unknown v2 upload transferId")?;
+            let (_stream_id, chunk_idx, _is_eof, plain) = u.aead.open_chunk(&data)?;
+            if plain.len() > MAX_CHUNK {
+                bail!("Decrypted v2 chunk too large");
+            }
+            let received = u.write_verified_chunk(chunk_idx, &plain, now_secs())?;
+            Ok((
+                json!({ "chunkIdx": chunk_idx, "receivedChunks": received }),
+                Vec::new(),
+            ))
+        }
+        "v2_put_commit" => {
+            let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
+            let u = st
+                .uploads_v2
+                .remove(&tid_hex)
+                .context("Unknown v2 upload transferId")?;
+            let expected = u.bitmap.expected_sha256.clone();
+            let size = u.finalize()?;
+            Ok((
+                json!({ "committed": true, "size": size, "sha256": expected }),
+                Vec::new(),
+            ))
+        }
+        "v2_put_abort" => {
+            let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
+            if let Some(u) = st.uploads_v2.remove(&tid_hex) {
+                drop(u.file);
+                let _ = fs::remove_file(&u.part_path);
+                let _ = fs::remove_file(&u.resume_path);
+                if let Some(staging) = u.part_path.parent() {
+                    let _ = fs::remove_dir(staging);
+                }
+            }
+            Ok((json!({ "aborted": true }), Vec::new()))
+        }
+        "v2_get_begin" => {
+            let rel_path = str_arg(h, "path")?;
+            let Target::Path(p) = scope.resolve(rel_path)? else {
+                bail!("Cannot read the drive list");
+            };
+            let meta = fs::metadata(&p).with_context(|| format!("Not found: {}", p.display()))?;
+            if meta.is_dir() {
+                bail!("Remote path is a folder: {rel_path}");
+            }
+            let file_size = meta.len();
+            let chunk_size = (h
+                .get("chunkSize")
+                .and_then(Value::as_u64)
+                .unwrap_or(CHUNK_V2 as u64) as usize)
+                .clamp(4096, MAX_CHUNK) as u32;
+            let total_chunks = if file_size == 0 {
+                0
+            } else {
+                file_size.div_ceil(chunk_size as u64)
+            };
+            let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
+            let tid = v2_transfer::hex_decode_16(&tid_hex)?;
+            let nonce_vec = crypto::unb64(str_arg(h, "nonce")?)?;
+            let nonce: [u8; 16] = nonce_vec
+                .try_into()
+                .map_err(|_| anyhow!("Expected 16-byte transfer nonce"))?;
+            let cipher = TransferCipher::parse(
+                h.get("cipher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("aes-256-gcm"),
+            );
+            let stream_id = h.get("streamId").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let expected_sha256 = if h.get("verify").and_then(Value::as_bool).unwrap_or(true) {
+                v2_transfer::sha256_file(&p)?
+            } else {
+                String::new()
+            };
+            let file_name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let manifest = EncryptedManifest {
+                file_name,
+                rel_path: rel_path.to_string(),
+                file_size,
+                chunk_size,
+                total_chunks,
+                mtime,
+                permissions: 0o644,
+                expected_sha256,
+                cipher,
+            };
+            let aead = FileAead::derive(&st.session_master, &nonce, tid, cipher, false)?;
+            let sealed = aead.seal_manifest(stream_id, &manifest)?;
+            Ok((json!({ "streamId": stream_id }), sealed))
+        }
+        "v2_get_chunk" => {
+            let rel_path = str_arg(h, "path")?;
+            let Target::Path(p) = scope.resolve(rel_path)? else {
+                bail!("Cannot read the drive list");
+            };
+            let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
+            let tid = v2_transfer::hex_decode_16(&tid_hex)?;
+            let nonce_vec = crypto::unb64(str_arg(h, "nonce")?)?;
+            let nonce: [u8; 16] = nonce_vec
+                .try_into()
+                .map_err(|_| anyhow!("Expected 16-byte transfer nonce"))?;
+            let cipher = TransferCipher::parse(
+                h.get("cipher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("aes-256-gcm"),
+            );
+            let stream_id = h.get("streamId").and_then(Value::as_u64).unwrap_or(1) as u32;
+            let chunk_idx = u64_arg(h, "chunkIdx")?;
+            let chunk_size = (h
+                .get("chunkSize")
+                .and_then(Value::as_u64)
+                .unwrap_or(CHUNK_V2 as u64) as usize)
+                .clamp(4096, MAX_CHUNK);
+            let offset = chunk_idx * chunk_size as u64;
+            let (size, buf) = st.read_pool.read_at(&p, offset, chunk_size)?;
+            let is_eof = offset + buf.len() as u64 >= size;
+            let aead = FileAead::derive(&st.session_master, &nonce, tid, cipher, false)?;
+            let sealed = aead.seal_chunk(stream_id, chunk_idx, is_eof, &buf)?;
+            Ok((json!({ "chunkIdx": chunk_idx, "eof": is_eof }), sealed))
         }
         "hash" => {
             let Target::Path(p) = scope.resolve(str_arg(h, "path")?)? else {
@@ -474,6 +686,7 @@ pub(crate) fn execute(
         }
         "delete" => {
             let p = scope.resolve_path(str_arg(h, "path")?)?;
+            st.read_pool.evict(&p);
             let recursive = h.get("recursive").and_then(Value::as_bool).unwrap_or(false);
             let meta =
                 fs::symlink_metadata(&p).with_context(|| format!("Not found: {}", p.display()))?;
@@ -492,6 +705,8 @@ pub(crate) fn execute(
         "rename" => {
             let from = scope.resolve_path(str_arg(h, "from")?)?;
             let to = scope.resolve_path(str_arg(h, "to")?)?;
+            st.read_pool.evict(&from);
+            st.read_pool.evict(&to);
             if fs::symlink_metadata(&to).is_ok() {
                 bail!("Destination already exists: {}", to.display());
             }
@@ -1043,10 +1258,16 @@ async fn serve_session(
         out.client_name,
         b64(&out.client_pub)
     );
-    let crypto::Keys { mut send, mut recv } = out.keys;
+    let crypto::Keys {
+        mut send,
+        mut recv,
+        session_master,
+        sas_code: _,
+    } = out.keys;
     let Pipe { tx, mut rx, guards } = pipe;
     let _guards = guards;
     let mut state = SessionState::default();
+    state.session_master = session_master;
     let client_name = out.client_name.clone();
     while let Some(frame) = rx.recv().await {
         // A revoked key stops being served even mid-session.
@@ -1206,7 +1427,7 @@ async fn relay_lane(shared: Arc<HostShared>, i: usize, url: WsUrl, timing: Relay
             continue;
         };
         if let Some((primary, up)) = shared.other_online(i) {
-            match check_room(&url, &host_id, &token).await {
+            match check_room(&url, &host_id, shared.identity.public_key(), &token).await {
                 Ok((RoomCheck::Online, via_proxy)) => {
                     let first = shared.relay_snapshot().get(i).map(|r| r.state.clone())
                         != Some(RelayState::Shared);
@@ -1359,13 +1580,29 @@ pub(crate) fn interpret_status(url: &str, reply: &ws::HttpReply) -> Result<RoomC
     })
 }
 
-/// `GET {base}/status?hostId=` on one endpoint.
+/// `GET {base}/v2/status?room=` (fallback to legacy `/status?hostId=` on v1 relays).
 async fn check_room(
     url: &WsUrl,
     host_id: &str,
+    host_pub: &[u8; 32],
     token: &str,
 ) -> Result<(RoomCheck, Option<String>), (RelayState, String)> {
-    match ws::http_get(url, &format!("/status?hostId={host_id}"), Some(token)).await {
+    let room = crypto::blind_room_id(host_pub);
+    let hmac_hdr = crypto::relay_hmac_auth(token, &room, "status", now_secs());
+    let v2_reply = ws::http_get_headers(
+        url,
+        &format!("/v2/status?room={room}"),
+        Some(token),
+        &[("X-Owl-Auth", &hmac_hdr)],
+    )
+    .await;
+    let reply = match v2_reply {
+        Ok(r) if matches!(r.status, 400 | 404) => {
+            ws::http_get(url, &format!("/status?hostId={host_id}"), Some(token)).await
+        }
+        other => other,
+    };
+    match reply {
         Ok(reply) if reply.status == 401 => {
             let msg = format!(
                 "{} rejected this PC's relay token (HTTP 401)",
@@ -1398,8 +1635,9 @@ async fn send_bounded<T>(tx: &mpsc::Sender<T>, v: T, limit: Duration) -> Result<
     }
 }
 
-/// One registration on endpoint `i`. Returns whether it got online and why
-/// it ended (`Ok` = the relay closed it).
+/// One registration on endpoint `i`. Prefers blind v2 `/v2/ws?role=host&room=<sha256>`
+/// with time-windowed `X-Owl-Auth` HMAC (zero Ed25519 pubkey/hostId exposure on the relay),
+/// falling back seamlessly to legacy v1 `/ws?role=host&hostId=...` only on v1 relays.
 async fn relay_once(
     shared: &Arc<HostShared>,
     i: usize,
@@ -1407,9 +1645,24 @@ async fn relay_once(
     token: &str,
     timing: RelayTiming,
 ) -> (bool, Result<()>) {
-    let q = shared.identity.relay_register_query(now_secs());
-    let c = match ws::connect_ex(relay, &format!("/ws?{q}"), Some(token)).await {
+    let room = crypto::blind_room_id(shared.identity.public_key());
+    let hmac_hdr = crypto::relay_hmac_auth(token, &room, "host", now_secs());
+    let v2_res = ws::connect_ex_headers(
+        relay,
+        &format!("/v2/ws?role=host&room={room}"),
+        Some(token),
+        &[("X-Owl-Auth", &hmac_hdr)],
+    )
+    .await;
+    let c = match v2_res {
         Ok(c) => c,
+        Err(e) if !e.is_v2_relay && matches!(e.http_status, Some(400 | 403 | 404)) => {
+            let q = shared.identity.relay_register_query(now_secs());
+            match ws::connect_ex(relay, &format!("/ws?{q}"), Some(token)).await {
+                Ok(c) => c,
+                Err(e2) => return (false, Err(e2.into())),
+            }
+        }
         Err(e) => return (false, Err(e.into())),
     };
     let mut recovered = 0;
