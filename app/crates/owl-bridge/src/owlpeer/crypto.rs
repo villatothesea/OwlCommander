@@ -216,6 +216,29 @@ impl Identity {
             b64(&self.sign(msg.as_bytes()))
         )
     }
+
+    /// Blind v2 host slot ownership headers `(X-Owl-Owner-Key, X-Owl-Owner-Ts, X-Owl-Owner-Sig)`.
+    /// Uses a deterministic independent Ed25519 keypair derived from the host's private key via
+    /// RFC 8032 deterministic signing so `owner_pub` is completely unlinkable to `host_pub`/`host_id`
+    /// while remaining stable across restarts and unforgeable without the host's private key.
+    pub fn v2_owner_auth_headers(
+        &self,
+        room_id: &str,
+        ts: u64,
+    ) -> Result<(String, String, String)> {
+        let derived_sig = self.sign(b"owlpeer-v2-blind-room-owner-key-v1");
+        let seed = sha256(&derived_sig);
+        let kp = Ed25519KeyPair::from_seed_unchecked(&seed)
+            .map_err(|_| anyhow!("Failed to derive v2 blind owner keypair"))?;
+        let owner_pub = b64(kp.public_key().as_ref());
+        let ts_str = ts.to_string();
+        let msg = format!(
+            "owl-relay-v2-host:{}:{ts_str}",
+            room_id.to_ascii_lowercase()
+        );
+        let sig = b64(kp.sign(msg.as_bytes()).as_ref());
+        Ok((owner_pub, ts_str, sig))
+    }
 }
 
 // ---------------------------------------------------------------------------

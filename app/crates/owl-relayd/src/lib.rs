@@ -22,7 +22,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::mpsc;
@@ -33,6 +33,8 @@ pub const DEFAULT_MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
 pub const DEFAULT_MAX_CLIENTS_PER_ROOM: usize = 64;
 const AUTH_WINDOW_SECS: u64 = 300;
 const MAX_V1_AUTH_SKEW_SECS: i64 = 300;
+const MAX_V2_OWNER_SKEW_SECS: i64 = 300;
+const V2_OWNER_PIN_TTL: Duration = Duration::from_secs(24 * 3600);
 
 const OP_CONT: u8 = 0x0;
 const OP_TEXT: u8 = 0x1;
@@ -228,11 +230,13 @@ impl Default for RelayConfig {
 enum OutMsg {
     Text(String),
     Binary(Vec<u8>),
+    Pong(Vec<u8>),
     Close(u16, String),
 }
 
 struct HostSlot {
     conn_id: u64,
+    owner_pub: Option<[u8; 32]>,
     tx: mpsc::Sender<OutMsg>,
 }
 
@@ -245,6 +249,8 @@ struct RoomState {
 struct SharedRelay {
     cfg: RelayConfig,
     rooms: Mutex<HashMap<String, RoomState>>,
+    /// Blind v2 host slot ownership pins (`room_key -> (owner_pub, last_seen)`).
+    v2_owners: Mutex<HashMap<String, ([u8; 32], Instant)>>,
     next_conn_id: AtomicU64,
 }
 
@@ -257,17 +263,43 @@ impl SharedRelay {
         }
     }
 
-    fn register_host(&self, room_key: &str, tx: mpsc::Sender<OutMsg>) -> u64 {
-        let conn_id = self.next_conn_id.fetch_add(1, Ordering::Relaxed) + 1;
+    fn register_host(
+        &self,
+        room_key: &str,
+        owner_pub: Option<[u8; 32]>,
+        tx: mpsc::Sender<OutMsg>,
+    ) -> std::result::Result<u64, &'static str> {
         let mut g = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(req_owner) = owner_pub {
+            let now = Instant::now();
+            let mut owners = self.v2_owners.lock().unwrap_or_else(|p| p.into_inner());
+            owners.retain(|_, (_, seen)| now.duration_since(*seen) <= V2_OWNER_PIN_TTL);
+            if let Some(active) = g.get(room_key).and_then(|r| r.host.as_ref())
+                && let Some(active_owner) = active.owner_pub
+                && active_owner != req_owner
+            {
+                return Err("Room host slot is already owned by another key");
+            }
+            if let Some((pinned, _)) = owners.get(room_key)
+                && *pinned != req_owner
+            {
+                return Err("Room host slot is reserved by another owner key");
+            }
+            owners.insert(room_key.to_string(), (req_owner, now));
+        }
+        let conn_id = self.next_conn_id.fetch_add(1, Ordering::Relaxed) + 1;
         let room = g.entry(room_key.to_string()).or_default();
-        if let Some(old) = room.host.replace(HostSlot { conn_id, tx }) {
+        if let Some(old) = room.host.replace(HostSlot {
+            conn_id,
+            owner_pub,
+            tx,
+        }) {
             let _ = old.tx.try_send(OutMsg::Close(
                 1000,
                 "Replaced by newer host connection".into(),
             ));
         }
-        conn_id
+        Ok(conn_id)
     }
 
     fn unregister_host(&self, room_key: &str, conn_id: u64) {
@@ -418,6 +450,7 @@ pub async fn spawn_relay_server(cfg: RelayConfig) -> Result<RelayHandle> {
     let shared = Arc::new(SharedRelay {
         cfg,
         rooms: Mutex::new(HashMap::new()),
+        v2_owners: Mutex::new(HashMap::new()),
         next_conn_id: AtomicU64::new(0),
     });
 
@@ -546,6 +579,7 @@ fn check_admission(
     headers: &HashMap<String, String>,
     room_id: &str,
     role: &str,
+    require_hmac_only: bool,
 ) -> std::result::Result<(), (u16, &'static str)> {
     match &cfg.secret {
         Some(secret) => {
@@ -554,7 +588,8 @@ fn check_admission(
             {
                 return Ok(());
             }
-            if let Some(auth) = headers.get("authorization")
+            if !require_hmac_only
+                && let Some(auth) = headers.get("authorization")
                 && verify_bearer(secret, auth)
             {
                 return Ok(());
@@ -567,6 +602,40 @@ fn check_admission(
             "Relay not configured by its operator (set OWL_RELAY_SECRET)",
         )),
     }
+}
+
+/// Verifies blind Ed25519 host slot ownership proof on `/v2/ws?role=host&room=<room>`:
+/// - `X-Owl-Owner-Key`: base64url 32-byte blind owner Ed25519 public key (unlinkable to `host_pub`/`host_id`)
+/// - `X-Owl-Owner-Ts`: unix seconds (`+-300s` replay window)
+/// - `X-Owl-Owner-Sig`: base64url 64-byte Ed25519 signature over `owl-relay-v2-host:<room>:<ts>`
+pub fn verify_v2_host_owner(
+    headers: &HashMap<String, String>,
+    room: &str,
+    now_unix: u64,
+) -> Option<[u8; 32]> {
+    let key_b64 = headers.get("x-owl-owner-key")?;
+    let ts_str = headers.get("x-owl-owner-ts")?;
+    let sig_b64 = headers.get("x-owl-owner-sig")?;
+    let ts: i64 = ts_str.trim().parse().ok()?;
+    if (now_unix as i64 - ts).abs() > MAX_V2_OWNER_SKEW_SECS {
+        return None;
+    }
+    let pub_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(key_b64.trim().trim_end_matches('='))
+        .ok()?;
+    let sig_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(sig_b64.trim().trim_end_matches('='))
+        .ok()?;
+    if pub_bytes.len() != 32 || sig_bytes.len() != 64 {
+        return None;
+    }
+    let msg = format!("owl-relay-v2-host:{}:{ts}", room.to_ascii_lowercase());
+    UnparsedPublicKey::new(&ED25519, &pub_bytes)
+        .verify(msg.as_bytes(), &sig_bytes)
+        .ok()?;
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&pub_bytes);
+    Some(out)
 }
 
 fn verify_v1_host_auth(params: &HashMap<String, String>, host_id: &str) -> bool {
@@ -627,7 +696,8 @@ where
     let mut lines = head.split("\r\n");
     let req_line = lines.next().unwrap_or_default().to_string();
     if let Some(tap) = &shared.cfg.wire_tap {
-        tap.record_http(&req_line);
+        // Capture full HTTP head (request line + headers) for adversarial wire-capture audits.
+        tap.record_http(&head);
     }
     let target = req_line.split_whitespace().nth(1).unwrap_or("/");
     let (path, query_str) = target.split_once('?').unwrap_or((target, ""));
@@ -659,7 +729,7 @@ where
     }
 
     if path == "/stun" {
-        if let Err((code, msg)) = check_admission(&shared.cfg, &headers, "stun", "stun") {
+        if let Err((code, msg)) = check_admission(&shared.cfg, &headers, "stun", "stun", true) {
             return write_http_response(&mut w, code, "Denied", "text/plain", msg.as_bytes()).await;
         }
         return write_json(
@@ -753,7 +823,7 @@ where
     } else {
         params.get("hostId").map(String::as_str).unwrap_or("")
     };
-    if let Err((code, msg)) = check_admission(&shared.cfg, &headers, raw_room, role) {
+    if let Err((code, msg)) = check_admission(&shared.cfg, &headers, raw_room, role, is_v2) {
         return write_http_response(&mut w, code, "Denied", "text/plain", msg.as_bytes()).await;
     }
 
@@ -804,6 +874,23 @@ where
         return write_http_response(&mut w, 400, "Bad Request", "text/plain", b"Invalid role")
             .await;
     }
+    let v2_owner_pub = if is_v2 && role == "host" {
+        match verify_v2_host_owner(&headers, raw_room, now_secs()) {
+            Some(pk) => Some(pk),
+            None => {
+                return write_http_response(
+                    &mut w,
+                    403,
+                    "Forbidden",
+                    "text/plain",
+                    b"Missing or invalid v2 blind host ownership proof",
+                )
+                .await;
+            }
+        }
+    } else {
+        None
+    };
     if !is_v2 && role == "host" && !verify_v1_host_auth(&params, raw_room) {
         return write_http_response(
             &mut w,
@@ -820,7 +907,19 @@ where
     let mut client_sid: Option<[u8; 8]> = None;
 
     if role == "host" {
-        host_conn_id = Some(shared.register_host(&room_key, out_tx.clone()));
+        match shared.register_host(&room_key, v2_owner_pub, out_tx.clone()) {
+            Ok(cid) => host_conn_id = Some(cid),
+            Err(reason) => {
+                return write_http_response(
+                    &mut w,
+                    403,
+                    "Forbidden",
+                    "text/plain",
+                    reason.as_bytes(),
+                )
+                .await;
+            }
+        }
     } else {
         host_conn_id = None;
         match shared.attach_client(&room_key, out_tx.clone()) {
@@ -856,6 +955,7 @@ where
             let (op, payload, close) = match msg {
                 OutMsg::Text(s) => (OP_TEXT, s.into_bytes(), false),
                 OutMsg::Binary(b) => (OP_BINARY, b, false),
+                OutMsg::Pong(b) => (OP_PONG, b, false),
                 OutMsg::Close(code, reason) => {
                     let mut buf = code.to_be_bytes().to_vec();
                     buf.extend_from_slice(reason.as_bytes());
@@ -880,7 +980,10 @@ where
     while let Ok((fin, op, payload)) = read_ws_frame(&mut r, max_frame).await {
         let (msg_op, data) = match op {
             OP_PING => {
-                let _ = out_tx.send(OutMsg::Binary(payload)).await;
+                if payload.len() > 125 {
+                    break;
+                }
+                let _ = out_tx.send(OutMsg::Pong(payload)).await;
                 continue;
             }
             OP_PONG => continue,
@@ -1099,6 +1202,250 @@ mod tests {
             let (n, _) = cli.recv_from(&mut buf).await.unwrap();
             let reply = std::str::from_utf8(&buf[..n]).unwrap();
             assert_eq!(reply, format!("OWL_STUN_RES:abc123:127.0.0.1:{cli_port}"));
+            handle.shutdown();
+        });
+    }
+
+    fn encode_masked_client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let mask = [0x37u8, 0xFA, 0x21, 0x3D];
+        let mut out = Vec::with_capacity(payload.len() + 14);
+        out.push(0x80 | opcode);
+        let len = payload.len();
+        if len < 126 {
+            out.push(0x80 | (len as u8));
+        } else if len <= 0xFFFF {
+            out.push(0x80 | 126);
+            out.extend_from_slice(&(len as u16).to_be_bytes());
+        } else {
+            out.push(0x80 | 127);
+            out.extend_from_slice(&(len as u64).to_be_bytes());
+        }
+        out.extend_from_slice(&mask);
+        for (i, &b) in payload.iter().enumerate() {
+            out.push(b ^ mask[i % 4]);
+        }
+        out
+    }
+
+    fn sign_v2_owner(seed: [u8; 32], room: &str, ts: u64) -> (String, String, String) {
+        use ring::signature::{Ed25519KeyPair, KeyPair as _};
+        let kp = Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
+        let pub_b64 =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(kp.public_key().as_ref());
+        let ts_s = ts.to_string();
+        let msg = format!("owl-relay-v2-host:{}:{ts_s}", room.to_ascii_lowercase());
+        let sig_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(kp.sign(msg.as_bytes()).as_ref());
+        (pub_b64, ts_s, sig_b64)
+    }
+
+    #[test]
+    fn ws_ping_replies_with_op_pong_not_binary_and_preserves_session() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let secret = "ping-pong-secret";
+            let handle = spawn_relay_server(RelayConfig {
+                listen: "127.0.0.1:0".into(),
+                secret: Some(secret.into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let room = blind_room_id(&[9u8; 32]);
+            let now = now_secs();
+            let slot = now / AUTH_WINDOW_SECS;
+            let host_auth = compute_hmac_admission(secret, slot, &room, "host");
+            let (okey, ots, osig) = sign_v2_owner([7u8; 32], &room, now);
+
+            let mut host_sock = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+            let req = format!(
+                "GET /v2/ws?role=host&room={room} HTTP/1.1\r\n\
+                 Host: 127.0.0.1\r\n\
+                 Upgrade: websocket\r\n\
+                 Connection: Upgrade\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\
+                 X-Owl-Auth: {host_auth}\r\n\
+                 X-Owl-Owner-Key: {okey}\r\n\
+                 X-Owl-Owner-Ts: {ots}\r\n\
+                 X-Owl-Owner-Sig: {osig}\r\n\r\n"
+            );
+            host_sock.write_all(req.as_bytes()).await.unwrap();
+            let head = read_http_head(&mut host_sock).await.unwrap();
+            assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+
+            // Send RFC 6455 OP_PING and verify server replies strictly with OP_PONG (0xA), never OP_BINARY!
+            host_sock
+                .write_all(&encode_masked_client_frame(OP_PING, b"hb-42"))
+                .await
+                .unwrap();
+            let (fin, op, payload) = read_ws_frame(&mut host_sock, 4096).await.unwrap();
+            assert!(fin);
+            assert_eq!(
+                op, OP_PONG,
+                "OP_PING must receive OP_PONG (0xA), got {op:#x}"
+            );
+            assert_eq!(payload, b"hb-42");
+
+            // Verify a client can still connect and exchange binary E2EE payload right after OP_PING!
+            let cli_auth = compute_hmac_admission(secret, slot, &room, "client");
+            let mut cli_sock = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+            let creq = format!(
+                "GET /v2/ws?role=client&room={room} HTTP/1.1\r\n\
+                 Host: 127.0.0.1\r\n\
+                 Upgrade: websocket\r\n\
+                 Connection: Upgrade\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\
+                 X-Owl-Auth: {cli_auth}\r\n\r\n"
+            );
+            cli_sock.write_all(creq.as_bytes()).await.unwrap();
+            let chead = read_http_head(&mut cli_sock).await.unwrap();
+            assert!(chead.starts_with("HTTP/1.1 101"), "{chead}");
+
+            // Host receives client_open text control frame
+            let (_, open_op, _) = read_ws_frame(&mut host_sock, 4096).await.unwrap();
+            assert_eq!(open_op, OP_TEXT);
+
+            // Client sends OP_PING -> receives OP_PONG, then sends binary E2EE ciphertext -> host receives it
+            cli_sock
+                .write_all(&encode_masked_client_frame(OP_PING, b"cli-hb"))
+                .await
+                .unwrap();
+            let (_, cop, cpl) = read_ws_frame(&mut cli_sock, 4096).await.unwrap();
+            assert_eq!(cop, OP_PONG);
+            assert_eq!(cpl, b"cli-hb");
+
+            cli_sock
+                .write_all(&encode_masked_client_frame(OP_BINARY, b"ciphertext-blob"))
+                .await
+                .unwrap();
+            let (_, hop, hpl) = read_ws_frame(&mut host_sock, 4096).await.unwrap();
+            assert_eq!(hop, OP_BINARY);
+            assert_eq!(&hpl[8..], b"ciphertext-blob");
+
+            handle.shutdown();
+        });
+    }
+
+    #[test]
+    fn v2_host_slot_ownership_blocks_hijack_and_rejects_bearer_only() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let secret = "owner-secret-123";
+            let handle = spawn_relay_server(RelayConfig {
+                listen: "127.0.0.1:0".into(),
+                secret: Some(secret.into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let room = blind_room_id(&[55u8; 32]);
+            let now = now_secs();
+            let slot = now / AUTH_WINDOW_SECS;
+            let host_auth = compute_hmac_admission(secret, slot, &room, "host");
+            let (owner_a_key, owner_a_ts, owner_a_sig) = sign_v2_owner([1u8; 32], &room, now);
+            let (owner_b_key, owner_b_ts, owner_b_sig) = sign_v2_owner([2u8; 32], &room, now);
+
+            // 1. Plaintext `Authorization: Bearer` WITHOUT `X-Owl-Auth` MUST be rejected (401) on `/v2/ws`!
+            let mut s_bearer = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+            let req_bearer = format!(
+                "GET /v2/ws?role=host&room={room} HTTP/1.1\r\n\
+                 Host: 127.0.0.1\r\n\
+                 Upgrade: websocket\r\n\
+                 Connection: Upgrade\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\
+                 Authorization: Bearer {secret}\r\n\
+                 X-Owl-Owner-Key: {owner_a_key}\r\n\
+                 X-Owl-Owner-Ts: {owner_a_ts}\r\n\
+                 X-Owl-Owner-Sig: {owner_a_sig}\r\n\r\n"
+            );
+            s_bearer.write_all(req_bearer.as_bytes()).await.unwrap();
+            let head_bearer = read_http_head(&mut s_bearer).await.unwrap();
+            assert!(
+                head_bearer.starts_with("HTTP/1.1 401"),
+                "v2 must reject plaintext Bearer without HMAC: {head_bearer}"
+            );
+
+            // 2. Missing blind ownership headers on `/v2/ws?role=host` MUST be rejected (403)!
+            let mut s_no_owner = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+            let req_no_owner = format!(
+                "GET /v2/ws?role=host&room={room} HTTP/1.1\r\n\
+                 Host: 127.0.0.1\r\n\
+                 Upgrade: websocket\r\n\
+                 Connection: Upgrade\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\
+                 X-Owl-Auth: {host_auth}\r\n\r\n"
+            );
+            s_no_owner.write_all(req_no_owner.as_bytes()).await.unwrap();
+            let head_no_owner = read_http_head(&mut s_no_owner).await.unwrap();
+            assert!(
+                head_no_owner.starts_with("HTTP/1.1 403"),
+                "v2 host without blind ownership proof must be 403: {head_no_owner}"
+            );
+
+            // 3. Legitimate Host A registers with valid blind owner_a proof -> 101 Switching Protocols.
+            let mut host_a = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+            let req_a = format!(
+                "GET /v2/ws?role=host&room={room} HTTP/1.1\r\n\
+                 Host: 127.0.0.1\r\n\
+                 Upgrade: websocket\r\n\
+                 Connection: Upgrade\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\
+                 X-Owl-Auth: {host_auth}\r\n\
+                 X-Owl-Owner-Key: {owner_a_key}\r\n\
+                 X-Owl-Owner-Ts: {owner_a_ts}\r\n\
+                 X-Owl-Owner-Sig: {owner_a_sig}\r\n\r\n"
+            );
+            host_a.write_all(req_a.as_bytes()).await.unwrap();
+            let head_a = read_http_head(&mut host_a).await.unwrap();
+            assert!(head_a.starts_with("HTTP/1.1 101"), "{head_a}");
+
+            // 4. Attacker B with valid relay HMAC + DIFFERENT owner_b key tries to hijack Host A -> 403!
+            let mut attacker_b = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+            let req_b = format!(
+                "GET /v2/ws?role=host&room={room} HTTP/1.1\r\n\
+                 Host: 127.0.0.1\r\n\
+                 Upgrade: websocket\r\n\
+                 Connection: Upgrade\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 Sec-WebSocket-Version: 13\r\n\
+                 X-Owl-Auth: {host_auth}\r\n\
+                 X-Owl-Owner-Key: {owner_b_key}\r\n\
+                 X-Owl-Owner-Ts: {owner_b_ts}\r\n\
+                 X-Owl-Owner-Sig: {owner_b_sig}\r\n\r\n"
+            );
+            attacker_b.write_all(req_b.as_bytes()).await.unwrap();
+            let head_b = read_http_head(&mut attacker_b).await.unwrap();
+            assert!(
+                head_b.starts_with("HTTP/1.1 403"),
+                "attacker with different blind owner key must be rejected with 403: {head_b}"
+            );
+
+            // Host A is still alive (responds to OP_PING)!
+            host_a
+                .write_all(&encode_masked_client_frame(OP_PING, b"still-alive"))
+                .await
+                .unwrap();
+            let (_, op, pl) = read_ws_frame(&mut host_a, 4096).await.unwrap();
+            assert_eq!(op, OP_PONG);
+            assert_eq!(pl, b"still-alive");
+
+            // 5. Legitimate Host A reconnects with same owner_a key -> 101 allowed!
+            let mut host_a2 = tokio::net::TcpStream::connect(handle.addr).await.unwrap();
+            host_a2.write_all(req_a.as_bytes()).await.unwrap();
+            let head_a2 = read_http_head(&mut host_a2).await.unwrap();
+            assert!(head_a2.starts_with("HTTP/1.1 101"), "{head_a2}");
+
             handle.shutdown();
         });
     }

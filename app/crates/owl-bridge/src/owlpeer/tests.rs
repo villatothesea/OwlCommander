@@ -723,7 +723,8 @@ fn relay_tokens_gate_registration_and_never_leave_the_pc() {
     );
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(lock(&room).requests, 0);
-    // A wrong token is refused once (401), then nothing until it changes.
+    // A wrong token is refused once per protocol tier (v2 HMAC probe without Bearer, then v1
+    // fallback on a legacy v1 relay), then zero retries until the local token changes.
     node.set_relay_token(&url, Some("wrong-token")).unwrap();
     let st = wait_status(&node, "token rejected", |st| {
         st["relays"][0]["error"]
@@ -731,8 +732,13 @@ fn relay_tokens_gate_registration_and_never_leave_the_pc() {
             .is_some_and(|e| e.contains("rejected this PC's token"))
     });
     assert_eq!(st["relayState"], "tokenRequired", "{st}");
+    let rejects_after_fail = lock(&room).auth_rejects;
+    assert!(
+        (1..=2).contains(&rejects_after_fail),
+        "{rejects_after_fail}"
+    );
     std::thread::sleep(Duration::from_millis(800));
-    assert_eq!(lock(&room).auth_rejects, 1);
+    assert_eq!(lock(&room).auth_rejects, rejects_after_fail);
     // The right token: online without restarting the host.
     node.set_relay_token(&url, Some(TEST_RELAY_TOKEN)).unwrap();
     let st = wait_status(&node, "online", |st| st["relayState"] == "online");
@@ -2195,7 +2201,7 @@ fn owlpeer_v2_zero_knowledge_wire_capture_over_owl_relayd() {
         "encrypted binary traffic must have traversed owl-relayd"
     );
 
-    // Zero plaintext metadata, keys, pairing secrets, filenames, or file content anywhere on wire!
+    // Zero plaintext metadata, keys, pairing secrets, relay Bearer/secret, filenames, or file content anywhere on wire!
     let forbidden: Vec<(&str, Vec<u8>)> = vec![
         ("host_id", offer.host_id.as_bytes().to_vec()),
         (
@@ -2208,6 +2214,9 @@ fn owlpeer_v2_zero_knowledge_wire_capture_over_owl_relayd() {
         ),
         ("pair_token", pair_token.into_bytes()),
         ("pair_code", pair_code.into_bytes()),
+        ("authorization_header", b"Authorization:".to_vec()),
+        ("bearer_token_prefix", b"Bearer ".to_vec()),
+        ("relay_secret_plaintext", secret.as_bytes().to_vec()),
         ("cjk_dir", "保密目录".as_bytes().to_vec()),
         ("cjk_filename", "机密报表_2026.xlsx".as_bytes().to_vec()),
         ("cjk_stem", "机密报表".as_bytes().to_vec()),
@@ -2507,8 +2516,8 @@ fn owlpeer_v2_handle_pooling_one_open_per_file_and_throughput() {
     fs::write(host_share.join("perf16m.bin"), &data).unwrap();
     let dl_dir = temp_dir("v2-perf-dl");
 
-    // 1. Direct TCP download: measure open handle count (must be exactly 1!) and throughput
-    let opens_before = v2_transfer::pool_file_open_count();
+    // 1. Direct TCP download: measure THIS host's isolated open handle count (must be exactly 1!)
+    let opens_before = host_node.host_file_opens();
     let t_dir = Instant::now();
     cli_node
         .download(
@@ -2520,11 +2529,11 @@ fn owlpeer_v2_handle_pooling_one_open_per_file_and_throughput() {
         )
         .unwrap();
     let direct_ms = t_dir.elapsed().as_secs_f64() * 1000.0;
-    let opens_after = v2_transfer::pool_file_open_count();
+    let opens_after = host_node.host_file_opens();
     assert_eq!(
         opens_after - opens_before,
         1,
-        "16-chunk download must open host file handle exactly ONCE"
+        "16-chunk download must open host file handle exactly ONCE on this host"
     );
 
     // 2. Forced self-hosted owl-relayd E2EE download
@@ -2553,5 +2562,176 @@ fn owlpeer_v2_handle_pooling_one_open_per_file_and_throughput() {
         "OwlPeer v2 16MiB E2EE ({profile}) | Direct: {:.1} MB/s ({:.1} ms, 1 file open) | owl-relayd: {:.1} MB/s ({:.1} ms)",
         direct_mbps, direct_ms, relay_mbps, relay_ms
     );
+    host_node.host_stop();
+}
+
+#[test]
+fn owlpeer_v2_refuses_client_nonce_reuse_and_oom_manifest_bounds() {
+    // 1. Hard OOM bounds validation on `chunk_size`, `total_chunks`, `file_size`, and persisted bitmap.
+    let base = v2_transfer::EncryptedManifest {
+        file_name: "evil.bin".into(),
+        rel_path: "/evil.bin".into(),
+        file_size: 4096,
+        chunk_size: 4096,
+        total_chunks: 1,
+        mtime: 0,
+        permissions: 0o644,
+        expected_sha256: "00".repeat(32),
+        cipher: v2_transfer::TransferCipher::Aes256Gcm,
+    };
+    assert!(base.validate().is_ok());
+
+    for bad in [
+        v2_transfer::EncryptedManifest {
+            chunk_size: 0,
+            ..base.clone()
+        },
+        v2_transfer::EncryptedManifest {
+            chunk_size: v2_transfer::MIN_CHUNK_V2 - 1,
+            ..base.clone()
+        },
+        v2_transfer::EncryptedManifest {
+            chunk_size: v2_transfer::MAX_CHUNK_V2 + 1,
+            ..base.clone()
+        },
+        v2_transfer::EncryptedManifest {
+            file_size: u64::MAX,
+            total_chunks: u64::MAX,
+            ..base.clone()
+        },
+        v2_transfer::EncryptedManifest {
+            file_size: (v2_transfer::MAX_TOTAL_CHUNKS_V2 + 1) * 4096,
+            total_chunks: v2_transfer::MAX_TOTAL_CHUNKS_V2 + 1,
+            ..base.clone()
+        },
+        v2_transfer::EncryptedManifest {
+            total_chunks: 999, // inconsistent with file_size / chunk_size
+            ..base.clone()
+        },
+    ] {
+        assert!(
+            bad.validate().is_err(),
+            "must reject invalid manifest {bad:?}"
+        );
+        assert!(
+            v2_transfer::ResumeBitmap::try_new(
+                "00".repeat(16),
+                "nonce".into(),
+                "evil.bin".into(),
+                &bad,
+                100
+            )
+            .is_err(),
+            "ResumeBitmap::try_new must refuse OOM / invalid manifest without allocating"
+        );
+        // Even if sealed under a valid AEAD key, `open_manifest` MUST reject it!
+        let aead = v2_transfer::FileAead::derive(
+            &[0x11u8; 32],
+            &[0x22u8; 16],
+            [0x33u8; 16],
+            v2_transfer::TransferCipher::Aes256Gcm,
+            true,
+        )
+        .unwrap();
+        let sealed = aead.seal_manifest(1, &bad).unwrap();
+        assert!(
+            aead.open_manifest(&sealed).is_err(),
+            "open_manifest must enforce bounds validation"
+        );
+    }
+
+    // 2. Live host `v2_get_begin` / `v2_get_chunk`: host-authoritative nonce & single-use chunk enforcement.
+    let share = temp_dir("v2-nonce-share");
+    let data = vec![0x42u8; 12_000];
+    fs::write(share.join("secret.bin"), &data).unwrap();
+    let host_node = PeerNode::open(&temp_dir("v2-nonce-host")).unwrap();
+    let cli_node = PeerNode::open(&temp_dir("v2-nonce-cli")).unwrap();
+    host_node
+        .host_start(HostConfig {
+            port: 0,
+            relays: vec![],
+            share_root: Some(share.clone()),
+            advertise: Some(vec!["127.0.0.1:0".into()]),
+            loopback_only: true,
+        })
+        .unwrap();
+    let offer = host_node.host_offer(None).unwrap();
+    cli_node.pair(&offer.to_uri()).unwrap();
+    let sess = cli_node.session(&offer.host_id).unwrap();
+
+    let tid_hex = host::hex(&[0xABu8; 16]);
+    let client_forged_nonce = b64(&[0xEEu8; 16]);
+    let (begin_resp, _) = cli_node
+        .rt
+        .block_on(sess.call(
+            json!({
+                "op": "v2_get_begin",
+                "path": "/secret.bin",
+                "transferId": tid_hex,
+                "nonce": client_forged_nonce, // host MUST ignore this and generate its own!
+                "cipher": "aes-256-gcm",
+                "streamId": 1,
+                "chunkSize": 4096,
+            }),
+            &[],
+        ))
+        .unwrap();
+    let host_nonce = begin_resp["nonce"].as_str().expect("host-generated nonce");
+    assert_ne!(
+        host_nonce, client_forged_nonce,
+        "host must generate its own authoritative nonce and never echo client-supplied nonce"
+    );
+
+    // Passing a client nonce to `v2_get_chunk` MUST be refused!
+    let err_nonce = cli_node.rt.block_on(sess.call(
+        json!({
+            "op": "v2_get_chunk",
+            "transferId": tid_hex,
+            "nonce": client_forged_nonce,
+            "chunkIdx": 0,
+        }),
+        &[],
+    ));
+    assert!(
+        err_nonce.is_err(),
+        "v2_get_chunk must reject client-supplied nonce"
+    );
+
+    // First request for chunk 0 succeeds; re-requesting chunk 0 MUST be refused (zero AEAD nonce reuse)!
+    cli_node
+        .rt
+        .block_on(sess.call(
+            json!({
+                "op": "v2_get_chunk",
+                "transferId": tid_hex,
+                "chunkIdx": 0,
+            }),
+            &[],
+        ))
+        .unwrap();
+    let err_dup = cli_node.rt.block_on(sess.call(
+        json!({
+            "op": "v2_get_chunk",
+            "transferId": tid_hex,
+            "chunkIdx": 0,
+        }),
+        &[],
+    ));
+    assert!(
+        err_dup.is_err(),
+        "v2_get_chunk must refuse encrypting the same chunk index twice under one key"
+    );
+
+    // Out-of-range chunk index MUST be refused!
+    let err_oob = cli_node.rt.block_on(sess.call(
+        json!({
+            "op": "v2_get_chunk",
+            "transferId": tid_hex,
+            "chunkIdx": 999,
+        }),
+        &[],
+    ));
+    assert!(err_oob.is_err());
+
     host_node.host_stop();
 }

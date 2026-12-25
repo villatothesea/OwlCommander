@@ -318,7 +318,8 @@ pub async fn discover_stun_endpoint(relay: &str, token: Option<&str>) -> Option<
         .as_deref()
         .map(|h| vec![("X-Owl-Auth", h)])
         .unwrap_or_default();
-    let reply = ws::http_get_headers(&url, "/stun", token, &extra)
+    // v2 HMAC contract: never send plaintext `Authorization: Bearer` on v2 endpoints.
+    let reply = ws::http_get_headers(&url, "/stun", None, &extra)
         .await
         .ok()?;
     if reply.status != 200 {
@@ -346,11 +347,11 @@ async fn dial_relay(
     let room = crypto::blind_room_id(&dial.host_pub);
     let hmac_hdr = crypto::relay_hmac_auth(&token, &room, "client", super::now_secs());
     let v2_path = format!("/v2/ws?role=client&room={room}");
-    let v2_res =
-        ws::connect_ex_headers(&url, &v2_path, Some(&token), &[("X-Owl-Auth", &hmac_hdr)]).await;
+    // Strict v2 HMAC admission: never send plaintext `Authorization: Bearer` on `/v2/ws`.
+    let v2_res = ws::connect_ex_headers(&url, &v2_path, None, &[("X-Owl-Auth", &hmac_hdr)]).await;
     let res = match v2_res {
         Ok(c) => Ok(c),
-        Err(e) if !e.is_v2_relay && matches!(e.http_status, Some(400 | 404)) => {
+        Err(e) if !e.is_v2_relay && matches!(e.http_status, Some(400 | 401 | 404)) => {
             let v1_path = format!("/ws?role=client&hostId={}", dial.host_id);
             ws::connect_ex(&url, &v1_path, Some(&token)).await
         }

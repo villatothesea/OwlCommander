@@ -1996,30 +1996,72 @@ fn path_drive_letter(path: &str) -> Option<char> {
     (l.is_ascii_alphabetic() && c.next() == Some(':')).then(|| l.to_ascii_uppercase())
 }
 
+pub(crate) fn is_skip_content_dir(name_low: &str, scope_in_windows: bool) -> bool {
+    SKIP_DIRS.contains(&name_low) || (!scope_in_windows && name_low == "windows")
+}
+
 /// Index-backed content-search candidates (decision 0061 addendum).
 pub struct ContentCandidates {
-    vols: Vec<Arc<RwLock<VolumeIndex>>>,
-    ids: Vec<(u32, u32)>,
+    source: ContentCandidatesSource,
     pub mode: String,
+}
+
+enum ContentCandidatesSource {
+    V1 {
+        vols: Vec<Arc<RwLock<VolumeIndex>>>,
+        ids: Vec<(u32, u32)>,
+    },
+    V3 {
+        vols: Vec<Arc<crate::owl_index_v3::MappedVolumeV3>>,
+        ids: Vec<(u32, u32)>,
+        extra_paths: Vec<PathBuf>,
+    },
 }
 
 impl CandidateSource for ContentCandidates {
     fn len(&self) -> usize {
-        self.ids.len()
+        match &self.source {
+            ContentCandidatesSource::V1 { ids, .. } => ids.len(),
+            ContentCandidatesSource::V3 {
+                ids, extra_paths, ..
+            } => ids.len() + extra_paths.len(),
+        }
     }
 
     fn fill(&self, start: usize, end: usize, out: &mut Vec<PathBuf>) {
-        let mut cur: Option<(u32, std::sync::RwLockReadGuard<'_, VolumeIndex>)> = None;
-        for &(v, i) in &self.ids[start..end.min(self.ids.len())] {
-            if cur.as_ref().map(|c| c.0) != Some(v) {
-                drop(cur.take());
-                cur = self.vols[v as usize].read().ok().map(|g| (v, g));
+        match &self.source {
+            ContentCandidatesSource::V1 { vols, ids } => {
+                let mut cur: Option<(u32, std::sync::RwLockReadGuard<'_, VolumeIndex>)> = None;
+                for &(v, i) in &ids[start..end.min(ids.len())] {
+                    if cur.as_ref().map(|c| c.0) != Some(v) {
+                        drop(cur.take());
+                        cur = vols[v as usize].read().ok().map(|g| (v, g));
+                    }
+                    if let Some((_, g)) = &cur
+                        && (i as usize) < g.recs.len()
+                        && g.recs[i as usize].flags & FLAG_DELETED == 0
+                    {
+                        out.push(PathBuf::from(g.path_of(i)));
+                    }
+                }
             }
-            if let Some((_, g)) = &cur
-                && (i as usize) < g.recs.len()
-                && g.recs[i as usize].flags & FLAG_DELETED == 0
-            {
-                out.push(PathBuf::from(g.path_of(i)));
+            ContentCandidatesSource::V3 {
+                vols,
+                ids,
+                extra_paths,
+            } => {
+                let total = ids.len() + extra_paths.len();
+                let end = end.min(total);
+                for idx in start..end {
+                    if idx < ids.len() {
+                        let (v, doc) = ids[idx];
+                        if let Some(mv) = vols.get(v as usize) {
+                            out.push(PathBuf::from(mv.path_of(doc)));
+                        }
+                    } else if let Some(p) = extra_paths.get(idx - ids.len()) {
+                        out.push(p.clone());
+                    }
+                }
             }
         }
     }
@@ -2304,12 +2346,14 @@ impl SearchIndexService {
             return false;
         }
         let mut targets: Vec<String> = Vec::new();
+        let snap = self.v3_snapshot.load();
         {
             let mut tried = self.warm_tried.lock().unwrap_or_else(|p| p.into_inner());
             for raw in roots {
                 let norm = local_path_string(&normalize_local_path(raw));
                 if norm.starts_with("\\\\")
                     || !Path::new(&norm).is_dir()
+                    || Self::resolve_v3(&snap, &norm).is_some()
                     || self.resolve(&norm).is_some()
                 {
                     continue;
@@ -2375,6 +2419,8 @@ impl SearchIndexService {
     }
 
     /// Content-search candidates from the index when every root is covered.
+    /// Uses live in-memory v1 volumes when present, otherwise enumerates directly
+    /// from the zero-heap `OwlIndex v3` mmap snapshot.
     pub fn content_candidates(
         self: &Arc<Self>,
         opts: &SearchOptions,
@@ -2384,35 +2430,88 @@ impl SearchIndexService {
             return None;
         }
         self.ensure_loaded();
-        let mut targets = Vec::new();
+        let filter = ContentFilter::from_options(opts);
+
+        // If every root is covered by an in-memory v1 volume (e.g. small fast-scan),
+        // use it directly; otherwise answer straight from v3 mmap with zero v1 heap load.
+        let mut v1_targets = Vec::new();
+        let mut all_v1 = true;
         for raw in &opts.roots {
             let norm = local_path_string(&normalize_local_path(raw));
-            targets.push(self.resolve(&norm)?);
+            if let Some(hit) = self.resolve(&norm) {
+                v1_targets.push(hit);
+            } else {
+                all_v1 = false;
+                break;
+            }
         }
-        self.tick();
-        let filter = ContentFilter::from_options(opts);
-        let mut vols: Vec<Arc<RwLock<VolumeIndex>>> = Vec::new();
+        if all_v1 && !v1_targets.is_empty() {
+            self.tick();
+            let mut vols: Vec<Arc<RwLock<VolumeIndex>>> = Vec::new();
+            let mut ids: Vec<(u32, u32)> = Vec::new();
+            let mut modes: Vec<&'static str> = Vec::new();
+            for (vol, scope) in v1_targets {
+                let vi = match vols.iter().position(|v| Arc::ptr_eq(v, &vol)) {
+                    Some(i) => i,
+                    None => {
+                        vols.push(Arc::clone(&vol));
+                        vols.len() - 1
+                    }
+                } as u32;
+                let g = vol.read().ok()?;
+                if !modes.contains(&g.mode.as_str()) {
+                    modes.push(g.mode.as_str());
+                }
+                let scope_low = g.path_of(scope).to_lowercase();
+                let in_windows = scope_low.contains("\\windows") || scope_low.ends_with(":windows");
+                ids.extend(
+                    g.content_ids(scope, in_windows, &filter, cancel)
+                        .into_iter()
+                        .map(|i| (vi, i)),
+                );
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            let mode = if modes.len() == 1 {
+                modes[0].to_string()
+            } else {
+                "mixed".to_string()
+            };
+            return Some(ContentCandidates {
+                source: ContentCandidatesSource::V1 { vols, ids },
+                mode,
+            });
+        }
+
+        let snap = self.v3_snapshot.load();
+        if snap.is_empty() {
+            return None;
+        }
+        let mut v3_targets = Vec::with_capacity(opts.roots.len());
+        for raw in &opts.roots {
+            let norm = local_path_string(&normalize_local_path(raw));
+            v3_targets.push(Self::resolve_v3(&snap, &norm)?);
+        }
+        let mut vols: Vec<Arc<crate::owl_index_v3::MappedVolumeV3>> = Vec::new();
         let mut ids: Vec<(u32, u32)> = Vec::new();
+        let mut extra_paths: Vec<PathBuf> = Vec::new();
         let mut modes: Vec<&'static str> = Vec::new();
-        for (vol, scope) in targets {
-            let vi = match vols.iter().position(|v| Arc::ptr_eq(v, &vol)) {
+        for (mv, scope) in v3_targets {
+            let vi = match vols.iter().position(|v| Arc::ptr_eq(v, &mv)) {
                 Some(i) => i,
                 None => {
-                    vols.push(Arc::clone(&vol));
+                    vols.push(Arc::clone(&mv));
                     vols.len() - 1
                 }
             } as u32;
-            let g = vol.read().ok()?;
-            if !modes.contains(&g.mode.as_str()) {
-                modes.push(g.mode.as_str());
+            if !modes.contains(&mv.mode.as_str()) {
+                modes.push(mv.mode.as_str());
             }
-            let scope_low = g.path_of(scope).to_lowercase();
+            let scope_low = mv.path_of(scope).to_lowercase();
             let in_windows = scope_low.contains("\\windows") || scope_low.ends_with(":windows");
-            ids.extend(
-                g.content_ids(scope, in_windows, &filter, cancel)
-                    .into_iter()
-                    .map(|i| (vi, i)),
-            );
+            let (vol_ids, delta_paths) = mv.content_ids(scope, in_windows, &filter, cancel);
+            ids.extend(vol_ids.into_iter().map(|i| (vi, i)));
+            extra_paths.extend(delta_paths);
         }
         ids.sort_unstable();
         ids.dedup();
@@ -2421,11 +2520,28 @@ impl SearchIndexService {
         } else {
             "mixed".to_string()
         };
-        Some(ContentCandidates { vols, ids, mode })
+        Some(ContentCandidates {
+            source: ContentCandidatesSource::V3 {
+                vols,
+                ids,
+                extra_paths,
+            },
+            mode,
+        })
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    #[cfg(test)]
+    pub(crate) fn loaded_v1_count(&self) -> usize {
+        self.volumes.read().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn v3_volumes(&self) -> Vec<Arc<crate::owl_index_v3::MappedVolumeV3>> {
+        (**self.v3_snapshot.load()).clone()
     }
 
     /// Lock-free check: every requested root is already mapped in the hot v3 snapshot
@@ -2442,29 +2558,6 @@ impl SearchIndexService {
             let norm = trim_root(r);
             Self::resolve_v3(&snap, norm).is_some()
         })
-    }
-
-    fn rebuild_v3_snapshot_from_volumes(&self) {
-        let vols = self
-            .volumes
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        let mut next = Vec::with_capacity(vols.len());
-        for v in vols {
-            if let Ok(g) = v.read() {
-                let v3_path = self
-                    .dir
-                    .join(crate::owl_index_v3::v3_index_file_name(&g.root));
-                let mv = crate::owl_index_v3::MappedVolumeV3::save_from_volume(&g, &v3_path)
-                    .or_else(|_| crate::owl_index_v3::MappedVolumeV3::from_volume(&g));
-                if let Ok(mv) = mv {
-                    next.push(Arc::new(mv));
-                }
-            }
-        }
-        next.sort_by_key(|v| v.root.to_lowercase());
-        self.v3_snapshot.store(Arc::new(next));
     }
 
     fn resolve_v3(
@@ -2488,6 +2581,10 @@ impl SearchIndexService {
     }
 
     /// Load persisted indexes once (first `search.*` request).
+    ///
+    /// Mounts the newest versioned `.v3.bin` mmap per root (cleaning up any stale generations
+    /// or crash-orphaned `.tmp` files) and skips legacy v1 `.bin` files whenever v3 already
+    /// covers that volume — avoiding eager multi-hundred-MB v1 heap deserialization on startup.
     fn ensure_loaded(&self) {
         let mut loaded = self.loaded.lock().unwrap_or_else(|p| p.into_inner());
         if *loaded {
@@ -2497,59 +2594,111 @@ impl SearchIndexService {
         let Ok(rd) = fs::read_dir(&self.dir) else {
             return;
         };
-        let mut v3_vols: Vec<Arc<crate::owl_index_v3::MappedVolumeV3>> = Vec::new();
-        let mut v3_roots: HashSet<String> = HashSet::new();
-        let mut v1_paths: Vec<PathBuf> = Vec::new();
+
+        let mut v3_by_prefix: HashMap<String, Vec<(String, PathBuf)>> = HashMap::new();
+        let mut v1_paths: Vec<(String, PathBuf)> = Vec::new();
 
         for ent in rd.flatten() {
             let p = ent.path();
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.ends_with(".v3.tmp") || name.ends_with(".v3.bin.tmp") {
+                let _ = fs::remove_file(&p);
+                continue;
+            }
             if name.ends_with(".v3.bin") {
-                if let Ok(mv) = crate::owl_index_v3::MappedVolumeV3::open_mmap(&p) {
-                    v3_roots.insert(mv.root.to_lowercase());
-                    v3_vols.push(Arc::new(mv));
-                }
+                let prefix = name
+                    .split('.')
+                    .next()
+                    .map(|s| format!("{s}."))
+                    .unwrap_or_else(|| name.to_string());
+                v3_by_prefix
+                    .entry(prefix)
+                    .or_default()
+                    .push((name.to_string(), p));
             } else if p.extension().is_some_and(|e| e == "bin") {
-                v1_paths.push(p);
+                v1_paths.push((name.to_string(), p));
             }
         }
 
-        let mut vols = Vec::new();
-        for p in v1_paths {
+        let mut v3_vols: Vec<Arc<crate::owl_index_v3::MappedVolumeV3>> = Vec::new();
+        let mut v3_roots: HashSet<String> = HashSet::new();
+        let mut v3_v1_names: HashSet<String> = HashSet::new();
+
+        for (_, mut group) in v3_by_prefix {
+            // Sort descending: versioned `idx-XXXXXXXX.gen-<hex>.v3.bin` sorts newest first,
+            // ahead of unversioned legacy `idx-XXXXXXXX.v3.bin`.
+            group.sort_by(|a, b| {
+                let a_ver = a.0.contains(".gen-");
+                let b_ver = b.0.contains(".gen-");
+                b_ver.cmp(&a_ver).then_with(|| b.0.cmp(&a.0))
+            });
+            let mut mounted = false;
+            for (_, p) in group {
+                if !mounted {
+                    if let Ok(mv) = crate::owl_index_v3::MappedVolumeV3::open_mmap(&p) {
+                        v3_v1_names.insert(index_file_name(&mv.root));
+                        v3_roots.insert(mv.root.to_lowercase());
+                        v3_vols.push(Arc::new(mv));
+                        mounted = true;
+                        continue;
+                    }
+                    // Corrupt v3 file: remove so v1 migration or rebuild can recreate cleanly.
+                    let _ = fs::remove_file(&p);
+                } else {
+                    // Superseded older v3 generation left behind by an earlier crash: delete now.
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+
+        // Only load a legacy v1 `.bin` when NO v3 snapshot exists for that volume yet.
+        // Once migrated to a versioned `.v3.bin` mmap, drop the v1 heap immediately!
+        let mut fallback_vols = Vec::new();
+        for (fname, p) in v1_paths {
+            if v3_v1_names.contains(&fname) {
+                continue;
+            }
             if let Ok(v) = VolumeIndex::load(&p) {
                 let rk = v.root.to_lowercase();
-                if !v3_roots.contains(&rk) {
-                    let v3_path = self
-                        .dir
-                        .join(crate::owl_index_v3::v3_index_file_name(&v.root));
-                    if let Ok(mv) =
-                        crate::owl_index_v3::MappedVolumeV3::save_from_volume(&v, &v3_path)
-                            .or_else(|_| crate::owl_index_v3::MappedVolumeV3::from_volume(&v))
-                    {
+                if v3_roots.contains(&rk) {
+                    continue;
+                }
+                match crate::owl_index_v3::MappedVolumeV3::save_versioned_from_volume(&v, &self.dir)
+                {
+                    Ok(mv) => {
+                        v3_v1_names.insert(index_file_name(&mv.root));
                         v3_roots.insert(rk);
                         v3_vols.push(Arc::new(mv));
                     }
+                    Err(_) => {
+                        if let Ok(mv) = crate::owl_index_v3::MappedVolumeV3::from_volume(&v) {
+                            v3_roots.insert(rk);
+                            v3_vols.push(Arc::new(mv));
+                        }
+                        fallback_vols.push(Arc::new(RwLock::new(v)));
+                    }
                 }
-                vols.push(Arc::new(RwLock::new(v)));
             }
         }
-        vols.sort_by_key(|v| v.read().map(|g| g.root.to_lowercase()).unwrap_or_default());
-        *self.volumes.write().unwrap_or_else(|p| p.into_inner()) = vols;
+        fallback_vols.sort_by_key(|v| v.read().map(|g| g.root.to_lowercase()).unwrap_or_default());
+        *self.volumes.write().unwrap_or_else(|p| p.into_inner()) = fallback_vols;
 
         v3_vols.sort_by_key(|v| v.root.to_lowercase());
         self.v3_snapshot.store(Arc::new(v3_vols));
     }
 
     fn insert_volume(&self, vol: VolumeIndex) {
+        const MAX_INMEM_V1_RETAIN: usize = 50_000;
         let key = vol.root.to_lowercase();
-        let v3_path = self
-            .dir
-            .join(crate::owl_index_v3::v3_index_file_name(&vol.root));
-        let new_v3 = crate::owl_index_v3::MappedVolumeV3::save_from_volume(&vol, &v3_path)
-            .or_else(|_| crate::owl_index_v3::MappedVolumeV3::from_volume(&vol))
-            .ok()
-            .map(Arc::new);
+        let new_v3 =
+            crate::owl_index_v3::MappedVolumeV3::save_versioned_from_volume(&vol, &self.dir)
+                .or_else(|_| crate::owl_index_v3::MappedVolumeV3::from_volume(&vol))
+                .ok()
+                .map(Arc::new);
 
+        let keep_v1 = new_v3.is_none() || vol.len() <= MAX_INMEM_V1_RETAIN;
         let mut vols = self.volumes.write().unwrap_or_else(|p| p.into_inner());
         vols.retain(|v| {
             let Ok(g) = v.read() else { return true };
@@ -2560,34 +2709,38 @@ impl SearchIndexService {
             // A folder index the new, wider index fully contains is redundant.
             if covers(&vol.root, &r) && vol.find_path(&g.root).is_some() {
                 let _ = fs::remove_file(self.dir.join(index_file_name(&g.root)));
-                let _ = fs::remove_file(
-                    self.dir
-                        .join(crate::owl_index_v3::v3_index_file_name(&g.root)),
-                );
                 return false;
             }
             true
         });
-        vols.push(Arc::new(RwLock::new(vol)));
-        vols.sort_by_key(|v| v.read().map(|g| g.root.to_lowercase()).unwrap_or_default());
+        if keep_v1 {
+            vols.push(Arc::new(RwLock::new(vol)));
+            vols.sort_by_key(|v| v.read().map(|g| g.root.to_lowercase()).unwrap_or_default());
+        }
         drop(vols);
 
         if let Some(mv) = new_v3 {
-            let mut snap: Vec<Arc<crate::owl_index_v3::MappedVolumeV3>> =
-                (**self.v3_snapshot.load()).clone();
-            snap.retain(|existing| {
+            let old_snap = self.v3_snapshot.load_full();
+            let mut next: Vec<Arc<crate::owl_index_v3::MappedVolumeV3>> =
+                Vec::with_capacity(old_snap.len() + 1);
+            for existing in old_snap.iter() {
                 let r = existing.root.to_lowercase();
-                if r == key {
-                    return false;
+                let replaced =
+                    r == key || (covers(&mv.root, &r) && mv.find_path(&existing.root).is_some());
+                if replaced {
+                    // Mark superseded snapshot so its Windows mmap file is deleted right after
+                    // the last reader drops its `Arc` and unmaps the handle.
+                    existing.mark_obsolete();
+                    if r != key {
+                        let _ = fs::remove_file(self.dir.join(index_file_name(&existing.root)));
+                    }
+                } else {
+                    next.push(Arc::clone(existing));
                 }
-                if covers(&mv.root, &r) && mv.find_path(&existing.root).is_some() {
-                    return false;
-                }
-                true
-            });
-            snap.push(mv);
-            snap.sort_by_key(|v| v.root.to_lowercase());
-            self.v3_snapshot.store(Arc::new(snap));
+            }
+            next.push(mv);
+            next.sort_by_key(|v| v.root.to_lowercase());
+            self.v3_snapshot.store(Arc::new(next));
         }
     }
 
@@ -2603,9 +2756,11 @@ impl SearchIndexService {
             .unwrap_or_else(|p| p.into_inner())
             .clone();
         let mut rebuild = Vec::new();
+        let mut seen_roots: HashSet<String> = HashSet::new();
         let donor = self.donor();
         for v in vols {
             let Ok(mut g) = v.write() else { continue };
+            seen_roots.insert(g.root.to_lowercase());
             match g.mode {
                 IndexMode::MftUsn => {
                     if g.tick_usn(donor.as_ref()) == Some(true) {
@@ -2617,6 +2772,18 @@ impl SearchIndexService {
                         rebuild.push(g.root.clone());
                     }
                 }
+            }
+        }
+        let snap = self.v3_snapshot.load();
+        for mv in snap.iter() {
+            if seen_roots.contains(&mv.root.to_lowercase()) {
+                continue;
+            }
+            if (mv.mode == IndexMode::FastScan
+                && now_unix().saturating_sub(mv.built_at) > STALE_SECS)
+                || mv.delta_len() >= crate::owl_index_v3::DELTA_COMPACT_THRESHOLD
+            {
+                rebuild.push(mv.root.clone());
             }
         }
         if !rebuild.is_empty() && self.auto_index_enabled() && !self.is_building() {
@@ -2632,33 +2799,62 @@ impl SearchIndexService {
     }
 
     fn status_value(&self) -> Value {
-        let vols = self.volumes.read().unwrap_or_else(|p| p.into_inner());
         let mut entries = 0usize;
         let mut last_scan = 0u64;
         let mut modes: Vec<&'static str> = Vec::new();
-        let list: Vec<Value> = vols
-            .iter()
-            .filter_map(|v| v.read().ok())
-            .map(|g| {
-                entries += g.len();
-                last_scan = last_scan.max(g.scan_ms);
-                if !modes.contains(&g.mode.as_str()) {
-                    modes.push(g.mode.as_str());
-                }
-                json!({
-                    "root": g.root,
-                    "mode": g.mode.as_str(),
-                    "entries": g.len(),
-                    "lastScanMs": g.scan_ms,
-                    "builtAt": g.built_at,
-                    "deniedDirs": g.denied_dirs,
-                    "fallbackReason": g.fallback_reason,
-                    "journalId": g.journal_id,
-                    "nextUsn": g.next_usn,
-                    "usnNote": g.usn_note,
-                })
-            })
-            .collect();
+        let mut list: Vec<Value> = Vec::new();
+        let mut seen_roots: HashSet<String> = HashSet::new();
+
+        // Primary source of truth: lock-free v3 mmap snapshot (requires zero v1 heap).
+        let snap = self.v3_snapshot.load();
+        for mv in snap.iter() {
+            seen_roots.insert(mv.root.to_lowercase());
+            entries += mv.len();
+            last_scan = last_scan.max(mv.scan_ms);
+            if !modes.contains(&mv.mode.as_str()) {
+                modes.push(mv.mode.as_str());
+            }
+            list.push(json!({
+                "root": mv.root,
+                "mode": mv.mode.as_str(),
+                "entries": mv.len(),
+                "lastScanMs": mv.scan_ms,
+                "builtAt": mv.built_at,
+                "deniedDirs": mv.denied_dirs,
+                "fallbackReason": Value::Null,
+                "journalId": mv.journal_id,
+                "nextUsn": mv.next_usn,
+                "usnNote": Value::Null,
+                "v3Mmap": mv.is_mmap(),
+                "deltaEntries": mv.delta_len(),
+            }));
+        }
+
+        // Include any v1-only volumes that are not in v3 snapshot.
+        let vols = self.volumes.read().unwrap_or_else(|p| p.into_inner());
+        for v in vols.iter() {
+            let Ok(g) = v.read() else { continue };
+            if seen_roots.contains(&g.root.to_lowercase()) {
+                continue;
+            }
+            entries += g.len();
+            last_scan = last_scan.max(g.scan_ms);
+            if !modes.contains(&g.mode.as_str()) {
+                modes.push(g.mode.as_str());
+            }
+            list.push(json!({
+                "root": g.root,
+                "mode": g.mode.as_str(),
+                "entries": g.len(),
+                "lastScanMs": g.scan_ms,
+                "builtAt": g.built_at,
+                "deniedDirs": g.denied_dirs,
+                "fallbackReason": g.fallback_reason,
+                "journalId": g.journal_id,
+                "nextUsn": g.next_usn,
+                "usnNote": g.usn_note,
+            }));
+        }
         let building = self.is_building();
         let state = if building {
             "indexing"
@@ -2824,26 +3020,52 @@ impl SearchIndexService {
         }
     }
 
-    /// Re-reconcile a changed folder in any fast-scan index covering it.
-    pub fn refresh_dir(&self, path: &str) -> usize {
+    /// Incrementally reconcile a changed folder (`watch.changed`) into the v3 delta overlay
+    /// in `O(direct_children)` — NEVER synchronously rebuilding the full v3 mmap file!
+    /// Schedules a non-blocking background compaction only if delta grows past threshold.
+    pub fn refresh_dir(self: &Arc<Self>, path: &str) -> usize {
         if !*self.loaded.lock().unwrap_or_else(|p| p.into_inner()) || self.is_building() {
             return 0;
         }
+        let low = local_path_string(&normalize_local_path(path))
+            .trim_end_matches(['\\', '/'])
+            .to_lowercase();
+        let mut changed = 0usize;
+        let mut compact_roots: Vec<String> = Vec::new();
+
+        // Primary path: incremental O(dir) v3 delta overlay update.
+        let snap = self.v3_snapshot.load();
+        for mv in snap.iter() {
+            if covers(&mv.root, &low) {
+                let n = mv.refresh_dir_delta(path);
+                changed += n;
+                if mv.delta_len() >= crate::owl_index_v3::DELTA_COMPACT_THRESHOLD {
+                    compact_roots.push(mv.root.clone());
+                }
+            }
+        }
+
+        // Also keep any small in-memory v1 fallback volume in sync (no synchronous v3 rebuild).
         let vols = self
             .volumes
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        let low = path.to_lowercase();
-        let mut changed = 0;
         for v in vols {
             let Ok(mut g) = v.write() else { continue };
             if g.mode == IndexMode::FastScan && covers(&g.root, &low) {
                 changed += g.refresh_dir(path);
             }
         }
-        if changed > 0 {
-            self.rebuild_v3_snapshot_from_volumes();
+
+        if !compact_roots.is_empty() && !self.is_building() && !self.stopping.load(Ordering::SeqCst)
+        {
+            self.start_build(
+                compact_roots,
+                Arc::new(AtomicBool::new(false)),
+                Box::new(|| {}),
+                true,
+            );
         }
         changed
     }
@@ -3689,6 +3911,136 @@ mod tests {
         drop(guard);
         assert_eq!(svc.foreground_scans(), 0);
         assert!(!svc.warm_preempted.load(Ordering::SeqCst));
+        fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&idx_dir).ok();
+    }
+
+    #[test]
+    fn v3_cold_boot_skips_v1_heap_watch_uses_delta_and_reindex_swaps_versioned_mmap() {
+        let dir = temp_dir("v3-lifecycle-root");
+        let sub_a = dir.join("sub_a");
+        let sub_b = dir.join("sub_b");
+        fs::create_dir_all(&sub_a).unwrap();
+        fs::create_dir_all(&sub_b).unwrap();
+        fs::write(sub_a.join("initial_a.rs"), "needle_v3_content").unwrap();
+        fs::write(sub_b.join("initial_b.txt"), "other").unwrap();
+
+        let idx_dir = temp_dir("v3-lifecycle-cache");
+        let root = local_path_string(&dir);
+
+        // 1. Initial index build writes BOTH v1 `.bin` and versioned `.v3.bin` mmap.
+        let svc1 = SearchIndexService::new(idx_dir.clone(), Arc::new(|_, _| {}));
+        assert!(svc1.start_reindex(
+            vec![root.clone()],
+            Arc::new(AtomicBool::new(false)),
+            Box::new(|| {})
+        ));
+        wait_idle(&svc1, Duration::from_secs(30));
+        let v3_gen1 = svc1.v3_volumes();
+        assert_eq!(v3_gen1.len(), 1);
+        assert!(v3_gen1[0].is_mmap(), "initial v3 must be file-backed mmap");
+        let gen1_path = v3_gen1[0].file_path().unwrap().to_path_buf();
+        assert!(idx_dir.join(index_file_name(&root)).exists());
+        assert!(gen1_path.exists());
+        svc1.shutdown();
+        drop(v3_gen1);
+        drop(svc1);
+
+        // 2. Cold boot on fresh SearchIndexService: MUST mount `.v3.bin` mmap and MUST NOT load v1 heap!
+        let svc2 = SearchIndexService::new(idx_dir.clone(), Arc::new(|_, _| {}));
+        let st = svc2.status();
+        assert_eq!(st["state"], "ready");
+        assert_eq!(
+            svc2.loaded_v1_count(),
+            0,
+            "cold boot with v3 ready must NEVER eagerly load legacy v1 heap"
+        );
+        let v3_loaded = svc2.v3_volumes();
+        assert_eq!(v3_loaded.len(), 1);
+        assert!(v3_loaded[0].is_mmap());
+        assert_eq!(v3_loaded[0].file_path().unwrap(), gen1_path.as_path());
+        drop(v3_loaded);
+
+        // Content search also works directly from v3 mmap with 0 v1 heap!
+        let mut co = opts(&root, "needle_v3_content");
+        co.search_content = true;
+        let cands = svc2
+            .content_candidates(&co, &AtomicBool::new(false))
+            .expect("v3 content candidates");
+        assert_eq!(svc2.loaded_v1_count(), 0);
+        let (chits, _) =
+            crate::content_search::search_candidates(&co, &cands, &AtomicBool::new(false)).unwrap();
+        assert_eq!(chits.len(), 1);
+        assert_eq!(chits[0].name, "initial_a.rs");
+
+        // 3. watch.changed (`refresh_dir`) updates v3 delta overlay IN-PLACE (zero full v3 rebuild!)
+        fs::write(sub_a.join("live_watch_new.toml"), "hello world").unwrap();
+        fs::remove_file(sub_a.join("initial_a.rs")).unwrap();
+        let sub_a_str = local_path_string(&sub_a);
+        let refreshed = svc2.refresh_dir(&sub_a_str);
+        assert!(refreshed > 0);
+        assert_eq!(
+            svc2.v3_volumes()[0].file_path().unwrap(),
+            gen1_path.as_path(),
+            "watch.changed must update v3 delta overlay without rebuilding the v3 mmap file"
+        );
+
+        // New file is immediately searchable; deleted file is suppressed; scope & exts enforced on delta!
+        let hit_new = svc2
+            .try_search(&opts(&root, "live_watch_new"), &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit_new.hits.len(), 1);
+        assert_eq!(hit_new.hits[0].name, "live_watch_new.toml");
+
+        let hit_del = svc2
+            .try_search(&opts(&root, "initial_a"), &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert!(
+            hit_del.hits.is_empty(),
+            "deleted base file must be suppressed by delta overlay"
+        );
+
+        let sub_b_str = local_path_string(&sub_b);
+        let hit_wrong_scope = svc2
+            .try_search(&opts(&sub_b_str, "live_watch_new"), &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert!(
+            hit_wrong_scope.hits.is_empty(),
+            "delta entry in sub_a must not leak into sub_b scope"
+        );
+
+        // 4. Live reindex while gen1 is actively mapped on Windows -> new versioned mmap + old file deleted!
+        assert!(svc2.start_reindex(
+            vec![root.clone()],
+            Arc::new(AtomicBool::new(false)),
+            Box::new(|| {})
+        ));
+        wait_idle(&svc2, Duration::from_secs(30));
+        let v3_gen2 = svc2.v3_volumes();
+        assert_eq!(v3_gen2.len(), 1);
+        assert!(
+            v3_gen2[0].is_mmap(),
+            "live reindex on Windows must stay file-backed mmap (never Owned heap fallback)"
+        );
+        let gen2_path = v3_gen2[0].file_path().unwrap().to_path_buf();
+        assert_ne!(gen1_path, gen2_path);
+        assert!(gen2_path.exists());
+        // While an earlier reader (`cands`) still holds an `Arc<MappedVolumeV3>` to gen1,
+        // gen1 stays safely mapped and alive; the instant the last reader drops it, Drop unmaps
+        // and deletes the superseded gen1 file cleanly on Windows!
+        assert!(gen1_path.exists());
+        drop(cands);
+        assert!(
+            !gen1_path.exists(),
+            "superseded gen1 mmap file must be cleaned up after last reader unmaps"
+        );
+
+        svc2.shutdown();
+        drop(v3_gen2);
+        drop(svc2);
         fs::remove_dir_all(&dir).ok();
         fs::remove_dir_all(&idx_dir).ok();
     }

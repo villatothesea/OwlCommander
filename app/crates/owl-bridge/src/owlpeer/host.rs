@@ -4,15 +4,15 @@
 
 use super::crypto::{self, HostAuth, Identity, b64, decode_msg, encode_msg};
 use super::v2_transfer::{
-    self, CHUNK_V2, EncryptedManifest, FileAead, OpenReadPool, ResumableUploadV2, ResumeBitmap,
-    TransferCipher,
+    self, CHUNK_V2, DownloadSessionV2, EncryptedManifest, FileAead, OpenReadPool,
+    ResumableUploadV2, ResumeBitmap, TransferCipher,
 };
 use super::ws::{self, WsIn, WsOut, WsUrl};
 use super::{AbortOnDrop, AuthorizedStore, Pipe, now_secs, tcp_pipe};
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -239,11 +239,12 @@ struct Upload {
     written: u64,
 }
 
-/// Per-session mutable state (legacy uploads, v2 resumable uploads, pooled read handles).
+/// Per-session mutable state (legacy uploads, v2 resumable uploads, stateful v2 downloads, pooled read handles).
 #[derive(Default)]
 pub(crate) struct SessionState {
     uploads: HashMap<u64, Upload>,
     uploads_v2: HashMap<String, ResumableUploadV2>,
+    downloads_v2: HashMap<String, DownloadSessionV2>,
     read_pool: OpenReadPool,
     session_master: [u8; 32],
     next_handle: u64,
@@ -352,7 +353,7 @@ pub(crate) fn execute(
             };
             let offset = u64_arg(h, "offset")?;
             let len = (u64_arg(h, "len")? as usize).min(MAX_CHUNK);
-            let (size, buf) = st.read_pool.read_at(&p, offset, len)?;
+            let (size, buf) = st.read_pool.read_at(&p, offset, len, &shared.file_opens)?;
             let got = buf.len();
             Ok((
                 json!({ "size": size, "eof": offset + got as u64 >= size }),
@@ -405,13 +406,13 @@ pub(crate) fn execute(
                     .write(true)
                     .open(&part_path)
                     .with_context(|| format!("Create staging {}", part_path.display()))?;
-                let rb = ResumeBitmap::new(
+                let rb = ResumeBitmap::try_new(
                     tid_hex.clone(),
                     str_arg(h, "nonce")?.to_string(),
                     dest.to_string_lossy().into_owned(),
                     &manifest,
                     now,
-                );
+                )?;
                 v2_transfer::save_resume_bitmap(&resume_path, &rb)?;
                 (f, rb, false)
             };
@@ -480,6 +481,9 @@ pub(crate) fn execute(
             Ok((json!({ "aborted": true }), Vec::new()))
         }
         "v2_get_begin" => {
+            if st.downloads_v2.len() >= 32 {
+                bail!("Too many concurrent v2 downloads in session");
+            }
             let rel_path = str_arg(h, "path")?;
             let Target::Path(p) = scope.resolve(rel_path)? else {
                 bail!("Cannot read the drive list");
@@ -489,22 +493,24 @@ pub(crate) fn execute(
                 bail!("Remote path is a folder: {rel_path}");
             }
             let file_size = meta.len();
-            let chunk_size = (h
-                .get("chunkSize")
-                .and_then(Value::as_u64)
-                .unwrap_or(CHUNK_V2 as u64) as usize)
-                .clamp(4096, MAX_CHUNK) as u32;
+            let chunk_size =
+                (h.get("chunkSize")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(CHUNK_V2 as u64) as usize)
+                    .clamp(v2_transfer::MIN_CHUNK_V2 as usize, MAX_CHUNK) as u32;
             let total_chunks = if file_size == 0 {
                 0
             } else {
-                file_size.div_ceil(chunk_size as u64)
+                file_size.div_ceil(u64::from(chunk_size))
             };
             let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
             let tid = v2_transfer::hex_decode_16(&tid_hex)?;
-            let nonce_vec = crypto::unb64(str_arg(h, "nonce")?)?;
-            let nonce: [u8; 16] = nonce_vec
-                .try_into()
-                .map_err(|_| anyhow!("Expected 16-byte transfer nonce"))?;
+            if st.downloads_v2.contains_key(&tid_hex) {
+                bail!("Duplicate active v2 download transferId {tid_hex}");
+            }
+            // Host-authoritative cryptographic nonce: NEVER trust a client-supplied nonce for
+            // encrypting host->client chunks (eliminates AEAD `(key, nonce)` reuse attacks).
+            let server_nonce = crypto::random_bytes::<16>()?;
             let cipher = TransferCipher::parse(
                 h.get("cipher")
                     .and_then(Value::as_str)
@@ -537,39 +543,68 @@ pub(crate) fn execute(
                 expected_sha256,
                 cipher,
             };
-            let aead = FileAead::derive(&st.session_master, &nonce, tid, cipher, false)?;
+            manifest.validate()?;
+            let aead = FileAead::derive(&st.session_master, &server_nonce, tid, cipher, false)?;
             let sealed = aead.seal_manifest(stream_id, &manifest)?;
-            Ok((json!({ "streamId": stream_id }), sealed))
+            if total_chunks > 0 {
+                st.downloads_v2.insert(
+                    tid_hex,
+                    DownloadSessionV2 {
+                        path: p,
+                        file_size,
+                        chunk_size,
+                        total_chunks,
+                        stream_id,
+                        aead,
+                        sent_chunks: HashSet::new(),
+                    },
+                );
+            }
+            Ok((
+                json!({ "streamId": stream_id, "nonce": b64(&server_nonce) }),
+                sealed,
+            ))
         }
         "v2_get_chunk" => {
-            let rel_path = str_arg(h, "path")?;
-            let Target::Path(p) = scope.resolve(rel_path)? else {
-                bail!("Cannot read the drive list");
-            };
+            if h.get("nonce").is_some() {
+                bail!("v2_get_chunk refuses client-supplied nonce (host-authoritative AEAD)");
+            }
             let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
-            let tid = v2_transfer::hex_decode_16(&tid_hex)?;
-            let nonce_vec = crypto::unb64(str_arg(h, "nonce")?)?;
-            let nonce: [u8; 16] = nonce_vec
-                .try_into()
-                .map_err(|_| anyhow!("Expected 16-byte transfer nonce"))?;
-            let cipher = TransferCipher::parse(
-                h.get("cipher")
-                    .and_then(Value::as_str)
-                    .unwrap_or("aes-256-gcm"),
-            );
-            let stream_id = h.get("streamId").and_then(Value::as_u64).unwrap_or(1) as u32;
             let chunk_idx = u64_arg(h, "chunkIdx")?;
-            let chunk_size = (h
-                .get("chunkSize")
-                .and_then(Value::as_u64)
-                .unwrap_or(CHUNK_V2 as u64) as usize)
-                .clamp(4096, MAX_CHUNK);
-            let offset = chunk_idx * chunk_size as u64;
-            let (size, buf) = st.read_pool.read_at(&p, offset, chunk_size)?;
-            let is_eof = offset + buf.len() as u64 >= size;
-            let aead = FileAead::derive(&st.session_master, &nonce, tid, cipher, false)?;
-            let sealed = aead.seal_chunk(stream_id, chunk_idx, is_eof, &buf)?;
+            let d = st
+                .downloads_v2
+                .get_mut(&tid_hex)
+                .context("Unknown or completed v2 download transferId")?;
+            if chunk_idx >= d.total_chunks {
+                bail!(
+                    "v2_get_chunk index {chunk_idx} out of range (total {})",
+                    d.total_chunks
+                );
+            }
+            if !d.sent_chunks.insert(chunk_idx) {
+                bail!(
+                    "v2_get_chunk refused duplicate chunk {chunk_idx} for {tid_hex} (AEAD nonce reuse prevented)"
+                );
+            }
+            let offset = chunk_idx
+                .checked_mul(u64::from(d.chunk_size))
+                .context("v2_get_chunk offset overflow")?;
+            let (size, buf) =
+                st.read_pool
+                    .read_at(&d.path, offset, d.chunk_size as usize, &shared.file_opens)?;
+            let is_eof =
+                offset.saturating_add(buf.len() as u64) >= size || chunk_idx + 1 >= d.total_chunks;
+            let sealed = d.aead.seal_chunk(d.stream_id, chunk_idx, is_eof, &buf)?;
+            let finished = d.sent_chunks.len() as u64 >= d.total_chunks;
+            if finished {
+                st.downloads_v2.remove(&tid_hex);
+            }
             Ok((json!({ "chunkIdx": chunk_idx, "eof": is_eof }), sealed))
+        }
+        "v2_get_abort" => {
+            let tid_hex = str_arg(h, "transferId")?.to_ascii_lowercase();
+            st.downloads_v2.remove(&tid_hex);
+            Ok((json!({ "aborted": true }), Vec::new()))
         }
         "hash" => {
             let Target::Path(p) = scope.resolve(str_arg(h, "path")?)? else {
@@ -882,6 +917,8 @@ pub(crate) struct HostShared {
     /// This PC's relay tokens (read on every attempt, so a token added or
     /// fixed in settings applies without restarting the host).
     pub relay_tokens: Arc<super::RelayTokens>,
+    /// Per-host OS file opens performed by `OpenReadPool` (isolated per host instance).
+    pub file_opens: AtomicU64,
 }
 
 impl HostShared {
@@ -906,6 +943,7 @@ impl HostShared {
             next_session: AtomicU64::new(1),
             relays: Mutex::new(Vec::new()),
             relay_tokens,
+            file_opens: AtomicU64::new(0),
         })
     }
 
@@ -1589,15 +1627,16 @@ async fn check_room(
 ) -> Result<(RoomCheck, Option<String>), (RelayState, String)> {
     let room = crypto::blind_room_id(host_pub);
     let hmac_hdr = crypto::relay_hmac_auth(token, &room, "status", now_secs());
+    // Strict v2 HMAC admission: never send plaintext `Authorization: Bearer` on `/v2/status`.
     let v2_reply = ws::http_get_headers(
         url,
         &format!("/v2/status?room={room}"),
-        Some(token),
+        None,
         &[("X-Owl-Auth", &hmac_hdr)],
     )
     .await;
     let reply = match v2_reply {
-        Ok(r) if matches!(r.status, 400 | 404) => {
+        Ok(r) if !r.is_v2_relay && matches!(r.status, 400 | 401 | 404) => {
             ws::http_get(url, &format!("/status?hostId={host_id}"), Some(token)).await
         }
         other => other,
@@ -1645,18 +1684,29 @@ async fn relay_once(
     token: &str,
     timing: RelayTiming,
 ) -> (bool, Result<()>) {
+    let now = now_secs();
     let room = crypto::blind_room_id(shared.identity.public_key());
-    let hmac_hdr = crypto::relay_hmac_auth(token, &room, "host", now_secs());
+    let hmac_hdr = crypto::relay_hmac_auth(token, &room, "host", now);
+    let (owner_key, owner_ts, owner_sig) = match shared.identity.v2_owner_auth_headers(&room, now) {
+        Ok(h) => h,
+        Err(e) => return (false, Err(e)),
+    };
+    // Strict v2 HMAC admission + blind Ed25519 host ownership proof (zero Bearer / host_pub leak).
     let v2_res = ws::connect_ex_headers(
         relay,
         &format!("/v2/ws?role=host&room={room}"),
-        Some(token),
-        &[("X-Owl-Auth", &hmac_hdr)],
+        None,
+        &[
+            ("X-Owl-Auth", &hmac_hdr),
+            ("X-Owl-Owner-Key", &owner_key),
+            ("X-Owl-Owner-Ts", &owner_ts),
+            ("X-Owl-Owner-Sig", &owner_sig),
+        ],
     )
     .await;
     let c = match v2_res {
         Ok(c) => c,
-        Err(e) if !e.is_v2_relay && matches!(e.http_status, Some(400 | 403 | 404)) => {
+        Err(e) if !e.is_v2_relay && matches!(e.http_status, Some(400 | 401 | 403 | 404)) => {
             let q = shared.identity.relay_register_query(now_secs());
             match ws::connect_ex(relay, &format!("/ws?{q}"), Some(token)).await {
                 Ok(c) => c,

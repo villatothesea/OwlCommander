@@ -24,9 +24,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::ops::Deref;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAGIC_V3: &[u8; 8] = b"OWLIDX03";
 const FORMAT_V3: u32 = 3;
@@ -93,11 +94,24 @@ pub struct DeltaEntry {
 #[derive(Default)]
 struct DeltaOverlay {
     tombstones: HashSet<u32>,
+    replaced_dirs: HashSet<u32>,
+    dir_entries: HashMap<String, Vec<DeltaEntry>>,
     added: Vec<DeltaEntry>,
 }
 
+impl DeltaOverlay {
+    fn total_len(&self) -> usize {
+        self.tombstones.len()
+            + self.replaced_dirs.len()
+            + self.added.len()
+            + self.dir_entries.values().map(Vec::len).sum::<usize>()
+    }
+}
+
 pub struct MappedVolumeV3 {
-    backing: Backing,
+    backing: Option<Backing>,
+    file_path: Option<PathBuf>,
+    delete_on_drop: AtomicBool,
     pub root: String,
     pub mode: IndexMode,
     pub num_recs: u32,
@@ -124,6 +138,18 @@ pub struct MappedVolumeV3 {
     has_ext_overflow: bool,
     delta_count: AtomicUsize,
     delta: RwLock<DeltaOverlay>,
+}
+
+impl Drop for MappedVolumeV3 {
+    fn drop(&mut self) {
+        // On Windows, unmap the file mapping handle BEFORE deleting a superseded snapshot file.
+        self.backing = None;
+        if self.delete_on_drop.load(Ordering::Acquire)
+            && let Some(path) = self.file_path.as_ref()
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 #[inline]
@@ -858,8 +884,45 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
 }
 
 impl MappedVolumeV3 {
+    #[inline]
+    fn raw_bytes(&self) -> &[u8] {
+        self.backing.as_deref().unwrap_or(&[])
+    }
+
+    pub fn is_mmap(&self) -> bool {
+        matches!(self.backing, Some(Backing::Mmap(_)))
+    }
+
+    pub fn file_path(&self) -> Option<&Path> {
+        self.file_path.as_deref()
+    }
+
+    /// Marks this snapshot as superseded so its underlying versioned `.v3.bin` file
+    /// is removed right after the last `Arc<MappedVolumeV3>` unmaps it on `Drop`.
+    pub fn mark_obsolete(&self) {
+        self.delete_on_drop.store(true, Ordering::Release);
+    }
+
     pub fn from_volume(vol: &VolumeIndex) -> Result<Self> {
-        Self::from_backing(Backing::Owned(build_v3_bytes_from_volume(vol)))
+        Self::from_backing(Backing::Owned(build_v3_bytes_from_volume(vol)), None)
+    }
+
+    /// Writes a brand-new versioned snapshot file (`idx-<hash>.gen-<gen>.v3.bin`) via
+    /// atomic temp + rename and maps it read-only. Never collides with an actively mapped
+    /// previous generation on Windows.
+    pub fn save_versioned_from_volume(vol: &VolumeIndex, dir: &Path) -> Result<Self> {
+        fs::create_dir_all(dir)?;
+        let final_name = v3_versioned_file_name(&vol.root);
+        let final_path = dir.join(&final_name);
+        let tmp_path = dir.join(format!("{final_name}.tmp"));
+        let bytes = build_v3_bytes_from_volume(vol);
+        {
+            let mut f = File::create(&tmp_path)?;
+            f.write_all(&bytes)?;
+            f.sync_data()?;
+        }
+        fs::rename(&tmp_path, &final_path)?;
+        Self::open_mmap(&final_path)
     }
 
     pub fn save_from_volume(vol: &VolumeIndex, path: &Path) -> Result<Self> {
@@ -867,7 +930,8 @@ impl MappedVolumeV3 {
         if let Some(p) = path.parent() {
             fs::create_dir_all(p)?;
         }
-        let tmp = path.with_extension("v3.tmp");
+        let ver = next_v3_generation();
+        let tmp = path.with_extension(format!("v3.{ver:016x}.tmp"));
         {
             let mut f = File::create(&tmp)?;
             f.write_all(&bytes)?;
@@ -882,13 +946,14 @@ impl MappedVolumeV3 {
         let file = File::open(path)
             .with_context(|| format!("open OwlIndex v3 mmap {}", path.display()))?;
         #[allow(unsafe_code)]
-        // SAFETY: `OWLIDX03` files are written atomically via temp+rename and never mutated in place.
+        // SAFETY: `OWLIDX03` files are written atomically to unique versioned paths via temp+rename
+        // and are never mutated in place while mapped.
         let mmap = unsafe { Mmap::map(&file) }
             .with_context(|| format!("mmap OwlIndex v3 {}", path.display()))?;
-        Self::from_backing(Backing::Mmap(mmap))
+        Self::from_backing(Backing::Mmap(mmap), Some(path.to_path_buf()))
     }
 
-    fn from_backing(backing: Backing) -> Result<Self> {
+    fn from_backing(backing: Backing, file_path: Option<PathBuf>) -> Result<Self> {
         let buf: &[u8] = &backing;
         if buf.len() < HEADER_LEN || &buf[..8] != MAGIC_V3 {
             bail!("not an OwlIndex v3 file");
@@ -946,7 +1011,9 @@ impl MappedVolumeV3 {
         }
 
         Ok(Self {
-            backing,
+            backing: Some(backing),
+            file_path,
+            delete_on_drop: AtomicBool::new(false),
             root,
             mode,
             num_recs,
@@ -977,7 +1044,7 @@ impl MappedVolumeV3 {
     }
 
     pub fn byte_size(&self) -> usize {
-        self.backing.len()
+        self.raw_bytes().len()
     }
 
     pub fn len(&self) -> usize {
@@ -996,47 +1063,232 @@ impl MappedVolumeV3 {
         if let Ok(mut g) = self.delta.write()
             && g.tombstones.insert(doc_id)
         {
-            self.delta_count.fetch_add(1, Ordering::Relaxed);
+            self.delta_count.store(g.total_len(), Ordering::Release);
         }
     }
 
     pub fn record_delta_add(&self, entry: DeltaEntry) {
         if let Ok(mut g) = self.delta.write() {
             g.added.push(entry);
-            self.delta_count.fetch_add(1, Ordering::Relaxed);
+            self.delta_count.store(g.total_len(), Ordering::Release);
         }
+    }
+
+    /// Incrementally reconciles one changed directory (`watch.changed`) directly into the
+    /// in-memory delta overlay in `O(direct_children)` without rebuilding the v3 mmap file.
+    pub fn refresh_dir_delta(&self, dir_path: &str) -> usize {
+        let norm_dir = local_path_string(&normalize_local_path(dir_path));
+        let norm_trim = norm_dir.trim_end_matches(['\\', '/']);
+        let dir_low = norm_trim.to_lowercase();
+        let root_low = self.root.trim_end_matches(['\\', '/']).to_lowercase();
+        let covered = dir_low == root_low
+            || dir_low
+                .strip_prefix(&root_low)
+                .is_some_and(|rest| rest.starts_with('\\'));
+        if !covered {
+            return 0;
+        }
+        let dir_doc = self.find_path(&norm_dir);
+        let mut fresh: Vec<DeltaEntry> = Vec::new();
+        let mut removed_dir = false;
+        match fs::read_dir(&norm_dir) {
+            Ok(rd) => {
+                for ent in rd.flatten() {
+                    let name = ent.file_name().to_string_lossy().into_owned();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let meta = ent.metadata().ok();
+                    let is_dir = meta
+                        .as_ref()
+                        .map(|m| m.is_dir())
+                        .or_else(|| ent.file_type().ok().map(|ft| ft.is_dir()))
+                        .unwrap_or(false);
+                    let size = if is_dir {
+                        0
+                    } else {
+                        meta.as_ref().map(|m| m.len()).unwrap_or(0)
+                    };
+                    let mtime = meta
+                        .as_ref()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+                    let mut flags = FLAG_META;
+                    if is_dir {
+                        flags |= FLAG_DIR;
+                    }
+                    let mut full_path = String::with_capacity(norm_trim.len() + 1 + name.len());
+                    full_path.push_str(norm_trim);
+                    full_path.push('\\');
+                    full_path.push_str(&name);
+                    fresh.push(DeltaEntry {
+                        name_fold: name.to_lowercase(),
+                        name,
+                        path: full_path,
+                        dir_path: norm_trim.to_string(),
+                        parent_hint: dir_doc.unwrap_or(0),
+                        flags,
+                        size,
+                        mtime,
+                    });
+                }
+            }
+            Err(_) => {
+                removed_dir = true;
+            }
+        }
+        let count = fresh
+            .len()
+            .max(usize::from(removed_dir || dir_doc.is_some()));
+        if let Ok(mut g) = self.delta.write() {
+            if let Some(d) = dir_doc {
+                g.replaced_dirs.insert(d);
+                if removed_dir {
+                    g.tombstones.insert(d);
+                }
+            }
+            // Drop any stale explicit `added` entries inside this refreshed directory so live read_dir wins.
+            g.added.retain(|e| {
+                !e.dir_path
+                    .trim_end_matches(['\\', '/'])
+                    .eq_ignore_ascii_case(norm_trim)
+            });
+            g.dir_entries.insert(dir_low, fresh);
+            self.delta_count.store(g.total_len(), Ordering::Release);
+        }
+        count
+    }
+
+    /// Enumerate live non-skipped content-search doc IDs directly from the mmap in DFS Euler order
+    /// (zero v1 heap required; skips entire `SKIP_DIRS` / `Windows` subtrees in one jump).
+    pub fn content_ids(
+        &self,
+        scope: u32,
+        scope_in_windows: bool,
+        filter: &crate::content_search::ContentFilter,
+        cancel: &AtomicBool,
+    ) -> (Vec<u32>, Vec<PathBuf>) {
+        let has_delta = self.delta_count.load(Ordering::Relaxed) > 0;
+        let delta_guard = if has_delta {
+            self.delta.read().ok()
+        } else {
+            None
+        };
+        let mut ids = Vec::new();
+        if let Some((lo, hi)) = self.scope_range(scope) {
+            let mut doc = lo;
+            while doc <= hi {
+                if (doc & 0xFFFF) == 0 && cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let flags = self.rec_flags(doc);
+                if flags & FLAG_DELETED != 0 {
+                    doc += 1;
+                    continue;
+                }
+                if flags & FLAG_DIR != 0 {
+                    let low = self.rec_name(doc).to_lowercase();
+                    if crate::ntfs_index::is_skip_content_dir(&low, scope_in_windows)
+                        && let Some((_, tout)) = self.scope_range(doc)
+                    {
+                        doc = tout.saturating_add(1);
+                        continue;
+                    }
+                    doc += 1;
+                    continue;
+                }
+                if let Some(ref g) = delta_guard
+                    && (g.tombstones.contains(&doc)
+                        || g.replaced_dirs.contains(&self.rec_parent(doc)))
+                {
+                    doc += 1;
+                    continue;
+                }
+                if filter.accept_name(self.rec_name(doc))
+                    && (flags & FLAG_META == 0
+                        || !filter.has_meta_filter()
+                        || filter.accept_meta(self.rec_size(doc), self.rec_mtime(doc)))
+                {
+                    ids.push(doc);
+                }
+                doc += 1;
+            }
+        }
+        let mut extra_paths = Vec::new();
+        if let Some(ref g) = delta_guard {
+            let scope_path_low = self
+                .path_of(scope)
+                .trim_end_matches(['\\', '/'])
+                .to_lowercase();
+            let mut seen = HashSet::new();
+            for e in g
+                .added
+                .iter()
+                .chain(g.dir_entries.values().flat_map(|v| v.iter()))
+            {
+                if e.flags & FLAG_DIR != 0 {
+                    continue;
+                }
+                if scope != 0 && !path_under_scope(&e.path, &scope_path_low) {
+                    continue;
+                }
+                let rel_tail = e.dir_path.trim_end_matches(['\\', '/']).to_lowercase();
+                let skipped = rel_tail
+                    .strip_prefix(&scope_path_low)
+                    .unwrap_or(&rel_tail)
+                    .split('\\')
+                    .any(|seg| {
+                        !seg.is_empty()
+                            && crate::ntfs_index::is_skip_content_dir(seg, scope_in_windows)
+                    });
+                if skipped {
+                    continue;
+                }
+                if filter.accept_name(&e.name)
+                    && (!filter.has_meta_filter() || filter.accept_meta(e.size, e.mtime))
+                    && seen.insert(e.path.to_lowercase())
+                {
+                    extra_paths.push(PathBuf::from(&e.path));
+                }
+            }
+        }
+        (ids, extra_paths)
     }
 
     #[inline]
     fn recs_bytes(&self) -> &[u8] {
-        &self.backing[self.recs_sec.off as usize..(self.recs_sec.off + self.recs_sec.len) as usize]
+        &self.raw_bytes()
+            [self.recs_sec.off as usize..(self.recs_sec.off + self.recs_sec.len) as usize]
     }
 
     #[inline]
     fn meta_bytes(&self) -> &[u8] {
-        &self.backing[self.meta_sec.off as usize..(self.meta_sec.off + self.meta_sec.len) as usize]
+        &self.raw_bytes()
+            [self.meta_sec.off as usize..(self.meta_sec.off + self.meta_sec.len) as usize]
     }
 
     #[inline]
     fn arena_bytes(&self) -> &[u8] {
-        &self.backing
+        &self.raw_bytes()
             [self.arena_sec.off as usize..(self.arena_sec.off + self.arena_sec.len) as usize]
     }
 
     #[inline]
     fn dir_tout_bytes(&self) -> &[u8] {
-        &self.backing[self.dir_tout_sec.off as usize
+        &self.raw_bytes()[self.dir_tout_sec.off as usize
             ..(self.dir_tout_sec.off + self.dir_tout_sec.len) as usize]
     }
 
     #[inline]
     fn lex_bytes(&self) -> &[u8] {
-        &self.backing[self.lex_sec.off as usize..(self.lex_sec.off + self.lex_sec.len) as usize]
+        &self.raw_bytes()[self.lex_sec.off as usize..(self.lex_sec.off + self.lex_sec.len) as usize]
     }
 
     #[inline]
     fn prefix2_bytes(&self) -> &[u8] {
-        &self.backing
+        &self.raw_bytes()
             [self.prefix2_sec.off as usize..(self.prefix2_sec.off + self.prefix2_sec.len) as usize]
     }
 
@@ -1083,7 +1335,7 @@ impl MappedVolumeV3 {
         if raw != u32::MAX {
             return raw as u64;
         }
-        let ls = &self.backing[self.large_sizes_sec.off as usize
+        let ls = &self.raw_bytes()[self.large_sizes_sec.off as usize
             ..(self.large_sizes_sec.off + self.large_sizes_sec.len) as usize];
         let count = ls.len() / LARGE_SIZE_ENTRY;
         let (mut lo, mut hi) = (0usize, count);
@@ -1113,18 +1365,20 @@ impl MappedVolumeV3 {
 
     #[inline]
     fn gram_slice(&self, bucket: u16) -> &[u8] {
-        let offs = &self.backing[self.gram_offsets_sec.off as usize
+        let raw = self.raw_bytes();
+        let offs = &raw[self.gram_offsets_sec.off as usize
             ..(self.gram_offsets_sec.off + self.gram_offsets_sec.len) as usize];
         let b = bucket as usize;
         let s = le_u64(offs, b * 8) as usize;
         let e = le_u64(offs, (b + 1) * 8) as usize;
         let base = self.gram_postings_sec.off as usize;
-        &self.backing[base + s..base + e]
+        &raw[base + s..base + e]
     }
 
     #[inline]
     fn ext_slice(&self, ext_id: u16) -> &[u8] {
-        let offs = &self.backing[self.ext_offsets_sec.off as usize
+        let raw = self.raw_bytes();
+        let offs = &raw[self.ext_offsets_sec.off as usize
             ..(self.ext_offsets_sec.off + self.ext_offsets_sec.len) as usize];
         let id = ext_id as usize;
         if (id + 2) * 8 > offs.len() {
@@ -1133,7 +1387,7 @@ impl MappedVolumeV3 {
         let s = le_u64(offs, id * 8) as usize;
         let e = le_u64(offs, (id + 1) * 8) as usize;
         let base = self.ext_postings_sec.off as usize;
-        &self.backing[base + s..base + e]
+        &raw[base + s..base + e]
     }
 
     /// O(log D) Euler subtree range `[lo, hi]` for `scope` (`0` = whole volume).
@@ -1441,12 +1695,17 @@ impl MappedVolumeV3 {
         scope: u32,
         cancel: &AtomicBool,
     ) -> (Vec<SearchHitDto>, bool) {
-        let Some((scope_lo, scope_hi)) = self.scope_range(scope) else {
-            return (Vec::new(), false);
-        };
         if cancel.load(Ordering::Relaxed) {
             return (Vec::new(), false);
         }
+        let has_delta = self.delta_count.load(Ordering::Acquire) > 0;
+        let Some((scope_lo, scope_hi)) = self.scope_range(scope) else {
+            return if has_delta {
+                self.finalize_hits(Vec::new(), false, q, scope, true)
+            } else {
+                (Vec::new(), false)
+            };
+        };
 
         let mut allowed_ext_ids: Vec<u16> = Vec::with_capacity(q.exts.len());
         let mut check_overflow_ext = false;
@@ -1459,7 +1718,11 @@ impl MappedVolumeV3 {
                 }
             }
             if allowed_ext_ids.is_empty() && !check_overflow_ext {
-                return (Vec::new(), false);
+                return if has_delta {
+                    self.finalize_hits(Vec::new(), false, q, scope, true)
+                } else {
+                    (Vec::new(), false)
+                };
             }
         }
 
@@ -1483,11 +1746,25 @@ impl MappedVolumeV3 {
         let mut truncated = false;
 
         let sub_len = scope_hi.saturating_sub(scope_lo) + 1;
-        let has_delta = self.delta_count.load(Ordering::Relaxed) > 0;
+        let delta_guard = if has_delta {
+            self.delta.read().ok()
+        } else {
+            None
+        };
+        let is_suppressed = |doc: u32| -> bool {
+            delta_guard.as_ref().is_some_and(|g| {
+                g.tombstones.contains(&doc)
+                    || (!g.replaced_dirs.is_empty()
+                        && g.replaced_dirs.contains(&self.rec_parent(doc)))
+            })
+        };
 
         // Path A: Small contiguous subtree (e.g. a folder of 66..16,384 items) -> L1/L2 scan.
         if sub_len <= SMALL_SUBTREE_THRESHOLD {
             for doc in scope_lo..=scope_hi {
+                if is_suppressed(doc) {
+                    continue;
+                }
                 if self.match_rec_v3(
                     doc,
                     q,
@@ -1521,7 +1798,7 @@ impl MappedVolumeV3 {
                 let mut exact_or_prefix = 0usize;
                 for pos in lo..hi {
                     let doc = self.lex_at(pos);
-                    if doc < scope_lo || doc > scope_hi {
+                    if doc < scope_lo || doc > scope_hi || is_suppressed(doc) {
                         continue;
                     }
                     if self.match_rec_v3(
@@ -1542,7 +1819,8 @@ impl MappedVolumeV3 {
                 }
                 if exact_or_prefix >= target_limit {
                     // Exact/prefix matches strictly outrank middle-substring matches.
-                    return self.finalize_hits(candidates, truncated, q, has_delta);
+                    drop(delta_guard);
+                    return self.finalize_hits(candidates, truncated, q, scope, has_delta);
                 }
                 if !candidates.is_empty() {
                     prefix_set = Some(candidates.iter().copied().collect());
@@ -1574,7 +1852,8 @@ impl MappedVolumeV3 {
             }
 
             if empty_gram {
-                return self.finalize_hits(candidates, truncated, q, has_delta);
+                drop(delta_guard);
+                return self.finalize_hits(candidates, truncated, q, scope, has_delta);
             }
 
             if !lists.is_empty() {
@@ -1605,7 +1884,8 @@ impl MappedVolumeV3 {
                         } else if db < da {
                             b = it_b.next_doc();
                         } else {
-                            if !prefix_set.as_ref().is_some_and(|s| s.contains(&da))
+                            if !is_suppressed(da)
+                                && !prefix_set.as_ref().is_some_and(|s| s.contains(&da))
                                 && self.match_rec_v3(
                                     da,
                                     q,
@@ -1631,7 +1911,7 @@ impl MappedVolumeV3 {
                         if doc > scope_hi {
                             break;
                         }
-                        if doc < scope_lo {
+                        if doc < scope_lo || is_suppressed(doc) {
                             continue;
                         }
                         if prefix_set.as_ref().is_some_and(|s| s.contains(&doc)) {
@@ -1659,7 +1939,7 @@ impl MappedVolumeV3 {
                     if (doc & 0x3FFF) == 0 && cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    if prefix_set.as_ref().is_some_and(|s| s.contains(&doc)) {
+                    if is_suppressed(doc) || prefix_set.as_ref().is_some_and(|s| s.contains(&doc)) {
                         continue;
                     }
                     if self.match_rec_v3(
@@ -1680,7 +1960,8 @@ impl MappedVolumeV3 {
             }
         }
 
-        self.finalize_hits(candidates, truncated, q, has_delta)
+        drop(delta_guard);
+        self.finalize_hits(candidates, truncated, q, scope, has_delta)
     }
 
     fn finalize_hits(
@@ -1688,49 +1969,56 @@ impl MappedVolumeV3 {
         mut candidates: Vec<u32>,
         mut truncated: bool,
         q: &IndexQuery,
+        scope: u32,
         has_delta: bool,
     ) -> (Vec<SearchHitDto>, bool) {
         let mut delta_hits: Vec<SearchHitDto> = Vec::new();
         if has_delta && let Ok(g) = self.delta.read() {
-            if !g.tombstones.is_empty() {
-                candidates.retain(|id| !g.tombstones.contains(id));
+            if !g.tombstones.is_empty() || !g.replaced_dirs.is_empty() {
+                candidates.retain(|&id| {
+                    !g.tombstones.contains(&id)
+                        && (g.replaced_dirs.is_empty()
+                            || !g.replaced_dirs.contains(&self.rec_parent(id)))
+                });
             }
-            for e in &g.added {
+            let scope_path_low = if scope == 0 {
+                String::new()
+            } else {
+                self.path_of(scope)
+                    .trim_end_matches(['\\', '/'])
+                    .to_lowercase()
+            };
+            let mut seen_paths: HashSet<String> = HashSet::new();
+            for e in g
+                .added
+                .iter()
+                .chain(g.dir_entries.values().flat_map(|v| v.iter()))
+            {
+                if !match_delta_entry(e, q, scope, &scope_path_low) {
+                    continue;
+                }
+                if !seen_paths.insert(e.path.to_lowercase()) {
+                    continue;
+                }
                 let is_dir = e.flags & FLAG_DIR != 0;
-                match q.kind {
-                    KindFilter::Files if is_dir => continue,
-                    KindFilter::Dirs if !is_dir => continue,
-                    _ => {}
-                }
-                let hay = if q.case_sensitive {
-                    e.name.as_bytes()
-                } else {
-                    e.name_fold.as_bytes()
-                };
-                if q.tokens
-                    .iter()
-                    .all(|t| memmem::find(hay, t.as_bytes()).is_some())
-                {
-                    let (_, type_label, _, _) = classify_extension(&e.name, is_dir);
-                    let modified = chrono::DateTime::from_timestamp(e.mtime, 0)
-                        .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string());
-                    delta_hits.push(SearchHitDto {
-                        name: e.name.clone(),
-                        path: e.path.clone(),
-                        dir_path: e.dir_path.clone(),
-                        is_dir,
-                        size_bytes: e.size,
-                        size_label: if is_dir {
-                            "—".into()
-                        } else {
-                            format_bytes(e.size)
-                        },
-                        type_label,
-                        modified,
-                        line: None,
-                        group: None,
-                    });
-                }
+                let (_, type_label, _, _) = classify_extension(&e.name, is_dir);
+                let modified = fmt_unix_ymdhm(e.mtime);
+                delta_hits.push(SearchHitDto {
+                    name: e.name.clone(),
+                    path: e.path.clone(),
+                    dir_path: e.dir_path.clone(),
+                    is_dir,
+                    size_bytes: e.size,
+                    size_label: if is_dir {
+                        "—".into()
+                    } else {
+                        format_bytes(e.size)
+                    },
+                    type_label,
+                    modified,
+                    line: None,
+                    group: None,
+                });
             }
         }
 
@@ -1752,11 +2040,96 @@ impl MappedVolumeV3 {
     }
 }
 
-pub fn v3_index_file_name(root: &str) -> String {
+#[inline]
+fn path_under_scope(path: &str, scope_path_low: &str) -> bool {
+    if scope_path_low.is_empty() {
+        return true;
+    }
+    let p_low = path.trim_end_matches(['\\', '/']).to_lowercase();
+    p_low
+        .strip_prefix(scope_path_low)
+        .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+fn match_delta_entry(e: &DeltaEntry, q: &IndexQuery, scope: u32, scope_path_low: &str) -> bool {
+    if e.flags & FLAG_DELETED != 0 {
+        return false;
+    }
+    if scope != 0 && !path_under_scope(&e.path, scope_path_low) {
+        return false;
+    }
+    let is_dir = e.flags & FLAG_DIR != 0;
+    match q.kind {
+        KindFilter::Files if is_dir => return false,
+        KindFilter::Dirs if !is_dir => return false,
+        _ => {}
+    }
+    if !q.exts.is_empty() {
+        if is_dir {
+            return false;
+        }
+        let Some(ext) = extract_ext_lower(&e.name, false) else {
+            return false;
+        };
+        if !q.exts.iter().any(|x| x == &ext) {
+            return false;
+        }
+    }
+    if (q.min_size.is_some() || q.max_size.is_some()) && is_dir {
+        return false;
+    }
+    let hay = if q.case_sensitive {
+        e.name.as_bytes()
+    } else {
+        e.name_fold.as_bytes()
+    };
+    if !q
+        .tokens
+        .iter()
+        .all(|t| memmem::find(hay, t.as_bytes()).is_some())
+    {
+        return false;
+    }
+    if let Some(rx) = &q.regex
+        && !rx.is_match(&e.name)
+    {
+        return false;
+    }
+    if !is_dir && (q.min_size.is_some_and(|m| e.size < m) || q.max_size.is_some_and(|m| e.size > m))
+    {
+        return false;
+    }
+    if q.modified_after.is_some_and(|cut| e.mtime < cut) {
+        return false;
+    }
+    true
+}
+
+static V3_GEN_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn next_v3_generation() -> u64 {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| (d.as_millis() as u64) << 16)
+        .unwrap_or(0);
+    let seq = V3_GEN_COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+    base | (seq & 0xFFFF)
+}
+
+pub fn v3_root_prefix(root: &str) -> String {
     format!(
-        "idx-{:08x}.v3.bin",
+        "idx-{:08x}.",
         crc32fast::hash(root.to_lowercase().as_bytes())
     )
+}
+
+pub fn v3_versioned_file_name(root: &str) -> String {
+    let ver = next_v3_generation();
+    format!("{}gen-{ver:016x}.v3.bin", v3_root_prefix(root))
+}
+
+pub fn v3_index_file_name(root: &str) -> String {
+    format!("{}v3.bin", v3_root_prefix(root))
 }
 
 #[cfg(test)]
@@ -1872,6 +2245,127 @@ mod tests {
 
         drop(mv);
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn v3_delta_filters_enforce_scope_exts_size_mtime_and_regex() {
+        let vol = build_synthetic_volume(4, 3);
+        let mv = MappedVolumeV3::from_volume(&vol).unwrap();
+        let cancel = AtomicBool::new(false);
+
+        mv.record_delta_add(DeltaEntry {
+            name: "alpha_big_2026.toml".into(),
+            name_fold: "alpha_big_2026.toml".into(),
+            path: "D:\\dir_0001\\alpha_big_2026.toml".into(),
+            dir_path: "D:\\dir_0001".into(),
+            parent_hint: 1,
+            flags: FLAG_META,
+            size: 50_000,
+            mtime: 1_900_000_000,
+        });
+        mv.record_delta_add(DeltaEntry {
+            name: "alpha_small_old.txt".into(),
+            name_fold: "alpha_small_old.txt".into(),
+            path: "D:\\dir_0002\\alpha_small_old.txt".into(),
+            dir_path: "D:\\dir_0002".into(),
+            parent_hint: 2,
+            flags: FLAG_META,
+            size: 120,
+            mtime: 1_000_000_000,
+        });
+
+        // 1. Scope filter: dir_0001 only sees dir_0001's delta entry (never dir_0002's!)
+        let d1 = mv.find_path("D:\\dir_0001").unwrap();
+        let d2 = mv.find_path("D:\\dir_0002").unwrap();
+        let (h1, _) = mv.query_hits(&mk_query("alpha", &[], 20), d1, &cancel);
+        assert_eq!(h1.len(), 1);
+        assert_eq!(h1[0].name, "alpha_big_2026.toml");
+        let (h2, _) = mv.query_hits(&mk_query("alpha", &[], 20), d2, &cancel);
+        assert_eq!(h2.len(), 1);
+        assert_eq!(h2[0].name, "alpha_small_old.txt");
+
+        // 2. Extension filter (even for an extension absent from base ext_lookup!)
+        let (h_ext, _) = mv.query_hits(&mk_query("alpha", &["toml"], 20), 0, &cancel);
+        assert_eq!(h_ext.len(), 1);
+        assert_eq!(h_ext[0].name, "alpha_big_2026.toml");
+        let (h_miss, _) = mv.query_hits(&mk_query("alpha", &["yaml"], 20), 0, &cancel);
+        assert!(h_miss.is_empty());
+
+        // 3. Size & mtime filter
+        let mut opts = crate::tools::SearchOptions {
+            roots: vec!["D:\\".into()],
+            query: "alpha".into(),
+            search_content: false,
+            use_regex: false,
+            case_sensitive: false,
+            extensions: vec![],
+            min_size_bytes: Some(10_000),
+            max_size_bytes: Some(100_000),
+            modified_within_days: None,
+            max_hits: 20,
+            progress: None,
+        };
+        let mut q_sz = IndexQuery::from_options(&opts).unwrap();
+        q_sz.modified_after = Some(1_800_000_000);
+        let (h_sz, _) = mv.query_hits(&q_sz, 0, &cancel);
+        assert_eq!(h_sz.len(), 1);
+        assert_eq!(h_sz[0].name, "alpha_big_2026.toml");
+
+        q_sz.modified_after = Some(2_000_000_000);
+        let (h_old, _) = mv.query_hits(&q_sz, 0, &cancel);
+        assert!(h_old.is_empty());
+
+        // 4. Regex filter
+        opts.query = r"^alpha_.*_2026\.toml$".into();
+        opts.use_regex = true;
+        opts.min_size_bytes = None;
+        opts.max_size_bytes = None;
+        let q_rx = IndexQuery::from_options(&opts).unwrap();
+        let (h_rx, _) = mv.query_hits(&q_rx, 0, &cancel);
+        assert_eq!(h_rx.len(), 1);
+        assert_eq!(h_rx[0].name, "alpha_big_2026.toml");
+    }
+
+    #[test]
+    fn v3_versioned_mmap_swap_never_falls_back_to_heap_and_cleans_old_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "owl_v3_ver_mmap_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let vol1 = build_synthetic_volume(3, 5);
+        let vol2 = build_synthetic_volume(4, 5);
+
+        // Mount generation 1 while holding an active Windows mmap handle.
+        let mv1 = MappedVolumeV3::save_versioned_from_volume(&vol1, &dir).unwrap();
+        assert!(mv1.is_mmap(), "gen 1 must be file-backed mmap");
+        let path1 = mv1.file_path().unwrap().to_path_buf();
+        assert!(path1.exists());
+
+        // Build generation 2 WHILE generation 1 is actively memory-mapped on Windows!
+        let mv2 = MappedVolumeV3::save_versioned_from_volume(&vol2, &dir).unwrap();
+        assert!(
+            mv2.is_mmap(),
+            "gen 2 must be file-backed mmap (zero Owned heap fallback)"
+        );
+        let path2 = mv2.file_path().unwrap().to_path_buf();
+        assert_ne!(path1, path2);
+        assert!(path2.exists());
+
+        // Mark gen 1 obsolete and drop it -> unmaps FIRST, then deletes gen 1 file cleanly on Windows!
+        mv1.mark_obsolete();
+        drop(mv1);
+        assert!(
+            !path1.exists(),
+            "obsolete gen 1 mmap file must be deleted on drop after unmap"
+        );
+        assert!(path2.exists());
+
+        drop(mv2);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

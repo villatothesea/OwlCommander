@@ -1143,6 +1143,14 @@ impl PeerNode {
         lock(&self.host).as_ref().map(|h| h.port)
     }
 
+    /// Number of OS file opens executed by this host's `OpenReadPool`.
+    pub fn host_file_opens(&self) -> u64 {
+        lock(&self.host)
+            .as_ref()
+            .map(|h| h.shared.file_opens.load(Ordering::Relaxed))
+            .unwrap_or(0)
+    }
+
     pub fn host_status(&self) -> Value {
         let host = lock(&self.host);
         let fw = lock(&self.firewall).clone();
@@ -1650,16 +1658,15 @@ impl PeerNode {
     ) -> Result<u64> {
         let tid: [u8; 16] = crypto::random_bytes()?;
         let tid_hex = host::hex(&tid);
-        let nonce: [u8; 16] = crypto::random_bytes()?;
         let cipher = v2_transfer::TransferCipher::Aes256Gcm;
         let stream_id = 1u32;
 
-        let (_, manifest_frame) = self.rt.block_on(s.call(
+        // Host generates the authoritative transfer nonce so client can never induce nonce reuse.
+        let (begin_resp, manifest_frame) = self.rt.block_on(s.call(
             json!({
                 "op": "v2_get_begin",
                 "path": path,
                 "transferId": tid_hex,
-                "nonce": b64(&nonce),
                 "cipher": cipher.as_str(),
                 "streamId": stream_id,
                 "chunkSize": CHUNK,
@@ -1667,10 +1674,16 @@ impl PeerNode {
             }),
             &[],
         ))?;
+        let nonce_b64 = begin_resp
+            .get("nonce")
+            .and_then(Value::as_str)
+            .context("v2_get_begin reply missing host-generated nonce")?;
+        let nonce: [u8; 16] = crypto::unb64(nonce_b64)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Invalid 16-byte host transfer nonce"))?;
         let aead = v2_transfer::FileAead::derive(&s.session_master, &nonce, tid, cipher, false)?;
         let (_, manifest) = aead.open_manifest(&manifest_frame)?;
         let size = manifest.file_size;
-        let chunk_size = manifest.chunk_size as usize;
         let total_chunks = manifest.total_chunks;
 
         let leaf = local
@@ -1690,13 +1703,8 @@ impl PeerNode {
                     let rx = self.rt.block_on(s.start(
                         json!({
                             "op": "v2_get_chunk",
-                            "path": path,
                             "transferId": tid_hex,
-                            "nonce": b64(&nonce),
-                            "cipher": cipher.as_str(),
-                            "streamId": stream_id,
                             "chunkIdx": next_chunk,
-                            "chunkSize": chunk_size,
                         }),
                         &[],
                     ))?;
@@ -1715,6 +1723,9 @@ impl PeerNode {
                 hasher.update(&plain);
                 done_chunks += 1;
                 if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                    let _ = self.rt.block_on(
+                        s.call(json!({ "op": "v2_get_abort", "transferId": tid_hex }), &[]),
+                    );
                     bail!("Transfer cancelled");
                 }
             }

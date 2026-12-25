@@ -11,13 +11,18 @@ use ring::aead::{AES_256_GCM, Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, Unboun
 use ring::hkdf::{self, HKDF_SHA256};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub const MIN_CHUNK_V2: u32 = 4096;
 pub const CHUNK_V2: usize = 1024 * 1024;
+pub const MAX_CHUNK_V2: u32 = 4 * 1024 * 1024;
+pub const MAX_FILE_SIZE_V2: u64 = 16 * 1024 * 1024 * 1024 * 1024; // 16 TiB hard cap
+pub const MAX_TOTAL_CHUNKS_V2: u64 = 16 * 1024 * 1024; // <= 2 MiB chunk bitmap hard cap
+pub const MAX_BITMAP_BYTES_V2: usize = (MAX_TOTAL_CHUNKS_V2 as usize) / 8;
 pub const WINDOW_V2: usize = 16;
 pub const MANIFEST_PAD_ALIGN: usize = 4096;
 pub const RESUME_TTL_SECS: u64 = 24 * 3600;
@@ -71,6 +76,50 @@ pub struct EncryptedManifest {
     pub permissions: u32,
     pub expected_sha256: String,
     pub cipher: TransferCipher,
+}
+
+impl EncryptedManifest {
+    /// Strict bounds validation protecting both client and host from OOM / integer overflow
+    /// caused by malicious or corrupted `chunk_size`, `file_size`, or `total_chunks`.
+    pub fn validate(&self) -> Result<()> {
+        if !(MIN_CHUNK_V2..=MAX_CHUNK_V2).contains(&self.chunk_size) {
+            bail!(
+                "Invalid v2 chunk_size {} (allowed {}..={})",
+                self.chunk_size,
+                MIN_CHUNK_V2,
+                MAX_CHUNK_V2
+            );
+        }
+        if self.file_size > MAX_FILE_SIZE_V2 {
+            bail!(
+                "v2 file_size {} exceeds hard limit {}",
+                self.file_size,
+                MAX_FILE_SIZE_V2
+            );
+        }
+        if self.total_chunks > MAX_TOTAL_CHUNKS_V2 {
+            bail!(
+                "v2 total_chunks {} exceeds hard limit {}",
+                self.total_chunks,
+                MAX_TOTAL_CHUNKS_V2
+            );
+        }
+        let expected_chunks = if self.file_size == 0 {
+            0
+        } else {
+            self.file_size.div_ceil(u64::from(self.chunk_size))
+        };
+        if self.total_chunks != expected_chunks {
+            bail!(
+                "v2 manifest total_chunks {} does not match file_size {} / chunk_size {} (expected {})",
+                self.total_chunks,
+                self.file_size,
+                self.chunk_size,
+                expected_chunks
+            );
+        }
+        Ok(())
+    }
 }
 
 pub struct FileAead {
@@ -182,6 +231,7 @@ impl FileAead {
         }
         let manifest: EncryptedManifest =
             serde_json::from_slice(&buf[4..4 + json_len]).context("Parse decrypted manifest")?;
+        manifest.validate()?;
         Ok((stream_id, manifest))
     }
 
@@ -272,16 +322,21 @@ pub struct ResumeBitmap {
 }
 
 impl ResumeBitmap {
-    pub fn new(
+    pub fn try_new(
         transfer_id_hex: String,
         transfer_nonce_b64: String,
         dest_path: String,
         manifest: &EncryptedManifest,
         now: u64,
-    ) -> Self {
+    ) -> Result<Self> {
+        manifest.validate()?;
         let total_chunks = manifest.total_chunks;
-        let bytes = (total_chunks as usize).div_ceil(8);
-        Self {
+        let bytes = usize::try_from(total_chunks)
+            .ok()
+            .map(|c| c.div_ceil(8))
+            .filter(|&b| b <= MAX_BITMAP_BYTES_V2)
+            .context("Resume bitmap size exceeds hard limit")?;
+        Ok(Self {
             transfer_id: transfer_id_hex,
             transfer_nonce_b64,
             dest_path,
@@ -293,7 +348,29 @@ impl ResumeBitmap {
             created_at: now,
             updated_at: now,
             bitmap: vec![0u8; bytes],
+        })
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        if !(MIN_CHUNK_V2..=MAX_CHUNK_V2).contains(&self.chunk_size) {
+            bail!("Corrupt resume bitmap chunk_size {}", self.chunk_size);
         }
+        if self.file_size > MAX_FILE_SIZE_V2 || self.total_chunks > MAX_TOTAL_CHUNKS_V2 {
+            bail!("Corrupt resume bitmap exceeds size/chunk hard limit");
+        }
+        let expected_chunks = if self.file_size == 0 {
+            0
+        } else {
+            self.file_size.div_ceil(u64::from(self.chunk_size))
+        };
+        if self.total_chunks != expected_chunks {
+            bail!("Corrupt resume bitmap total_chunks mismatch");
+        }
+        let expected_bytes = (self.total_chunks as usize).div_ceil(8);
+        if expected_bytes > MAX_BITMAP_BYTES_V2 || self.bitmap.len() != expected_bytes {
+            bail!("Corrupt resume bitmap length");
+        }
+        Ok(())
     }
 
     #[inline]
@@ -374,6 +451,7 @@ pub fn load_resume_bitmap(path: &Path, now: u64) -> Option<ResumeBitmap> {
     if now.saturating_sub(rb.updated_at) > RESUME_TTL_SECS {
         return None;
     }
+    rb.validate().ok()?;
     Some(rb)
 }
 
@@ -408,7 +486,9 @@ impl ResumableUploadV2 {
         if chunk_idx >= self.bitmap.total_chunks && self.bitmap.file_size > 0 {
             bail!("Chunk index {chunk_idx} out of range");
         }
-        let offset = chunk_idx * self.bitmap.chunk_size as u64;
+        let offset = chunk_idx
+            .checked_mul(u64::from(self.bitmap.chunk_size))
+            .context("Chunk byte offset overflow")?;
         self.file.seek(SeekFrom::Start(offset))?;
         self.file.write_all(data)?;
         self.bitmap.mark_chunk(chunk_idx, now);
@@ -452,11 +532,16 @@ impl ResumableUploadV2 {
     }
 }
 
-/// Process-wide counter of host file opens in `OpenReadPool` (proves 1 open / file in tests).
-static POOL_FILE_OPENS: AtomicU64 = AtomicU64::new(0);
-
-pub fn pool_file_open_count() -> u64 {
-    POOL_FILE_OPENS.load(Ordering::Relaxed)
+/// Host-authoritative v2 download session binding server-generated AEAD nonce,
+/// path, chunk sizing, and single-use chunk tracking (prevents AEAD `(key, nonce)` reuse).
+pub struct DownloadSessionV2 {
+    pub path: PathBuf,
+    pub file_size: u64,
+    pub chunk_size: u32,
+    pub total_chunks: u64,
+    pub stream_id: u32,
+    pub aead: FileAead,
+    pub sent_chunks: HashSet<u64>,
 }
 
 /// Per-session read file-handle cache: eliminates repeated `CreateFileW` on every chunk read.
@@ -468,7 +553,13 @@ pub struct OpenReadPool {
 impl OpenReadPool {
     const MAX_OPEN: usize = 16;
 
-    pub fn read_at(&mut self, path: &Path, offset: u64, len: usize) -> Result<(u64, Vec<u8>)> {
+    pub fn read_at(
+        &mut self,
+        path: &Path,
+        offset: u64,
+        len: usize,
+        host_opens: &AtomicU64,
+    ) -> Result<(u64, Vec<u8>)> {
         if !self.handles.contains_key(path) {
             if self.handles.len() >= Self::MAX_OPEN
                 && let Some(first_key) = self.handles.keys().next().cloned()
@@ -480,7 +571,7 @@ impl OpenReadPool {
                 .open(path)
                 .with_context(|| format!("Cannot open {}", path.display()))?;
             let size = f.metadata()?.len();
-            POOL_FILE_OPENS.fetch_add(1, Ordering::Relaxed);
+            host_opens.fetch_add(1, Ordering::Relaxed);
             self.handles.insert(path.to_path_buf(), (f, size));
         }
         let (f, size) = self.handles.get_mut(path).unwrap();

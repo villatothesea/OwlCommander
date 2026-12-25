@@ -327,6 +327,7 @@ pub(crate) struct HttpReply {
     /// At most [`MAX_HTTP_BODY`] bytes, lossily decoded.
     pub body: String,
     pub via_proxy: Option<String>,
+    pub is_v2_relay: bool,
 }
 
 const MAX_HTTP_BODY: usize = 64 * 1024;
@@ -375,11 +376,12 @@ pub(crate) async fn http_get_headers(
                 url.canonical()
             ),
         )),
-        Ok(Ok((status, content_type, body))) => Ok(HttpReply {
+        Ok(Ok((status, content_type, body, is_v2_relay))) => Ok(HttpReply {
             status,
             content_type,
             body,
             via_proxy,
+            is_v2_relay,
         }),
     }
 }
@@ -595,7 +597,7 @@ async fn plain_get(
     path_and_query: &str,
     token: Option<&str>,
     extra_headers: &[(&str, &str)],
-) -> Result<(u16, String, String)> {
+) -> Result<(u16, String, String, bool)> {
     let req = format!(
         "GET {}{} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n\
          User-Agent: OwlCommander-owlpeer/{}\r\n{}{}Connection: close\r\n\r\n",
@@ -611,6 +613,8 @@ async fn plain_get(
     let head = read_http_head(&mut r).await?;
     let status = status_code(&head);
     let content_type = header(&head, "content-type").unwrap_or("").to_string();
+    let is_v2_relay =
+        header(&head, "x-owl-relay").is_some_and(|v| v.trim().starts_with("owl-relayd-v2"));
     let chunked = header(&head, "transfer-encoding")
         .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
     let raw = match header(&head, "content-length").and_then(|v| v.parse::<usize>().ok()) {
@@ -632,6 +636,7 @@ async fn plain_get(
         status,
         content_type,
         String::from_utf8_lossy(&raw).into_owned(),
+        is_v2_relay,
     ))
 }
 
@@ -729,8 +734,12 @@ async fn upgrade(
         let mut body = vec![0u8; content_length.min(512)];
         let _ = tokio::time::timeout(Duration::from_secs(2), r.read_exact(&mut body)).await;
         let body = String::from_utf8_lossy(&body).trim().to_string();
+        let sent_auth = token.is_some()
+            || extra_headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("x-owl-auth"));
         let msg = match code {
-            401 if token.is_some() => "Relay rejected this PC's relay token (HTTP 401)".to_string(),
+            401 if sent_auth => "Relay rejected this PC's relay token (HTTP 401)".to_string(),
             401 => {
                 "Relay requires a token (HTTP 401): add this relay's token on this PC".to_string()
             }
