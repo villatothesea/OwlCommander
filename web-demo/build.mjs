@@ -69,7 +69,7 @@ log("staged app-nsh/{App.tsx,src,assets} and web-demo/src into .stage/");
   const statePath = join(stage, "src", "state.ts");
   let src = readFileSync(statePath, "utf8");
   src = src.replace(
-    'const repoRoot = "D:\\\\MyWords\\\\VibeCoding\\\\DuckCommander";',
+    'const repoRoot = "D:\\\\MyWords\\\\VibeCoding\\\\OwlCommander";',
     'const repoRoot = "C:\\\\Users\\\\demo\\\\Projects\\\\OwlCommander";',
   );
   if (!/export\s+(const|let|function)\s+renameTabModal\b/.test(src)) {

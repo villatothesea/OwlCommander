@@ -4,7 +4,7 @@ Last updated: after the sidebar-grouping / list-virtualization / v0.1.0 commits 
 
 ## Current state
 
-- **Workspace path**: `D:\MyWords\VibeCoding\DuckCommander` (junction `OwlCommander` → `DuckCommander`; the physical rename has not been done, see below)
+- **Workspace path**: `D:\MyWords\VibeCoding\OwlCommander` (migrated from `D:\MyWords\VibeCoding\DuckCommander`)
 - **Application**: `vendor/gpui-component/examples/dock/` (binary `OwlCommander`), GPUI-native GUI
 - **Two-repo structure**: outer repo + `vendor/gpui-component` submodule; after every submodule commit the outer repo must sync the gitlink, `UPSTREAM_LOCK.json`, and the expected sha in `scripts/bootstrap.ps1`
 - All verification gates green: `bootstrap.ps1 -VerifyOnly`, `cargo +1.98.0 test/clippy/fmt --locked --offline`, `git diff --check`; **37/37 tests**
@@ -53,14 +53,7 @@ Last updated: after the sidebar-grouping / list-virtualization / v0.1.0 commits 
 2. **Trait-ify `yazi_vfs.rs`**: `PaneProvider` is currently enum dispatch; a trait would truly unify Local/Remote/Archive/trash:, and `trash:` could move into a main pane
 3. **Remote preview** (pull-through cache, reusing 0030's `PreviewTarget` dispatch), remote→remote transfers, remote drag & drop, remote bookmarks pinned in the places tree
 4. **Manual Windows validation**: compiling ≠ clicking. Needs a human pass: recycle bin popover restore/empty, path completion dropdown, opener editor, `;`/`:` command bar, zip double-click + paste-extract + **in-archive entry preview**, sftp address-bar entry
-5. **Physical directory rename**: after closing the agent session, run:
-   ```powershell
-   cd D:\MyWords\VibeCoding
-   rmdir OwlCommander          # remove the junction
-   ren DuckCommander OwlCommander
-   New-Item -ItemType Junction DuckCommander -Target OwlCommander  # keep old paths working
-   ```
-   Then reopen the workspace at `OwlCommander`.
+5. ~~Physical directory rename~~: migrated clean repository with full Git history to `D:\MyWords\VibeCoding\OwlCommander` (previous directory kept as backup without `.worktrees` or build caches in the migrated repo).
 
 ## Commit discipline (AGENTS.md summary)
 
