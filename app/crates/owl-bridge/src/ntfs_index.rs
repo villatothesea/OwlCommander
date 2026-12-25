@@ -1152,9 +1152,14 @@ pub fn fast_scan(
                     }
                     indexed.fetch_add(children.len() as u64, Ordering::Relaxed);
                     let mut q = queue.lock().unwrap_or_else(|p| p.into_inner());
+                    let added = subdirs.len();
                     q.jobs.extend(subdirs);
                     q.active -= 1;
-                    cv.notify_all();
+                    if (q.jobs.is_empty() && q.active == 0) || added > 1 {
+                        cv.notify_all();
+                    } else if added == 1 {
+                        cv.notify_one();
+                    }
                 }
             });
         }
@@ -1996,6 +2001,12 @@ fn path_drive_letter(path: &str) -> Option<char> {
     (l.is_ascii_alphabetic() && c.next() == Some(':')).then(|| l.to_ascii_uppercase())
 }
 
+/// True only for bare drive roots (`C:` or `C:\`), NOT arbitrary subfolders on a drive.
+fn is_drive_root(path: &str) -> bool {
+    let t = trim_root(path);
+    t.len() == 2 && t.as_bytes()[0].is_ascii_alphabetic() && t.as_bytes()[1] == b':'
+}
+
 pub(crate) fn is_skip_content_dir(name_low: &str, scope_in_windows: bool) -> bool {
     SKIP_DIRS.contains(&name_low) || (!scope_in_windows && name_low == "windows")
 }
@@ -2140,8 +2151,10 @@ impl VolumeIndex {
     }
 }
 
-/// Fast-scan volumes older than this are rebuilt in the background.
-const STALE_SECS: u64 = 30 * 60;
+/// Fast-scan full-drive indexes older than this are refreshed in the background.
+/// Active folders stay live in real time via `watch.changed` -> v3 `DeltaOverlay`,
+/// so full-drive non-elevated scans must not thrash disk every 30 minutes on launch.
+const STALE_SECS: u64 = 24 * 3600;
 
 #[derive(Clone, Debug, Default)]
 struct Progress {
@@ -2685,8 +2698,25 @@ impl SearchIndexService {
         fallback_vols.sort_by_key(|v| v.read().map(|g| g.root.to_lowercase()).unwrap_or_default());
         *self.volumes.write().unwrap_or_else(|p| p.into_inner()) = fallback_vols;
 
-        v3_vols.sort_by_key(|v| v.root.to_lowercase());
-        self.v3_snapshot.store(Arc::new(v3_vols));
+        // Prune redundant subfolder indexes (e.g. `C:\$Recycle.Bin`) already strictly covered
+        // by a wider mounted drive root (e.g. `C:\`) so they do not waste status/rebuild work.
+        let wider_roots: Vec<String> = v3_vols.iter().map(|v| v.root.clone()).collect();
+        let mut pruned_v3 = Vec::with_capacity(v3_vols.len());
+        for mv in v3_vols {
+            let r_low = mv.root.to_lowercase();
+            let subsumed = wider_roots.iter().any(|w| {
+                let w_low = w.to_lowercase();
+                w_low != r_low && covers(w, &r_low)
+            });
+            if subsumed {
+                mv.mark_obsolete();
+                let _ = fs::remove_file(self.dir.join(index_file_name(&mv.root)));
+            } else {
+                pruned_v3.push(mv);
+            }
+        }
+        pruned_v3.sort_by_key(|v| v.root.to_lowercase());
+        self.v3_snapshot.store(Arc::new(pruned_v3));
     }
 
     fn insert_volume(&self, vol: VolumeIndex) {
@@ -3090,35 +3120,67 @@ impl SearchIndexService {
             Err(e) => return Some(Err(e)),
         };
 
-        // Lock-free OwlIndex v3 snapshot path.
+        // Lock-free OwlIndex v3 snapshot path (supports partial drive coverage & multi-drive ranking).
         let snap = self.v3_snapshot.load();
         if !snap.is_empty() {
             let mut v3_targets: Vec<(Arc<crate::owl_index_v3::MappedVolumeV3>, u32)> =
                 Vec::with_capacity(opts.roots.len());
-            let mut all_covered = true;
+            let mut uncovered: Vec<String> = Vec::new();
             for raw in &opts.roots {
                 let norm = local_path_string(&normalize_local_path(raw));
                 if let Some(hit) = Self::resolve_v3(&snap, &norm) {
                     v3_targets.push(hit);
                 } else {
-                    all_covered = false;
-                    break;
+                    uncovered.push(norm);
                 }
             }
-            if all_covered {
+            if !v3_targets.is_empty() {
                 let mut hits = Vec::new();
                 let mut truncated = false;
                 let mut modes: Vec<&'static str> = Vec::new();
-                for (vol, scope) in v3_targets {
-                    if cancel.load(Ordering::Relaxed) || hits.len() >= q.max_hits {
+                // Query EVERY covered volume (each takes microseconds) so exact matches on D:\ / E:\
+                // are never hidden behind 60 substring hits from C:\!
+                for (vol, scope) in &v3_targets {
+                    if cancel.load(Ordering::Relaxed) {
                         break;
                     }
                     if !modes.contains(&vol.mode.as_str()) {
                         modes.push(vol.mode.as_str());
                     }
-                    let (h, t) = vol.query_hits(&q, scope, cancel);
+                    let (h, t) = vol.query_hits(&q, *scope, cancel);
                     truncated |= t;
                     hits.extend(h);
+                }
+                if !uncovered.is_empty() {
+                    // Kick off background warming for uncovered drives/folders without blocking
+                    // on a multi-minute full-drive walk while indexed drives already have hits.
+                    let _ = self.warm(&uncovered);
+                    if !self.is_building() {
+                        // Only synchronously walk small non-drive subfolders that are not yet indexed.
+                        let small_uncovered: Vec<String> = uncovered
+                            .iter()
+                            .filter(|r| !is_drive_root(r))
+                            .cloned()
+                            .collect();
+                        if !small_uncovered.is_empty() && !cancel.load(Ordering::Relaxed) {
+                            let mut sub_opts = opts.clone();
+                            sub_opts.roots = small_uncovered;
+                            if let Ok((walk_hits, walk_trunc)) =
+                                crate::tools::search_files_advanced(&sub_opts, cancel)
+                            {
+                                truncated |= walk_trunc;
+                                hits.extend(walk_hits);
+                            }
+                        }
+                    }
+                }
+                if v3_targets.len() > 1 || !uncovered.is_empty() {
+                    hits.sort_by(|a, b| {
+                        hit_match_rank(&a.name, &q)
+                            .cmp(&hit_match_rank(&b.name, &q))
+                            .then_with(|| a.name.len().cmp(&b.name.len()))
+                            .then_with(|| a.path.cmp(&b.path))
+                    });
                 }
                 if hits.len() > q.max_hits {
                     hits.truncate(q.max_hits);
@@ -3184,6 +3246,38 @@ impl SearchIndexService {
         if let Ok(mut g) = self.last_query.lock() {
             *g = Some(((ms * 100.0).round() / 100.0, source.to_string()));
         }
+    }
+}
+
+fn hit_match_rank(name: &str, q: &IndexQuery) -> u8 {
+    let Some(t0) = q.tokens.first() else {
+        return 2;
+    };
+    if q.tokens.len() == 1 {
+        if q.case_sensitive {
+            if name == t0 {
+                0
+            } else if name.starts_with(t0.as_str()) {
+                1
+            } else {
+                2
+            }
+        } else {
+            let low = name.to_lowercase();
+            if low == *t0 {
+                0
+            } else if low.starts_with(t0.as_str()) {
+                1
+            } else {
+                2
+            }
+        }
+    } else if q.case_sensitive {
+        if name.starts_with(t0.as_str()) { 1 } else { 2 }
+    } else if name.to_lowercase().starts_with(t0.as_str()) {
+        1
+    } else {
+        2
     }
 }
 
@@ -4042,6 +4136,104 @@ mod tests {
         drop(v3_gen2);
         drop(svc2);
         fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&idx_dir).ok();
+    }
+
+    #[test]
+    fn c009_v1_upgrade_case_insensitive_anna_partial_coverage_and_multidrive_ranking() {
+        let dir_a = temp_dir("c009-drv-a");
+        let dir_b = temp_dir("c009-drv-b");
+        let dir_c_unindexed = temp_dir("c009-drv-c");
+        let sub_a = dir_a.join("nested");
+        fs::create_dir_all(&sub_a).unwrap();
+        // Drive A: 70 prefix/substring hits (`anna_extra_00.txt` .. `anna_extra_69.txt`)
+        for i in 0..70 {
+            fs::write(sub_a.join(format!("anna_extra_{i:02}.txt")), "a").unwrap();
+        }
+        // Drive B: exact-name match `ANNA` + mixed-case `Anna_Report.md`
+        fs::write(dir_b.join("ANNA"), "exact").unwrap();
+        fs::write(dir_b.join("Anna_Report.md"), "report").unwrap();
+        // Unindexed folder C: has one extra match (short name so it ranks inside top 60)
+        fs::write(dir_c_unindexed.join("anna_c.txt"), "u").unwrap();
+
+        let root_a = local_path_string(&dir_a);
+        let root_b = local_path_string(&dir_b);
+        let root_c = local_path_string(&dir_c_unindexed);
+        let sub_a_str = local_path_string(&sub_a);
+
+        let idx_dir = temp_dir("c009-cache");
+
+        // 1. Seed legacy v1 `.bin` files (including a redundant subfolder v1 index `sub_a` AND a
+        // 2-hour-old FastScan timestamp that used to trigger a 165s rebuild under 30-min STALE_SECS).
+        let mut vol_a = fast_scan(&root_a, &AtomicBool::new(false), &|_| {}, None).unwrap();
+        vol_a.built_at = now_unix().saturating_sub(2 * 3600);
+        vol_a.save(&idx_dir).unwrap();
+        let mut vol_sub = fast_scan(&sub_a_str, &AtomicBool::new(false), &|_| {}, None).unwrap();
+        vol_sub.built_at = now_unix().saturating_sub(2 * 3600);
+        vol_sub.save(&idx_dir).unwrap();
+        let mut vol_b = fast_scan(&root_b, &AtomicBool::new(false), &|_| {}, None).unwrap();
+        vol_b.built_at = now_unix().saturating_sub(2 * 3600);
+        vol_b.save(&idx_dir).unwrap();
+
+        // 2. Cold upgrade boot on fresh SearchIndexService:
+        //    - migrates v1 -> v3 mmap
+        //    - prunes redundant `sub_a` covered by `root_a`
+        //    - does NOT trigger a stale background rebuild for a 2h-old FastScan index!
+        let svc = SearchIndexService::new(idx_dir.clone(), Arc::new(|_, _| {}));
+        svc.set_auto_index(true);
+        let st = svc.status();
+        assert_eq!(st["state"], "ready");
+        assert_eq!(
+            st["building"], false,
+            "2h-old FastScan index must NOT trigger an immediate full-disk rebuild on startup"
+        );
+        assert_eq!(svc.loaded_v1_count(), 0);
+        let v3_vols = svc.v3_volumes();
+        assert_eq!(
+            v3_vols.len(),
+            2,
+            "redundant subfolder index sub_a must be pruned when root_a covers it"
+        );
+        drop(v3_vols);
+
+        // 3. Multi-root search for uppercase `ANNA` (caseSensitive: false):
+        //    - MUST find exact match `ANNA` from Drive B at rank 0 even though Drive A has 70 hits!
+        let mut multi = opts(&root_a, "ANNA");
+        multi.roots = vec![root_a.clone(), root_b.clone()];
+        multi.max_hits = 60;
+        let res = svc
+            .try_search(&multi, &AtomicBool::new(false))
+            .expect("indexed multi-root search")
+            .unwrap();
+        assert_eq!(res.hits.len(), 60);
+        assert_eq!(
+            res.hits[0].name, "ANNA",
+            "exact match ANNA from second root must rank #1 across all roots"
+        );
+
+        // 4. Partial coverage (`roots = [root_a, root_b, root_c_unindexed]`):
+        //    MUST NOT discard indexed roots or return 0 hits!
+        svc.set_auto_index(false);
+        let mut partial = opts(&root_a, "ANNA");
+        partial.roots = vec![root_a.clone(), root_b.clone(), root_c.clone()];
+        partial.max_hits = 60;
+        let res_partial = svc
+            .try_search(&partial, &AtomicBool::new(false))
+            .expect("partial coverage must still serve ready indexed roots")
+            .unwrap();
+        assert!(
+            res_partial.hits.iter().any(|h| h.name == "ANNA"),
+            "partial coverage search must return ready indexed hits immediately"
+        );
+        assert!(
+            res_partial.hits.iter().any(|h| h.name == "anna_c.txt"),
+            "small uncovered subfolder must be merged cleanly"
+        );
+
+        svc.shutdown();
+        fs::remove_dir_all(&dir_a).ok();
+        fs::remove_dir_all(&dir_b).ok();
+        fs::remove_dir_all(&dir_c_unindexed).ok();
         fs::remove_dir_all(&idx_dir).ok();
     }
 

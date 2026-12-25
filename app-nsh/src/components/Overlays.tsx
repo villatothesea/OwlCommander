@@ -9,7 +9,7 @@ import {
   startPeerHost,
 } from "../owlpeerState";
 import { OwlCompanion } from "./OwlCompanionSprite";
-import { Image, List, Overlay, Scroll, signal, Text, View } from "nsh";
+import { effect, Image, List, Overlay, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Command, ContextMenu, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { backend, type SearchHitDto, type SearchProgressDto } from "../backend";
@@ -130,6 +130,7 @@ import {
   probeDependencies,
   pushToast,
   quickLookOpen,
+  dedupeSearchHistory,
   recordSearchHistory,
   reloadYaziConfiguration,
   remoteBookmarks,
@@ -4807,6 +4808,12 @@ function SearchIndexStrip() {
     const st = status();
     const prog = searchIndexProgress() ?? st.progress ?? null;
     if (st.building && prog) {
+      if (st.entries > 0) {
+        return tf("{n} indexed ({scanned} scanning)", {
+          n: formatCount(st.entries),
+          scanned: formatCount(prog.indexed),
+        });
+      }
       return tf("{n} scanned", { n: formatCount(prog.indexed) });
     }
     return tf("{n} indexed", { n: formatCount(st.entries) });
@@ -5140,13 +5147,23 @@ export function MultiSearchOverlay() {
       return;
     }
 
-    // Offline / headless mock search matching real Rust multi-word & Unicode filters
+    // Offline / headless mock search matching real Rust multi-word, scope & Unicode filters
     const mockT0 = Date.now();
     const qNorm = caseSensitive() ? parsed.cleanQ : parsed.cleanQ.toLowerCase();
     const qTokens = qNorm.split(/\s+/).filter(Boolean);
     const cleanExts = parsed.exts.map((e) => e.replace(/^\*?\./, "").toLowerCase());
+    const rootsLow = roots
+      .map((r) => r.trim().replace(/[\\/]+$/, "").toLowerCase())
+      .filter(Boolean);
     const out: SearchHitDto[] = [];
     for (const [dirPath, entries] of Object.entries(dirs())) {
+      const dirLow = dirPath.trim().replace(/[\\/]+$/, "").toLowerCase();
+      if (
+        rootsLow.length > 0 &&
+        !rootsLow.some((r) => dirLow === r || dirLow.startsWith(`${r}\\`))
+      ) {
+        continue;
+      }
       for (const e of entries) {
         if (cleanExts.length > 0) {
           const ext = e.name.includes(".") ? e.name.split(".").pop()!.toLowerCase() : "";
@@ -5223,6 +5240,28 @@ export function MultiSearchOverlay() {
       }
     }, 120);
   };
+
+  const rerunIfActive = () => {
+    if (query().trim().length > 0 || hasSearched()) {
+      executeSearch(false);
+    }
+  };
+
+  let wasIndexing = false;
+  effect(() => {
+    const building = searchIndexStatus().building;
+    const finished = wasIndexing && !building;
+    wasIndexing = building;
+    if (
+      finished &&
+      searchPopupOpen() &&
+      mode() === "name" &&
+      query().trim().length > 0 &&
+      results().length === 0
+    ) {
+      executeSearch(false);
+    }
+  });
 
   const openHit = (hit: SearchHitDto) => {
     searchPopupOpen.set(false);
@@ -5303,7 +5342,10 @@ export function MultiSearchOverlay() {
               const active = () => mode() === tab.id;
               return (
                 <View
-                  onPress={() => mode.set(tab.id)}
+                  onPress={() => {
+                    mode.set(tab.id);
+                    if (tab.id !== "dupes") rerunIfActive();
+                  }}
                   role="button"
                   tooltip={tip(tf("Search mode: {name}", { name: tab.label }))}
                   hoverStyle={{ backgroundColor: tokens().hover }}
@@ -5460,7 +5502,10 @@ export function MultiSearchOverlay() {
               ] as const
             ).map((sc) => (
               <View
-                onPress={() => scopeKind.set(sc.id)}
+                onPress={() => {
+                  scopeKind.set(sc.id);
+                  if (sc.id !== "custom") rerunIfActive();
+                }}
                 role="button"
                 hoverStyle={{ backgroundColor: tokens().hover }}
                 style={{
@@ -5493,7 +5538,10 @@ export function MultiSearchOverlay() {
               <Each of={drives()} key={(d) => d.id}>
                 {(drv) => (
                   <View
-                    onPress={() => selectedDrive.set(drv().path)}
+                    onPress={() => {
+                      selectedDrive.set(drv().path);
+                      rerunIfActive();
+                    }}
                     role="button"
                     style={{
                       height: 22,
@@ -5537,6 +5585,7 @@ export function MultiSearchOverlay() {
                   value={customRoot()}
                   placeholder={t("D:\\Projects")}
                   onChange={(e) => customRoot.set(e.value)}
+                  onSubmit={() => rerunIfActive()}
                   style={{
                     height: 20,
                     color: tokens().text,
@@ -5552,7 +5601,10 @@ export function MultiSearchOverlay() {
             <View style={{ flex: 1 }} />
 
             <View
-              onPress={() => caseSensitive.update((v) => !v)}
+              onPress={() => {
+                caseSensitive.update((v) => !v);
+                rerunIfActive();
+              }}
               role="button"
               tooltip={tip(t("Case sensitive matching"))}
               hoverStyle={{ backgroundColor: tokens().hover }}
@@ -5581,7 +5633,10 @@ export function MultiSearchOverlay() {
               </Text>
             </View>
             <View
-              onPress={() => useRegex.update((v) => !v)}
+              onPress={() => {
+                useRegex.update((v) => !v);
+                rerunIfActive();
+              }}
               role="button"
               tooltip={tip(t("Use Regular Expression"))}
               hoverStyle={{ backgroundColor: tokens().hover }}
@@ -5653,7 +5708,10 @@ export function MultiSearchOverlay() {
               ] as const
             ).map((sz) => (
               <View
-                onPress={() => sizePreset.set(sz.id)}
+                onPress={() => {
+                  sizePreset.set(sz.id);
+                  rerunIfActive();
+                }}
                 role="button"
                 style={{
                   height: 22,
@@ -5690,7 +5748,10 @@ export function MultiSearchOverlay() {
               ] as const
             ).map((md) => (
               <View
-                onPress={() => modifiedPreset.set(md.id)}
+                onPress={() => {
+                  modifiedPreset.set(md.id);
+                  rerunIfActive();
+                }}
                 role="button"
                 style={{
                   height: 22,
@@ -5732,7 +5793,10 @@ export function MultiSearchOverlay() {
               <Text style={{ color: tokens().muted, fontSize: 10, fontWeight: 700 }}>
                 {t("RECENT:")}
               </Text>
-              <Each of={searchHistory().slice(0, 8)} key={(h) => `${h.mode}-${h.q.toLowerCase()}`}>
+              <Each
+                of={dedupeSearchHistory(searchHistory()).slice(0, 8)}
+                key={(h) => h.q.trim().toLowerCase()}
+              >
                 {(hist, idx) => (
                   <RecentSearchChip
                     idx={idx}

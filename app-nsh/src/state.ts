@@ -1237,11 +1237,34 @@ export interface SearchHistoryItem {
 }
 export const searchHistory = signal<SearchHistoryItem[]>([]);
 
+/** Case-insensitive deduplication across all search modes (keeps newest occurrence, max 16). */
+export function dedupeSearchHistory(
+  items: ReadonlyArray<{ q: string; mode?: number; scope?: string; ts?: number }>,
+): SearchHistoryItem[] {
+  const seen = new Set<string>();
+  const out: SearchHistoryItem[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw.q !== "string") continue;
+    const clean = raw.q.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      q: clean,
+      mode: typeof raw.mode === "number" ? raw.mode : 0,
+      scope: typeof raw.scope === "string" ? raw.scope : "",
+      ts: typeof raw.ts === "number" ? raw.ts : 0,
+    });
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+
 export function recordSearchHistory(q: string, mode: "name" | "content" | "dupes", scope: string) {
   const clean = q.trim();
   if (!clean) return;
   const modeNum = mode === "content" ? 1 : mode === "dupes" ? 2 : 0;
-  const key = clean.toLowerCase();
   const entry: SearchHistoryItem = {
     q: clean,
     mode: modeNum,
@@ -1249,10 +1272,7 @@ export function recordSearchHistory(q: string, mode: "name" | "content" | "dupes
     ts: Math.floor(Date.now() / 1000),
   };
   searchHistory.update((prev) => {
-    const deduped = prev.filter(
-      (item) => !(item.q.toLowerCase() === key && item.mode === entry.mode),
-    );
-    const next = [entry, ...deduped].slice(0, 16);
+    const next = dedupeSearchHistory([entry, ...prev]);
     if (backendLive()) {
       backend.saveStorage("searches", next).catch(() => {});
     }
@@ -1267,9 +1287,7 @@ export function removeSearchHistory(entry: {
 }) {
   const key = entry.q.trim().toLowerCase();
   searchHistory.update((prev) => {
-    const next = prev.filter(
-      (item) => !(item.q.toLowerCase() === key && item.mode === entry.mode),
-    );
+    const next = prev.filter((item) => item.q.trim().toLowerCase() !== key);
     if (backendLive()) {
       backend.saveStorage("searches", next).catch(() => {});
     }
@@ -3796,16 +3814,7 @@ export function hydrateLegacyPayload(payload: LegacyImportPayloadDto): boolean {
     });
   }
   if (Array.isArray(payload.searches) && payload.searches.length > 0) {
-    searchHistory.set(
-      payload.searches
-        .filter((x) => typeof x?.q === "string" && x.q.trim().length > 0)
-        .map((x) => ({
-          q: x.q,
-          mode: typeof x.mode === "number" ? x.mode : 0,
-          scope: typeof x.scope === "string" ? x.scope : "",
-          ts: typeof x.ts === "number" ? x.ts : 0,
-        })),
-    );
+    searchHistory.set(dedupeSearchHistory(payload.searches));
   }
   legacyImported.set(true);
   return true;
@@ -4411,7 +4420,11 @@ export async function bootstrapBackend() {
   try {
     const savedSearches = await backend.loadStorage<SearchHistoryItem[]>("searches");
     if (Array.isArray(savedSearches.value) && savedSearches.value.length > 0) {
-      searchHistory.set(savedSearches.value);
+      const cleaned = dedupeSearchHistory(savedSearches.value);
+      searchHistory.set(cleaned);
+      if (cleaned.length !== savedSearches.value.length && backendLive()) {
+        backend.saveStorage("searches", cleaned).catch(() => {});
+      }
     }
   } catch {}
 
