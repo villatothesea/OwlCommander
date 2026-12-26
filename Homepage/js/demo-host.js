@@ -20,15 +20,25 @@ function ensureDemoLoadingCss() {
   demoLoadingCssInstalled = true;
   const s = document.createElement("style");
   s.textContent =
-    ".demo-loading{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px}" +
-    ".demo-loading-brand{color:#c9c4b8;font:600 12px/1 'Segoe UI',system-ui,-apple-system,sans-serif;letter-spacing:.24em;text-transform:uppercase;opacity:.8}" +
+    ".demo-loading{display:flex;flex-direction:column;background:#0d1117;overflow:hidden}" +
+    ".demo-skel-bar{height:34px;padding:0 12px;display:flex;align-items:center;gap:8px;background:#090c11;border-bottom:1px solid rgba(255,255,255,.07)}" +
+    ".demo-skel-tab{height:20px;border-radius:6px;background:rgba(255,255,255,.07)}" +
+    ".demo-skel-body{flex:1;display:flex;min-height:0}" +
+    ".demo-skel-side{width:19%;min-width:140px;padding:12px;display:flex;flex-direction:column;gap:8px;background:#0b0f16;border-right:1px solid rgba(255,255,255,.06)}" +
+    ".demo-skel-pane{flex:1;padding:14px;display:flex;flex-direction:column;gap:9px;border-right:1px solid rgba(255,255,255,.05)}" +
+    ".demo-skel-row{height:14px;border-radius:4px;background:linear-gradient(90deg,rgba(255,255,255,.04) 25%,rgba(255,255,255,.09) 50%,rgba(255,255,255,.04) 75%);background-size:200% 100%;animation:demoskel-shimmer 1.6s ease-in-out infinite}" +
+    ".demo-loading-overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;background:radial-gradient(circle at 50% 45%,rgba(13,17,23,.55),rgba(13,17,23,.78))}" +
+    ".demo-loading-brand{color:#c9c4b8;font:600 12px/1 'Segoe UI',system-ui,-apple-system,sans-serif;letter-spacing:.24em;text-transform:uppercase;opacity:.85}" +
     ".demo-loading-pill{display:flex;align-items:center;gap:9px;padding:9px 16px;border-radius:999px;" +
-    "background:rgba(15,16,20,.82);box-shadow:0 8px 24px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.14);" +
+    "background:rgba(15,16,20,.88);box-shadow:0 8px 24px rgba(0,0,0,.38),inset 0 0 0 1px rgba(255,255,255,.15);" +
     "backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}" +
     ".demo-loading-dot{width:13px;height:13px;border-radius:50%;border:2px solid rgba(255,255,255,.22);border-top-color:#ffc764;animation:demoloading-spin .8s linear infinite}" +
     ".demo-loading-label{color:#e9e4d6;font:600 13px/1 'Segoe UI',system-ui,-apple-system,sans-serif;letter-spacing:.01em}" +
+    ".demo-loading-retry{margin-top:4px;padding:7px 14px;border-radius:8px;border:1px solid rgba(255,199,100,.45);background:rgba(255,181,71,.16);color:#ffd27a;font:600 12.5px/1 'Segoe UI',system-ui,-apple-system,sans-serif;cursor:pointer;pointer-events:auto}" +
+    ".demo-loading-retry:hover{background:rgba(255,181,71,.28)}" +
     "@keyframes demoloading-spin{to{transform:rotate(360deg)}}" +
-    "@media (prefers-reduced-motion:reduce){.demo-loading-dot{animation-duration:1.6s}}";
+    "@keyframes demoskel-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}" +
+    "@media (prefers-reduced-motion:reduce){.demo-loading-dot{animation-duration:1.6s}.demo-skel-row{animation:none}}";
   document.head.appendChild(s);
 }
 
@@ -251,18 +261,89 @@ class DemoFrameHost {
 
     this.viewport.appendChild(this.iframe);
 
-    // Loading poster: covers the still-streaming iframe and fades out the
-    // instant the demo reports it is ready (owl-demo-ready).
+    // Loading skeleton poster: mirrors OwlCommander's window chrome while WASM initializes
+    // and fades out the instant `owl-demo-ready` fires.
     ensureDemoLoadingCss();
     this.loadingEl = document.createElement("div");
     this.loadingEl.className = "demo-loading";
     this.loadingEl.setAttribute("aria-hidden", "true");
     this.loadingEl.innerHTML =
+      '<div class="demo-skel-bar">' +
+      '<span class="demo-skel-tab" style="width:108px"></span>' +
+      '<span class="demo-skel-tab" style="width:92px;opacity:.6"></span>' +
+      '<span class="demo-skel-tab" style="width:116px;opacity:.45"></span>' +
+      '</div>' +
+      '<div class="demo-skel-body">' +
+      '<div class="demo-skel-side">' +
+      '<div class="demo-skel-row" style="width:62%"></div>' +
+      '<div class="demo-skel-row" style="width:84%"></div>' +
+      '<div class="demo-skel-row" style="width:74%"></div>' +
+      '<div class="demo-skel-row" style="width:58%;margin-top:10px"></div>' +
+      '<div class="demo-skel-row" style="width:80%"></div>' +
+      '<div class="demo-skel-row" style="width:68%"></div>' +
+      '</div>' +
+      '<div class="demo-skel-pane">' +
+      '<div class="demo-skel-row" style="width:45%;height:16px"></div>' +
+      '<div class="demo-skel-row" style="width:92%"></div>' +
+      '<div class="demo-skel-row" style="width:86%"></div>' +
+      '<div class="demo-skel-row" style="width:78%"></div>' +
+      '<div class="demo-skel-row" style="width:89%"></div>' +
+      '<div class="demo-skel-row" style="width:72%"></div>' +
+      '</div>' +
+      '<div class="demo-skel-pane">' +
+      '<div class="demo-skel-row" style="width:40%;height:16px"></div>' +
+      '<div class="demo-skel-row" style="width:88%"></div>' +
+      '<div class="demo-skel-row" style="width:82%"></div>' +
+      '<div class="demo-skel-row" style="width:75%"></div>' +
+      '<div class="demo-skel-row" style="width:90%"></div>' +
+      '<div class="demo-skel-row" style="width:68%"></div>' +
+      '</div>' +
+      '</div>' +
+      '<div class="demo-loading-overlay">' +
       '<div class="demo-loading-brand">OwlCommander</div>' +
-      '<div class="demo-loading-pill"><span class="demo-loading-dot"></span><span class="demo-loading-label">Loading live demo…</span></div>';
+      '<div class="demo-loading-pill"><span class="demo-loading-dot"></span><span class="demo-loading-label">Loading live demo…</span></div>' +
+      '</div>';
     this.loadingEl.style.cssText =
-      "position:absolute;inset:0;z-index:2;pointer-events:none;opacity:1;transition:opacity .45s ease;";
+      "position:absolute;inset:0;z-index:2;pointer-events:none;opacity:1;transition:opacity .3s ease;";
     this.viewport.appendChild(this.loadingEl);
+
+    this.showLoadError = (msg) => {
+      if (!this.loadingEl) return;
+      this.loadingEl.style.pointerEvents = "auto";
+      const ov = this.loadingEl.querySelector(".demo-loading-overlay");
+      if (!ov) return;
+      ov.innerHTML =
+        '<div class="demo-loading-brand">OwlCommander</div>' +
+        '<div class="demo-loading-pill"><span class="demo-loading-label"></span></div>' +
+        '<button type="button" class="demo-loading-retry">Retry live demo</button>';
+      ov.querySelector(".demo-loading-label").textContent = msg;
+      ov.querySelector(".demo-loading-retry").addEventListener("click", () => {
+        this.mounted = false;
+        this.ready = false;
+        this.loadingEl.style.pointerEvents = "none";
+        ov.innerHTML =
+          '<div class="demo-loading-brand">OwlCommander</div>' +
+          '<div class="demo-loading-pill"><span class="demo-loading-dot"></span><span class="demo-loading-label">Loading live demo…</span></div>';
+        this.mount();
+      });
+    };
+
+    // Guard against misconfigured deployments where /demo/ falls back to Homepage/index.html
+    // or a 404 page instead of the real NSH WebAssembly app.
+    this.iframe.addEventListener("load", () => {
+      if (!this.mounted || this.ready) return;
+      try {
+        const doc = this.iframe.contentDocument;
+        if (doc) {
+          const isHomepage = Boolean(doc.querySelector(".hero") || doc.getElementById("heroMock"));
+          const hasNshApp = Boolean(doc.getElementById("nsh-app"));
+          if (isHomepage || !hasNshApp) {
+            this.iframe.removeAttribute("src");
+            this.showLoadError("Live demo bundle unavailable — please refresh.");
+          }
+        }
+      } catch {}
+    });
 
     this.dismissLoading = () => {
       const el = this.loadingEl;
@@ -271,7 +352,7 @@ class DemoFrameHost {
       el.style.opacity = "0";
       setTimeout(() => {
         try { el.remove(); } catch {}
-      }, 500);
+      }, 350);
     };
 
     this.hostEl.innerHTML = "";
@@ -377,6 +458,12 @@ class DemoFrameHost {
 
   mount() {
     if (this.mounted) return;
+    // Anti-inception guard: if the homepage itself is ever loaded inside an iframe,
+    // never recursively embed another DemoFrameHost.
+    if (window.self !== window.top && document.querySelector(".hero")) {
+      this.showLoadError("Nested preview disabled.");
+      return;
+    }
     this.mounted = true;
     const h = this.buildHash();
     this.lastSentHash = h;

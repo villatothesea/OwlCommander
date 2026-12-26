@@ -37,7 +37,7 @@ import {
   tokens,
   uiRadius,
 } from "../state";
-import { ProcessInspector } from "./SystemPanes";
+import { LazyGate } from "../lazy";
 import { clearActiveTooltip, tip } from "./Tip";
 
 export function PreviewPane() {
@@ -627,7 +627,11 @@ export function PreviewPane() {
 
           {/* Task Manager pane active + a process selected: show it (ADR 0066) */}
           <If when={inspectedProcess() !== null} else={filePreview()}>
-            <ProcessInspector process={() => inspectedProcess()!} />
+            <LazyGate
+              when={() => inspectedProcess() !== null}
+              load={() => import("./SystemPanes")}
+              render={(m) => <m.ProcessInspector process={() => inspectedProcess()!} />}
+            />
           </If>
         </View>
       }

@@ -6,6 +6,7 @@
 //
 // IMPORTANT: Never modifies app-nsh/ in place. All web-safe staging adaptations happen inside web-demo/.stage/.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,8 @@ const stage = join(here, ".stage");
 const out = join(here, "dist");
 const homepageDemo = join(root, "Homepage", "demo");
 const stageOnly = process.argv.includes("--stage");
-const nsh = process.env.NSH ?? "D:\\MyWords\\VibeCoding\\Assets\\nsh-qs\\target\\release\\nsh.exe";
+const devNsh = "D:\\MyWords\\VibeCoding\\Assets\\nsh-qs\\target\\release\\nsh.exe";
+const nsh = process.env.NSH ?? (existsSync(devNsh) ? devNsh : "nsh");
 
 const log = (s) => console.log(`[web-demo] ${s}`);
 
@@ -357,8 +359,13 @@ function mustReplace(fileLabel, src, target, repl) {
     'import { ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";',
     'import { ContextMenu, Input, Menu, MenuItem, MenuSeparator } from "nsh/base";\nimport type { ViewRef } from "nsh";\nimport { registerGuideRef } from "../../demo/guideRefs";',
   );
+  src = mustReplace(
+    "SystemPanes.tsx(pane-mode)",
+    src,
+    "function ModeSegments(props: { paneId: () => string }) {\n  return (\n    <View\n      style={{",
+    "function ModeSegments(props: { paneId: () => string }) {\n  return (\n    <View\n      testID={`pane-mode-${props.paneId()}`}\n      ref={(r: ViewRef) => registerGuideRef(`pane-mode-${props.paneId()}`, r)}\n      style={{",
+  );
   for (const [label, anchor, guide] of [
-    ["pane-mode", "            testID={`pane-mode-${props.paneId()}`}\n", "`pane-mode-${props.paneId()}`"],
     ["task-manager", "<View testID={`task-manager-${props.paneId()}`}", "`task-manager-${props.paneId()}`"],
     ["process-inspector", '      testID="process-inspector"\n', '"process-inspector"'],
     ["disk-scan", "<View testID={`disk-scan-${props.paneId()}`}", "`disk-scan-${props.paneId()}`"],
@@ -509,13 +516,26 @@ function mustReplace(fileLabel, src, target, repl) {
     "testID={`theme-family-card-${fam().id}`}",
     "testID={`theme-family-card-${fam().id}`} ref={(r: ViewRef) => registerGuideRef(`theme-family-card-${fam().id}`, r)}",
   );
+  writeFileSync(ovPath, src);
+}
+
+{
+  // OwlCompanionOverlay.tsx: companion sprite ref
+  const ocPath = join(stage, "src", "components", "OwlCompanionOverlay.tsx");
+  let src = readFileSync(ocPath, "utf8");
   src = mustReplace(
-    "Overlays.tsx(OwlCompanionOverlay)",
+    "OwlCompanionOverlay.tsx(import)",
+    src,
+    'import { signal, Text, View } from "nsh";',
+    'import { signal, Text, View } from "nsh";\nimport type { ViewRef } from "nsh";\nimport { registerGuideRef } from "../../demo/guideRefs";',
+  );
+  src = mustReplace(
+    "OwlCompanionOverlay.tsx(sprite)",
     src,
     "      <If when={visible()}>\n        <View\n          style={{",
     '      <If when={visible()}>\n        <View\n          testID="owl-companion-sprite"\n          ref={(r: ViewRef) => registerGuideRef("owl-companion-sprite", r)}\n          style={{',
   );
-  writeFileSync(ovPath, src);
+  writeFileSync(ocPath, src);
 }
 
 {
@@ -619,8 +639,29 @@ execFileSync(nsh, ["package", "demo/Main.tsx", "--target", "web", "--out", out],
   stdio: "inherit",
 });
 
-// 5. Post-process packaged HTML/CSS for instant pre-paint theme surface sync (zero flash in dark/light iframes).
+// 5. Post-process packaged HTML/CSS/assets for instant pre-paint theme sync,
+//    bundled inline SVG icons (eliminating 100+ icon HTTP requests), parallel
+//    WASM/chunk preloading, and zero dead deploy bloat (.gz/.br sidecars & unused syntaxes.bin).
 const pkgDir = join(out, "OwlCommander");
+const shortHash = (buf) => createHash("sha256").update(buf).digest("hex").slice(0, 10);
+
+// 5a. Strip precompressed .gz / .br sidecar files (Cloudflare Pages compresses on the fly
+//     at the edge and never serves static .gz/.br sidecars).
+function stripSidecars(dir) {
+  let removed = 0;
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    const st = statSync(p);
+    if (st.isDirectory()) removed += stripSidecars(p);
+    else if (name.endsWith(".gz") || name.endsWith(".br")) {
+      rmSync(p, { force: true });
+      removed++;
+    }
+  }
+  return removed;
+}
+const removedSidecars = stripSidecars(pkgDir);
+
 const pkgFiles = readdirSync(pkgDir);
 const pageCss = pkgFiles.find((f) => /^nsh-page\.[0-9a-f]+\.css$/.test(f));
 if (pageCss) {
@@ -637,39 +678,147 @@ if (pageCss) {
   writeFileSync(cssPath, css + extraCss);
 }
 
-const themeScriptName = "demo-theme.js";
-const themeScript = [
-  "// Synchronous pre-paint theme surface detector (reads #theme=... and handles postMessage).",
-  "(function () {",
-  "  function applyTheme(t) {",
-  '    if (!t || typeof t !== "string") return;',
-  '    var mode = t.indexOf("dark") >= 0 ? "dark" : t.indexOf("light") >= 0 ? "light" : null;',
-  '    if (mode) document.documentElement.setAttribute("data-demo-theme", mode);',
-  "  }",
-  "  try {",
-  '    var h = (location.hash || "").replace(/^#/, "");',
-  "    var p = new URLSearchParams(h);",
-  '    applyTheme(p.get("theme"));',
-  "  } catch (e) {}",
-  '  window.addEventListener("message", function (ev) {',
-  "    var d = ev && ev.data;",
-  '    if (!d || typeof d !== "object") return;',
-  '    if (d.type === "owl-demo-theme" || d.type === "owl-demo-set") applyTheme(d.theme);',
-  "  });",
-  "})();",
-  "",
-].join("\n");
-writeFileSync(join(pkgDir, themeScriptName), themeScript);
+// Inline the tiny pre-paint theme detector (~500B) so it never blocks parsing with an extra RTT.
+const themeInlineScript =
+  '<script>(function(){function a(t){if(!t||typeof t!=="string")return;var m=t.indexOf("dark")>=0?"dark":t.indexOf("light")>=0?"light":null;if(m)document.documentElement.setAttribute("data-demo-theme",m);}try{a(new URLSearchParams((location.hash||"").replace(/^#/,"")).get("theme"));}catch(e){}window.addEventListener("message",function(ev){var d=ev&&ev.data;if(d&&typeof d==="object"&&(d.type==="owl-demo-theme"||d.type==="owl-demo-set"))a(d.theme);});})();</script>';
 
+// 5b. Parse #nsh-app JSON, inline all .svg icon assets into ONE immutable content-hashed
+//     script (`demo-icons.<hash>.js`), drop unused `nsh-syntaxes.*.bin`, and expand
+//     #nsh-fetch + <link rel="modulepreload"> to collapse the serial boot waterfall.
 const indexPath = join(pkgDir, "index.html");
-const indexHtml = readFileSync(indexPath, "utf8");
-if (!indexHtml.includes(themeScriptName)) {
-  const patched = indexHtml.replace(
-    /<link rel="stylesheet" href="nsh-page\.[^"]+">/,
-    (match) => `<script src="${themeScriptName}"></script>\n${match}`,
-  );
-  writeFileSync(indexPath, patched);
+let indexHtml = readFileSync(indexPath, "utf8");
+const appJsonRe = /(<script type="application\/json" id="nsh-app">)([\s\S]*?)(<\/script>)/;
+const appMatch = appJsonRe.exec(indexHtml);
+if (!appMatch) throw new Error("[web-demo] could not locate #nsh-app manifest in packaged index.html");
+const nshApp = JSON.parse(appMatch[2]);
+
+// Drop unused code-editor syntax bundle (~900 KiB, never referenced by OwlCommander).
+if (nshApp.data?.syntaxes) {
+  const synPath = join(pkgDir, nshApp.data.syntaxes);
+  if (existsSync(synPath)) rmSync(synPath, { force: true });
+  delete nshApp.data.syntaxes;
 }
+
+// Inline every .svg asset into one immutable JS bundle so boot makes 1 request instead of 100+.
+// Store compact raw SVG strings (not pre-percent-encoded) so brotli compresses ~40% tighter,
+// and encodeURIComponent at runtime (~0.5ms) before nsh-start reads #nsh-app.
+const inlineSvgMap = {};
+let inlinedSvgCount = 0;
+let inlinedSvgRawBytes = 0;
+for (const [key, relUrl] of Object.entries(nshApp.assets || {})) {
+  if (!key.endsWith(".svg") || typeof relUrl !== "string") continue;
+  const abs = join(pkgDir, relUrl);
+  if (!existsSync(abs)) continue;
+  const raw = readFileSync(abs, "utf8");
+  inlinedSvgRawBytes += Buffer.byteLength(raw);
+  const compact = raw
+    .replace(/<\?xml[\s\S]*?\?>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/>\s+</g, "><")
+    .trim();
+  inlineSvgMap[key] = compact;
+  delete nshApp.assets[key];
+  rmSync(abs, { force: true });
+  inlinedSvgCount++;
+}
+
+const iconsScript =
+  "// Immutable inline SVG icon bundle (replaces 100+ individual icon HTTP requests).\n" +
+  "(function(){var el=document.getElementById('nsh-app');if(!el)return;" +
+  "var a=JSON.parse(el.textContent),m=" +
+  JSON.stringify(inlineSvgMap) +
+  ",o=a.assets||(a.assets={});for(var k in m)o[k]='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(m[k]);" +
+  "el.textContent=JSON.stringify(a);})();\n";
+const iconsScriptName = `demo-icons.${shortHash(iconsScript)}.js`;
+writeFileSync(join(pkgDir, iconsScriptName), iconsScript);
+
+// Compute the exact critical-path side WASMs required by App.js (and transitive deps)
+// + entry fonts so #nsh-fetch downloads them in parallel with nsh.wasm on turn 1
+// (guaranteed single fetch via nsh-start's take()/prefetched() handoff).
+const criticalFetch = new Set([nshApp.wasm, nshApp.code].filter(Boolean));
+const visitedSides = new Set();
+const addSide = (name) => {
+  if (!name || visitedSides.has(name)) return;
+  visitedSides.add(name);
+  const info = nshApp.sides?.[name];
+  if (!info) return;
+  for (const dep of info.needs || []) addSide(dep);
+  if (info.url) criticalFetch.add(info.url);
+};
+for (const side of nshApp.chunkSides?.["App.js"] || []) addSide(side);
+for (const fontKey of nshApp.chunkFonts?.["state.js"] || []) {
+  if (nshApp.assets?.[fontKey]) criticalFetch.add(nshApp.assets[fontKey]);
+}
+
+// Enhance nsh-prefetch.<hash>.js so when hosted inside same-origin Homepage/index.html,
+// it adopts the in-flight Promise<Response> started in parent <head> (zero duplicate fetch!).
+const prefetchFile = pkgFiles.find((f) => /^nsh-prefetch\.[0-9a-f]+\.js$/.test(f));
+if (prefetchFile) {
+  const adoptPrefetch = [
+    "// Adopts same-origin parent early fetches when embedded in Homepage, else fetches directly.",
+    "const fetches = new Map(JSON.parse(document.getElementById('nsh-fetch').textContent).map((path) => {",
+    "  const url = new URL(path, document.baseURI).href;",
+    "  let response = null;",
+    "  try {",
+    "    const pf = window.parent && window.parent !== window && window.parent.__owlDemoFetch;",
+    "    if (pf && pf.has(url)) { response = pf.get(url); pf.delete(url); }",
+    "  } catch {}",
+    "  if (!response) { response = fetch(url); response.catch(() => {}); }",
+    "  return [url, response];",
+    "}));",
+    "",
+  ].join("\n");
+  writeFileSync(join(pkgDir, prefetchFile), adoptPrefetch);
+}
+
+// Modulepreload the runtime + first-paint JS chunks (cached immutably on CF Pages so
+// realm.js imports resolve from HTTP cache in 0ms without 6 serial RTT hops).
+const browserDir = pkgFiles.find((f) => /^browser\.[0-9a-f]+$/.test(f));
+const modulePreloads = [];
+if (browserDir) {
+  for (const m of ["runtime.js", "page.js", "bootstrap.js", "realm.js", "loader.js"]) {
+    if (existsSync(join(pkgDir, browserDir, m))) modulePreloads.push(`./${browserDir}/${m}`);
+  }
+}
+for (const chunkKey of ["App.js", "state.js", "icons.js", "lazy.js", "Tip.js", "PreviewPane.js", "OwlCompanionOverlay.js", "MarkdownPreview.js"]) {
+  if (nshApp.chunks?.[chunkKey]) modulePreloads.push(`./${nshApp.chunks[chunkKey]}`);
+}
+const preloadTags = modulePreloads
+  .map((href) => `<link rel="modulepreload" href="${href}">`)
+  .join("\n");
+
+// Rewrite #nsh-fetch, #nsh-app, inject preloads + inline theme detector + demo-icons before nsh-start.
+indexHtml = indexHtml.replace(
+  /(<script type="application\/json" id="nsh-fetch">)([\s\S]*?)(<\/script>)/,
+  `$1${JSON.stringify([...criticalFetch])}$3`,
+);
+indexHtml = indexHtml.replace(
+  appJsonRe,
+  `$1${JSON.stringify(nshApp)}$3\n<script src="${iconsScriptName}"></script>`,
+);
+indexHtml = indexHtml.replace(
+  /<link rel="stylesheet" href="nsh-page\.[^"]+">/,
+  (match) => `${preloadTags ? preloadTags + "\n" : ""}${themeInlineScript}\n${match}`,
+);
+writeFileSync(indexPath, indexHtml);
+
+// Write demo-manifest.json so Homepage/scripts/publish.mjs can start fetching the critical
+// WASMs & font at T~25ms in Homepage/index.html <head> and hand off the exact in-flight
+// Response promises to the same-origin demo iframe (zero duplicate network requests!).
+const startScript = pkgFiles.find((f) => /^nsh-start\.[0-9a-f]+\.js$/.test(f)) || null;
+const manifest = {
+  wasm: nshApp.wasm,
+  runtime: String(nshApp.runtime || "").replace(/^\.\//, ""),
+  iconsScript: iconsScriptName,
+  startScript,
+  earlyFetch: [...criticalFetch],
+  inlinedSvgs: inlinedSvgCount,
+};
+writeFileSync(join(pkgDir, "demo-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+log(
+  `optimized package: stripped ${removedSidecars} .gz/.br sidecars & syntaxes.bin, inlined ${inlinedSvgCount} SVGs (${(inlinedSvgRawBytes / 1024).toFixed(1)} KiB -> ${(Buffer.byteLength(iconsScript) / 1024).toFixed(1)} KiB raw in ${iconsScriptName}), preloaded ${criticalFetch.size} fetch + ${modulePreloads.length} module assets`,
+);
 
 // 6. Copy built package cleanly into Homepage/demo/
 rmSync(homepageDemo, { recursive: true, force: true });

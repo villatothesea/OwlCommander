@@ -956,7 +956,7 @@ function OwlCommanderApp() {
 
       <LazyGate
         when={() => showOwlCompanion() || owlMode() === "leaving"}
-        load={() => import("./src/components/Overlays")}
+        load={() => import("./src/components/OwlCompanionOverlay")}
         render={(m) => <m.OwlCompanionOverlay />}
       />
       <LazyGate

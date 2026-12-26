@@ -1,5 +1,5 @@
 import type { ViewRef } from "nsh";
-import { owlPos } from "../src/state";
+import { owlPos } from "../src/owlCompanionState";
 
 const refs = new Map<string, ViewRef>();
 

@@ -1,19 +1,27 @@
 import { batch, cleanup, computed, setColorScheme, signal, Text, UrlScheme, View } from "nsh";
 import { parseLangCode } from "../src/lang";
 import {
+  clickOwl,
+  flyOwlTo,
+  setOwlCompanionEnabled,
+} from "../src/owlCompanionState";
+import {
+  defaultDiskScanRoot,
+  processList,
+  selectTaskProcess,
+  startDiskScan,
+} from "../src/sysmonState";
+import {
   activeDialog,
   activePaneId,
   addPaneRelative,
   addWorkspaceTab,
   bottomDockTab,
-  clickOwl,
   collapsedDockSections,
   colorMode,
   commandPaletteOpen,
-  defaultDiskScanRoot,
   drives,
   duplicateWorkspaceTab,
-  flyOwlTo,
   followSystemColor,
   globalSearchMode,
   keymapHelpOpen,
@@ -22,11 +30,8 @@ import {
   openSearchPopup,
   paneMode,
   previewTab,
-  processList,
-  selectTaskProcess,
   setCornerRadius,
   setPaneViewMode,
-  startDiskScan,
   quickLookOpen,
   roundedCorners,
   searchPopupOpen,
@@ -35,7 +40,6 @@ import {
   setActivePaletteId,
   setAppLanguage,
   setCustomAccent,
-  setOwlCompanionEnabled,
   setSurfaceTone,
   settingsOpen,
   settingsPage,

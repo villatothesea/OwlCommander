@@ -3,6 +3,7 @@
 // page works after deployment (the dev server maps /guide/ instead).
 // Excludes dev-only clutter: _reference/, _probe*.html, _scenes.html,
 // scripts/, node_modules, *.cmd launchers, _strings.txt.
+import { execFileSync } from 'node:child_process';
 import { cpSync, copyFileSync, mkdirSync, rmSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
@@ -14,10 +15,52 @@ const repo = join(home, '..');            // repository root
 const out = join(home, '_site');
 
 const INCLUDE = [
-  'index.html', 'help.html', 'feedback.html', 'changelog.html',
+  'index.html', 'help.html', 'feedback.html', 'changelog.html', '404.html',
   'robots.txt', '_redirects', '_headers',
   'css', 'js', 'i18n', 'assets', 'demo', 'favicon.ico',
 ];
+
+// Ensure Homepage/demo/ (the real NSH WebAssembly Live Demo) exists and is up to date.
+// Never silently skip demo/: a missing _site/demo/ on Cloudflare Pages triggers SPA fallback
+// to /index.html, embedding the homepage inside its own iframe forever.
+const skipDemoBuild = process.argv.includes('--skip-demo-build');
+const forceDemoBuild = process.argv.includes('--rebuild-demo');
+const demoDir = join(home, 'demo');
+const demoIndexPath = join(demoDir, 'index.html');
+const demoManifestPath = join(demoDir, 'demo-manifest.json');
+const webDemoBuildScript = join(repo, 'web-demo', 'build.mjs');
+
+function latestMtimeMs(targetPath) {
+  if (!existsSync(targetPath)) return 0;
+  const st = statSync(targetPath);
+  if (!st.isDirectory()) return st.mtimeMs;
+  let max = st.mtimeMs;
+  for (const name of readdirSync(targetPath)) {
+    if (name === 'node_modules' || name === '.nsh' || name === 'target' || name === '.stage' || name === 'dist') continue;
+    const m = latestMtimeMs(join(targetPath, name));
+    if (m > max) max = m;
+  }
+  return max;
+}
+
+const demoBuiltMtime = existsSync(demoIndexPath) && existsSync(demoManifestPath)
+  ? Math.min(statSync(demoIndexPath).mtimeMs, statSync(demoManifestPath).mtimeMs)
+  : 0;
+const demoSrcMtime = Math.max(
+  latestMtimeMs(webDemoBuildScript),
+  latestMtimeMs(join(repo, 'web-demo', 'src')),
+  latestMtimeMs(join(repo, 'app-nsh', 'App.tsx')),
+  latestMtimeMs(join(repo, 'app-nsh', 'src')),
+);
+if (!skipDemoBuild && existsSync(webDemoBuildScript) && (forceDemoBuild || demoBuiltMtime === 0 || demoSrcMtime > demoBuiltMtime)) {
+  console.log('[publish] building web-demo -> Homepage/demo/...');
+  execFileSync(process.execPath, [webDemoBuildScript], { cwd: repo, stdio: 'inherit' });
+}
+if (!existsSync(demoIndexPath)) {
+  throw new Error(
+    `Homepage/demo/index.html is missing. Run "node web-demo/build.mjs" before publishing; refusing to build a broken _site without Live Demo.`,
+  );
+}
 
 // A preview server may hold _site as its cwd — fall back to emptying
 // the directory instead of removing it when rm hits EPERM/EBUSY.
@@ -218,6 +261,39 @@ function size(dir) {
     }
   }
   return n;
+}
+
+// Verify _site/demo/ is complete (all manifest-referenced runtime, WASM, icon bundle, and start script).
+const outDemoDir = join(out, 'demo');
+const outDemoIndex = join(outDemoDir, 'index.html');
+const outDemoManifest = join(outDemoDir, 'demo-manifest.json');
+if (!existsSync(outDemoIndex) || !readFileSync(outDemoIndex, 'utf8').includes('id="nsh-app"')) {
+  throw new Error('publish verification failed: _site/demo/index.html is missing or invalid');
+}
+if (!existsSync(outDemoManifest)) {
+  throw new Error('publish verification failed: _site/demo/demo-manifest.json is missing');
+}
+const dm = JSON.parse(readFileSync(outDemoManifest, 'utf8'));
+for (const key of ['wasm', 'runtime', 'iconsScript', 'startScript']) {
+  if (dm[key] && !existsSync(join(outDemoDir, dm[key]))) {
+    throw new Error(`publish verification failed: _site/demo/${dm[key]} (${key}) is missing`);
+  }
+}
+
+// Inject early same-origin fetch handoff into _site/index.html <head> so the browser starts
+// streaming the Live Demo WASM & critical side modules immediately at T~25ms, and demo/index.html
+// adopts the exact same in-flight Response promises (zero duplicate downloads!).
+const idxOut = join(out, 'index.html');
+if (existsSync(idxOut) && Array.isArray(dm.earlyFetch) && dm.earlyFetch.length > 0) {
+  let idxHtml = readFileSync(idxOut, 'utf8');
+  if (!idxHtml.includes('__owlDemoFetch')) {
+    const handoffScript =
+      `<script>(function(){if(window.self!==window.top)return;var m=window.__owlDemoFetch=new Map();` +
+      `${JSON.stringify(dm.earlyFetch)}.forEach(function(p){var u=new URL("demo/"+p,document.baseURI).href;` +
+      `var r=fetch(u);r.catch(function(){});m.set(u,r);});})();</script>`;
+    idxHtml = idxHtml.replace('<meta name="viewport"', `${handoffScript}\n<meta name="viewport"`);
+    writeFileSync(idxOut, idxHtml);
+  }
 }
 
 console.log(`built _site/ (${copied} entries, ${(size(out) / 1024).toFixed(0)} KiB)`);

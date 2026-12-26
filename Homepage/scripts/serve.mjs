@@ -1,6 +1,7 @@
 // Zero-dependency static preview server for the OwlCommander homepage.
 import http from 'node:http';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -52,4 +53,7 @@ http.createServer(async (req, res) => {
   }
 }).listen(port, '127.0.0.1', () => {
   console.log(`OwlCommander homepage preview: http://127.0.0.1:${port}`);
+  if (!existsSync(path.join(root, 'demo', 'index.html'))) {
+    console.warn('[serve] warning: Homepage/demo/index.html is missing — run "node web-demo/build.mjs" to build the Live Demo.');
+  }
 });
