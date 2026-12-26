@@ -129,13 +129,20 @@ if (setupRel || zipRel) {
 
   if (zipRel) {
     const zipOut = 'OwlCommander-portable.zip';
-    copyFileSync(zipRel.path, join(dl, zipOut));
+    const zipSize = statSync(zipRel.path).size;
     const zipHash = sha256(zipRel.path);
     writeFileSync(join(dl, `${zipOut}.sha256`), `${zipHash}  ${zipOut}\n`);
-    manifest.zip_url = `dl/${zipOut}`;
-    manifest.zip_size = statSync(join(dl, zipOut)).size;
+    if (zipSize <= CF_MAX_BYTES) {
+      copyFileSync(zipRel.path, join(dl, zipOut));
+      manifest.zip_url = `dl/${zipOut}`;
+      console.log(`dl/: portable zip (${zipSize} bytes) from ${zipRel.path}`);
+    } else {
+      const ghUrl = `https://github.com/villatothesea/OwlCommander/releases/download/v${relVer}/OwlCommander-${appVerRaw}-portable.zip`;
+      manifest.zip_url = ghUrl;
+      console.log(`dl/: portable zip (${(zipSize / 1048576).toFixed(2)} MiB > 25 MiB CF limit) -> GitHub Releases: ${ghUrl}`);
+    }
+    manifest.zip_size = zipSize;
     manifest.zip_sha256_url = `dl/${zipOut}.sha256`;
-    console.log(`dl/: portable zip (${manifest.zip_size} bytes) from ${zipRel.path}`);
   }
 
   writeFileSync(join(dl, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');

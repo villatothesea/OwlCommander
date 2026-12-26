@@ -43,7 +43,18 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.2.06</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-15</time></div>
+          <div class="tl-head"><span class="tl-ver">0.2.07</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-26</time></div>
+          <ul class="tl-list">
+            <li>Search reliability, OwlIndex v3 mmap/delta engine, and RECENT deduplication: fixes empty search results when changing scopes or filters, prevents 30-minute full-disk rescan thrashing, adds partial v3 index coverage with bounds-checked mmap/delta handling, and deduplicates RECENT search history.</li>
+            <li>OwlPeer v2 blind E2EE relay and security hardening: upgrades remote pairing to OwlPeer v2 with blind relay rooms, HMAC window checks, nonce/bounds validation, host-slot ownership enforcement, proper WebSocket PONG handling, and retires the legacy secondary transfer stack and unused empty shell crates.</li>
+            <li>Multi-column split stability and slimmer frontend wiring: fixes vertical split collapse on window focus switches and drag cancellation, wires reactive keybinding profiles and settings controls, and slims the frontend bundle.</li>
+            <li>Repository rename and compatibility cleanup: updates remaining DuckCommander paths and documentation to OwlCommander while preserving legacy <code>%APPDATA%\DuckCommander</code> discovery and existing package IDs.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.2.06</span><time class="tl-date">2026-12-15</time></div>
           <ul class="tl-list">
             <li>Portable self-updater fix and periodic update checks: removes <code>DETACHED_PROCESS</code> from the hidden PowerShell 5.1 updater launch so portable updates swap reliably instead of exiting silently, adds a temp helper script with job breakaway, atomic retry/rollback, <code>Data\</code> &amp; <code>tools\</code> preservation, and <code>update.log</code> diagnostics, aligns <code>APP_VERSION</code> with <code>bridge.ping.appVersion</code>, and re-checks for updates every 10 minutes while running so the title-bar owl turns green without restarting.</li>
             <li>Copy-paste stability hardening and crash logging: eliminates six copy/paste crash vectors (waits for cancelled <code>ReadDirectoryChangesW</code> IRPs before dropping buffers, serializes STA clipboard access with RAII guards and <code>HDROP</code>/<code>HGLOBAL</code> bounds checks, adds <code>FOF_SILENT</code> and panic isolation to <code>IFileOperation</code>, recovers poisoned dispatcher mutexes, coalesces <code>WatchManager</code> bursts with clean shutdown, and guards worker thread spawning) and records panics and Win32 SEH crashes to rotating <code>logs/crash.log</code> files.</li>
