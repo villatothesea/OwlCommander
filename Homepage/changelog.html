@@ -43,7 +43,17 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.2.07</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-26</time></div>
+          <div class="tl-head"><span class="tl-ver">0.2.08</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-27</time></div>
+          <ul class="tl-list">
+            <li>NSH 0.11.1 upgrade and UI smoothness improvements: upgrades the desktop runtime and native bridge to nsh 0.11.1 (enforcing nsh &gt;= 0.11.1 in Windows packaging), refactors virtualized file lists, view switching, drag resizing, previews, tooltips, and dialogs to reduce layout thrash, and adds Gate G1/G2 10k-entry smoothness regression tests.</li>
+            <li>Backend hardening and performance optimizations (R-100): adds a dedicated process supervisor, native Recycle Bin batching, OwlIndex v3 delta and ranking optimizations (P50 &lt;= 250 us), cached ping responses, and tighter validation across storage, remote providers, NTFS indexing, and owl-native.</li>
+            <li>WebAssembly Live Demo loading fix and faster cold start: eliminates the nested homepage SPA fallback loop when opening the embedded Live Demo with dedicated 404.html handling, improves manifest checks during site builds, and optimizes WebAssembly cold-start streaming via early same-origin fetch handoff.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.2.07</span><time class="tl-date">2026-12-26</time></div>
           <ul class="tl-list">
             <li>Search reliability, OwlIndex v3 mmap/delta engine, and RECENT deduplication: fixes empty search results when changing scopes or filters, prevents 30-minute full-disk rescan thrashing, adds partial v3 index coverage with bounds-checked mmap/delta handling, and deduplicates RECENT search history.</li>
             <li>OwlPeer v2 blind E2EE relay and security hardening: upgrades remote pairing to OwlPeer v2 with blind relay rooms, HMAC window checks, nonce/bounds validation, host-slot ownership enforcement, proper WebSocket PONG handling, and retires the legacy secondary transfer stack and unused empty shell crates.</li>

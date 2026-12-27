@@ -151,7 +151,7 @@ import {
 } from "./theme";
 import { lang, parseLangCode, setLang, t, tf, type LangCode } from "./lang";
 
-export const APP_VERSION = "0.2.07";
+export const APP_VERSION = "0.2.08";
 export const INSTALLER_TRACK = "0.6.6";
 
 /** Canonical display version: prefers the live Rust bridge's `APP_DISPLAY_VERSION`. */
