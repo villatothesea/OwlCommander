@@ -104,6 +104,50 @@ impl IndexMode {
     }
 }
 
+#[inline]
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Parent-to-child O(1) lookup index (`(parent_id, fold_hash) -> doc_id`) plus
+/// adjacency lists for O(subtree) BFS tombstoning (R-100 Defenses #1 & #2).
+#[derive(Default)]
+struct ChildIndex {
+    single: HashMap<(u32, u64), u32>,
+    multi: HashMap<(u32, u64), Vec<u32>>,
+    by_parent: HashMap<u32, Vec<u32>>,
+}
+
+impl ChildIndex {
+    fn insert(&mut self, parent: u32, hash: u64, doc: u32) {
+        self.by_parent.entry(parent).or_default().push(doc);
+        let key = (parent, hash);
+        if let Some(bucket) = self.multi.get_mut(&key) {
+            if !bucket.contains(&doc) {
+                bucket.push(doc);
+            }
+            return;
+        }
+        match self.single.entry(key) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(doc);
+            }
+            std::collections::hash_map::Entry::Occupied(o) => {
+                let first = *o.get();
+                if first != doc {
+                    o.remove();
+                    self.multi.insert(key, vec![first, doc]);
+                }
+            }
+        }
+    }
+}
+
 /// Compact name index for one root (a drive such as `C:\` or a folder scope).
 ///
 /// Entry `0` is always the root directory itself.
@@ -124,12 +168,14 @@ pub struct VolumeIndex {
     pub denied_dirs: u64,
     pub fallback_reason: Option<String>,
     live: usize,
-    /// Runtime-only: open volume handle for USN ticks.
-    volume: Option<VolumeHandle>,
-    last_tick: Option<Instant>,
+    /// Runtime-only: open volume handle for lock-free USN ticks.
+    volume: Option<Arc<VolumeHandle>>,
+    last_tick: Mutex<Option<Instant>>,
     pub usn_note: Option<String>,
     /// Runtime-only: `find_path` results, validated on every hit.
     path_cache: Mutex<HashMap<String, u32>>,
+    /// Runtime-only: lazy `(parent, fold_hash) -> doc_id` index eliminating O(N) path scans.
+    child_index: Mutex<Option<ChildIndex>>,
 }
 
 /// Bound on cached `find_path` lookups per volume.
@@ -167,9 +213,10 @@ impl VolumeIndex {
             fallback_reason: None,
             live: 0,
             volume: None,
-            last_tick: None,
+            last_tick: Mutex::new(None),
             usn_note: None,
             path_cache: Mutex::new(HashMap::new()),
+            child_index: Mutex::new(None),
         };
         v.push(trim_root(&root_norm), NONE, FLAG_DIR, 0, 0, 0);
         v
@@ -240,8 +287,22 @@ impl VolumeIndex {
         }
         if flags & FLAG_DELETED == 0 {
             self.live += 1;
+            if parent != NONE
+                && let Ok(mut ci_guard) = self.child_index.lock()
+                && let Some(ci) = ci_guard.as_mut()
+            {
+                let h =
+                    fnv1a_64(&self.arena[fold_off as usize..fold_off as usize + fold_len as usize]);
+                ci.insert(parent, h, idx);
+            }
         }
         idx
+    }
+
+    fn invalidate_child_index(&self) {
+        if let Ok(mut ci) = self.child_index.lock() {
+            *ci = None;
+        }
     }
 
     fn store_name(&mut self, name: &str) -> (u32, u16, u32, u16) {
@@ -274,6 +335,7 @@ impl VolumeIndex {
         r.name_len = nl;
         r.fold_off = fo;
         r.fold_len = fl;
+        self.invalidate_child_index();
     }
 
     fn mark_deleted(&mut self, idx: u32) {
@@ -371,7 +433,7 @@ impl VolumeIndex {
                 c.remove(&key);
             }
         }
-        let found = self.find_path_scan(&low)?;
+        let found = self.find_path_indexed(&low)?;
         if found != 0
             && let Ok(mut c) = self.path_cache.lock()
         {
@@ -383,33 +445,61 @@ impl VolumeIndex {
         Some(found)
     }
 
-    /// Uncached lookup: linear scan on the last component, chain verified.
-    fn find_path_scan(&self, low: &str) -> Option<u32> {
+    fn build_child_index(&self) -> ChildIndex {
+        let mut ci = ChildIndex {
+            single: HashMap::with_capacity(self.live),
+            multi: HashMap::new(),
+            by_parent: HashMap::new(),
+        };
+        for (i, r) in self.recs.iter().enumerate().skip(1) {
+            if r.flags & FLAG_DELETED != 0 || r.parent == NONE {
+                continue;
+            }
+            let h = fnv1a_64(self.fold_bytes(r));
+            ci.insert(r.parent, h, i as u32);
+        }
+        ci
+    }
+
+    /// O(depth) component-by-component lookup via `(parent, fold_hash) -> doc_id` index
+    /// (zero O(N) full-table scan).
+    fn find_path_indexed(&self, low: &str) -> Option<u32> {
         let root_t = trim_root(&self.root).to_lowercase();
         let rest = low.strip_prefix(&root_t)?;
         let rest = rest.trim_matches('\\');
         if rest.is_empty() {
             return Some(0);
         }
-        let comps: Vec<&str> = rest.split('\\').filter(|c| !c.is_empty()).collect();
-        let last = *comps.last()?;
-        'outer: for (i, r) in self.recs.iter().enumerate().skip(1) {
-            if r.flags & FLAG_DELETED != 0 || self.fold_bytes(r) != last.as_bytes() {
-                continue;
-            }
-            // Verify the full chain upwards.
-            let mut cur = r.parent;
-            for comp in comps.iter().rev().skip(1) {
-                if cur == 0 || cur == NONE || self.fold(cur) != *comp {
-                    continue 'outer;
+        let mut ci_guard = self.child_index.lock().ok()?;
+        let ci = ci_guard.get_or_insert_with(|| self.build_child_index());
+
+        let mut cur = 0u32;
+        for comp in rest.split('\\').filter(|c| !c.is_empty()) {
+            let key = (cur, fnv1a_64(comp.as_bytes()));
+            let mut next = None;
+            if let Some(&cand) = ci.single.get(&key) {
+                let r = &self.recs[cand as usize];
+                if r.flags & FLAG_DELETED == 0
+                    && r.parent == cur
+                    && self.fold_bytes(r) == comp.as_bytes()
+                {
+                    next = Some(cand);
                 }
-                cur = self.recs[cur as usize].parent;
+            } else if let Some(bucket) = ci.multi.get(&key) {
+                for &cand in bucket {
+                    let r = &self.recs[cand as usize];
+                    if r.flags & FLAG_DELETED == 0
+                        && r.parent == cur
+                        && self.fold_bytes(r) == comp.as_bytes()
+                    {
+                        next = Some(cand);
+                        break;
+                    }
+                }
             }
-            if cur == 0 {
-                return Some(i as u32);
-            }
+            cur = next?;
         }
-        None
+        Some(cur)
     }
 
     fn ensure_frn_map(&mut self) {
@@ -425,31 +515,39 @@ impl VolumeIndex {
         self.frn_map = Some(map);
     }
 
-    /// Tombstone every live descendant of a deleted directory.
+    /// Tombstone every live descendant of a deleted directory in O(subtree) via BFS
+    /// over the `by_parent` adjacency list (eliminates O(depth * N) full-volume loops).
     fn tombstone_descendants(&mut self, dir: u32) {
-        let n = self.recs.len();
-        let mut dead = vec![false; n];
-        dead[dir as usize] = true;
-        // Entries are appended after their parents in both builders, but
-        // incremental renames can move them; iterate to a fixed point.
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for i in 1..n {
-                if dead[i] {
-                    continue;
-                }
-                let p = self.recs[i].parent;
-                if p != NONE && (p as usize) < n && dead[p as usize] {
-                    dead[i] = true;
-                    changed = true;
-                }
-            }
+        if (dir as usize) >= self.recs.len() {
+            return;
         }
-        for (i, d) in dead.iter().enumerate() {
-            if *d {
-                self.mark_deleted(i as u32);
+        // Build or reuse the parent -> children adjacency list once, then walk ONLY `dir`'s subtree.
+        let to_delete: Vec<u32> = {
+            let mut ci_guard = self.child_index.lock().unwrap_or_else(|p| p.into_inner());
+            let ci = ci_guard.get_or_insert_with(|| self.build_child_index());
+            let mut out = Vec::new();
+            let mut visited: HashSet<u32> = HashSet::new();
+            let mut queue: VecDeque<u32> = VecDeque::new();
+            visited.insert(dir);
+            queue.push_back(dir);
+            while let Some(cur) = queue.pop_front() {
+                out.push(cur);
+                if let Some(children) = ci.by_parent.get(&cur) {
+                    for &c in children {
+                        if (c as usize) < self.recs.len()
+                            && self.recs[c as usize].flags & FLAG_DELETED == 0
+                            && self.recs[c as usize].parent == cur
+                            && visited.insert(c)
+                        {
+                            queue.push_back(c);
+                        }
+                    }
+                }
             }
+            out
+        };
+        for id in to_delete {
+            self.mark_deleted(id);
         }
     }
 }
@@ -744,12 +842,12 @@ impl VolumeIndex {
             size_label: if is_dir {
                 "—".into()
             } else {
-                format_bytes(size)
+                format_bytes(size).into()
             },
-            type_label,
+            type_label: type_label.into(),
             modified: mtime
                 .filter(|t| *t > 0)
-                .map(|t| format_unix_short(t as u64)),
+                .map(|t| format_unix_short(t as u64).into()),
             line: None,
             group: None,
         }
@@ -988,9 +1086,10 @@ impl VolumeIndex {
             fallback_reason: (!fallback.is_empty()).then_some(fallback),
             live,
             volume: None,
-            last_tick: None,
+            last_tick: Mutex::new(None),
             usn_note: None,
             path_cache: Mutex::new(HashMap::new()),
+            child_index: Mutex::new(None),
         })
     }
 
@@ -1477,14 +1576,29 @@ pub fn build_from_usn_records(root: &str, root_frn: u64, records: &[UsnRecord]) 
 impl VolumeIndex {
     /// Apply USN journal records (create / rename / delete) incrementally.
     pub fn apply_usn(&mut self, records: &[UsnRecord]) -> usize {
+        self.apply_usn_with_meta(records, None)
+    }
+
+    /// Apply USN journal records using optional lock-free prefetched file metadata
+    /// (avoiding disk `symlink_metadata` syscalls while holding the write lock).
+    fn apply_usn_with_meta(
+        &mut self,
+        records: &[UsnRecord],
+        prefetched_meta: Option<&HashMap<u64, (u16, u64, i64)>>,
+    ) -> usize {
         self.ensure_frn_map();
         let mut changed = 0;
+        let mut parent_changed = false;
         for r in records {
             self.next_usn = self.next_usn.max(r.usn);
             let existing = self.frn_map.as_ref().and_then(|m| m.get(&r.frn).copied());
             if r.reason & USN_REASON_FILE_DELETE != 0 {
                 if let Some(idx) = existing {
-                    self.mark_deleted(idx);
+                    if self.is_dir(idx) {
+                        self.tombstone_descendants(idx);
+                    } else {
+                        self.mark_deleted(idx);
+                    }
                     if let Some(m) = self.frn_map.as_mut() {
                         m.remove(&r.frn);
                     }
@@ -1510,29 +1624,39 @@ impl VolumeIndex {
                     }
                     let rec = &mut self.recs[idx as usize];
                     if rec.parent != parent || rec.flags & (FLAG_DIR | FLAG_HIDDEN) != flags {
+                        if rec.parent != parent {
+                            parent_changed = true;
+                        }
                         rec.parent = parent;
                         rec.flags = (rec.flags & !(FLAG_DIR | FLAG_HIDDEN)) | flags;
                         changed += 1;
                     }
                 }
                 None => {
-                    let full = if parent == 0 {
-                        format!("{}\\{}", self.root.trim_end_matches(['\\', '/']), r.name)
+                    let (mflags, sz, mt) = if let Some(map) = prefetched_meta {
+                        map.get(&r.frn).copied().unwrap_or((flags, 0, 0))
                     } else {
-                        format!("{}\\{}", self.path_of(parent), r.name)
-                    };
-                    let (mflags, sz, mt) = match fs::symlink_metadata(&full) {
-                        Ok(m) => (
-                            flags | FLAG_META,
-                            if flags & FLAG_DIR != 0 { 0 } else { m.len() },
-                            meta_mtime(&m).unwrap_or(0),
-                        ),
-                        Err(_) => (flags, 0, 0),
+                        let full = if parent == 0 {
+                            format!("{}\\{}", self.root.trim_end_matches(['\\', '/']), r.name)
+                        } else {
+                            format!("{}\\{}", self.path_of(parent), r.name)
+                        };
+                        match fs::symlink_metadata(&full) {
+                            Ok(m) => (
+                                flags | FLAG_META,
+                                if flags & FLAG_DIR != 0 { 0 } else { m.len() },
+                                meta_mtime(&m).unwrap_or(0),
+                            ),
+                            Err(_) => (flags, 0, 0),
+                        }
                     };
                     self.push(&r.name, parent, mflags, sz, mt, r.frn);
                     changed += 1;
                 }
             }
+        }
+        if parent_changed {
+            self.invalidate_child_index();
         }
         changed
     }
@@ -1886,7 +2010,7 @@ fn build_mft(
         vol.usn_note = note;
         vol.scan_ms = started.elapsed().as_millis() as u64;
         vol.built_at = now_unix();
-        vol.volume = Some(h);
+        vol.volume = Some(Arc::new(h));
         progress(vol.len() as u64);
         Ok(vol)
     })())
@@ -1910,43 +2034,132 @@ pub fn build_index_with(
     }
 }
 
-impl VolumeIndex {
-    /// Apply pending USN journal changes (MFT volumes, throttled to 1/s).
-    ///
-    /// Returns `Some(true)` when the journal was reset and a rebuild is due.
-    fn tick_usn(&mut self, donor: Option<&VolumeDonor>) -> Option<bool> {
-        if self.mode != IndexMode::MftUsn || self.journal_id == 0 {
-            return None;
+/// Lock-free USN journal tick for a volume (R-100 Defense #2):
+/// executes `open_volume_donated`, `DeviceIoControl(FSCTL_READ_USN_JOURNAL)`,
+/// and `fs::symlink_metadata` completely outside the `RwLock` write lock,
+/// taking the write lock only for microsecond in-memory record application.
+/// Returns `Some(root_to_rebuild)` if the journal reset or FastScan is stale.
+fn tick_volume_lockfree(
+    vol: &Arc<RwLock<VolumeIndex>>,
+    donor: Option<&VolumeDonor>,
+) -> Option<(String, bool)> {
+    // Stage 1: brief read lock to inspect mode, throttle, and snapshot cursor + handle.
+    let (root, mode, journal_id, next_usn, existing_handle, built_at) = {
+        let g = vol.read().ok()?;
+        let root = g.root.clone();
+        if g.mode == IndexMode::FastScan {
+            let stale = now_unix().saturating_sub(g.built_at) > STALE_SECS;
+            return Some((root, stale));
         }
-        if self
-            .last_tick
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
-        {
-            return None;
+        if g.journal_id == 0 {
+            return Some((root, false));
         }
-        self.last_tick = Some(Instant::now());
-        if self.volume.is_none() {
-            let letter = drive_letter(&self.root)?;
+        if let Ok(mut lt) = g.last_tick.lock() {
+            if lt.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+                return Some((root, false));
+            }
+            *lt = Some(Instant::now());
+        }
+        (
+            root,
+            g.mode,
+            g.journal_id,
+            g.next_usn,
+            g.volume.clone(),
+            g.built_at,
+        )
+    };
+    let _ = (mode, built_at);
+
+    // Stage 2: completely lock-free handle open + FSCTL_READ_USN_JOURNAL I/O.
+    let mut newly_opened = None;
+    let handle = match existing_handle {
+        Some(h) => h,
+        None => {
+            let Some(letter) = drive_letter(&root) else {
+                return Some((root, false));
+            };
             match open_volume_donated(letter, donor) {
-                Ok((h, _)) => self.volume = Some(h),
+                Ok((h, _)) => {
+                    let arc = Arc::new(h);
+                    newly_opened = Some(Arc::clone(&arc));
+                    arc
+                }
                 Err(_) => {
-                    self.usn_note = Some("USN journal not readable (not elevated)".into());
-                    return None;
+                    if let Ok(mut g) = vol.write() {
+                        g.usn_note = Some("USN journal not readable (not elevated)".into());
+                    }
+                    return Some((root, false));
                 }
             }
         }
-        let h = self.volume.as_ref()?;
-        match read_journal(h, self.journal_id, self.next_usn) {
-            Ok((records, next)) => {
-                self.apply_usn(&records);
-                self.next_usn = next;
-                self.usn_note = None;
-                Some(false)
+    };
+
+    let (records, next) = match read_journal(&handle, journal_id, next_usn) {
+        Ok(res) => res,
+        Err(rebuild) => return Some((root, rebuild)),
+    };
+
+    // Stage 3: resolve newly-created paths under a short read lock, then stat outside any lock.
+    let stat_targets: Vec<(u64, u16, String)> = if records.is_empty() {
+        Vec::new()
+    } else if let Ok(g) = vol.read() {
+        let mut out = Vec::new();
+        for r in &records {
+            if r.reason & USN_REASON_FILE_DELETE != 0 {
+                continue;
             }
-            Err(true) => Some(true),
-            Err(false) => None,
+            if r.reason & USN_REASON_RENAME_OLD_NAME != 0 && r.reason & USN_REASON_FILE_CREATE == 0
+            {
+                continue;
+            }
+            let exists = g.frn_map.as_ref().is_some_and(|m| m.contains_key(&r.frn));
+            if exists {
+                continue;
+            }
+            let parent = g
+                .frn_map
+                .as_ref()
+                .and_then(|m| m.get(&r.parent_frn).copied())
+                .unwrap_or(0);
+            let full = if parent == 0 {
+                format!("{}\\{}", g.root.trim_end_matches(['\\', '/']), r.name)
+            } else {
+                format!("{}\\{}", g.path_of(parent), r.name)
+            };
+            out.push((r.frn, usn_flags(r.attributes), full));
         }
+        out
+    } else {
+        Vec::new()
+    };
+
+    let mut prefetched_meta: HashMap<u64, (u16, u64, i64)> =
+        HashMap::with_capacity(stat_targets.len());
+    for (frn, flags, full) in stat_targets {
+        let meta = match fs::symlink_metadata(&full) {
+            Ok(m) => (
+                flags | FLAG_META,
+                if flags & FLAG_DIR != 0 { 0 } else { m.len() },
+                meta_mtime(&m).unwrap_or(0),
+            ),
+            Err(_) => (flags, 0, 0),
+        };
+        prefetched_meta.insert(frn, meta);
     }
+
+    // Stage 4: microsecond write lock for pure in-memory application.
+    if let Ok(mut g) = vol.write() {
+        if let Some(h) = newly_opened {
+            g.volume = Some(h);
+        }
+        if !records.is_empty() {
+            g.apply_usn_with_meta(&records, Some(&prefetched_meta));
+        }
+        g.next_usn = next;
+        g.usn_note = None;
+    }
+    Some((root, false))
 }
 
 // --- Service ---------------------------------------------------------------
@@ -2169,6 +2382,7 @@ pub struct SearchIndexService {
     volumes: RwLock<Vec<Arc<RwLock<VolumeIndex>>>>,
     v3_snapshot: arc_swap::ArcSwap<Vec<Arc<crate::owl_index_v3::MappedVolumeV3>>>,
     loaded: Mutex<bool>,
+    loaded_flag: AtomicBool,
     building: AtomicBool,
     progress: Mutex<Progress>,
     last_query: Mutex<Option<(f64, String)>>,
@@ -2227,6 +2441,7 @@ impl SearchIndexService {
             volumes: RwLock::new(Vec::new()),
             v3_snapshot: arc_swap::ArcSwap::from_pointee(Vec::new()),
             loaded: Mutex::new(false),
+            loaded_flag: AtomicBool::new(false),
             building: AtomicBool::new(false),
             progress: Mutex::new(Progress::default()),
             last_query: Mutex::new(None),
@@ -2593,18 +2808,31 @@ impl SearchIndexService {
         best.map(|(_, v, s)| (v, s))
     }
 
+    pub fn is_loaded(&self) -> bool {
+        self.loaded_flag.load(Ordering::Acquire)
+    }
+
+    /// Lock-free status snapshot for Fast-Path `search.index_status` RPCs (zero disk I/O / USN tick).
+    pub fn status_snapshot(&self) -> Value {
+        self.status_value()
+    }
+
     /// Load persisted indexes once (first `search.*` request).
     ///
-    /// Mounts the newest versioned `.v3.bin` mmap per root (cleaning up any stale generations
-    /// or crash-orphaned `.tmp` files) and skips legacy v1 `.bin` files whenever v3 already
-    /// covers that volume — avoiding eager multi-hundred-MB v1 heap deserialization on startup.
+    /// Mounts the newest versioned `.v3.bin` mmap per root (cleaning up any stale generations,
+    /// crash-orphaned `.tmp` files, and retired legacy v1 `idx-*.bin` files once v3 covers them)
+    /// — avoiding eager multi-hundred-MB v1 heap deserialization on startup.
     fn ensure_loaded(&self) {
+        if self.loaded_flag.load(Ordering::Acquire) {
+            return;
+        }
         let mut loaded = self.loaded.lock().unwrap_or_else(|p| p.into_inner());
         if *loaded {
             return;
         }
         *loaded = true;
         let Ok(rd) = fs::read_dir(&self.dir) else {
+            self.loaded_flag.store(true, Ordering::Release);
             return;
         };
 
@@ -2667,15 +2895,18 @@ impl SearchIndexService {
         }
 
         // Only load a legacy v1 `.bin` when NO v3 snapshot exists for that volume yet.
-        // Once migrated to a versioned `.v3.bin` mmap, drop the v1 heap immediately!
+        // Once covered or migrated to a versioned `.v3.bin` mmap, retire & delete the dead v1 `.bin`
+        // file so it no longer wastes ~200 MiB of disk space (R-100 Defense #2).
         let mut fallback_vols = Vec::new();
         for (fname, p) in v1_paths {
             if v3_v1_names.contains(&fname) {
+                let _ = fs::remove_file(&p);
                 continue;
             }
             if let Ok(v) = VolumeIndex::load(&p) {
                 let rk = v.root.to_lowercase();
                 if v3_roots.contains(&rk) {
+                    let _ = fs::remove_file(&p);
                     continue;
                 }
                 match crate::owl_index_v3::MappedVolumeV3::save_versioned_from_volume(&v, &self.dir)
@@ -2684,6 +2915,7 @@ impl SearchIndexService {
                         v3_v1_names.insert(index_file_name(&mv.root));
                         v3_roots.insert(rk);
                         v3_vols.push(Arc::new(mv));
+                        let _ = fs::remove_file(&p);
                     }
                     Err(_) => {
                         if let Ok(mv) = crate::owl_index_v3::MappedVolumeV3::from_volume(&v) {
@@ -2717,16 +2949,26 @@ impl SearchIndexService {
         }
         pruned_v3.sort_by_key(|v| v.root.to_lowercase());
         self.v3_snapshot.store(Arc::new(pruned_v3));
+        self.loaded_flag.store(true, Ordering::Release);
     }
 
-    fn insert_volume(&self, vol: VolumeIndex) {
+    fn insert_volume_cancelable(&self, vol: VolumeIndex, cancel: &AtomicBool) {
         const MAX_INMEM_V1_RETAIN: usize = 50_000;
         let key = vol.root.to_lowercase();
         let new_v3 =
-            crate::owl_index_v3::MappedVolumeV3::save_versioned_from_volume(&vol, &self.dir)
-                .or_else(|_| crate::owl_index_v3::MappedVolumeV3::from_volume(&vol))
-                .ok()
-                .map(Arc::new);
+            match crate::owl_index_v3::MappedVolumeV3::save_versioned_from_volume_cancelable(
+                &vol, &self.dir, cancel,
+            ) {
+                Ok(mv) => {
+                    // Reclaim any legacy v1 `idx-*.bin` once v3 is safely persisted.
+                    let _ = fs::remove_file(self.dir.join(index_file_name(&vol.root)));
+                    Some(Arc::new(mv))
+                }
+                Err(_) if cancel.load(Ordering::Relaxed) => return,
+                Err(_) => crate::owl_index_v3::MappedVolumeV3::from_volume(&vol)
+                    .ok()
+                    .map(Arc::new),
+            };
 
         let keep_v1 = new_v3.is_none() || vol.len() <= MAX_INMEM_V1_RETAIN;
         let mut vols = self.volumes.write().unwrap_or_else(|p| p.into_inner());
@@ -2789,18 +3031,10 @@ impl SearchIndexService {
         let mut seen_roots: HashSet<String> = HashSet::new();
         let donor = self.donor();
         for v in vols {
-            let Ok(mut g) = v.write() else { continue };
-            seen_roots.insert(g.root.to_lowercase());
-            match g.mode {
-                IndexMode::MftUsn => {
-                    if g.tick_usn(donor.as_ref()) == Some(true) {
-                        rebuild.push(g.root.clone());
-                    }
-                }
-                IndexMode::FastScan => {
-                    if now_unix().saturating_sub(g.built_at) > STALE_SECS {
-                        rebuild.push(g.root.clone());
-                    }
+            if let Some((root, needs_rebuild)) = tick_volume_lockfree(&v, donor.as_ref()) {
+                seen_roots.insert(root.to_lowercase());
+                if needs_rebuild {
+                    rebuild.push(root);
                 }
             }
         }
@@ -3034,12 +3268,9 @@ impl SearchIndexService {
             let donor = self.donor();
             match build_index_with(root, cancel, &report, donor.as_ref()) {
                 Ok(vol) => {
-                    if let Err(e) = vol.save(&self.dir)
-                        && let Ok(mut le) = self.last_error.lock()
-                    {
-                        *le = Some(format!("save index for {root}: {e:#}"));
-                    }
-                    self.insert_volume(vol);
+                    // Dead v1 `idx-*.bin` persistence is retired (R-100 Defense #2):
+                    // stream-write `OWLIDX03` directly and atomically swap the mmap snapshot.
+                    self.insert_volume_cancelable(vol, cancel);
                 }
                 Err(e) => {
                     if let Ok(mut le) = self.last_error.lock() {
@@ -3698,7 +3929,14 @@ mod tests {
         assert_eq!(st["state"], "ready");
         assert_eq!(st["mode"], "fast-scan");
         assert_eq!(st["entries"], 2);
-        assert!(idx_dir.join(index_file_name(&root)).exists());
+        // Dead v1 `idx-*.bin` is retired (R-100 Defense #2); only versioned `.v3.bin` is written.
+        assert!(!idx_dir.join(index_file_name(&root)).exists());
+        assert!(
+            fs::read_dir(&idx_dir)
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().ends_with(".v3.bin"))
+        );
 
         let res = svc
             .try_search(
@@ -4022,7 +4260,7 @@ mod tests {
         let idx_dir = temp_dir("v3-lifecycle-cache");
         let root = local_path_string(&dir);
 
-        // 1. Initial index build writes BOTH v1 `.bin` and versioned `.v3.bin` mmap.
+        // 1. Initial index build writes ONLY versioned `.v3.bin` mmap (no dead v1 `.bin`).
         let svc1 = SearchIndexService::new(idx_dir.clone(), Arc::new(|_, _| {}));
         assert!(svc1.start_reindex(
             vec![root.clone()],
@@ -4034,16 +4272,26 @@ mod tests {
         assert_eq!(v3_gen1.len(), 1);
         assert!(v3_gen1[0].is_mmap(), "initial v3 must be file-backed mmap");
         let gen1_path = v3_gen1[0].file_path().unwrap().to_path_buf();
-        assert!(idx_dir.join(index_file_name(&root)).exists());
+        assert!(
+            !idx_dir.join(index_file_name(&root)).exists(),
+            "dead v1 .bin must NOT be written during reindex"
+        );
         assert!(gen1_path.exists());
+        // Seed a stale legacy v1 `.bin` to verify cold boot reclaims it once v3 covers the volume.
+        let stale_v1 = idx_dir.join(index_file_name(&root));
+        fs::write(&stale_v1, b"legacy-v1-stale").unwrap();
         svc1.shutdown();
         drop(v3_gen1);
         drop(svc1);
 
-        // 2. Cold boot on fresh SearchIndexService: MUST mount `.v3.bin` mmap and MUST NOT load v1 heap!
+        // 2. Cold boot on fresh SearchIndexService: mounts `.v3.bin` mmap, skips v1 heap, and reclaims stale v1 `.bin`!
         let svc2 = SearchIndexService::new(idx_dir.clone(), Arc::new(|_, _| {}));
         let st = svc2.status();
         assert_eq!(st["state"], "ready");
+        assert!(
+            !stale_v1.exists(),
+            "cold boot must reclaim stale v1 .bin already covered by v3"
+        );
         assert_eq!(
             svc2.loaded_v1_count(),
             0,

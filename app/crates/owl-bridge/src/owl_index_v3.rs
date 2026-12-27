@@ -10,24 +10,89 @@
 //!   3-gram (collision-free `38^3 = 54,872` ASCII) + CJK 1-gram/2-gram inverted index.
 //! - Lock-free query path: zero `RwLock::write()`, zero OS thread spawn, zero disk `stat()`.
 
-use crate::fs_provider::{
-    classify_extension, format_bytes, local_path_string, normalize_local_path,
-};
+use crate::fs_provider::{classify_extension, local_path_string, normalize_local_path};
 use crate::ntfs_index::{
     FLAG_DELETED, FLAG_DIR, FLAG_META, IndexMode, IndexQuery, KindFilter, VolumeIndex,
 };
-use crate::protocol::SearchHitDto;
+use crate::protocol::{CompactStr, SearchHitDto};
 use anyhow::{Context as _, Result, bail};
 use memchr::memmem;
 use memmap2::Mmap;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Write as _;
-use std::ops::Deref;
+use std::hash::{BuildHasher, Hasher};
+use std::io::{BufWriter, Cursor, Seek, SeekFrom, Write};
+use std::ops::{Bound, Deref};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Fast non-cryptographic hasher for internal short-lived sets and gram tables.
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl FxHasher {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+
+    #[inline]
+    fn mix(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(Self::K);
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        while bytes.len() >= 8 {
+            let v = u64::from_ne_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]);
+            self.mix(v);
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            let v = u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as u64;
+            self.mix(v);
+            bytes = &bytes[4..];
+        }
+        for &b in bytes {
+            self.mix(b as u64);
+        }
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.mix(i as u64);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.mix(i as u64);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.mix(i as u64);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct FxBuildHasher;
+
+impl BuildHasher for FxBuildHasher {
+    type Hasher = FxHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        FxHasher(0)
+    }
+}
 
 const MAGIC_V3: &[u8; 8] = b"OWLIDX03";
 const FORMAT_V3: u32 = 3;
@@ -45,7 +110,11 @@ const ASCII_TRIGRAM_SPACE: u32 = ASCII_ALPHA_BASE * ASCII_ALPHA_BASE * ASCII_ALP
 const CJK_GRAM_OFFSET: u32 = ASCII_TRIGRAM_SPACE;
 const CJK_GRAM_MOD: u32 = (GRAM_BUCKETS as u32) - CJK_GRAM_OFFSET; // 10,664
 const SMALL_SUBTREE_THRESHOLD: u32 = 16_384;
-const DIRECT_GRAM_BYTE_LIMIT: usize = 8_192;
+const DIRECT_GRAM_BYTE_LIMIT: usize = 128;
+const STREAM_CHUNK_RECS: usize = 16_384;
+const GRAM_BAND_TARGET_BYTES: usize = 8 * 1024 * 1024;
+const PATH_D_SCAN_BUDGET: u32 = 500_000;
+const MULTI_EXT_UNION_MAX: usize = 8;
 pub const DELTA_COMPACT_THRESHOLD: usize = 4_096;
 
 #[derive(Clone, Copy, Debug)]
@@ -91,20 +160,328 @@ pub struct DeltaEntry {
     pub mtime: i64,
 }
 
+#[derive(Clone, Debug)]
+struct DeltaSlot {
+    entry: DeltaEntry,
+    path_low: String,
+    dir_low: String,
+    ext_low: Option<String>,
+    alive: bool,
+}
+
+impl DeltaSlot {
+    fn from_entry(entry: DeltaEntry) -> Self {
+        let dir_low = entry.dir_path.trim_end_matches(['\\', '/']).to_lowercase();
+        let path_low = entry.path.trim_end_matches(['\\', '/']).to_lowercase();
+        let is_dir = entry.flags & FLAG_DIR != 0;
+        let ext_low = extract_ext_lower(&entry.name, is_dir);
+        Self {
+            entry,
+            path_low,
+            dir_low,
+            ext_low,
+            alive: true,
+        }
+    }
+}
+
 #[derive(Default)]
 struct DeltaOverlay {
     tombstones: HashSet<u32>,
+    /// Suppressed Euler `[tin..=tout]` intervals for deleted directories (O(1) subtree tombstones).
+    tombstone_ranges: Vec<(u32, u32)>,
     replaced_dirs: HashSet<u32>,
-    dir_entries: HashMap<String, Vec<DeltaEntry>>,
-    added: Vec<DeltaEntry>,
+    /// Flat slot arena for live delta entries; indexed by directory, 3-gram/CJK gram, and extension.
+    slots: Vec<DeltaSlot>,
+    /// Secondary directory-keyed B-Tree index (`dir_low -> slot ids`) for O(log D + subtree) lookup.
+    dir_entries: BTreeMap<String, Vec<u32>>,
+    added_by_dir: BTreeMap<String, Vec<u32>>,
+    /// Inverted 3-gram / CJK 1-2 gram index over delta entries (O(1) rejection for non-matching queries).
+    gram_index: HashMap<u16, Vec<u32>, FxBuildHasher>,
+    /// Extension inverted index over delta file entries.
+    ext_index: HashMap<String, Vec<u32>>,
+    dir_entry_count: usize,
+    added_count: usize,
 }
 
 impl DeltaOverlay {
     fn total_len(&self) -> usize {
         self.tombstones.len()
+            + self.tombstone_ranges.len()
             + self.replaced_dirs.len()
-            + self.added.len()
-            + self.dir_entries.values().map(Vec::len).sum::<usize>()
+            + self.added_count
+            + self.dir_entry_count
+    }
+
+    #[inline]
+    fn has_live_entries(&self) -> bool {
+        self.added_count + self.dir_entry_count > 0
+    }
+
+    #[inline]
+    fn is_doc_tombstoned(&self, doc: u32) -> bool {
+        if self.tombstones.contains(&doc) {
+            return true;
+        }
+        for &(lo, hi) in &self.tombstone_ranges {
+            if doc >= lo && doc <= hi {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn alloc_slot(&mut self, slot: DeltaSlot) -> u32 {
+        let id = self.slots.len() as u32;
+        if let Some(ref ext) = slot.ext_low {
+            self.ext_index.entry(ext.clone()).or_default().push(id);
+        }
+        let mut last_bucket = u16::MAX;
+        let mut seen_grams: [u16; 32] = [0; 32];
+        let mut seen_len = 0usize;
+        emit_grams(&slot.entry.name_fold, |b| {
+            if b == last_bucket {
+                return;
+            }
+            if seen_len < seen_grams.len() {
+                if seen_grams[..seen_len].contains(&b) {
+                    return;
+                }
+                seen_grams[seen_len] = b;
+                seen_len += 1;
+            }
+            last_bucket = b;
+            let list = self.gram_index.entry(b).or_default();
+            if list.last().copied() != Some(id) {
+                list.push(id);
+            }
+        });
+        self.slots.push(slot);
+        id
+    }
+
+    fn push_added(&mut self, entry: DeltaEntry) {
+        let slot = DeltaSlot::from_entry(entry);
+        let dir_low = slot.dir_low.clone();
+        let id = self.alloc_slot(slot);
+        self.added_by_dir.entry(dir_low).or_default().push(id);
+        self.added_count += 1;
+    }
+
+    fn replace_dir_entries(&mut self, dir_low: String, entries: Vec<DeltaSlot>) {
+        if let Some(prev) = self.added_by_dir.remove(&dir_low) {
+            self.added_count = self.added_count.saturating_sub(prev.len());
+            for id in prev {
+                if let Some(s) = self.slots.get_mut(id as usize) {
+                    s.alive = false;
+                }
+            }
+        }
+        let mut ids = Vec::with_capacity(entries.len());
+        for slot in entries {
+            ids.push(self.alloc_slot(slot));
+        }
+        let new_len = ids.len();
+        if let Some(prev) = self.dir_entries.insert(dir_low, ids) {
+            self.dir_entry_count = self.dir_entry_count.saturating_sub(prev.len());
+            for id in prev {
+                if let Some(s) = self.slots.get_mut(id as usize) {
+                    s.alive = false;
+                }
+            }
+        }
+        self.dir_entry_count += new_len;
+    }
+
+    /// Iterate only live delta entries whose directory lies inside `scope_path_low`
+    /// (or all entries when `scope == 0`) using B-Tree range bounds.
+    fn for_each_in_scope<'a>(
+        &'a self,
+        scope: u32,
+        scope_path_low: &str,
+        mut f: impl FnMut(&'a DeltaSlot),
+    ) {
+        if scope == 0 || scope_path_low.is_empty() {
+            for slot in &self.slots {
+                if slot.alive {
+                    f(slot);
+                }
+            }
+            return;
+        }
+        let mut prefix = String::with_capacity(scope_path_low.len() + 1);
+        prefix.push_str(scope_path_low);
+        prefix.push('\\');
+        for map in [&self.added_by_dir, &self.dir_entries] {
+            if let Some(direct) = map.get(scope_path_low) {
+                for &id in direct {
+                    if let Some(s) = self.slots.get(id as usize)
+                        && s.alive
+                    {
+                        f(s);
+                    }
+                }
+            }
+            for (k, bucket) in
+                map.range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
+            {
+                if !k.starts_with(&prefix) {
+                    break;
+                }
+                for &id in bucket {
+                    if let Some(s) = self.slots.get(id as usize)
+                        && s.alive
+                    {
+                        f(s);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Collect up to `limit` matching delta hits using the gram/ext inverted indexes
+    /// and prebuilt `memmem::Finder`s, with early exit once `limit + 1` matches are found.
+    fn collect_matching_hits(
+        &self,
+        q: &IndexQuery,
+        finders: &[(memmem::Finder<'_>, bool, bool)],
+        scope: u32,
+        scope_path_low: &str,
+        limit: usize,
+    ) -> (Vec<SearchHitDto>, bool) {
+        if !self.has_live_entries() || limit == 0 {
+            return (Vec::new(), false);
+        }
+        let mut out: Vec<SearchHitDto> = Vec::new();
+        let mut seen_paths: HashSet<&str, FxBuildHasher> = HashSet::with_hasher(FxBuildHasher);
+
+        macro_rules! push_or_truncate {
+            ($slot:expr) => {{
+                if seen_paths.insert($slot.path_low.as_str()) {
+                    if out.len() >= limit {
+                        return (out, true);
+                    }
+                    out.push(delta_slot_to_dto($slot));
+                }
+            }};
+        }
+
+        // Fast path: 3-gram / CJK gram inverted lookup (O(1) rejection for 99% of normal queries).
+        if q.regex.is_none() && !q.tokens.is_empty() {
+            let mut shortest: Option<&[u32]> = None;
+            let mut empty_gram = false;
+            for tok in &q.tokens {
+                emit_grams(tok, |b| {
+                    if empty_gram {
+                        return;
+                    }
+                    match self.gram_index.get(&b) {
+                        Some(list) if !list.is_empty() => {
+                            if shortest.is_none_or(|cur| list.len() < cur.len()) {
+                                shortest = Some(list.as_slice());
+                            }
+                        }
+                        _ => {
+                            empty_gram = true;
+                        }
+                    }
+                });
+                if empty_gram {
+                    return (Vec::new(), false);
+                }
+            }
+            if let Some(ids) = shortest {
+                let mut prefix = String::new();
+                if scope != 0 && !scope_path_low.is_empty() {
+                    prefix.reserve(scope_path_low.len() + 1);
+                    prefix.push_str(scope_path_low);
+                    prefix.push('\\');
+                }
+                for &id in ids {
+                    let Some(slot) = self.slots.get(id as usize) else {
+                        continue;
+                    };
+                    if !slot.alive {
+                        continue;
+                    }
+                    if scope != 0
+                        && !scope_path_low.is_empty()
+                        && slot.dir_low != scope_path_low
+                        && !slot.dir_low.starts_with(&prefix)
+                    {
+                        continue;
+                    }
+                    if !match_delta_slot(slot, q, finders) {
+                        continue;
+                    }
+                    push_or_truncate!(slot);
+                }
+                return (out, false);
+            }
+        }
+
+        // Secondary fast path: extension inverted lookup when `scope == 0` and exts are specified.
+        if scope == 0 && !q.exts.is_empty() {
+            for ext in &q.exts {
+                let Some(ids) = self.ext_index.get(ext) else {
+                    continue;
+                };
+                for &id in ids {
+                    let Some(slot) = self.slots.get(id as usize) else {
+                        continue;
+                    };
+                    if !slot.alive || !match_delta_slot(slot, q, finders) {
+                        continue;
+                    }
+                    push_or_truncate!(slot);
+                }
+            }
+            return (out, false);
+        }
+
+        // Subtree-scoped B-Tree lookup or bounded fallback with early exit at `limit + 1`.
+        if scope != 0 && !scope_path_low.is_empty() {
+            let mut prefix = String::with_capacity(scope_path_low.len() + 1);
+            prefix.push_str(scope_path_low);
+            prefix.push('\\');
+            for map in [&self.added_by_dir, &self.dir_entries] {
+                if let Some(direct) = map.get(scope_path_low) {
+                    for &id in direct {
+                        let Some(slot) = self.slots.get(id as usize) else {
+                            continue;
+                        };
+                        if !slot.alive || !match_delta_slot(slot, q, finders) {
+                            continue;
+                        }
+                        push_or_truncate!(slot);
+                    }
+                }
+                for (k, bucket) in
+                    map.range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded))
+                {
+                    if !k.starts_with(&prefix) {
+                        break;
+                    }
+                    for &id in bucket {
+                        let Some(slot) = self.slots.get(id as usize) else {
+                            continue;
+                        };
+                        if !slot.alive || !match_delta_slot(slot, q, finders) {
+                            continue;
+                        }
+                        push_or_truncate!(slot);
+                    }
+                }
+            }
+        } else {
+            for slot in &self.slots {
+                if !slot.alive || !match_delta_slot(slot, q, finders) {
+                    continue;
+                }
+                push_or_truncate!(slot);
+            }
+        }
+        (out, false)
     }
 }
 
@@ -478,9 +855,82 @@ fn contains_fold_finder(
     finder.find(low.as_bytes()).is_some()
 }
 
-/// Fast zero-chrono UTC `YYYY-MM-DD HH:MM` formatter (Howard Hinnant civil-from-days).
+/// Fast zero-float, zero-heap integer byte formatter matching `fs_provider::format_bytes`.
 #[inline]
-fn fmt_unix_ymdhm(secs: i64) -> Option<String> {
+fn fast_format_bytes(bytes: u64) -> CompactStr {
+    #[inline]
+    fn push_u64(buf: &mut [u8; 22], len: &mut usize, mut v: u64) {
+        let mut tmp = [0u8; 20];
+        let mut n = 0usize;
+        if v == 0 {
+            buf[*len] = b'0';
+            *len += 1;
+            return;
+        }
+        while v > 0 {
+            tmp[n] = b'0' + (v % 10) as u8;
+            v /= 10;
+            n += 1;
+        }
+        for i in (0..n).rev() {
+            buf[*len] = tmp[i];
+            *len += 1;
+        }
+    }
+
+    if bytes == 0 {
+        return CompactStr::Static("0 B");
+    }
+    let mut buf = [0u8; 22];
+    let mut len = 0usize;
+    if bytes < 1024 {
+        push_u64(&mut buf, &mut len, bytes);
+        buf[len..len + 2].copy_from_slice(b" B");
+        len += 2;
+    } else if bytes < 100 * 1024 {
+        let tenths = (bytes * 10 + 512) / 1024;
+        push_u64(&mut buf, &mut len, tenths / 10);
+        buf[len] = b'.';
+        len += 1;
+        buf[len] = b'0' + (tenths % 10) as u8;
+        len += 1;
+        buf[len..len + 3].copy_from_slice(b" KB");
+        len += 3;
+    } else if bytes < 1024 * 1024 {
+        let kb = (bytes + 512) / 1024;
+        push_u64(&mut buf, &mut len, kb);
+        buf[len..len + 3].copy_from_slice(b" KB");
+        len += 3;
+    } else if bytes < 1024 * 1024 * 1024 {
+        let tenths = (bytes * 10 + 524_288) / 1_048_576;
+        push_u64(&mut buf, &mut len, tenths / 10);
+        buf[len] = b'.';
+        len += 1;
+        buf[len] = b'0' + (tenths % 10) as u8;
+        len += 1;
+        buf[len..len + 3].copy_from_slice(b" MB");
+        len += 3;
+    } else {
+        let hundredths = (bytes * 100 + 536_870_912) / 1_073_741_824;
+        push_u64(&mut buf, &mut len, hundredths / 100);
+        buf[len] = b'.';
+        len += 1;
+        let frac = hundredths % 100;
+        buf[len] = b'0' + (frac / 10) as u8;
+        buf[len + 1] = b'0' + (frac % 10) as u8;
+        len += 2;
+        buf[len..len + 3].copy_from_slice(b" GB");
+        len += 3;
+    }
+    CompactStr::Inline {
+        buf,
+        len: len as u8,
+    }
+}
+
+/// Fast zero-chrono, zero-heap UTC `YYYY-MM-DD HH:MM` formatter (Howard Hinnant civil-from-days).
+#[inline]
+fn fmt_unix_ymdhm(secs: i64) -> Option<CompactStr> {
     if !(0..=253_402_300_799).contains(&secs) {
         return None;
     }
@@ -500,10 +950,137 @@ fn fmt_unix_ymdhm(secs: i64) -> Option<String> {
     let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
     let year = (if m <= 2 { y + 1 } else { y }) as u32;
 
-    let mut out = String::with_capacity(16);
-    use std::fmt::Write as _;
-    let _ = write!(out, "{year:04}-{m:02}-{d:02} {hour:02}:{min:02}");
-    Some(out)
+    let mut buf = [0u8; 22];
+    buf[0] = b'0' + ((year / 1000) % 10) as u8;
+    buf[1] = b'0' + ((year / 100) % 10) as u8;
+    buf[2] = b'0' + ((year / 10) % 10) as u8;
+    buf[3] = b'0' + (year % 10) as u8;
+    buf[4] = b'-';
+    buf[5] = b'0' + (m / 10) as u8;
+    buf[6] = b'0' + (m % 10) as u8;
+    buf[7] = b'-';
+    buf[8] = b'0' + (d / 10) as u8;
+    buf[9] = b'0' + (d % 10) as u8;
+    buf[10] = b' ';
+    buf[11] = b'0' + (hour / 10) as u8;
+    buf[12] = b'0' + (hour % 10) as u8;
+    buf[13] = b':';
+    buf[14] = b'0' + (min / 10) as u8;
+    buf[15] = b'0' + (min % 10) as u8;
+    Some(CompactStr::Inline { buf, len: 16 })
+}
+
+/// Zero-allocation fast path for `SearchHitDto.type_label` (returns `CompactStr::Static`
+/// or inline buffer without heap allocation).
+#[inline]
+fn fast_type_label(name: &str, is_dir: bool) -> CompactStr {
+    if is_dir {
+        return CompactStr::Static("Folder");
+    }
+    let Some(dot) = name.rfind('.') else {
+        return CompactStr::Static("File");
+    };
+    let ext_raw = &name[dot + 1..];
+    if ext_raw.is_empty() {
+        return CompactStr::Static("File");
+    }
+    if ext_raw.is_ascii() && ext_raw.len() <= 16 {
+        let mut buf = [0u8; 16];
+        for (dst, &b) in buf[..ext_raw.len()].iter_mut().zip(ext_raw.as_bytes()) {
+            *dst = b.to_ascii_lowercase();
+        }
+        let ext = std::str::from_utf8(&buf[..ext_raw.len()]).unwrap_or("");
+        let known = match ext {
+            "apk" => Some("Android Package"),
+            "aab" => Some("Android App Bundle"),
+            "exe" => Some("Application"),
+            "msi" => Some("Windows Installer"),
+            "dll" => Some("Dynamic Library"),
+            "sys" => Some("System Driver"),
+            "lnk" => Some("Shortcut"),
+            "url" => Some("Internet Shortcut"),
+            "doc" | "docx" => Some("Word Document"),
+            "rtf" => Some("Rich Text"),
+            "xls" | "xlsx" => Some("Excel Spreadsheet"),
+            "csv" => Some("CSV Table"),
+            "ppt" | "pptx" => Some("PowerPoint Deck"),
+            "pdf" => Some("PDF Document"),
+            "md" | "markdown" => Some("Markdown"),
+            "txt" => Some("Text Document"),
+            "log" => Some("Log File"),
+            "rs" => Some("Rust Source"),
+            "ts" => Some("TypeScript"),
+            "tsx" => Some("TypeScript JSX"),
+            "js" | "mjs" | "cjs" => Some("JavaScript"),
+            "jsx" => Some("JavaScript JSX"),
+            "py" => Some("Python Script"),
+            "go" => Some("Go Source"),
+            "c" | "h" => Some("C Source"),
+            "cpp" | "cc" | "hpp" => Some("C++ Source"),
+            "cs" => Some("C# Source"),
+            "java" => Some("Java Source"),
+            "html" | "htm" => Some("HTML"),
+            "css" | "scss" => Some("Stylesheet"),
+            "lua" => Some("Lua Script"),
+            "ps1" => Some("PowerShell"),
+            "sh" | "bash" => Some("Shell Script"),
+            "bat" | "cmd" => Some("Batch Script"),
+            "json" | "jsonc" => Some("JSON"),
+            "toml" => Some("TOML"),
+            "yaml" | "yml" => Some("YAML"),
+            "xml" => Some("XML"),
+            "sql" | "db" | "sqlite" => Some("Database"),
+            "ini" | "cfg" | "conf" | "env" => Some("Configuration"),
+            "png" => Some("PNG Image"),
+            "jpg" | "jpeg" => Some("JPEG Image"),
+            "gif" => Some("GIF Image"),
+            "webp" => Some("WebP Image"),
+            "bmp" => Some("Bitmap Image"),
+            "ico" => Some("Icon Asset"),
+            "svg" => Some("SVG Vector"),
+            "psd" => Some("Photoshop Document"),
+            "ai" => Some("Illustrator Vector"),
+            "fig" => Some("Figma Design"),
+            "mp4" => Some("MP4 Video"),
+            "mkv" => Some("MKV Video"),
+            "mov" => Some("QuickTime Video"),
+            "avi" => Some("AVI Video"),
+            "webm" => Some("WebM Video"),
+            "mp3" => Some("MPEG Audio"),
+            "wav" => Some("WAV Audio"),
+            "flac" => Some("FLAC Audio"),
+            "ogg" => Some("OGG Audio"),
+            "m4a" => Some("M4A Audio"),
+            "zip" => Some("ZIP Archive"),
+            "7z" => Some("7-Zip Archive"),
+            "rar" => Some("RAR Archive"),
+            "tar" | "gz" | "tgz" | "bz2" | "xz" => Some("TAR Archive"),
+            "iso" => Some("ISO Disk Image"),
+            "img" => Some("Disk Image"),
+            "dmg" => Some("Apple Disk Image"),
+            "ttf" => Some("TrueType Font"),
+            "otf" => Some("OpenType Font"),
+            "woff" => Some("Web Font"),
+            "woff2" => Some("Web Font 2"),
+            "lock" => Some("Lockfile"),
+            _ => None,
+        };
+        if let Some(lbl) = known {
+            return CompactStr::Static(lbl);
+        }
+        let mut out_buf = [0u8; 22];
+        let n = ext_raw.len();
+        for (dst, &b) in out_buf[..n].iter_mut().zip(ext_raw.as_bytes()) {
+            *dst = b.to_ascii_uppercase();
+        }
+        out_buf[n..n + 5].copy_from_slice(b" File");
+        return CompactStr::Inline {
+            buf: out_buf,
+            len: (n + 5) as u8,
+        };
+    }
+    let (_, type_label, _, _) = classify_extension(name, false);
+    CompactStr::Heap(type_label)
 }
 
 fn extract_ext_lower(name: &str, is_dir: bool) -> Option<String> {
@@ -518,14 +1095,36 @@ fn extract_ext_lower(name: &str, is_dir: bool) -> Option<String> {
     Some(ext.to_ascii_lowercase())
 }
 
-/// Build an `OWLIDX03` byte image from a `VolumeIndex`.
-pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
+fn write_zero_pad<W: Write + Seek>(w: &mut BufWriter<W>, pos: &mut u64) -> Result<()> {
+    let aligned = ((*pos) + 63) & !63;
+    let pad = (aligned - *pos) as usize;
+    if pad > 0 {
+        static ZEROS: [u8; 64] = [0u8; 64];
+        w.write_all(&ZEROS[..pad])?;
+        *pos = aligned;
+    }
+    Ok(())
+}
+
+/// Stream-write an `OWLIDX03` index directly to `writer` in bounded 16,384-record
+/// chunks, yielding between chunks and keeping peak extra heap tightly bounded.
+pub fn write_v3_streaming<W: Write + Seek>(
+    vol: &VolumeIndex,
+    writer: &mut BufWriter<W>,
+    cancel: &AtomicBool,
+) -> Result<()> {
     let raw_n = vol.raw_record_count();
     let mut child_head = vec![u32::MAX; raw_n];
     let mut child_next = vec![u32::MAX; raw_n];
 
     // Attach every live non-root record to its valid parent (orphans fall back to root 0).
     for (old_i, next_slot) in child_next.iter_mut().enumerate().take(raw_n).skip(1) {
+        if (old_i & (STREAM_CHUNK_RECS - 1)) == 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("v3 build cancelled");
+            }
+            std::thread::yield_now();
+        }
         let flags = vol.raw_flags(old_i);
         if flags & FLAG_DELETED != 0 {
             continue;
@@ -549,7 +1148,6 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
     let mut dir_tout: Vec<(u32, u32)> = Vec::new();
     let mut visited = vec![false; raw_n];
 
-    // Stack frame: (old_idx, next_child_old, dir_tout_slot)
     let mut stack: Vec<(usize, u32, Option<usize>)> = Vec::with_capacity(256);
     if raw_n > 0 {
         visited[0] = true;
@@ -560,7 +1158,15 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
         stack.push((0, child_head[0], Some(slot)));
     }
 
+    let mut dfs_steps = 0usize;
     while let Some(top) = stack.last_mut() {
+        dfs_steps += 1;
+        if (dfs_steps & (STREAM_CHUNK_RECS - 1)) == 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("v3 build cancelled");
+            }
+            std::thread::yield_now();
+        }
         let next_c = top.1;
         if next_c != u32::MAX {
             let c = next_c as usize;
@@ -605,11 +1211,22 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
         dir_tout[0].1 = (new_to_old.len() as u32).saturating_sub(1);
     }
 
+    // Release DFS helper arrays immediately before allocating downstream buffers.
+    drop(child_head);
+    drop(child_next);
+    drop(visited);
+
     let num_recs = new_to_old.len();
 
     // Count extension frequencies to assign compact u16 ext_id (1..=4094).
     let mut ext_counts: HashMap<String, u32> = HashMap::new();
-    for &old_i in new_to_old.iter().skip(1) {
+    for (idx, &old_i) in new_to_old.iter().enumerate().skip(1) {
+        if (idx & (STREAM_CHUNK_RECS - 1)) == 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("v3 build cancelled");
+            }
+            std::thread::yield_now();
+        }
         let flags = vol.raw_flags(old_i as usize);
         if let Some(ext) = extract_ext_lower(vol.name(old_i), flags & FLAG_DIR != 0) {
             *ext_counts.entry(ext).or_insert(0) += 1;
@@ -625,24 +1242,45 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
     }
     let num_exts = ext_vec.len();
 
-    // Build columnar RecV3, MetaV3, large_sizes, and single name_arena.
-    let mut recs_buf = Vec::with_capacity(num_recs * REC_SIZE);
-    let mut meta_buf = Vec::with_capacity(num_recs * META_SIZE);
-    let mut large_sizes: Vec<(u32, u64)> = Vec::new();
-    let mut arena = Vec::with_capacity(num_recs * 20);
-    let mut ext_doc_lists: Vec<Vec<u32>> = vec![Vec::new(); num_exts + 1];
+    let mut secs = [Section { off: 0, len: 0 }; 13];
+    let mut pos: u64 = 0;
 
-    // Also keep name slices bounds + 8-byte prefix keys for fast lex_order sorting.
-    let mut lex_keys: Vec<(u64, u32)> = Vec::with_capacity(num_recs);
-    let mut name_bounds: Vec<(u32, u16)> = Vec::with_capacity(num_recs);
+    // Reserve header space (rewritten at the end once all section offsets are known).
+    let header_padded = align64(HEADER_LEN);
+    let placeholder_hdr = vec![0u8; header_padded];
+    writer.write_all(&placeholder_hdr)?;
+    pos += header_padded as u64;
+
+    // Section 0: root_bytes
+    write_zero_pad(writer, &mut pos)?;
+    let root_bytes = vol.root.as_bytes();
+    secs[0] = Section {
+        off: pos,
+        len: root_bytes.len() as u64,
+    };
+    writer.write_all(root_bytes)?;
+    pos += root_bytes.len() as u64;
+
+    // Section 1: RecV3 (streamed directly to disk in chunks; collects compact delta-varint ext postings).
+    write_zero_pad(writer, &mut pos)?;
+    let recs_off = pos;
+    let mut ext_postings_vecs: Vec<Vec<u8>> = vec![Vec::new(); num_exts + 1];
+    let mut ext_last_doc: Vec<u32> = vec![u32::MAX; num_exts + 1];
+    let mut arena_cursor: u32 = 0;
+    let mut rec_bytes = [0u8; REC_SIZE];
 
     for (new_idx, &old_i) in new_to_old.iter().enumerate() {
+        if (new_idx & (STREAM_CHUNK_RECS - 1)) == 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("v3 build cancelled");
+            }
+            std::thread::yield_now();
+        }
         let old = old_i as usize;
         let name = if new_idx == 0 { "" } else { vol.name(old_i) };
-        let name_bytes = name.as_bytes();
-        let name_len = name_bytes.len().min(u16::MAX as usize) as u16;
-        let name_off = arena.len() as u32;
-        arena.extend_from_slice(&name_bytes[..name_len as usize]);
+        let name_len = name.len().min(u16::MAX as usize) as u16;
+        let name_off = arena_cursor;
+        arena_cursor = arena_cursor.wrapping_add(name_len as u32);
 
         let raw_parent = vol.raw_parent(old);
         let parent_new = if new_idx == 0 {
@@ -658,7 +1296,12 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
         } else if let Some(ext) = extract_ext_lower(name, flags & FLAG_DIR != 0) {
             match ext_to_id.get(&ext) {
                 Some(&id) => {
-                    ext_doc_lists[id as usize].push(new_idx as u32);
+                    let bi = id as usize;
+                    let doc = new_idx as u32;
+                    let prev = ext_last_doc[bi];
+                    let delta = if prev == u32::MAX { doc } else { doc - prev };
+                    write_varint(&mut ext_postings_vecs[bi], delta);
+                    ext_last_doc[bi] = doc;
                     id
                 }
                 None => EXT_OVERFLOW_ID,
@@ -668,11 +1311,34 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
         };
         let ext_flags: u16 = (flags << 12) | (ext_id & 0x0FFF);
 
-        recs_buf.extend_from_slice(&name_off.to_le_bytes());
-        recs_buf.extend_from_slice(&parent_new.to_le_bytes());
-        recs_buf.extend_from_slice(&name_len.to_le_bytes());
-        recs_buf.extend_from_slice(&ext_flags.to_le_bytes());
+        rec_bytes[0..4].copy_from_slice(&name_off.to_le_bytes());
+        rec_bytes[4..8].copy_from_slice(&parent_new.to_le_bytes());
+        rec_bytes[8..10].copy_from_slice(&name_len.to_le_bytes());
+        rec_bytes[10..12].copy_from_slice(&ext_flags.to_le_bytes());
+        writer.write_all(&rec_bytes)?;
+        pos += REC_SIZE as u64;
+    }
+    secs[1] = Section {
+        off: recs_off,
+        len: pos - recs_off,
+    };
+    drop(old_to_new);
+    drop(ext_last_doc);
+    drop(ext_to_id);
 
+    // Section 2: MetaV3 (streamed directly to disk in chunks).
+    write_zero_pad(writer, &mut pos)?;
+    let meta_off = pos;
+    let mut large_sizes: Vec<(u32, u64)> = Vec::new();
+    let mut meta_bytes = [0u8; META_SIZE];
+    for (new_idx, &old_i) in new_to_old.iter().enumerate() {
+        if (new_idx & (STREAM_CHUNK_RECS - 1)) == 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("v3 build cancelled");
+            }
+            std::thread::yield_now();
+        }
+        let old = old_i as usize;
         let sz = vol.raw_size(old);
         let size_lo: u32 = if sz >= u32::MAX as u64 {
             large_sizes.push((new_idx as u32, sz));
@@ -681,175 +1347,299 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
             sz as u32
         };
         let mt = vol.raw_mtime(old).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-        meta_buf.extend_from_slice(&size_lo.to_le_bytes());
-        meta_buf.extend_from_slice(&mt.to_le_bytes());
-
-        name_bounds.push((name_off, name_len));
-        lex_keys.push((
-            fold_prefix8(&name_bytes[..name_len as usize]),
-            new_idx as u32,
-        ));
+        meta_bytes[0..4].copy_from_slice(&size_lo.to_le_bytes());
+        meta_bytes[4..8].copy_from_slice(&mt.to_le_bytes());
+        writer.write_all(&meta_bytes)?;
+        pos += META_SIZE as u64;
     }
+    secs[2] = Section {
+        off: meta_off,
+        len: pos - meta_off,
+    };
 
-    // Sort lex_order using 8-byte prefix keys first (resolves ~99% in registers).
-    lex_keys.sort_unstable_by(|&(ka, ia), &(kb, ib)| {
-        ka.cmp(&kb).then_with(|| {
-            let (oa, la) = name_bounds[ia as usize];
-            let (ob, lb) = name_bounds[ib as usize];
-            let sa = &arena[oa as usize..oa as usize + la as usize];
-            let sb = &arena[ob as usize..ob as usize + lb as usize];
-            cmp_fold_bytes(sa, sb).then_with(|| ia.cmp(&ib))
-        })
+    // Section 3: large_sizes
+    write_zero_pad(writer, &mut pos)?;
+    let ls_off = pos;
+    for (idx, sz) in &large_sizes {
+        writer.write_all(&idx.to_le_bytes())?;
+        writer.write_all(&sz.to_le_bytes())?;
+        pos += LARGE_SIZE_ENTRY as u64;
+    }
+    secs[3] = Section {
+        off: ls_off,
+        len: pos - ls_off,
+    };
+    drop(large_sizes);
+
+    // Section 4: name arena (streamed straight from `vol` with zero arena copy).
+    write_zero_pad(writer, &mut pos)?;
+    let arena_off = pos;
+    for (new_idx, &old_i) in new_to_old.iter().enumerate() {
+        if (new_idx & (STREAM_CHUNK_RECS - 1)) == 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("v3 build cancelled");
+            }
+            std::thread::yield_now();
+        }
+        if new_idx == 0 {
+            continue;
+        }
+        let name_bytes = vol.name(old_i).as_bytes();
+        let name_len = name_bytes.len().min(u16::MAX as usize);
+        writer.write_all(&name_bytes[..name_len])?;
+        pos += name_len as u64;
+    }
+    secs[4] = Section {
+        off: arena_off,
+        len: pos - arena_off,
+    };
+
+    // Section 5: dir_tout
+    write_zero_pad(writer, &mut pos)?;
+    let dt_off = pos;
+    let num_dirs = dir_tout.len() as u32;
+    for (d, t) in &dir_tout {
+        writer.write_all(&d.to_le_bytes())?;
+        writer.write_all(&t.to_le_bytes())?;
+        pos += DIR_TOUT_SIZE as u64;
+    }
+    secs[5] = Section {
+        off: dt_off,
+        len: pos - dt_off,
+    };
+    drop(dir_tout);
+
+    // Section 6 & 7: lex_order (4 bytes/rec) + 65,536-entry 2-byte prefix jump table.
+    let mut lex_order: Vec<u32> = (0..num_recs as u32).collect();
+    lex_order.sort_unstable_by(|&ia, &ib| {
+        let sa = if ia == 0 {
+            &[][..]
+        } else {
+            let b = vol.name(new_to_old[ia as usize]).as_bytes();
+            &b[..b.len().min(u16::MAX as usize)]
+        };
+        let sb = if ib == 0 {
+            &[][..]
+        } else {
+            let b = vol.name(new_to_old[ib as usize]).as_bytes();
+            &b[..b.len().min(u16::MAX as usize)]
+        };
+        fold_prefix8(sa)
+            .cmp(&fold_prefix8(sb))
+            .then_with(|| cmp_fold_bytes(sa, sb))
+            .then_with(|| ia.cmp(&ib))
     });
 
-    // Build lex_order bytes & 65,536-entry 2-byte prefix jump table.
-    let mut lex_buf = Vec::with_capacity(num_recs * 4);
-    let mut prefix2 = vec![0u32; PREFIX2_BUCKETS + 1];
+    write_zero_pad(writer, &mut pos)?;
+    let lex_off = pos;
     let mut counts2 = vec![0u32; PREFIX2_BUCKETS];
-    for &(_, idx) in &lex_keys {
-        lex_buf.extend_from_slice(&idx.to_le_bytes());
-        let (off, len) = name_bounds[idx as usize];
-        let k = prefix2_key(&arena[off as usize..off as usize + len as usize]);
-        counts2[k] += 1;
-    }
-    let mut acc = 0u32;
-    for i in 0..PREFIX2_BUCKETS {
-        prefix2[i] = acc;
-        acc += counts2[i];
-    }
-    prefix2[PREFIX2_BUCKETS] = acc;
-    let mut prefix2_buf = Vec::with_capacity((PREFIX2_BUCKETS + 1) * 4);
-    for &v in &prefix2 {
-        prefix2_buf.extend_from_slice(&v.to_le_bytes());
-    }
-
-    // Encode extension names + delta-varint extension postings.
-    let mut ext_names_buf = Vec::new();
-    for (ext, _) in &ext_vec {
-        ext_names_buf.push(ext.len() as u8);
-        ext_names_buf.extend_from_slice(ext.as_bytes());
-    }
-    let mut ext_offsets_buf = Vec::with_capacity((num_exts + 2) * 8);
-    let mut ext_postings_buf = Vec::new();
-    for list in &ext_doc_lists {
-        ext_offsets_buf.extend_from_slice(&(ext_postings_buf.len() as u64).to_le_bytes());
-        let mut prev = 0u32;
-        for (k, &doc) in list.iter().enumerate() {
-            let delta = if k == 0 { doc } else { doc - prev };
-            write_varint(&mut ext_postings_buf, delta);
-            prev = doc;
+    for (i, &idx) in lex_order.iter().enumerate() {
+        if (i & (STREAM_CHUNK_RECS - 1)) == 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("v3 build cancelled");
+            }
+            std::thread::yield_now();
         }
+        writer.write_all(&idx.to_le_bytes())?;
+        pos += 4;
+        let name_b = if idx == 0 {
+            &[][..]
+        } else {
+            let b = vol.name(new_to_old[idx as usize]).as_bytes();
+            &b[..b.len().min(u16::MAX as usize)]
+        };
+        counts2[prefix2_key(name_b)] += 1;
     }
-    ext_offsets_buf.extend_from_slice(&(ext_postings_buf.len() as u64).to_le_bytes());
+    secs[6] = Section {
+        off: lex_off,
+        len: pos - lex_off,
+    };
+    drop(lex_order);
 
-    // Two-pass CSR delta-varint 3-gram + CJK 1-gram/2-gram posting index.
+    write_zero_pad(writer, &mut pos)?;
+    let p2_off = pos;
+    let mut acc = 0u32;
+    for &c in &counts2 {
+        writer.write_all(&acc.to_le_bytes())?;
+        pos += 4;
+        acc += c;
+    }
+    writer.write_all(&acc.to_le_bytes())?;
+    pos += 4;
+    secs[7] = Section {
+        off: p2_off,
+        len: pos - p2_off,
+    };
+    drop(counts2);
+
+    // Section 8: ext_names
+    write_zero_pad(writer, &mut pos)?;
+    let en_off = pos;
+    for (ext, _) in &ext_vec {
+        writer.write_all(&[ext.len() as u8])?;
+        writer.write_all(ext.as_bytes())?;
+        pos += 1 + ext.len() as u64;
+    }
+    secs[8] = Section {
+        off: en_off,
+        len: pos - en_off,
+    };
+    drop(ext_vec);
+
+    // Section 9: ext_offsets
+    write_zero_pad(writer, &mut pos)?;
+    let eo_off = pos;
+    let mut ext_acc = 0u64;
+    for list in &ext_postings_vecs {
+        writer.write_all(&ext_acc.to_le_bytes())?;
+        pos += 8;
+        ext_acc += list.len() as u64;
+    }
+    writer.write_all(&ext_acc.to_le_bytes())?;
+    pos += 8;
+    secs[9] = Section {
+        off: eo_off,
+        len: pos - eo_off,
+    };
+
+    // Section 10: ext_postings
+    write_zero_pad(writer, &mut pos)?;
+    let ep_off = pos;
+    for list in &ext_postings_vecs {
+        writer.write_all(list)?;
+        pos += list.len() as u64;
+    }
+    secs[10] = Section {
+        off: ep_off,
+        len: pos - ep_off,
+    };
+    drop(ext_postings_vecs);
+
+    // Section 11 & 12: Banded streaming CSR 3-gram + CJK 1-gram/2-gram posting index.
+    // Pass A: exact byte length per bucket (512 KiB total auxiliary RAM).
     let mut bucket_bytes = vec![0u32; GRAM_BUCKETS];
     let mut last_doc = vec![u32::MAX; GRAM_BUCKETS];
-    for (doc_i, &(off, len)) in name_bounds.iter().enumerate().take(num_recs).skip(1) {
-        let doc = doc_i as u32;
-        if let Ok(name) = std::str::from_utf8(&arena[off as usize..off as usize + len as usize]) {
-            emit_grams(name, |b| {
-                let bi = b as usize;
-                let prev = last_doc[bi];
-                if prev == doc {
-                    return;
-                }
-                let delta = if prev == u32::MAX { doc } else { doc - prev };
-                bucket_bytes[bi] += varint_len(delta) as u32;
-                last_doc[bi] = doc;
-            });
+    for (doc_i, &old_i) in new_to_old.iter().enumerate().skip(1) {
+        if (doc_i & (STREAM_CHUNK_RECS - 1)) == 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("v3 build cancelled");
+            }
+            std::thread::yield_now();
         }
+        let doc = doc_i as u32;
+        let name = vol.name(old_i);
+        let name = if name.len() > u16::MAX as usize {
+            &name[..name.floor_char_boundary(u16::MAX as usize)]
+        } else {
+            name
+        };
+        emit_grams(name, |b| {
+            let bi = b as usize;
+            let prev = last_doc[bi];
+            if prev == doc {
+                return;
+            }
+            let delta = if prev == u32::MAX { doc } else { doc - prev };
+            bucket_bytes[bi] += varint_len(delta) as u32;
+            last_doc[bi] = doc;
+        });
     }
 
-    let mut gram_offsets: Vec<u64> = Vec::with_capacity(GRAM_BUCKETS + 1);
+    write_zero_pad(writer, &mut pos)?;
+    let go_off = pos;
     let mut total_gram_bytes = 0u64;
     for &sz in &bucket_bytes {
-        gram_offsets.push(total_gram_bytes);
+        writer.write_all(&total_gram_bytes.to_le_bytes())?;
+        pos += 8;
         total_gram_bytes += sz as u64;
     }
-    gram_offsets.push(total_gram_bytes);
+    writer.write_all(&total_gram_bytes.to_le_bytes())?;
+    pos += 8;
+    secs[11] = Section {
+        off: go_off,
+        len: pos - go_off,
+    };
 
-    let mut gram_postings = vec![0u8; total_gram_bytes as usize];
-    let mut write_pos: Vec<usize> = gram_offsets[..GRAM_BUCKETS]
-        .iter()
-        .map(|&o| o as usize)
-        .collect();
-    last_doc.fill(u32::MAX);
+    // Pass B: stream gram postings in bounded ~8 MiB bucket bands so even a 3.7M-file
+    // index never allocates a monolithic ~90 MiB posting buffer.
+    write_zero_pad(writer, &mut pos)?;
+    let gp_off = pos;
+    let mut band_buf: Vec<u8> = Vec::new();
+    let mut write_pos: Vec<usize> = Vec::new();
+    let mut band_lo = 0usize;
+    while band_lo < GRAM_BUCKETS {
+        let mut band_hi = band_lo;
+        let mut band_bytes = 0usize;
+        while band_hi < GRAM_BUCKETS {
+            let bsz = bucket_bytes[band_hi] as usize;
+            if band_hi > band_lo && band_bytes + bsz > GRAM_BAND_TARGET_BYTES {
+                break;
+            }
+            band_bytes += bsz;
+            band_hi += 1;
+        }
+        if band_bytes == 0 {
+            band_lo = band_hi;
+            continue;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            bail!("v3 build cancelled");
+        }
+        band_buf.resize(band_bytes, 0);
+        write_pos.clear();
+        let mut rel = 0usize;
+        for &sz in &bucket_bytes[band_lo..band_hi] {
+            write_pos.push(rel);
+            rel += sz as usize;
+        }
+        last_doc[band_lo..band_hi].fill(u32::MAX);
 
-    for (doc_i, &(off, len)) in name_bounds.iter().enumerate().take(num_recs).skip(1) {
-        let doc = doc_i as u32;
-        if let Ok(name) = std::str::from_utf8(&arena[off as usize..off as usize + len as usize]) {
+        for (doc_i, &old_i) in new_to_old.iter().enumerate().skip(1) {
+            if (doc_i & (STREAM_CHUNK_RECS - 1)) == 0 {
+                if cancel.load(Ordering::Relaxed) {
+                    bail!("v3 build cancelled");
+                }
+                std::thread::yield_now();
+            }
+            let doc = doc_i as u32;
+            let name = vol.name(old_i);
+            let name = if name.len() > u16::MAX as usize {
+                &name[..name.floor_char_boundary(u16::MAX as usize)]
+            } else {
+                name
+            };
             emit_grams(name, |b| {
                 let bi = b as usize;
+                if bi < band_lo || bi >= band_hi {
+                    return;
+                }
                 let prev = last_doc[bi];
                 if prev == doc {
                     return;
                 }
                 let mut delta = if prev == u32::MAX { doc } else { doc - prev };
-                let mut wp = write_pos[bi];
+                let li = bi - band_lo;
+                let mut wp = write_pos[li];
                 while delta >= 0x80 {
-                    gram_postings[wp] = (delta as u8 & 0x7F) | 0x80;
+                    band_buf[wp] = (delta as u8 & 0x7F) | 0x80;
                     wp += 1;
                     delta >>= 7;
                 }
-                gram_postings[wp] = delta as u8;
-                write_pos[bi] = wp + 1;
+                band_buf[wp] = delta as u8;
+                write_pos[li] = wp + 1;
                 last_doc[bi] = doc;
             });
         }
+        writer.write_all(&band_buf)?;
+        pos += band_bytes as u64;
+        band_lo = band_hi;
     }
-
-    let mut gram_offsets_buf = Vec::with_capacity((GRAM_BUCKETS + 1) * 8);
-    for &o in &gram_offsets {
-        gram_offsets_buf.extend_from_slice(&o.to_le_bytes());
-    }
-
-    let mut dir_tout_buf = Vec::with_capacity(dir_tout.len() * DIR_TOUT_SIZE);
-    for (d, t) in &dir_tout {
-        dir_tout_buf.extend_from_slice(&d.to_le_bytes());
-        dir_tout_buf.extend_from_slice(&t.to_le_bytes());
-    }
-
-    let mut large_sizes_buf = Vec::with_capacity(large_sizes.len() * LARGE_SIZE_ENTRY);
-    for (idx, sz) in &large_sizes {
-        large_sizes_buf.extend_from_slice(&idx.to_le_bytes());
-        large_sizes_buf.extend_from_slice(&sz.to_le_bytes());
-    }
-
-    let root_bytes = vol.root.as_bytes();
-    let sections_data: [&[u8]; 12] = [
-        root_bytes,
-        &recs_buf,
-        &meta_buf,
-        &large_sizes_buf,
-        &arena,
-        &dir_tout_buf,
-        &lex_buf,
-        &prefix2_buf,
-        &ext_names_buf,
-        &ext_offsets_buf,
-        &ext_postings_buf,
-        &gram_offsets_buf,
-    ];
-
-    let mut total_size = align64(HEADER_LEN);
-    let mut secs = [Section { off: 0, len: 0 }; 13];
-    for (i, data) in sections_data.iter().enumerate() {
-        let off = align64(total_size);
-        secs[i] = Section {
-            off: off as u64,
-            len: data.len() as u64,
-        };
-        total_size = off + data.len();
-    }
-    let gp_off = align64(total_size);
     secs[12] = Section {
-        off: gp_off as u64,
-        len: gram_postings.len() as u64,
+        off: gp_off,
+        len: pos - gp_off,
     };
-    total_size = gp_off + gram_postings.len();
 
-    let mut out = vec![0u8; total_size];
+    // Finalize header at offset 0.
     let mut hdr = Vec::with_capacity(HEADER_LEN);
     hdr.extend_from_slice(MAGIC_V3);
     hdr.extend_from_slice(&FORMAT_V3.to_le_bytes());
@@ -860,7 +1650,7 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
     hdr.push(u8::from(has_ext_overflow));
     hdr.extend_from_slice(&0u16.to_le_bytes());
     hdr.extend_from_slice(&(num_recs as u32).to_le_bytes());
-    hdr.extend_from_slice(&(dir_tout.len() as u32).to_le_bytes());
+    hdr.extend_from_slice(&num_dirs.to_le_bytes());
     hdr.extend_from_slice(&(num_exts as u32).to_le_bytes());
     hdr.extend_from_slice(&vol.journal_id.to_le_bytes());
     hdr.extend_from_slice(&vol.next_usn.to_le_bytes());
@@ -873,14 +1663,23 @@ pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
         hdr.extend_from_slice(&s.len.to_le_bytes());
     }
     debug_assert!(hdr.len() <= HEADER_LEN);
-    out[..hdr.len()].copy_from_slice(&hdr);
+    writer.flush()?;
+    writer.seek(SeekFrom::Start(0))?;
+    writer.write_all(&hdr)?;
+    writer.flush()?;
+    Ok(())
+}
 
-    for (i, data) in sections_data.iter().enumerate() {
-        let off = secs[i].off as usize;
-        out[off..off + data.len()].copy_from_slice(data);
+/// Build an `OWLIDX03` byte image from a `VolumeIndex`.
+pub fn build_v3_bytes_from_volume(vol: &VolumeIndex) -> Vec<u8> {
+    let cancel = AtomicBool::new(false);
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = BufWriter::with_capacity(256 * 1024, &mut cursor);
+        write_v3_streaming(vol, &mut writer, &cancel)
+            .expect("in-memory v3 streaming build never fails");
     }
-    out[gp_off..gp_off + gram_postings.len()].copy_from_slice(&gram_postings);
-    out
+    cursor.into_inner()
 }
 
 impl MappedVolumeV3 {
@@ -908,34 +1707,55 @@ impl MappedVolumeV3 {
     }
 
     /// Writes a brand-new versioned snapshot file (`idx-<hash>.gen-<gen>.v3.bin`) via
-    /// atomic temp + rename and maps it read-only. Never collides with an actively mapped
-    /// previous generation on Windows.
+    /// chunked streaming write + atomic rename and maps it read-only.
     pub fn save_versioned_from_volume(vol: &VolumeIndex, dir: &Path) -> Result<Self> {
+        Self::save_versioned_from_volume_cancelable(vol, dir, &AtomicBool::new(false))
+    }
+
+    /// Cancelable variant of [`Self::save_versioned_from_volume`] used by background builders.
+    pub fn save_versioned_from_volume_cancelable(
+        vol: &VolumeIndex,
+        dir: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
         fs::create_dir_all(dir)?;
         let final_name = v3_versioned_file_name(&vol.root);
         let final_path = dir.join(&final_name);
         let tmp_path = dir.join(format!("{final_name}.tmp"));
-        let bytes = build_v3_bytes_from_volume(vol);
-        {
-            let mut f = File::create(&tmp_path)?;
-            f.write_all(&bytes)?;
+        let res = (|| -> Result<()> {
+            let f = File::create(&tmp_path)?;
+            let mut writer = BufWriter::with_capacity(256 * 1024, f);
+            write_v3_streaming(vol, &mut writer, cancel)?;
+            let f = writer.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?;
             f.sync_data()?;
+            Ok(())
+        })();
+        if let Err(e) = res {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e);
         }
         fs::rename(&tmp_path, &final_path)?;
         Self::open_mmap(&final_path)
     }
 
     pub fn save_from_volume(vol: &VolumeIndex, path: &Path) -> Result<Self> {
-        let bytes = build_v3_bytes_from_volume(vol);
         if let Some(p) = path.parent() {
             fs::create_dir_all(p)?;
         }
         let ver = next_v3_generation();
         let tmp = path.with_extension(format!("v3.{ver:016x}.tmp"));
-        {
-            let mut f = File::create(&tmp)?;
-            f.write_all(&bytes)?;
+        let cancel = AtomicBool::new(false);
+        let res = (|| -> Result<()> {
+            let f = File::create(&tmp)?;
+            let mut writer = BufWriter::with_capacity(256 * 1024, f);
+            write_v3_streaming(vol, &mut writer, &cancel)?;
+            let f = writer.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?;
             f.sync_data()?;
+            Ok(())
+        })();
+        if let Err(e) = res {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
         }
         let _ = fs::remove_file(path);
         fs::rename(&tmp, path)?;
@@ -1060,16 +1880,30 @@ impl MappedVolumeV3 {
     }
 
     pub fn record_delta_delete(&self, doc_id: u32) {
-        if let Ok(mut g) = self.delta.write()
-            && g.tombstones.insert(doc_id)
+        let range = if (doc_id as usize) < self.num_recs as usize
+            && self.rec_flags(doc_id) & FLAG_DIR != 0
         {
-            self.delta_count.store(g.total_len(), Ordering::Release);
+            self.scope_range(doc_id).map(|(_, hi)| (doc_id, hi))
+        } else {
+            None
+        };
+        if let Ok(mut g) = self.delta.write() {
+            let mut changed = g.tombstones.insert(doc_id);
+            if let Some(r) = range
+                && !g.tombstone_ranges.contains(&r)
+            {
+                g.tombstone_ranges.push(r);
+                changed = true;
+            }
+            if changed {
+                self.delta_count.store(g.total_len(), Ordering::Release);
+            }
         }
     }
 
     pub fn record_delta_add(&self, entry: DeltaEntry) {
         if let Ok(mut g) = self.delta.write() {
-            g.added.push(entry);
+            g.push_added(entry);
             self.delta_count.store(g.total_len(), Ordering::Release);
         }
     }
@@ -1089,7 +1923,7 @@ impl MappedVolumeV3 {
             return 0;
         }
         let dir_doc = self.find_path(&norm_dir);
-        let mut fresh: Vec<DeltaEntry> = Vec::new();
+        let mut fresh: Vec<DeltaSlot> = Vec::new();
         let mut removed_dir = false;
         match fs::read_dir(&norm_dir) {
             Ok(rd) => {
@@ -1123,15 +1957,27 @@ impl MappedVolumeV3 {
                     full_path.push_str(norm_trim);
                     full_path.push('\\');
                     full_path.push_str(&name);
-                    fresh.push(DeltaEntry {
-                        name_fold: name.to_lowercase(),
-                        name,
-                        path: full_path,
-                        dir_path: norm_trim.to_string(),
-                        parent_hint: dir_doc.unwrap_or(0),
-                        flags,
-                        size,
-                        mtime,
+                    let name_fold = name.to_lowercase();
+                    let mut path_low = String::with_capacity(dir_low.len() + 1 + name_fold.len());
+                    path_low.push_str(&dir_low);
+                    path_low.push('\\');
+                    path_low.push_str(&name_fold);
+                    let ext_low = extract_ext_lower(&name, is_dir);
+                    fresh.push(DeltaSlot {
+                        entry: DeltaEntry {
+                            name_fold,
+                            name,
+                            path: full_path,
+                            dir_path: norm_trim.to_string(),
+                            parent_hint: dir_doc.unwrap_or(0),
+                            flags,
+                            size,
+                            mtime,
+                        },
+                        path_low,
+                        dir_low: dir_low.clone(),
+                        ext_low,
+                        alive: true,
                     });
                 }
             }
@@ -1142,20 +1988,24 @@ impl MappedVolumeV3 {
         let count = fresh
             .len()
             .max(usize::from(removed_dir || dir_doc.is_some()));
+        let removed_range = if removed_dir {
+            dir_doc.and_then(|d| self.scope_range(d).map(|(_, hi)| (d, hi)))
+        } else {
+            None
+        };
         if let Ok(mut g) = self.delta.write() {
             if let Some(d) = dir_doc {
                 g.replaced_dirs.insert(d);
                 if removed_dir {
                     g.tombstones.insert(d);
+                    if let Some(r) = removed_range
+                        && !g.tombstone_ranges.contains(&r)
+                    {
+                        g.tombstone_ranges.push(r);
+                    }
                 }
             }
-            // Drop any stale explicit `added` entries inside this refreshed directory so live read_dir wins.
-            g.added.retain(|e| {
-                !e.dir_path
-                    .trim_end_matches(['\\', '/'])
-                    .eq_ignore_ascii_case(norm_trim)
-            });
-            g.dir_entries.insert(dir_low, fresh);
+            g.replace_dir_entries(dir_low, fresh);
             self.delta_count.store(g.total_len(), Ordering::Release);
         }
         count
@@ -1200,8 +2050,7 @@ impl MappedVolumeV3 {
                     continue;
                 }
                 if let Some(ref g) = delta_guard
-                    && (g.tombstones.contains(&doc)
-                        || g.replaced_dirs.contains(&self.rec_parent(doc)))
+                    && (g.is_doc_tombstoned(doc) || g.replaced_dirs.contains(&self.rec_parent(doc)))
                 {
                     doc += 1;
                     continue;
@@ -1222,37 +2071,31 @@ impl MappedVolumeV3 {
                 .path_of(scope)
                 .trim_end_matches(['\\', '/'])
                 .to_lowercase();
-            let mut seen = HashSet::new();
-            for e in g
-                .added
-                .iter()
-                .chain(g.dir_entries.values().flat_map(|v| v.iter()))
-            {
+            let mut seen: HashSet<&str> = HashSet::new();
+            g.for_each_in_scope(scope, &scope_path_low, |ie| {
+                let e = &ie.entry;
                 if e.flags & FLAG_DIR != 0 {
-                    continue;
+                    return;
                 }
-                if scope != 0 && !path_under_scope(&e.path, &scope_path_low) {
-                    continue;
-                }
-                let rel_tail = e.dir_path.trim_end_matches(['\\', '/']).to_lowercase();
+                let rel_tail = ie.dir_low.as_str();
                 let skipped = rel_tail
                     .strip_prefix(&scope_path_low)
-                    .unwrap_or(&rel_tail)
+                    .unwrap_or(rel_tail)
                     .split('\\')
                     .any(|seg| {
                         !seg.is_empty()
                             && crate::ntfs_index::is_skip_content_dir(seg, scope_in_windows)
                     });
                 if skipped {
-                    continue;
+                    return;
                 }
                 if filter.accept_name(&e.name)
                     && (!filter.has_meta_filter() || filter.accept_meta(e.size, e.mtime))
-                    && seen.insert(e.path.to_lowercase())
+                    && seen.insert(ie.path_low.as_str())
                 {
                     extra_paths.push(PathBuf::from(&e.path));
                 }
-            }
+            });
         }
         (ids, extra_paths)
     }
@@ -1509,10 +2352,20 @@ impl MappedVolumeV3 {
         if idx == 0 || idx >= self.num_recs {
             return self.root.clone();
         }
-        let mut parts: Vec<&str> = Vec::with_capacity(8);
+        let mut stack = [""; 32];
+        let mut sp = 0usize;
+        let mut overflow: Vec<&str> = Vec::new();
+        let mut total_len = self.root.len();
         let mut guard = 0usize;
         while idx != 0 && idx < self.num_recs && guard < 128 {
-            parts.push(self.rec_name(idx));
+            let seg = self.rec_name(idx);
+            total_len += 1 + seg.len();
+            if sp < stack.len() {
+                stack[sp] = seg;
+                sp += 1;
+            } else {
+                overflow.push(seg);
+            }
             let p = self.rec_parent(idx);
             if p == u32::MAX || p == idx {
                 break;
@@ -1520,11 +2373,63 @@ impl MappedVolumeV3 {
             idx = p;
             guard += 1;
         }
-        let mut out = String::with_capacity(self.root.len() + parts.len() * 16);
+        let mut out = String::with_capacity(total_len);
         out.push_str(self.root.trim_end_matches(['\\', '/']));
-        for seg in parts.into_iter().rev() {
+        for seg in overflow.into_iter().rev() {
             out.push('\\');
             out.push_str(seg);
+        }
+        for i in (0..sp).rev() {
+            out.push('\\');
+            out.push_str(stack[i]);
+        }
+        out
+    }
+
+    #[inline]
+    fn path_of_with_slices(
+        &self,
+        mut idx: u32,
+        recs: &[u8],
+        arena: &[u8],
+        root_trim: &str,
+    ) -> String {
+        if idx == 0 || idx >= self.num_recs {
+            return self.root.clone();
+        }
+        let mut stack = [""; 32];
+        let mut sp = 0usize;
+        let mut overflow: Vec<&str> = Vec::new();
+        let mut total_len = root_trim.len();
+        let mut guard = 0usize;
+        while idx != 0 && idx < self.num_recs && guard < 128 {
+            let base = idx as usize * REC_SIZE;
+            let off = le_u32(recs, base) as usize;
+            let p = le_u32(recs, base + 4);
+            let len = le_u16(recs, base + 8) as usize;
+            let seg = std::str::from_utf8(&arena[off..off + len]).unwrap_or("");
+            total_len += 1 + seg.len();
+            if sp < stack.len() {
+                stack[sp] = seg;
+                sp += 1;
+            } else {
+                overflow.push(seg);
+            }
+            if p == u32::MAX || p == idx {
+                break;
+            }
+            idx = p;
+            guard += 1;
+        }
+        let mut out = String::with_capacity(total_len);
+        out.push_str(root_trim);
+        for seg in overflow.into_iter().rev() {
+            out.push('\\');
+            out.push_str(seg);
+        }
+        for i in (0..sp).rev() {
+            out.push('\\');
+            out.push_str(stack[i]);
         }
         out
     }
@@ -1609,20 +2514,45 @@ impl MappedVolumeV3 {
     }
 
     #[inline]
-    fn rank_doc(&self, doc: u32, q: &IndexQuery) -> (u8, u16, u32) {
-        let name_b = self.rec_name_bytes(doc);
-        let score = match q.tokens.first() {
-            Some(t) if q.tokens.len() == 1 => {
-                let tb = t.as_bytes();
-                if q.case_sensitive {
-                    if name_b == tb {
+    fn pack_rank_key(doc: u32, recs: &[u8], arena: &[u8], ctx: &RankCtx<'_>) -> u64 {
+        let base = doc as usize * REC_SIZE;
+        let name_len = le_u16(recs, base + 8);
+        let score: u8 = if let Some(tb) = ctx.tok0 {
+            if ctx.all_prefix_path_b && ctx.single_token && !ctx.tok0_non_ascii_cased {
+                if usize::from(name_len) == tb.len() {
+                    0
+                } else {
+                    1
+                }
+            } else {
+                let off = le_u32(recs, base) as usize;
+                let name_b = &arena[off..off + usize::from(name_len)];
+                if ctx.case_sensitive {
+                    if ctx.single_token && name_b == tb {
                         0
                     } else if name_b.starts_with(tb) {
                         1
                     } else {
                         2
                     }
-                } else if equals_fold(name_b, tb) {
+                } else if !ctx.tok0_non_ascii_cased {
+                    if name_b.len() < tb.len()
+                        || (!tb.is_empty()
+                            && name_b[0].to_ascii_lowercase() != tb[0]
+                            && name_b[0] < 0xC2)
+                    {
+                        2
+                    } else if ctx.single_token
+                        && name_b.len() == tb.len()
+                        && equals_fold(name_b, tb)
+                    {
+                        0
+                    } else if starts_with_fold(name_b, tb) {
+                        1
+                    } else {
+                        2
+                    }
+                } else if ctx.single_token && equals_fold(name_b, tb) {
                     0
                 } else if starts_with_fold(name_b, tb) {
                     1
@@ -1630,45 +2560,66 @@ impl MappedVolumeV3 {
                     2
                 }
             }
-            Some(t) => {
-                let tb = t.as_bytes();
-                if q.case_sensitive {
-                    if name_b.starts_with(tb) { 1 } else { 2 }
-                } else if starts_with_fold(name_b, tb) {
-                    1
-                } else {
-                    2
-                }
-            }
-            None => 2,
+        } else {
+            2
         };
-        (score, self.rec_name_len(doc), doc)
+        ((score as u64) << 48) | ((name_len as u64) << 32) | (doc as u64)
     }
 
     /// Lock-free, zero-stat hit DTO materialization (single parent walk, integer date formatting).
     pub fn hit_dto(&self, doc: u32) -> SearchHitDto {
-        let flags = self.rec_flags(doc);
+        let recs = self.recs_bytes();
+        let meta = self.meta_bytes();
+        let arena = self.arena_bytes();
+        let root_trim = self.root.trim_end_matches(['\\', '/']);
+        self.hit_dto_fast(doc, recs, meta, arena, root_trim, None)
+    }
+
+    #[inline]
+    fn hit_dto_fast(
+        &self,
+        doc: u32,
+        recs: &[u8],
+        meta: &[u8],
+        arena: &[u8],
+        root_trim: &str,
+        cached_dir: Option<&str>,
+    ) -> SearchHitDto {
+        let base = doc as usize * REC_SIZE;
+        let off = le_u32(recs, base) as usize;
+        let parent = le_u32(recs, base + 4);
+        let name_len = le_u16(recs, base + 8) as usize;
+        let flags = le_u16(recs, base + 10) >> 12;
         let is_dir = flags & FLAG_DIR != 0;
-        let name_str = self.rec_name(doc);
+        let name_str = std::str::from_utf8(&arena[off..off + name_len]).unwrap_or("");
         let name = name_str.to_string();
-        let parent = self.rec_parent(doc);
-        let dir_path = if parent == 0 || parent == u32::MAX {
+        let dir_path = if let Some(hit) = cached_dir {
+            hit.to_string()
+        } else if parent == 0 || parent == u32::MAX {
             self.root.clone()
         } else {
-            self.path_of(parent)
+            self.path_of_with_slices(parent, recs, arena, root_trim)
         };
-        let mut path = String::with_capacity(dir_path.len() + 1 + name.len());
-        path.push_str(dir_path.trim_end_matches(['\\', '/']));
+        let dir_trim = dir_path.trim_end_matches(['\\', '/']);
+        let mut path = String::with_capacity(dir_trim.len() + 1 + name.len());
+        path.push_str(dir_trim);
         path.push('\\');
         path.push_str(name_str);
 
         let (size, mtime) = if flags & FLAG_META != 0 {
-            (self.rec_size(doc), Some(self.rec_mtime(doc)))
+            let mbase = doc as usize * META_SIZE;
+            let raw_sz = le_u32(meta, mbase);
+            let sz = if raw_sz != u32::MAX {
+                raw_sz as u64
+            } else {
+                self.rec_size(doc)
+            };
+            (sz, Some(le_i32(meta, mbase + 4) as i64))
         } else {
             // Never perform synchronous disk `symlink_metadata()` on query hot path!
             (0, None)
         };
-        let (_, type_label, _, _) = classify_extension(name_str, is_dir);
+        let type_label = fast_type_label(name_str, is_dir);
         let modified = mtime.and_then(fmt_unix_ymdhm);
         SearchHitDto {
             name,
@@ -1677,9 +2628,9 @@ impl MappedVolumeV3 {
             is_dir,
             size_bytes: size,
             size_label: if is_dir {
-                "—".into()
+                CompactStr::Static("—")
             } else {
-                format_bytes(size)
+                fast_format_bytes(size)
             },
             type_label,
             modified,
@@ -1698,10 +2649,22 @@ impl MappedVolumeV3 {
         if cancel.load(Ordering::Relaxed) {
             return (Vec::new(), false);
         }
+        let finders: Vec<(memmem::Finder<'_>, bool, bool)> = q
+            .tokens
+            .iter()
+            .map(|s| {
+                let b = s.as_bytes();
+                (
+                    memmem::Finder::new(b),
+                    token_needs_fold(b),
+                    has_non_ascii_cased(b),
+                )
+            })
+            .collect();
         let has_delta = self.delta_count.load(Ordering::Acquire) > 0;
         let Some((scope_lo, scope_hi)) = self.scope_range(scope) else {
             return if has_delta {
-                self.finalize_hits(Vec::new(), false, q, scope, true)
+                self.finalize_hits(Vec::new(), false, q, &finders, scope, true, false)
             } else {
                 (Vec::new(), false)
             };
@@ -1717,27 +2680,17 @@ impl MappedVolumeV3 {
                     check_overflow_ext = true;
                 }
             }
+            allowed_ext_ids.sort_unstable();
+            allowed_ext_ids.dedup();
             if allowed_ext_ids.is_empty() && !check_overflow_ext {
                 return if has_delta {
-                    self.finalize_hits(Vec::new(), false, q, scope, true)
+                    self.finalize_hits(Vec::new(), false, q, &finders, scope, true, false)
                 } else {
                     (Vec::new(), false)
                 };
             }
         }
 
-        let finders: Vec<(memmem::Finder<'_>, bool, bool)> = q
-            .tokens
-            .iter()
-            .map(|s| {
-                let b = s.as_bytes();
-                (
-                    memmem::Finder::new(b),
-                    token_needs_fold(b),
-                    has_non_ascii_cased(b),
-                )
-            })
-            .collect();
         let target_limit = q.max_hits.max(1);
         let cand_cap = target_limit.min(256);
         let mut stack_buf = [0u8; 256];
@@ -1753,7 +2706,7 @@ impl MappedVolumeV3 {
         };
         let is_suppressed = |doc: u32| -> bool {
             delta_guard.as_ref().is_some_and(|g| {
-                g.tombstones.contains(&doc)
+                g.is_doc_tombstoned(doc)
                     || (!g.replaced_dirs.is_empty()
                         && g.replaced_dirs.contains(&self.rec_parent(doc)))
             })
@@ -1782,7 +2735,9 @@ impl MappedVolumeV3 {
             }
         } else {
             // Path B: O(log N) prefix & exact search on `lex_order` for token 0.
-            let mut prefix_set: Option<HashSet<u32>> = None;
+            let mut prefix_small = [0u32; 16];
+            let mut prefix_small_len = 0usize;
+            let mut prefix_set: Option<HashSet<u32, FxBuildHasher>> = None;
             if let Some(t0) = q.tokens.first()
                 && !t0.is_empty()
                 && q.regex.is_none()
@@ -1795,20 +2750,41 @@ impl MappedVolumeV3 {
                     t0.as_bytes()
                 };
                 let (lo, hi) = self.lex_prefix_range(pref);
+                let pure_prefix_fast = q.tokens.len() == 1
+                    && !q.case_sensitive
+                    && q.exts.is_empty()
+                    && q.min_size.is_none()
+                    && q.max_size.is_none()
+                    && q.modified_after.is_none();
                 let mut exact_or_prefix = 0usize;
                 for pos in lo..hi {
                     let doc = self.lex_at(pos);
                     if doc < scope_lo || doc > scope_hi || is_suppressed(doc) {
                         continue;
                     }
-                    if self.match_rec_v3(
-                        doc,
-                        q,
-                        &finders,
-                        &allowed_ext_ids,
-                        check_overflow_ext,
-                        &mut stack_buf,
-                    ) {
+                    let matched = if pure_prefix_fast {
+                        let flags = self.rec_flags(doc);
+                        if flags & FLAG_DELETED != 0 {
+                            false
+                        } else {
+                            let is_dir = flags & FLAG_DIR != 0;
+                            match q.kind {
+                                KindFilter::Any => true,
+                                KindFilter::Files => !is_dir,
+                                KindFilter::Dirs => is_dir,
+                            }
+                        }
+                    } else {
+                        self.match_rec_v3(
+                            doc,
+                            q,
+                            &finders,
+                            &allowed_ext_ids,
+                            check_overflow_ext,
+                            &mut stack_buf,
+                        )
+                    };
+                    if matched {
                         candidates.push(doc);
                         exact_or_prefix += 1;
                         if exact_or_prefix >= target_limit {
@@ -1820,12 +2796,28 @@ impl MappedVolumeV3 {
                 if exact_or_prefix >= target_limit {
                     // Exact/prefix matches strictly outrank middle-substring matches.
                     drop(delta_guard);
-                    return self.finalize_hits(candidates, truncated, q, scope, has_delta);
+                    return self
+                        .finalize_hits(candidates, truncated, q, &finders, scope, has_delta, true);
                 }
                 if !candidates.is_empty() {
-                    prefix_set = Some(candidates.iter().copied().collect());
+                    if candidates.len() <= prefix_small.len() {
+                        prefix_small_len = candidates.len();
+                        prefix_small[..prefix_small_len].copy_from_slice(&candidates);
+                    } else {
+                        let mut set =
+                            HashSet::with_capacity_and_hasher(candidates.len(), FxBuildHasher);
+                        set.extend(candidates.iter().copied());
+                        prefix_set = Some(set);
+                    }
                 }
             }
+            let in_prefix = |doc: u32| -> bool {
+                if prefix_small_len > 0 {
+                    prefix_small[..prefix_small_len].contains(&doc)
+                } else {
+                    prefix_set.as_ref().is_some_and(|s| s.contains(&doc))
+                }
+            };
 
             // Path C: Inverted posting index (3-gram / CJK 1-gram & 2-gram / ext bucket).
             let mut lists: Vec<&[u8]> = Vec::new();
@@ -1853,7 +2845,8 @@ impl MappedVolumeV3 {
 
             if empty_gram {
                 drop(delta_guard);
-                return self.finalize_hits(candidates, truncated, q, scope, has_delta);
+                return self
+                    .finalize_hits(candidates, truncated, q, &finders, scope, has_delta, false);
             }
 
             if !lists.is_empty() {
@@ -1861,7 +2854,61 @@ impl MappedVolumeV3 {
                 // Deduplicate identical slice pointers.
                 lists.dedup_by(|a, b| std::ptr::eq(a.as_ptr(), b.as_ptr()) && a.len() == b.len());
 
-                if lists.len() >= 2 && lists[0].len() > DIRECT_GRAM_BYTE_LIMIT {
+                if lists.len() >= 3
+                    && lists[0].len() > DIRECT_GRAM_BYTE_LIMIT
+                    && lists[2].len() <= lists[0].len().saturating_mul(32)
+                {
+                    // Streaming three-way intersection of the three rarest posting lists.
+                    let mut it_a = PostingIter::new(lists[0]);
+                    let mut it_b = PostingIter::new(lists[1]);
+                    let mut it_c = PostingIter::new(lists[2]);
+                    let mut a = it_a.next_doc();
+                    let mut b = it_b.next_doc();
+                    let mut c = it_c.next_doc();
+                    while let (Some(da), Some(db), Some(dc)) = (a, b, c) {
+                        let mx = da.max(db).max(dc);
+                        if mx > scope_hi {
+                            break;
+                        }
+                        if da == db && db == dc {
+                            if da >= scope_lo
+                                && !is_suppressed(da)
+                                && !in_prefix(da)
+                                && self.match_rec_v3(
+                                    da,
+                                    q,
+                                    &finders,
+                                    &allowed_ext_ids,
+                                    check_overflow_ext,
+                                    &mut stack_buf,
+                                )
+                            {
+                                candidates.push(da);
+                                if candidates.len() >= cand_cap {
+                                    truncated = true;
+                                    break;
+                                }
+                            }
+                            a = it_a.next_doc();
+                            b = it_b.next_doc();
+                            c = it_c.next_doc();
+                        } else {
+                            let target = mx.max(scope_lo);
+                            if da < target {
+                                a = it_a.next_doc();
+                            }
+                            if db < target {
+                                b = it_b.next_doc();
+                            }
+                            if dc < target {
+                                c = it_c.next_doc();
+                            }
+                        }
+                    }
+                } else if lists.len() >= 2
+                    && lists[0].len() > DIRECT_GRAM_BYTE_LIMIT
+                    && lists[1].len() <= lists[0].len().saturating_mul(32)
+                {
                     // Streaming two-pointer intersection of the two rarest posting lists.
                     let mut it_a = PostingIter::new(lists[0]);
                     let mut it_b = PostingIter::new(lists[1]);
@@ -1885,7 +2932,7 @@ impl MappedVolumeV3 {
                             b = it_b.next_doc();
                         } else {
                             if !is_suppressed(da)
-                                && !prefix_set.as_ref().is_some_and(|s| s.contains(&da))
+                                && !in_prefix(da)
                                 && self.match_rec_v3(
                                     da,
                                     q,
@@ -1914,7 +2961,7 @@ impl MappedVolumeV3 {
                         if doc < scope_lo || is_suppressed(doc) {
                             continue;
                         }
-                        if prefix_set.as_ref().is_some_and(|s| s.contains(&doc)) {
+                        if in_prefix(doc) {
                             continue;
                         }
                         if self.match_rec_v3(
@@ -1933,13 +2980,88 @@ impl MappedVolumeV3 {
                         }
                     }
                 }
-            } else {
-                // Path D: Bounded fallback (wildcard `*`, regex, or 1-2 ASCII chars with few prefix hits).
-                for doc in scope_lo..=scope_hi {
-                    if (doc & 0x3FFF) == 0 && cancel.load(Ordering::Relaxed) {
+            } else if (2..=MULTI_EXT_UNION_MAX).contains(&allowed_ext_ids.len())
+                && !check_overflow_ext
+            {
+                // Path C2: Multi-extension inverted-list k-way union (R-100 Defense #1).
+                // Avoids falling into a full-volume Path D scan for `ext:rs,tsx,toml` or short tokens.
+                let mut cursors: Vec<(PostingIter<'_>, Option<u32>)> = allowed_ext_ids
+                    .iter()
+                    .filter_map(|&ext_id| {
+                        let sl = self.ext_slice(ext_id);
+                        if sl.is_empty() {
+                            return None;
+                        }
+                        let mut it = PostingIter::new(sl);
+                        let mut first = it.next_doc();
+                        while let Some(d) = first {
+                            if d >= scope_lo {
+                                break;
+                            }
+                            first = it.next_doc();
+                        }
+                        first.filter(|&d| d <= scope_hi).map(|d| (it, Some(d)))
+                    })
+                    .collect();
+
+                let mut checked = 0u32;
+                let mut last_seen = u32::MAX;
+                loop {
+                    if (checked & 0x0FFF) == 0 && cancel.load(Ordering::Relaxed) {
                         break;
                     }
-                    if is_suppressed(doc) || prefix_set.as_ref().is_some_and(|s| s.contains(&doc)) {
+                    let mut best_i = None;
+                    let mut best_doc = u32::MAX;
+                    for (i, (_, cur)) in cursors.iter().enumerate() {
+                        if let Some(d) = *cur
+                            && d < best_doc
+                        {
+                            best_doc = d;
+                            best_i = Some(i);
+                        }
+                    }
+                    let Some(idx) = best_i else { break };
+                    let next_d = cursors[idx].0.next_doc().filter(|&d| d <= scope_hi);
+                    cursors[idx].1 = next_d;
+
+                    if best_doc == last_seen {
+                        continue;
+                    }
+                    last_seen = best_doc;
+                    checked = checked.wrapping_add(1);
+
+                    if is_suppressed(best_doc) || in_prefix(best_doc) {
+                        continue;
+                    }
+                    if self.match_rec_v3(
+                        best_doc,
+                        q,
+                        &finders,
+                        &allowed_ext_ids,
+                        check_overflow_ext,
+                        &mut stack_buf,
+                    ) {
+                        candidates.push(best_doc);
+                        if candidates.len() >= cand_cap {
+                            truncated = true;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                // Path D: Bounded fallback (wildcard `*`, regex, or 1-2 ASCII chars with few prefix hits).
+                // Guarded by a scan budget + 4,096-doc cancellation checks to prevent unbounded full-disk stalls.
+                let mut scanned = 0u32;
+                for doc in scope_lo..=scope_hi {
+                    if (scanned & 0x0FFF) == 0 && cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    scanned = scanned.wrapping_add(1);
+                    if scanned > PATH_D_SCAN_BUDGET {
+                        truncated = true;
+                        break;
+                    }
+                    if is_suppressed(doc) || in_prefix(doc) {
                         continue;
                     }
                     if self.match_rec_v3(
@@ -1961,101 +3083,185 @@ impl MappedVolumeV3 {
         }
 
         drop(delta_guard);
-        self.finalize_hits(candidates, truncated, q, scope, has_delta)
+        self.finalize_hits(candidates, truncated, q, &finders, scope, has_delta, false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finalize_hits(
         &self,
         mut candidates: Vec<u32>,
         mut truncated: bool,
         q: &IndexQuery,
+        finders: &[(memmem::Finder<'_>, bool, bool)],
         scope: u32,
         has_delta: bool,
+        all_prefix_path_b: bool,
     ) -> (Vec<SearchHitDto>, bool) {
         let mut delta_hits: Vec<SearchHitDto> = Vec::new();
         if has_delta && let Ok(g) = self.delta.read() {
-            if !g.tombstones.is_empty() || !g.replaced_dirs.is_empty() {
+            if !g.tombstones.is_empty()
+                || !g.tombstone_ranges.is_empty()
+                || !g.replaced_dirs.is_empty()
+            {
                 candidates.retain(|&id| {
-                    !g.tombstones.contains(&id)
+                    !g.is_doc_tombstoned(id)
                         && (g.replaced_dirs.is_empty()
                             || !g.replaced_dirs.contains(&self.rec_parent(id)))
                 });
             }
-            let scope_path_low = if scope == 0 {
-                String::new()
-            } else {
-                self.path_of(scope)
-                    .trim_end_matches(['\\', '/'])
-                    .to_lowercase()
-            };
-            let mut seen_paths: HashSet<String> = HashSet::new();
-            for e in g
-                .added
-                .iter()
-                .chain(g.dir_entries.values().flat_map(|v| v.iter()))
-            {
-                if !match_delta_entry(e, q, scope, &scope_path_low) {
-                    continue;
-                }
-                if !seen_paths.insert(e.path.to_lowercase()) {
-                    continue;
-                }
-                let is_dir = e.flags & FLAG_DIR != 0;
-                let (_, type_label, _, _) = classify_extension(&e.name, is_dir);
-                let modified = fmt_unix_ymdhm(e.mtime);
-                delta_hits.push(SearchHitDto {
-                    name: e.name.clone(),
-                    path: e.path.clone(),
-                    dir_path: e.dir_path.clone(),
-                    is_dir,
-                    size_bytes: e.size,
-                    size_label: if is_dir {
-                        "—".into()
-                    } else {
-                        format_bytes(e.size)
-                    },
-                    type_label,
-                    modified,
-                    line: None,
-                    group: None,
-                });
+            if g.has_live_entries() {
+                let scope_path_low = if scope == 0 {
+                    String::new()
+                } else {
+                    self.path_of(scope)
+                        .trim_end_matches(['\\', '/'])
+                        .to_lowercase()
+                };
+                let (dh, d_trunc) =
+                    g.collect_matching_hits(q, finders, scope, &scope_path_low, q.max_hits);
+                delta_hits = dh;
+                truncated |= d_trunc;
             }
         }
 
-        candidates.sort_unstable_by_key(|&doc| self.rank_doc(doc, q));
         if candidates.len() + delta_hits.len() > q.max_hits {
             truncated = true;
         }
-        let mut out = Vec::with_capacity(q.max_hits.min(candidates.len() + delta_hits.len()));
+        let need_from_cands = q.max_hits.saturating_sub(delta_hits.len());
+        let total = (delta_hits.len() + candidates.len()).min(q.max_hits);
+        let mut out = Vec::with_capacity(total);
         for h in delta_hits.into_iter().take(q.max_hits) {
             out.push(h);
         }
-        for doc in candidates {
-            if out.len() >= q.max_hits {
-                break;
+        if need_from_cands == 0 || candidates.is_empty() {
+            return (out, truncated);
+        }
+
+        let recs = self.recs_bytes();
+        let meta = self.meta_bytes();
+        let arena = self.arena_bytes();
+        let root_trim = self.root.trim_end_matches(['\\', '/']);
+
+        let emit_sorted_docs = |docs: &[u32], out: &mut Vec<SearchHitDto>| {
+            // Zero-alloc stack direct-mapped cache: parent_doc -> index in `out`.
+            let mut parent_cache = [(u32::MAX, 0u16); 256];
+            for &doc in docs {
+                let parent = le_u32(recs, doc as usize * REC_SIZE + 4);
+                let cached_dir = if parent != 0 && parent != u32::MAX {
+                    let slot = (parent.wrapping_mul(0x9E37_79B9) >> 24) as usize;
+                    let (p_id, out_idx) = parent_cache[slot];
+                    if p_id == parent {
+                        Some(out[out_idx as usize].dir_path.as_str())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let was_cached = cached_dir.is_some();
+                let dto = self.hit_dto_fast(doc, recs, meta, arena, root_trim, cached_dir);
+                let out_idx = out.len();
+                out.push(dto);
+                if !was_cached && parent != 0 && parent != u32::MAX && out_idx < u16::MAX as usize {
+                    let slot = (parent.wrapping_mul(0x9E37_79B9) >> 24) as usize;
+                    parent_cache[slot] = (parent, out_idx as u16);
+                }
             }
-            out.push(self.hit_dto(doc));
+        };
+
+        if candidates.len() == 1 {
+            emit_sorted_docs(&candidates[..1], &mut out);
+            return (out, truncated);
+        }
+
+        // Single-pass packed u64 ranking: ((score << 48) | (name_len << 32) | doc).
+        // Avoids O(N log N) random mmap accesses during sort.
+        let tok0 = q.tokens.first().map(|s| s.as_bytes());
+        let rank_ctx = RankCtx {
+            tok0,
+            tok0_non_ascii_cased: tok0.is_some_and(has_non_ascii_cased),
+            single_token: q.tokens.len() == 1,
+            case_sensitive: q.case_sensitive,
+            all_prefix_path_b,
+        };
+
+        if candidates.len() <= 256 {
+            let mut keys = [0u64; 256];
+            let n = candidates.len();
+            for (dst, &doc) in keys[..n].iter_mut().zip(candidates.iter()) {
+                *dst = Self::pack_rank_key(doc, recs, arena, &rank_ctx);
+            }
+            let slice = &mut keys[..n];
+            let take = need_from_cands.min(n);
+            if n > take {
+                slice.select_nth_unstable(take);
+            }
+            let top = &mut slice[..take];
+            top.sort_unstable();
+            let mut ordered = [0u32; 256];
+            for (dst, &k) in ordered[..take].iter_mut().zip(top.iter()) {
+                *dst = k as u32;
+            }
+            emit_sorted_docs(&ordered[..take], &mut out);
+        } else {
+            let mut keys: Vec<u64> = Vec::with_capacity(candidates.len());
+            for &doc in &candidates {
+                keys.push(Self::pack_rank_key(doc, recs, arena, &rank_ctx));
+            }
+            let take = need_from_cands.min(keys.len());
+            if keys.len() > take {
+                keys.select_nth_unstable(take);
+                keys.truncate(take);
+            }
+            keys.sort_unstable();
+            candidates.clear();
+            candidates.extend(keys.into_iter().map(|k| k as u32));
+            emit_sorted_docs(&candidates, &mut out);
         }
         (out, truncated)
     }
 }
 
-#[inline]
-fn path_under_scope(path: &str, scope_path_low: &str) -> bool {
-    if scope_path_low.is_empty() {
-        return true;
-    }
-    let p_low = path.trim_end_matches(['\\', '/']).to_lowercase();
-    p_low
-        .strip_prefix(scope_path_low)
-        .is_some_and(|rest| rest.starts_with('\\'))
+struct RankCtx<'a> {
+    tok0: Option<&'a [u8]>,
+    tok0_non_ascii_cased: bool,
+    single_token: bool,
+    case_sensitive: bool,
+    all_prefix_path_b: bool,
 }
 
-fn match_delta_entry(e: &DeltaEntry, q: &IndexQuery, scope: u32, scope_path_low: &str) -> bool {
-    if e.flags & FLAG_DELETED != 0 {
-        return false;
+#[inline]
+fn delta_slot_to_dto(slot: &DeltaSlot) -> SearchHitDto {
+    let e = &slot.entry;
+    let is_dir = e.flags & FLAG_DIR != 0;
+    let type_label = fast_type_label(&e.name, is_dir);
+    let modified = fmt_unix_ymdhm(e.mtime);
+    SearchHitDto {
+        name: e.name.clone(),
+        path: e.path.clone(),
+        dir_path: e.dir_path.clone(),
+        is_dir,
+        size_bytes: e.size,
+        size_label: if is_dir {
+            CompactStr::Static("—")
+        } else {
+            fast_format_bytes(e.size)
+        },
+        type_label,
+        modified,
+        line: None,
+        group: None,
     }
-    if scope != 0 && !path_under_scope(&e.path, scope_path_low) {
+}
+
+#[inline]
+fn match_delta_slot(
+    slot: &DeltaSlot,
+    q: &IndexQuery,
+    finders: &[(memmem::Finder<'_>, bool, bool)],
+) -> bool {
+    let e = &slot.entry;
+    if e.flags & FLAG_DELETED != 0 {
         return false;
     }
     let is_dir = e.flags & FLAG_DIR != 0;
@@ -2065,13 +3271,10 @@ fn match_delta_entry(e: &DeltaEntry, q: &IndexQuery, scope: u32, scope_path_low:
         _ => {}
     }
     if !q.exts.is_empty() {
-        if is_dir {
-            return false;
-        }
-        let Some(ext) = extract_ext_lower(&e.name, false) else {
+        let Some(ref ext) = slot.ext_low else {
             return false;
         };
-        if !q.exts.iter().any(|x| x == &ext) {
+        if !q.exts.iter().any(|x| x == ext) {
             return false;
         }
     }
@@ -2083,12 +3286,10 @@ fn match_delta_entry(e: &DeltaEntry, q: &IndexQuery, scope: u32, scope_path_low:
     } else {
         e.name_fold.as_bytes()
     };
-    if !q
-        .tokens
-        .iter()
-        .all(|t| memmem::find(hay, t.as_bytes()).is_some())
-    {
-        return false;
+    for (finder, _, _) in finders {
+        if finder.find(hay).is_none() {
+            return false;
+        }
     }
     if let Some(rx) = &q.regex
         && !rx.is_match(&e.name)
@@ -2366,6 +3567,238 @@ mod tests {
 
         drop(mv2);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v3_multi_ext_union_delta_btree_and_streaming_cancel() {
+        // Build > 16,384 records so Path A small-subtree shortcut is bypassed and Path C2 activates.
+        let vol = build_synthetic_volume(400, 45); // 18,400 entries across 5 extensions
+        let dir = std::env::temp_dir().join(format!(
+            "owl_v3_be01_02_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let cancel = AtomicBool::new(false);
+        let mv = MappedVolumeV3::save_versioned_from_volume_cancelable(&vol, &dir, &cancel)
+            .expect("streaming v3 build");
+        assert!(mv.len() > SMALL_SUBTREE_THRESHOLD as usize);
+
+        // 1. Multi-ext wildcard (`*` with 2..=8 exts) must use Path C2 union and return exact exts.
+        let (hits, _) = mv.query_hits(&mk_query("*", &["rs", "dll"], 40), 0, &cancel);
+        assert_eq!(hits.len(), 40);
+        assert!(
+            hits.iter()
+                .all(|h| h.name.ends_with(".rs") || h.name.ends_with(".dll"))
+        );
+
+        // 2. Short 2-char token + multi-ext must also hit Path C2 union without missing middle matches.
+        let (hits_short, _) = mv.query_hits(&mk_query("er", &["dll", "rs"], 30), 0, &cancel);
+        assert!(!hits_short.is_empty());
+        assert!(
+            hits_short
+                .iter()
+                .all(|h| h.name.to_lowercase().contains("er") && h.name.ends_with(".dll"))
+        );
+
+        // 3. DeltaOverlay directory B-Tree index isolates nested subtrees with O(log D + subtree).
+        mv.record_delta_add(DeltaEntry {
+            name: "needle_sub.rs".into(),
+            name_fold: "needle_sub.rs".into(),
+            path: "D:\\dir_0005\\nested\\needle_sub.rs".into(),
+            dir_path: "D:\\dir_0005\\nested".into(),
+            parent_hint: 0,
+            flags: FLAG_META,
+            size: 512,
+            mtime: 1_700_000_500,
+        });
+        mv.record_delta_add(DeltaEntry {
+            name: "needle_other.rs".into(),
+            name_fold: "needle_other.rs".into(),
+            path: "D:\\dir_0006\\needle_other.rs".into(),
+            dir_path: "D:\\dir_0006".into(),
+            parent_hint: 0,
+            flags: FLAG_META,
+            size: 512,
+            mtime: 1_700_000_500,
+        });
+        let d5 = mv.find_path("D:\\dir_0005").expect("dir_0005");
+        let (scoped, _) = mv.query_hits(&mk_query("needle_", &["rs"], 20), d5, &cancel);
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].name, "needle_sub.rs");
+
+        // 4. Euler subtree tombstone on directory delete suppresses descendants in O(1).
+        let d10 = mv.find_path("D:\\dir_0010").expect("dir_0010");
+        mv.record_delta_delete(d10);
+        let (gone, _) = mv.query_hits(&mk_query("ntdll_helper_10_", &["dll"], 20), 0, &cancel);
+        assert!(gone.is_empty());
+
+        // 5. Streaming build respects cancellation and leaves no `.tmp` files behind.
+        let cancelled = AtomicBool::new(true);
+        assert!(
+            MappedVolumeV3::save_versioned_from_volume_cancelable(&vol, &dir, &cancelled).is_err()
+        );
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "cancelled build leaked .tmp files");
+
+        drop(mv);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v3_4000_delta_overlay_query_accuracy_and_fast_rejection() {
+        let vol = build_synthetic_volume(100, 40); // 4,100 base entries
+        let mv = MappedVolumeV3::from_volume(&vol).expect("v3");
+        let cancel = AtomicBool::new(false);
+
+        // Inject 4,000 DeltaOverlay entries across 40 directories.
+        for i in 0..4_000usize {
+            let dir = format!("D:\\dir_{:04}", i % 40);
+            let name = match i % 4 {
+                0 => format!("delta_doc_{i:04}.txt"),
+                1 => format!("delta_src_{i:04}.rs"),
+                2 => format!("delta_lib_{i:04}.dll"),
+                _ => format!("增量档案_{i:04}.md"),
+            };
+            mv.record_delta_add(DeltaEntry {
+                name_fold: name.to_lowercase(),
+                path: format!("{dir}\\{name}"),
+                dir_path: dir,
+                name,
+                parent_hint: 0,
+                flags: FLAG_META,
+                size: (i as u64 + 1) * 128,
+                mtime: 1_750_000_000,
+            });
+        }
+        assert_eq!(mv.delta_len(), 4_000);
+
+        // 1. Query hitting base index while 4,000 unrelated deltas exist (zero delta scan).
+        let q_base = mk_query("ntdll_helper_10_", &[], 200);
+        let (hits, _) = mv.query_hits(&q_base, 0, &cancel);
+        assert_eq!(hits.len(), 8);
+
+        // 2. Query hitting delta entries via gram index with early cap.
+        let q_delta = mk_query("delta_src_", &["rs"], 60);
+        let (hits_d, trunc_d) = mv.query_hits(&q_delta, 0, &cancel);
+        assert_eq!(hits_d.len(), 60);
+        assert!(trunc_d);
+        assert!(
+            hits_d
+                .iter()
+                .all(|h| h.name.starts_with("delta_src_") && h.name.ends_with(".rs"))
+        );
+
+        // 3. CJK query hitting delta entries.
+        let q_cjk = mk_query("增量档案_0043", &[], 60);
+        let (hits_cjk, _) = mv.query_hits(&q_cjk, 0, &cancel);
+        assert_eq!(hits_cjk.len(), 1);
+        assert_eq!(hits_cjk[0].name, "增量档案_0043.md");
+
+        // 4. Short 2-char token + multi-ext hitting delta ext_index with cap.
+        let q_short = mk_query("rc", &["rs", "dll"], 50);
+        let (hits_s, _) = mv.query_hits(&q_short, 0, &cancel);
+        assert_eq!(hits_s.len(), 50);
+    }
+
+    #[test]
+    #[ignore]
+    fn benchmark_real_372m_with_4000_delta() {
+        let dir = Path::new(r"C:\Users\tx_vi\AppData\Local\OwlCommander\search-index-v1");
+        if !dir.exists() {
+            println!("Real index dir not found, skipping");
+            return;
+        }
+        let mut vols: Vec<MappedVolumeV3> = Vec::new();
+        for ent in fs::read_dir(dir).unwrap().flatten() {
+            let p = ent.path();
+            if p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".v3.bin"))
+                && let Ok(mv) = MappedVolumeV3::open_mmap(&p)
+            {
+                vols.push(mv);
+            }
+        }
+        assert!(!vols.is_empty(), "no .v3.bin mounted");
+        let total: usize = vols.iter().map(|v| v.len()).sum();
+        // Inject 4,000 delta entries into the largest mounted volume (in-memory only, zero disk mutation).
+        let largest_idx = vols
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, v)| v.len())
+            .map(|(i, _)| i)
+            .unwrap();
+        let root_trim = vols[largest_idx].root.trim_end_matches('\\').to_string();
+        for i in 0..4_000usize {
+            let sub = format!("{root_trim}\\DeltaBench_{:02}", i % 40);
+            let name = format!("delta_bench_entry_{i:04}.txt");
+            vols[largest_idx].record_delta_add(DeltaEntry {
+                name_fold: name.to_lowercase(),
+                path: format!("{sub}\\{name}"),
+                dir_path: sub,
+                name,
+                parent_hint: 0,
+                flags: FLAG_META,
+                size: 4096,
+                mtime: 1_750_000_000,
+            });
+        }
+        println!(
+            "Mounted {} real v3 volumes, {} total entries + 4,000 DeltaOverlay",
+            vols.len(),
+            total
+        );
+        let cancel = AtomicBool::new(false);
+        let queries: [(&str, &[&str], usize, &str); 6] = [
+            ("ntdll", &[], 200, "prefix (ntdll, 200)"),
+            ("kernel32", &[], 200, "prefix (kernel32, 200)"),
+            ("owl_bridge", &[], 200, "substring (owl_bridge, 200)"),
+            ("package.json", &[], 200, "exact/prefix (package.json, 200)"),
+            ("文档", &[], 200, "CJK 2-gram (文档, 200)"),
+            ("delta_bench_entry_12", &[], 200, "delta hit (200)"),
+        ];
+        let mut failures = Vec::new();
+        for &(qstr, exts, max_hits, label) in &queries {
+            let q = mk_query(qstr, exts, max_hits);
+            for v in &vols {
+                let _ = v.query_hits(&q, 0, &cancel);
+            }
+            let mut ts = Vec::with_capacity(50);
+            let mut count = 0usize;
+            for _ in 0..50 {
+                let t = Instant::now();
+                let mut c = 0usize;
+                for v in &vols {
+                    let (h, _) = v.query_hits(&q, 0, &cancel);
+                    c += h.len();
+                    if c >= max_hits {
+                        break;
+                    }
+                }
+                count = c.min(max_hits);
+                ts.push(t.elapsed().as_secs_f64() * 1_000_000.0);
+            }
+            ts.sort_by(|a, b| a.total_cmp(b));
+            let p50 = ts[ts.len() / 2];
+            let p99 = ts[(ts.len() * 99) / 100];
+            println!(
+                "{:<34} | P50: {:6.1} µs | P99: {:6.1} µs | hits: {}",
+                label, p50, p99, count
+            );
+            if p50 > 250.0 {
+                failures.push(format!("{label} P50 {p50:.1} µs > 250 µs"));
+            }
+            if p99 > 2_000.0 {
+                failures.push(format!("{label} P99 {p99:.1} µs > 2000 µs"));
+            }
+        }
+        assert!(failures.is_empty(), "Latency gate failed: {failures:?}");
     }
 
     #[test]

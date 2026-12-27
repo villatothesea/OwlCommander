@@ -379,9 +379,9 @@ impl<'a> Run<'a> {
             dir_path: path.parent().map(local_path_string).unwrap_or_default(),
             is_dir: false,
             size_bytes: size,
-            size_label: format_bytes(size),
-            type_label,
-            modified: (mtime > 0).then(|| format_unix_short(mtime as u64)),
+            size_label: format_bytes(size).into(),
+            type_label: type_label.into(),
+            modified: (mtime > 0).then(|| format_unix_short(mtime as u64).into()),
             line,
             group: None,
         };

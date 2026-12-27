@@ -153,26 +153,101 @@ pub fn format_bytes(bytes: u64) -> String {
     format!("{:.2} GB", mb / 1024.0)
 }
 
+const SHORT_MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Howard Hinnant civil-from-days (days since 1970-01-01 -> (year, month 1..=12, day 1..=31)).
+#[inline]
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year = (if m <= 2 { y + 1 } else { y }) as i32;
+    (year, m, d)
+}
+
+/// Precomputed local timezone & calendar anchor for O(1) pure-integer timestamp
+/// formatting inside tight directory listing loops (zero per-entry `Local::now()` calls).
+#[derive(Clone, Copy)]
+struct LocalTimeFormatter {
+    tz_offset_secs: i64,
+    today_days: i64,
+    yesterday_days: i64,
+    cur_year: i32,
+}
+
+impl LocalTimeFormatter {
+    fn now() -> Self {
+        let now: DateTime<Local> = Local::now();
+        let tz_offset_secs = now.offset().local_minus_utc() as i64;
+        let today_days = (now.timestamp() + tz_offset_secs).div_euclid(86_400);
+        let (cur_year, _, _) = civil_from_days(today_days);
+        Self {
+            tz_offset_secs,
+            today_days,
+            yesterday_days: today_days - 1,
+            cur_year,
+        }
+    }
+
+    #[inline]
+    fn format(&self, time: Option<SystemTime>) -> (String, i64) {
+        let Some(t) = time else {
+            return ("—".into(), 0);
+        };
+        let secs = t
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let local_secs = secs.saturating_add(self.tz_offset_secs);
+        let days = local_secs.div_euclid(86_400);
+        let rem = local_secs.rem_euclid(86_400) as u32;
+        let hour = rem / 3_600;
+        let min = (rem % 3_600) / 60;
+
+        use std::fmt::Write as _;
+        let mut label = String::with_capacity(16);
+        if days == self.today_days {
+            let _ = write!(label, "Today {hour:02}:{min:02}");
+        } else if days == self.yesterday_days {
+            let _ = write!(label, "Yesterday {hour:02}:{min:02}");
+        } else {
+            let (year, month, day) = civil_from_days(days);
+            if year == self.cur_year {
+                let mon = SHORT_MONTHS[(month.saturating_sub(1) as usize).min(11)];
+                let _ = write!(label, "{mon} {day:02} {hour:02}:{min:02}");
+            } else {
+                let _ = write!(label, "{year:04}-{month:02}-{day:02}");
+            }
+        }
+        (label, secs)
+    }
+}
+
 pub fn format_system_time(time: Option<SystemTime>) -> (String, i64) {
-    let Some(t) = time else {
-        return ("—".into(), 0);
-    };
-    let secs = t
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let dt: DateTime<Local> = DateTime::from(t);
-    let now = Local::now();
-    let label = if dt.date_naive() == now.date_naive() {
-        format!("Today {}", dt.format("%H:%M"))
-    } else if dt.date_naive().succ_opt() == Some(now.date_naive()) {
-        format!("Yesterday {}", dt.format("%H:%M"))
-    } else if dt.format("%Y").to_string() == now.format("%Y").to_string() {
-        dt.format("%b %d %H:%M").to_string()
-    } else {
-        dt.format("%Y-%m-%d").to_string()
-    };
-    (label, secs)
+    LocalTimeFormatter::now().format(time)
+}
+
+#[inline]
+fn cmp_ascii_ignore_case(a: &str, b: &str) -> std::cmp::Ordering {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    let n = ab.len().min(bb.len());
+    for i in 0..n {
+        let ca = ab[i].to_ascii_lowercase();
+        let cb = bb[i].to_ascii_lowercase();
+        if ca != cb {
+            return ca.cmp(&cb);
+        }
+    }
+    ab.len().cmp(&bb.len())
 }
 
 pub fn classify_extension(name: &str, is_dir: bool) -> (String, String, String, String) {
@@ -354,24 +429,41 @@ pub fn local_path_string(path: &Path) -> String {
 }
 
 pub fn list_local_dir(raw_path: &str, shell_caps: &WindowsShellExecutor) -> Result<ListDirResult> {
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     let path = normalize_local_path(raw_path);
     let display_path = local_path_string(&path);
     let read_dir = std::fs::read_dir(&path)
         .with_context(|| format!("Cannot read directory: {}", path.display()))?;
 
+    // Compute local timezone & calendar anchor once outside the loop (BE-03).
+    let time_fmt = LocalTimeFormatter::now();
+    let base_prefix = display_path.trim_end_matches('\\');
+
     let mut entries = Vec::new();
     for item in read_dir {
         let Ok(de) = item else { continue };
-        let child_path = de.path();
         let name = de.file_name().to_string_lossy().into_owned();
-        // Use symlink_metadata first so broken symlinks still appear cleanly.
-        let sym_meta = std::fs::symlink_metadata(&child_path).ok();
-        let meta = std::fs::metadata(&child_path).ok().or(sym_meta.clone());
-        let Some(meta) = meta else { continue };
+        // Fast path (BE-03): reuse `WIN32_FIND_DATAW` already cached in `DirEntry::metadata()`
+        // (zero extra `CreateFileW` syscalls / zero per-file Defender scan hooks).
+        let Ok(de_meta) = de.metadata() else { continue };
+        let de_attrs = de_meta.file_attributes();
+        let is_reparse = de_attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        let is_symlink = is_reparse || de_meta.file_type().is_symlink();
 
-        let is_symlink = sym_meta
-            .as_ref()
-            .is_some_and(|m| m.file_type().is_symlink() || (m.file_attributes() & 0x400 != 0));
+        let mut child_str = String::with_capacity(base_prefix.len() + 1 + name.len());
+        child_str.push_str(base_prefix);
+        child_str.push('\\');
+        child_str.push_str(&name);
+
+        // Only reparse points / symlinks perform a secondary `fs::metadata` to follow the target;
+        // broken symlinks fall back cleanly to `de_meta`.
+        let resolved_meta = if is_reparse {
+            std::fs::metadata(&child_str).ok()
+        } else {
+            None
+        };
+        let meta = resolved_meta.as_ref().unwrap_or(&de_meta);
+
         let is_dir = meta.is_dir();
         let size_bytes = if is_dir { 0 } else { meta.len() };
         let size_label = if is_dir {
@@ -379,14 +471,13 @@ pub fn list_local_dir(raw_path: &str, shell_caps: &WindowsShellExecutor) -> Resu
         } else {
             format_bytes(size_bytes)
         };
-        let (modified, modified_order) = format_system_time(meta.modified().ok());
-        let (created, created_order) = format_system_time(meta.created().ok());
+        let (modified, modified_order) = time_fmt.format(meta.modified().ok());
+        let (created, created_order) = time_fmt.format(meta.created().ok());
         let (ext, type_label, ext_category, tag) = classify_extension(&name, is_dir);
         let (attributes, permissions, win_hidden) =
             format_win_attributes(meta.file_attributes(), is_dir);
         let hidden = win_hidden || name.starts_with('.');
 
-        let child_str = local_path_string(&child_path);
         let target_path = if is_dir {
             Some(child_str.clone())
         } else if ext == "zip" {
@@ -429,11 +520,8 @@ pub fn list_local_dir(raw_path: &str, shell_caps: &WindowsShellExecutor) -> Resu
     entries.sort_by(|a, b| {
         let ad = a.kind == "folder";
         let bd = b.kind == "folder";
-        bd.cmp(&ad).then_with(|| {
-            a.name
-                .to_ascii_lowercase()
-                .cmp(&b.name.to_ascii_lowercase())
-        })
+        bd.cmp(&ad)
+            .then_with(|| cmp_ascii_ignore_case(&a.name, &b.name))
     });
 
     let (delete_capability, delete_reason) = match Location::file(&display_path) {
@@ -912,5 +1000,50 @@ impl DirectoryWatcher for StopSignalWatcher {
 impl Drop for StopSignalWatcher {
     fn drop(&mut self) {
         let _ = self.stop_tx.send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn list_local_dir_4000_files_fast_and_accurate() {
+        let dir = std::env::temp_dir().join(format!(
+            "owl-fs-list-4k-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..4_000usize {
+            let p = dir.join(format!("item_{i:04}.txt"));
+            let _ = std::fs::File::create(&p).unwrap();
+        }
+
+        let shell = WindowsShellExecutor::start().expect("STA shell");
+        let started = Instant::now();
+        let listed = list_local_dir(&dir.to_string_lossy(), &shell).expect("list 4000 files");
+        let elapsed = started.elapsed();
+        assert_eq!(listed.entries.len(), 4_000);
+        assert_eq!(listed.entries[0].name, "item_0000.txt");
+        assert_eq!(listed.entries[3_999].name, "item_3999.txt");
+        assert!(listed.entries[0].modified.starts_with("Today "));
+        println!(
+            "[fs.list 4,000 files] {:.2} ms",
+            elapsed.as_secs_f64() * 1000.0
+        );
+        // Generous ceiling even under debug unoptimized build + Defender.
+        assert!(
+            elapsed.as_millis() < 2_000,
+            "list_local_dir(4000) regressed: {:?}",
+            elapsed
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

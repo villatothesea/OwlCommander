@@ -28,6 +28,7 @@ pub mod ole_interop;
 pub mod owl_index_v3;
 pub mod owlpeer;
 pub mod preview;
+pub mod proc_supervisor;
 pub mod protocol;
 pub mod recycle;
 pub mod remote;
@@ -45,5 +46,6 @@ pub mod win_icon;
 
 pub use protocol::{RpcEvent, RpcRequest, RpcResponse};
 pub use server::{
-    Bridge, EventSink, NdjsonSink, error_line, panic_message, parse_request_line, run_stdio,
+    Bridge, EventSink, NdjsonSink, RpcLane, RpcWorkerPool, error_line, panic_message,
+    parse_request_line, run_stdio,
 };

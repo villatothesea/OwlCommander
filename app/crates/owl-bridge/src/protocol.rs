@@ -1,7 +1,137 @@
 //! JSON-RPC NDJSON DTOs exchanged between `app-nsh` and `owl-bridge`.
 
-use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::ops::Deref;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+
+/// Compact zero-heap string for short display labels (`<= 22` bytes inline, or `'static` borrow),
+/// falling back to `String` only when dynamic and longer than 22 bytes.
+/// Serializes and deserializes identically to a standard JSON string.
+#[derive(Clone, Debug)]
+pub enum CompactStr {
+    Static(&'static str),
+    Inline { buf: [u8; 22], len: u8 },
+    Heap(String),
+}
+
+impl CompactStr {
+    #[inline]
+    pub const fn from_static(s: &'static str) -> Self {
+        Self::Static(s)
+    }
+
+    #[inline]
+    pub fn from_inline(bytes: &[u8]) -> Self {
+        if bytes.len() <= 22 && std::str::from_utf8(bytes).is_ok() {
+            let mut buf = [0u8; 22];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self::Inline {
+                buf,
+                len: bytes.len() as u8,
+            }
+        } else {
+            Self::Heap(String::from_utf8_lossy(bytes).into_owned())
+        }
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Static(s) => s,
+            Self::Inline { buf, len } => {
+                std::str::from_utf8(&buf[..usize::from(*len)]).unwrap_or("")
+            }
+            Self::Heap(s) => s.as_str(),
+        }
+    }
+}
+
+impl Default for CompactStr {
+    fn default() -> Self {
+        Self::Static("")
+    }
+}
+
+impl Deref for CompactStr {
+    type Target = str;
+
+    #[inline]
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for CompactStr {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for CompactStr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PartialEq for CompactStr {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for CompactStr {}
+
+impl PartialEq<&str> for CompactStr {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for CompactStr {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<String> for CompactStr {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl From<&'static str> for CompactStr {
+    #[inline]
+    fn from(s: &'static str) -> Self {
+        Self::Static(s)
+    }
+}
+
+impl From<String> for CompactStr {
+    #[inline]
+    fn from(s: String) -> Self {
+        Self::Heap(s)
+    }
+}
+
+impl Serialize for CompactStr {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for CompactStr {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        if s.len() <= 22 {
+            Ok(Self::from_inline(s.as_bytes()))
+        } else {
+            Ok(Self::Heap(s))
+        }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 pub struct RpcRequest {
@@ -195,10 +325,10 @@ pub struct SearchHitDto {
     pub dir_path: String,
     pub is_dir: bool,
     pub size_bytes: u64,
-    pub size_label: String,
-    pub type_label: String,
+    pub size_label: CompactStr,
+    pub type_label: CompactStr,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub modified: Option<String>,
+    pub modified: Option<CompactStr>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

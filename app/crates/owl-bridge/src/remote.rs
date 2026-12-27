@@ -24,12 +24,15 @@ use crate::protocol::{FsEntryDto, ListDirResult};
 use anyhow::{Context as _, Result, anyhow, bail};
 use std::collections::HashMap;
 use std::io::Write;
+#[cfg(test)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(test)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 // ---------------------------------------------------------------------------
@@ -513,23 +516,24 @@ pub fn run_curl_at(
     if let Some(o) = observed {
         *o = file.path().to_path_buf();
     }
-    let out = Command::new(exe)
-        .arg("-q")
+    let mut cmd = crate::proc_supervisor::SupervisedCommand::new(exe);
+    cmd.arg("-q")
         .arg("-K")
         .arg(file.path())
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
+        .timeout(std::time::Duration::from_secs(125));
+    let out = cmd
+        .run()
         .with_context(|| format!("Failed to run {}", exe.display()));
     drop(file);
     let out = out?;
-    if !out.status.success() {
+    if out.timed_out {
+        bail!("curl timed out after 125s");
+    }
+    if !out.success {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         bail!(
             "curl failed (exit {}): {}",
-            out.status.code().unwrap_or(-1),
+            out.exit_code,
             if err.is_empty() { "no details" } else { &err }
         );
     }
@@ -1002,27 +1006,28 @@ fn sftp_batch(t: &RemoteTarget, commands: &[String], what: &str) -> Result<Strin
             exe.display()
         );
     }
-    let mut child = Command::new(&exe)
-        .args(sftp_base_args(t))
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("Failed to spawn OpenSSH 'sftp'. Ensure Windows OpenSSH Client is installed.")?;
-    if let Some(mut stdin) = child.stdin.take() {
-        for c in commands {
-            let _ = writeln!(stdin, "{c}");
-        }
-        let _ = writeln!(stdin, "bye");
+    let mut batch = String::new();
+    for c in commands {
+        batch.push_str(c);
+        batch.push('\n');
     }
-    let out = match wait_with_stall_watchdog(child, SFTP_STALL_TIMEOUT)? {
-        Waited::Done(out) => out,
-        Waited::Stalled(secs) => bail!(
-            "SFTP {what} stalled: no data moved for {secs} s, so it was stopped. The remote link may be too slow, or the peer stopped answering (a read-only share also refuses uploads)."
-        ),
-    };
-    if !out.status.success() {
+    batch.push_str("bye\n");
+
+    let mut cmd = crate::proc_supervisor::SupervisedCommand::new(&exe);
+    cmd.args(sftp_base_args(t))
+        .stdin_bytes(batch.into_bytes())
+        .stall_timeout(SFTP_STALL_TIMEOUT)
+        .timeout(std::time::Duration::from_secs(3600));
+    let out = cmd
+        .run()
+        .context("Failed to spawn OpenSSH 'sftp'. Ensure Windows OpenSSH Client is installed.")?;
+    if out.stalled || out.timed_out {
+        bail!(
+            "SFTP {what} stalled: no data moved for {} s, so it was stopped. The remote link may be too slow, or the peer stopped answering (a read-only share also refuses uploads).",
+            SFTP_STALL_TIMEOUT.as_secs()
+        );
+    }
+    if !out.success {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         bail!("SFTP {what} failed: {}", crate::crash_log::redact(&err));
     }
@@ -1034,13 +1039,15 @@ fn sftp_batch(t: &RemoteTarget, commands: &[String], what: &str) -> Result<Strin
 /// a transfer that has really stopped is aborted instead of hanging forever.
 const SFTP_STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[cfg(test)]
 enum Waited {
     Done(std::process::Output),
     /// Killed after this many seconds without I/O.
-    Stalled(u64),
+    Stalled(#[allow(dead_code)] u64),
 }
 
 /// Total bytes a process has read + written + other I/O (files and pipes).
+#[cfg(test)]
 #[allow(unsafe_code)]
 fn process_io_bytes(child: &std::process::Child) -> Option<u64> {
     use std::os::windows::io::AsRawHandle as _;
@@ -1059,6 +1066,7 @@ fn process_io_bytes(child: &std::process::Child) -> Option<u64> {
 /// `wait_with_output` with a watchdog: `sftp` moves every byte through its
 /// own pipes to `ssh` and to the local file, so when its I/O counters stop
 /// changing for `stall` the transfer is stuck; the process is killed.
+#[cfg(test)]
 fn wait_with_stall_watchdog(
     mut child: std::process::Child,
     stall: std::time::Duration,

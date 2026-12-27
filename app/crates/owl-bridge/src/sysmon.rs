@@ -413,25 +413,44 @@ impl SysMonitor {
     }
 
     /// `sys.telemetry` snapshot (rates since the previous call).
+    /// Non-blocking first frame (BE-03): records baseline counters and returns
+    /// immediately with `"sampled": false` instead of sleeping 150ms.
     pub fn telemetry(&self) -> Value {
-        let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
-        if last
-            .at
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(60))
-        {
-            *last = take_counters();
-            std::thread::sleep(Duration::from_millis(150));
-        }
         let cur = take_counters();
-        let secs = last
+        let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+        let fresh_baseline = last
+            .at
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(60));
+        let prev = *last;
+        *last = cur;
+        drop(last);
+
+        let (mem_used, mem_total) = memory_bytes().unwrap_or((0, 0));
+        let mem_pct = if mem_total == 0 {
+            0.0
+        } else {
+            ((mem_used as f64 / mem_total as f64) * 1000.0).round() / 10.0
+        };
+        if fresh_baseline {
+            return json!({
+                "sampled": false,
+                "cpuPercent": 0.0,
+                "cpuCount": logical_cpus(),
+                "memUsedBytes": mem_used,
+                "memTotalBytes": mem_total,
+                "memPercent": mem_pct,
+                "diskReadBps": Value::Null,
+                "diskWriteBps": Value::Null,
+                "netRxBps": 0u64,
+                "netTxBps": 0u64,
+                "sampleMs": 0u64,
+            });
+        }
+        let secs = prev
             .at
             .zip(cur.at)
             .map(|(a, b)| b.duration_since(a).as_secs_f64())
             .unwrap_or(0.0);
-        let prev = *last;
-        *last = cur;
-        drop(last);
-        let (mem_used, mem_total) = memory_bytes().unwrap_or((0, 0));
         let disk_read = prev
             .disk_read
             .zip(cur.disk_read)
@@ -441,13 +460,12 @@ impl SysMonitor {
             .zip(cur.disk_write)
             .map(|(a, b)| rate_per_sec(a, b, secs));
         json!({
+            "sampled": true,
             "cpuPercent": cpu_percent(prev.cpu_idle, prev.cpu_total, cur.cpu_idle, cur.cpu_total),
             "cpuCount": logical_cpus(),
             "memUsedBytes": mem_used,
             "memTotalBytes": mem_total,
-            "memPercent": if mem_total == 0 { 0.0 } else {
-                ((mem_used as f64 / mem_total as f64) * 1000.0).round() / 10.0
-            },
+            "memPercent": mem_pct,
             "diskReadBps": disk_read,
             "diskWriteBps": disk_write,
             "netRxBps": rate_per_sec(prev.net_rx, cur.net_rx, secs),
@@ -1317,6 +1335,9 @@ mod tests {
     fn telemetry_snapshot_is_within_bounds() {
         let mon = SysMonitor::new();
         let t = mon.telemetry();
+        // First frame must return immediately without a 150ms priming sleep (BE-03).
+        assert_eq!(t["sampled"], false);
+        assert_eq!(t["sampleMs"], 0);
         let cpu = t["cpuPercent"].as_f64().unwrap();
         assert!((0.0..=100.0).contains(&cpu), "cpu {cpu}");
         let total = t["memTotalBytes"].as_u64().unwrap();
@@ -1324,13 +1345,14 @@ mod tests {
         assert!(total > 256 * 1024 * 1024, "total RAM {total}");
         assert!(used <= total);
         assert!(t["cpuCount"].as_u64().unwrap() >= 1);
-        assert!(t["sampleMs"].as_u64().unwrap() >= 100);
         assert!(t["netRxBps"].as_u64().is_some());
         assert!(t["diskReadBps"].is_null() || t["diskReadBps"].as_u64().is_some());
-        // A second call reuses the previous sample (no priming sleep).
+        // A second call computes live deltas from the recorded baseline.
+        std::thread::sleep(Duration::from_millis(20));
         let again = mon.telemetry();
+        assert_eq!(again["sampled"], true);
         assert!((0.0..=100.0).contains(&again["cpuPercent"].as_f64().unwrap()));
-        println!("[telemetry] {t}");
+        println!("[telemetry] {t} -> {again}");
     }
 
     #[test]

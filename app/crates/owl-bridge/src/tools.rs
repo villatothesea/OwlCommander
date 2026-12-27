@@ -6,6 +6,7 @@
 use crate::fs_provider::{
     classify_extension, format_bytes, local_path_string, normalize_local_path,
 };
+use crate::proc_supervisor::{DEFAULT_MAX_OUTPUT_BYTES, SupervisedCommand};
 use crate::protocol::{ChecksumRowDto, DependencyStatusDto, DiffLineDto, SearchHitDto, SyncRowDto};
 use anyhow::{Context as _, Result, bail};
 use ignore::{WalkBuilder, WalkState};
@@ -16,16 +17,12 @@ use sha2::Sha256;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::windows::process::CommandExt;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub(crate) const SKIP_DIRS: &[&str] = &[
     "node_modules",
@@ -826,10 +823,10 @@ pub fn search_files_advanced(
                         size_label: if is_dir {
                             "—".into()
                         } else {
-                            format_bytes(size_bytes)
+                            format_bytes(size_bytes).into()
                         },
-                        type_label,
-                        modified,
+                        type_label: type_label.into(),
+                        modified: modified.map(Into::into),
                         line: None,
                         group: None,
                     });
@@ -992,12 +989,13 @@ pub fn find_duplicates(
                 dir_path,
                 is_dir: false,
                 size_bytes: c.size,
-                size_label: format_bytes(c.size),
-                type_label,
+                size_label: format_bytes(c.size).into(),
+                type_label: type_label.into(),
                 modified: fs::metadata(&c.path)
                     .ok()
                     .as_ref()
-                    .and_then(format_modified_short),
+                    .and_then(format_modified_short)
+                    .map(Into::into),
                 line: Some(format!("Group #{gid} · {} bytes", c.size)),
                 group: Some(gid),
             });
@@ -1031,6 +1029,14 @@ pub fn expand_shell_template(cmd: &str, selected_paths: &[String]) -> String {
 
 pub type ShellEventCallback = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 
+pub struct ShellCommandOutcome {
+    pub exit_code: i32,
+    pub lines: Vec<String>,
+    pub truncated: bool,
+    pub timed_out: bool,
+    pub cancelled: bool,
+}
+
 pub fn run_shell_command(
     command: &str,
     cwd_raw: &str,
@@ -1038,74 +1044,114 @@ pub fn run_shell_command(
     run_id: String,
     emit: ShellEventCallback,
 ) -> Result<(i32, Vec<String>)> {
+    let out = run_shell_command_supervised(
+        command,
+        cwd_raw,
+        selected_paths,
+        run_id,
+        Duration::from_secs(120),
+        Arc::new(AtomicBool::new(false)),
+        emit,
+    )?;
+    Ok((out.exit_code, out.lines))
+}
+
+pub fn run_shell_command_supervised(
+    command: &str,
+    cwd_raw: &str,
+    selected_paths: &[String],
+    run_id: String,
+    timeout: Duration,
+    cancel: Arc<AtomicBool>,
+    emit: ShellEventCallback,
+) -> Result<ShellCommandOutcome> {
     let cwd = normalize_local_path(cwd_raw);
     let expanded = expand_shell_template(command, selected_paths);
 
-    let mut child = Command::new("cmd")
-        .args(["/C", &expanded])
-        .current_dir(&cwd)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("Failed to execute shell command: {expanded}"))?;
-
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let lines = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let lines_out = Arc::clone(&lines);
     let emit_out = Arc::clone(&emit);
     let id_out = run_id.clone();
-    let t_out = std::thread::spawn(move || {
-        if let Some(out) = stdout {
-            let reader = BufReader::new(out);
-            for line in reader.lines().map_while(Result::ok) {
-                lines_out.lock().unwrap().push(line.clone());
+
+    let lines_err = Arc::clone(&lines);
+    let emit_err = Arc::clone(&emit);
+    let id_err = run_id.clone();
+
+    let mut cmd = SupervisedCommand::new("cmd.exe");
+    cmd.args(["/C", &expanded])
+        .current_dir(&cwd)
+        .timeout(timeout)
+        .max_output_bytes(DEFAULT_MAX_OUTPUT_BYTES)
+        .cancel_flag(cancel);
+
+    let outcome = cmd
+        .run_streaming(
+            move |line| {
+                lines_out
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .push(line.clone());
                 emit_out(
                     "shell.output",
                     serde_json::json!({ "runId": id_out, "stream": "stdout", "line": line }),
                 );
-            }
-        }
-    });
-
-    let lines_err = Arc::clone(&lines);
-    let emit_err = Arc::clone(&emit);
-    let id_err = run_id;
-    let t_err = std::thread::spawn(move || {
-        if let Some(err) = stderr {
-            let reader = BufReader::new(err);
-            for line in reader.lines().map_while(Result::ok) {
-                lines_err.lock().unwrap().push(format!("[stderr] {line}"));
+            },
+            move |line| {
+                lines_err
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .push(format!("[stderr] {line}"));
                 emit_err(
                     "shell.output",
                     serde_json::json!({ "runId": id_err, "stream": "stderr", "line": line }),
                 );
-            }
-        }
-    });
+            },
+        )
+        .with_context(|| format!("Failed to execute shell command: {expanded}"))?;
 
-    let status = child.wait()?;
-    let _ = t_out.join();
-    let _ = t_err.join();
-    let collected = lines.lock().unwrap().clone();
-    Ok((status.code().unwrap_or(-1), collected))
+    let mut collected = lines.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if outcome.timed_out {
+        let msg = format!(
+            "[timeout] Command exceeded {}s limit and its process tree was terminated",
+            timeout.as_secs()
+        );
+        emit(
+            "shell.output",
+            serde_json::json!({ "runId": run_id, "stream": "stderr", "line": msg }),
+        );
+        collected.push(msg);
+    } else if outcome.cancelled {
+        let msg = "[cancelled] Command cancelled and its process tree was terminated".to_string();
+        emit(
+            "shell.output",
+            serde_json::json!({ "runId": run_id, "stream": "stderr", "line": msg }),
+        );
+        collected.push(msg);
+    } else if outcome.truncated {
+        let msg = "[truncated] Output exceeded 4 MiB safety cap".to_string();
+        collected.push(msg);
+    }
+
+    Ok(ShellCommandOutcome {
+        exit_code: outcome.exit_code,
+        lines: collected,
+        truncated: outcome.truncated,
+        timed_out: outcome.timed_out,
+        cancelled: outcome.cancelled,
+    })
 }
 
 // --- 9. Live External Dependency Probe (`deps.check`) ---
 
+const DEP_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
 fn where_exe(binary: &str) -> Option<String> {
-    let out = Command::new("where.exe")
-        .arg(binary)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
+    let mut cmd = SupervisedCommand::new("where.exe");
+    cmd.arg(binary)
+        .timeout(DEP_PROBE_TIMEOUT)
+        .max_output_bytes(64 * 1024);
+    let out = cmd.run().ok()?;
+    if !out.success {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
@@ -1116,14 +1162,14 @@ fn where_exe(binary: &str) -> Option<String> {
 }
 
 fn probe_version_line(exe: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(exe)
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .ok()?;
+    let mut cmd = SupervisedCommand::new(exe);
+    cmd.args(args)
+        .timeout(DEP_PROBE_TIMEOUT)
+        .max_output_bytes(64 * 1024);
+    let out = cmd.run().ok()?;
+    if out.timed_out || out.cancelled {
+        return None;
+    }
     let combined = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
@@ -1137,64 +1183,70 @@ fn probe_version_line(exe: &str, args: &[&str]) -> Option<String> {
 }
 
 pub fn probe_dependencies() -> Vec<DependencyStatusDto> {
-    // 1. PDF preview: pdftoppm or mutool
-    let pdf_path = where_exe("pdftoppm.exe").or_else(|| where_exe("mutool.exe"));
-    let pdf_version = pdf_path
-        .as_deref()
-        .and_then(|exe| probe_version_line(exe, &["-v"]));
-
-    // 2. Video thumbnails: ffmpeg
-    let ffmpeg_path = where_exe("ffmpeg.exe");
-    let ffmpeg_version = ffmpeg_path
-        .as_deref()
-        .and_then(|exe| probe_version_line(exe, &["-version"]));
-
-    // 3. Remote SFTP: OpenSSH ssh / sftp
-    let ssh_path = where_exe("ssh.exe").or_else(|| {
-        let sys = PathBuf::from(r"C:\Windows\System32\OpenSSH\ssh.exe");
-        sys.exists().then(|| sys.to_string_lossy().into_owned())
-    });
-    let sftp_path = where_exe("sftp.exe").or_else(|| {
-        let sys = PathBuf::from(r"C:\Windows\System32\OpenSSH\sftp.exe");
-        sys.exists().then(|| sys.to_string_lossy().into_owned())
-    });
-    let ssh_version = ssh_path
-        .as_deref()
-        .and_then(|exe| probe_version_line(exe, &["-V"]));
-    let openssh_resolved = match (&ssh_path, &sftp_path) {
-        (Some(ssh), Some(_)) => Some(ssh.clone()),
-        (Some(ssh), None) => Some(format!("{ssh} (sftp missing)")),
-        (None, Some(sftp)) => Some(format!("{sftp} (ssh missing)")),
-        (None, None) => None,
-    };
-
-    vec![
-        DependencyStatusDto {
-            id: "pdftoppm".into(),
-            name: "pdftoppm / mutool".into(),
-            purpose: "PDF preview".into(),
-            available: pdf_path.is_some(),
-            resolved_path: pdf_path,
-            version: pdf_version,
-            hint: "Install poppler-utils or mupdf-tools to render PDFs".into(),
-        },
-        DependencyStatusDto {
-            id: "ffmpeg".into(),
-            name: "ffmpeg".into(),
-            purpose: "Video thumbnails".into(),
-            available: ffmpeg_path.is_some(),
-            resolved_path: ffmpeg_path,
-            version: ffmpeg_version,
-            hint: "Missing — falls back to system thumbnails".into(),
-        },
-        DependencyStatusDto {
-            id: "openssh".into(),
-            name: "OpenSSH (ssh / sftp)".into(),
-            purpose: "Remote SFTP".into(),
-            available: ssh_path.is_some() && sftp_path.is_some(),
-            resolved_path: openssh_resolved,
-            version: ssh_version,
-            hint: "Install Windows Optional Feature OpenSSH Client for SFTP remotes".into(),
-        },
-    ]
+    // Run all tool probes in parallel with a hard 3s per-tool timeout (BE-04).
+    std::thread::scope(|s| {
+        let h_pdf = s.spawn(|| {
+            let pdf_path = where_exe("pdftoppm.exe").or_else(|| where_exe("mutool.exe"));
+            let pdf_version = pdf_path
+                .as_deref()
+                .and_then(|exe| probe_version_line(exe, &["-v"]));
+            DependencyStatusDto {
+                id: "pdftoppm".into(),
+                name: "pdftoppm / mutool".into(),
+                purpose: "PDF preview".into(),
+                available: pdf_path.is_some(),
+                resolved_path: pdf_path,
+                version: pdf_version,
+                hint: "Install poppler-utils or mupdf-tools to render PDFs".into(),
+            }
+        });
+        let h_ffmpeg = s.spawn(|| {
+            let ffmpeg_path = where_exe("ffmpeg.exe");
+            let ffmpeg_version = ffmpeg_path
+                .as_deref()
+                .and_then(|exe| probe_version_line(exe, &["-version"]));
+            DependencyStatusDto {
+                id: "ffmpeg".into(),
+                name: "ffmpeg".into(),
+                purpose: "Video thumbnails".into(),
+                available: ffmpeg_path.is_some(),
+                resolved_path: ffmpeg_path,
+                version: ffmpeg_version,
+                hint: "Missing — falls back to system thumbnails".into(),
+            }
+        });
+        let h_ssh = s.spawn(|| {
+            let ssh_path = where_exe("ssh.exe").or_else(|| {
+                let sys = PathBuf::from(r"C:\Windows\System32\OpenSSH\ssh.exe");
+                sys.exists().then(|| sys.to_string_lossy().into_owned())
+            });
+            let sftp_path = where_exe("sftp.exe").or_else(|| {
+                let sys = PathBuf::from(r"C:\Windows\System32\OpenSSH\sftp.exe");
+                sys.exists().then(|| sys.to_string_lossy().into_owned())
+            });
+            let ssh_version = ssh_path
+                .as_deref()
+                .and_then(|exe| probe_version_line(exe, &["-V"]));
+            let openssh_resolved = match (&ssh_path, &sftp_path) {
+                (Some(ssh), Some(_)) => Some(ssh.clone()),
+                (Some(ssh), None) => Some(format!("{ssh} (sftp missing)")),
+                (None, Some(sftp)) => Some(format!("{sftp} (ssh missing)")),
+                (None, None) => None,
+            };
+            DependencyStatusDto {
+                id: "openssh".into(),
+                name: "OpenSSH (ssh / sftp)".into(),
+                purpose: "Remote SFTP".into(),
+                available: ssh_path.is_some() && sftp_path.is_some(),
+                resolved_path: openssh_resolved,
+                version: ssh_version,
+                hint: "Install Windows Optional Feature OpenSSH Client for SFTP remotes".into(),
+            }
+        });
+        vec![
+            h_pdf.join().expect("pdf probe thread"),
+            h_ffmpeg.join().expect("ffmpeg probe thread"),
+            h_ssh.join().expect("openssh probe thread"),
+        ]
+    })
 }

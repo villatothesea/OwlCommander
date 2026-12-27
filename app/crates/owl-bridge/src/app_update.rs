@@ -283,28 +283,29 @@ fn fetch_bytes(url: &str) -> Result<Vec<u8>> {
             .with_context(|| format!("Failed to read local update URL {}", local.display()));
     }
     let ua = format!("User-Agent: OwlCommander/{APP_DISPLAY_VERSION}");
-    let out = Command::new("curl.exe")
-        .args([
-            "-sSLf",
-            "--connect-timeout",
-            "10",
-            "--max-time",
-            "60",
-            "-H",
-            &ua,
-            url,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
+    let mut cmd = crate::proc_supervisor::SupervisedCommand::new("curl.exe");
+    cmd.args([
+        "-sSLf",
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        "60",
+        "-H",
+        &ua,
+        url,
+    ])
+    .timeout(std::time::Duration::from_secs(65));
+    let out = cmd
+        .run()
         .context("Failed to execute Windows curl.exe for update check")?;
-    if !out.status.success() {
+    if out.timed_out {
+        bail!("Update request timed out: {url}");
+    }
+    if !out.success {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         bail!(
             "Update request failed (code {}): {}",
-            out.status.code().unwrap_or(-1),
+            out.exit_code,
             if stderr.is_empty() { url } else { &stderr }
         );
     }
@@ -327,31 +328,33 @@ fn download_file(url: &str, dest: &Path) -> Result<()> {
     }
     let ua = format!("User-Agent: OwlCommander/{APP_DISPLAY_VERSION}");
     let dest_s = dest.to_string_lossy().to_string();
-    let out = Command::new("curl.exe")
-        .args([
-            "-sSLf",
-            "--connect-timeout",
-            "15",
-            "--max-time",
-            "300",
-            "-H",
-            &ua,
-            "-o",
-            &dest_s,
-            url,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
+    let mut cmd = crate::proc_supervisor::SupervisedCommand::new("curl.exe");
+    cmd.args([
+        "-sSLf",
+        "--connect-timeout",
+        "15",
+        "--max-time",
+        "300",
+        "-H",
+        &ua,
+        "-o",
+        &dest_s,
+        url,
+    ])
+    .timeout(std::time::Duration::from_secs(310));
+    let out = cmd
+        .run()
         .context("Failed to execute Windows curl.exe for update download")?;
-    if !out.status.success() {
+    if out.timed_out || !out.success {
         let _ = fs::remove_file(dest);
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
         bail!(
-            "Update download failed (code {}): {}",
-            out.status.code().unwrap_or(-1),
+            "Update download failed ({}): {}",
+            if out.timed_out {
+                "timed out".to_string()
+            } else {
+                format!("code {}", out.exit_code)
+            },
             if stderr.is_empty() { url } else { &stderr }
         );
     }
@@ -486,22 +489,12 @@ pub fn extract_portable_zip(downloaded: &Path, extract_dir: &Path) -> Result<Pat
             ps_single_quote(&strip_win_verbatim(downloaded)),
             ps_single_quote(&strip_win_verbatim(extract_dir))
         );
-        let out = Command::new(resolve_powershell_exe())
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                &ps_expand,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
+        let mut cmd = crate::proc_supervisor::SupervisedCommand::powershell_encoded(&ps_expand);
+        cmd.timeout(std::time::Duration::from_secs(60));
+        let out = cmd
+            .run()
             .context("Failed to extract portable update archive")?;
-        if !out.status.success() {
+        if out.timed_out || !out.success {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             bail!("Failed to extract portable update archive: {stderr}");
         }
@@ -715,6 +708,11 @@ try {{
 
 /// Spawn the detached Windows PowerShell 5.1 portable update helper without a
 /// visible console window and outside any parent job object where permitted.
+///
+/// BE-04 explicit exemption: the self-updater MUST outlive the exiting parent
+/// process (`CREATE_BREAKAWAY_FROM_JOB`) and therefore intentionally bypasses
+/// `SupervisedCommand`'s `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Its script enforces
+/// bounded wait/retry timeouts before exiting cleanly.
 ///
 /// IMPORTANT: Do NOT pass `DETACHED_PROCESS` (0x00000008). On Windows it is
 /// mutually exclusive with `CREATE_NO_WINDOW` and causes PowerShell 5.1's

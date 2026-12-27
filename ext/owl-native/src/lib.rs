@@ -6,101 +6,31 @@
 //!
 //! ```ts
 //! import * as owlNative from "owl-native";
-//! owlNative.start((line) => handleLine(line)); // true once started
-//! void owlNative.pump(); // delivers lines on the JS thread until shutdown
+//! owlNative.start((line) => handleLine(line)); // true once started (idempotent hot takeover)
+//! void owlNative.pump(); // delivers lines on the JS thread until shutdown/takeover
 //! owlNative.send(JSON.stringify({ id, method, params })); // true if queued
-//! owlNative.shutdown(); // pump() resolves
+//! owlNative.shutdown(); // pump() resolves & worker threads join cleanly
 //! ```
 //!
-//! Every line passed to `onLine` is exactly what `owl-bridge.exe` writes to
-//! stdout: `{"id":..,"ok":..,"result"|"error":..}` responses and
-//! `{"event":..,"data":..}` pushes.
-//!
-//! Threading (verified under `nsh test`): `Callback` is `!Send` and may only
-//! be used on the engine (JS) thread, and a *synchronous* module call runs
-//! outside the core's task runtime (`nsh_core::spawn` panics there with "no
-//! reactive runtime"). So `start` only starts the bridge and parks the
-//! callback in an engine-thread `thread_local`; `pump` is an `async fn`, which
-//! nsh runs as a core task, and is the single place lines reach JS. Requests
-//! run on worker threads (one per request, like the sidecar) and events come
-//! from bridge threads; both only push strings into a `Send` mailbox and wake
-//! its `Waker` ("wakers may fire on any thread: they wake the engine").
+//! Scheduling (R-100 Defenses #2 & #4):
+//! - Three-tier RPC lanes via `owl_bridge::RpcWorkerPool`:
+//!   Fast-Path inline (zero queueing for ping, cancel, hot v3 search, index status, clipboard)
+//!   + Interactive Lane (4 dedicated threads) + Heavy Background Lane (6 bounded threads).
+//! - Idempotent hot-restart takeover: calling `start()` while already running closes the old
+//!   mailbox (waking and ending the previous `pump()`) and rebinds the healthy `Bridge` +
+//!   `RpcWorkerPool` to the new callback without refusing service or leaking threads/handles.
 
 use nsh_core::prelude::*;
 use owl_bridge::{
-    Bridge, EventSink, RpcEvent, RpcRequest, error_line, panic_message, parse_request_line,
+    Bridge, EventSink, RpcEvent, RpcLane, RpcRequest, RpcWorkerPool, error_line, panic_message,
+    parse_request_line,
 };
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::poll_fn;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Poll, Waker};
-
-const WORKER_POOL_SIZE: usize = 8;
-
-struct WorkerQueue {
-    jobs: VecDeque<(Arc<Bridge>, Mailbox, RpcRequest)>,
-    closed: bool,
-}
-
-struct WorkerPool {
-    state: Arc<(Mutex<WorkerQueue>, Condvar)>,
-}
-
-impl WorkerPool {
-    fn start(size: usize) -> Self {
-        let state = Arc::new((
-            Mutex::new(WorkerQueue {
-                jobs: VecDeque::new(),
-                closed: false,
-            }),
-            Condvar::new(),
-        ));
-        for i in 0..size {
-            let st = Arc::clone(&state);
-            let _ = std::thread::Builder::new()
-                .name(format!("owl-native-io-{i}"))
-                .spawn(move || {
-                    loop {
-                        let job = {
-                            let (lock, cv) = &*st;
-                            let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
-                            while q.jobs.is_empty() && !q.closed {
-                                q = cv.wait(q).unwrap_or_else(|p| p.into_inner());
-                            }
-                            if q.closed && q.jobs.is_empty() {
-                                return;
-                            }
-                            q.jobs.pop_front()
-                        };
-                        if let Some((bridge, mailbox, req)) = job {
-                            mailbox.push(guarded_response_line(&bridge, &req));
-                        }
-                    }
-                });
-        }
-        Self { state }
-    }
-
-    fn submit(&self, bridge: Arc<Bridge>, mailbox: Mailbox, req: RpcRequest) {
-        let (lock, cv) = &*self.state;
-        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
-        if q.closed {
-            return;
-        }
-        q.jobs.push_back((bridge, mailbox, req));
-        cv.notify_one();
-    }
-
-    fn close(&self) {
-        let (lock, cv) = &*self.state;
-        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
-        q.closed = true;
-        q.jobs.clear();
-        cv.notify_all();
-    }
-}
 
 /// What the nshm exports to TSX, imported from `owl-native`.
 #[native_module("owl-native")]
@@ -170,25 +100,43 @@ impl Mailbox {
     }
 }
 
-/// Bridge push events, serialised exactly like the sidecar's stdout lines.
-struct MailboxSink(Mailbox);
+/// Hot-swappable push event sink so `OwlNativeBridge::start` can take over
+/// an existing healthy `Bridge` on NSH hot reload without leaking watchers or sockets.
+#[derive(Clone)]
+struct SwappableMailboxSink(Arc<Mutex<Mailbox>>);
 
-impl EventSink for MailboxSink {
+impl SwappableMailboxSink {
+    fn new(mailbox: Mailbox) -> Self {
+        Self(Arc::new(Mutex::new(mailbox)))
+    }
+
+    fn swap(&self, next: Mailbox) -> Mailbox {
+        let mut guard = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        std::mem::replace(&mut *guard, next)
+    }
+
+    fn current(&self) -> Mailbox {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+}
+
+impl EventSink for SwappableMailboxSink {
     fn emit(&self, event: &str, data: Value) {
         let msg = RpcEvent {
             event: event.to_string(),
             data,
         };
         if let Ok(line) = serde_json::to_string(&msg) {
-            self.0.push(line);
+            self.current().push(line);
         }
     }
 }
 
 struct Running {
     bridge: Arc<Bridge>,
+    sink: SwappableMailboxSink,
     mailbox: Mailbox,
-    pool: Arc<WorkerPool>,
+    pool: Arc<RpcWorkerPool>,
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
@@ -224,6 +172,34 @@ fn guard_line(id: u64, f: impl FnOnce() -> String) -> String {
     }
 }
 
+/// Start or hot-takeover the backend state without touching JS `Callback` (testable headless).
+fn start_or_takeover_inner() -> Option<Mailbox> {
+    let mut slot = running();
+    let next_mailbox = Mailbox::default();
+    if let Some(existing) = slot.as_mut() {
+        let prev = existing.sink.swap(next_mailbox.clone());
+        existing.mailbox = next_mailbox.clone();
+        prev.close();
+        return Some(next_mailbox);
+    }
+    let sink = SwappableMailboxSink::new(next_mailbox.clone());
+    let bridge = match Bridge::start(Arc::new(sink.clone())) {
+        Ok(bridge) => bridge,
+        Err(e) => {
+            log::error!("owl-native: backend failed to start: {e:#}");
+            return None;
+        }
+    };
+    let pool = Arc::new(RpcWorkerPool::start("owl-native"));
+    *slot = Some(Running {
+        bridge,
+        sink,
+        mailbox: next_mailbox.clone(),
+        pool,
+    });
+    Some(next_mailbox)
+}
+
 /// OwlCommander's in-process backend: the `owl-bridge.exe` NDJSON protocol
 /// without a child process. Lines delivered to `onLine` are the sidecar's
 /// stdout lines (responses `{"id",...}` and events `{"event",...}`).
@@ -232,36 +208,21 @@ pub struct OwlNativeBridge;
 
 #[module(flat)]
 impl OwlNativeBridge {
-    /// Starts the backend (STA shell broker, dispatcher, watchers). Its
-    /// response and event lines go to `onLine`, on the JS thread, once
-    /// `pump()` runs. `false` if it is already running or failed to start
-    /// (logged).
+    /// Starts the backend (STA shell broker, dispatcher, watchers), or takes
+    /// over an already-running instance cleanly on hot reload. Its response
+    /// and event lines go to `onLine`, on the JS thread, once `pump()` runs.
     pub fn start(#[args(line)] on_line: Callback<String>) -> bool {
-        let mut slot = running();
-        if slot.is_some() {
+        if start_or_takeover_inner().is_none() {
             return false;
         }
-        let mailbox = Mailbox::default();
-        let bridge = match Bridge::start(Arc::new(MailboxSink(mailbox.clone()))) {
-            Ok(bridge) => bridge,
-            Err(e) => {
-                log::error!("owl-native: backend failed to start: {e:#}");
-                return false;
-            }
-        };
         ON_LINE.with(|cell| *cell.borrow_mut() = Some(on_line));
-        let pool = Arc::new(WorkerPool::start(WORKER_POOL_SIZE));
-        *slot = Some(Running {
-            bridge,
-            mailbox,
-            pool,
-        });
         true
     }
 
     /// Delivers the started backend's lines to `onLine` in arrival order,
-    /// on the JS thread, until `shutdown()`; then it resolves. Resolves at
-    /// once when nothing was started or another `pump()` is delivering.
+    /// on the JS thread, until `shutdown()` or a hot-restart takeover; then it
+    /// resolves. Resolves at once when nothing was started or another `pump()`
+    /// is delivering.
     pub async fn pump() {
         let Some(on_line) = ON_LINE.with(|cell| cell.borrow_mut().take()) else {
             return;
@@ -297,24 +258,25 @@ impl OwlNativeBridge {
                 return false;
             }
         };
-        // Fast path: lock-free hot in-memory RPCs (ping, hot-v3 indexed name search) run inline with zero thread spawn.
-        if bridge.is_fast_path_request(&req) {
+        let lane = bridge.rpc_lane(&req);
+        if lane == RpcLane::FastPath {
             mailbox.push(guarded_response_line(&bridge, &req));
             return true;
         }
-        // Long-running shell / disk I/O runs on the bounded persistent worker pool (zero per-RPC OS thread spawn).
-        pool.submit(bridge, mailbox, req);
-        true
+        pool.submit(lane, move || {
+            mailbox.push(guarded_response_line(&bridge, &req));
+        })
     }
 
-    /// Stops the backend's background threads and ends `pump()`. Requests
-    /// still running finish, but their responses are dropped. Idempotent.
+    /// Stops the backend's background threads, joins the worker lanes, and
+    /// ends `pump()`. Idempotent.
     pub fn shutdown() {
         ON_LINE.with(|cell| cell.borrow_mut().take());
-        if let Some(r) = running().take() {
-            r.pool.close();
-            r.bridge.shutdown();
+        let taken = running().take();
+        if let Some(r) = taken {
             r.mailbox.close();
+            r.bridge.shutdown();
+            r.pool.shutdown_and_join(true);
         }
     }
 }
@@ -368,5 +330,32 @@ mod tests {
         mailbox.push("dropped".into());
         let mut last = Box::pin(mailbox.next_batch());
         assert!(matches!(last.as_mut().poll(&mut cx), Poll::Ready(None)));
+    }
+
+    #[test]
+    fn hot_restart_takeover_and_repeated_shutdown_cycles_succeed() {
+        let flag = Arc::new(Flag(Default::default()));
+        let waker = Waker::from(flag.clone());
+        let mut cx = Context::from_waker(&waker);
+
+        for round in 0..10u64 {
+            let mb = start_or_takeover_inner().expect("start/takeover must succeed");
+            assert!(OwlNativeBridge::send(format!(
+                r#"{{"id":{},"method":"bridge.ping","params":{{}}}}"#,
+                round + 1
+            )));
+            let mut next = Box::pin(mb.next_batch());
+            match next.as_mut().poll(&mut cx) {
+                Poll::Ready(Some(lines)) => {
+                    assert!(!lines.is_empty());
+                    assert!(lines[0].contains(r#""ok":true"#));
+                }
+                other => panic!("round {round}: expected ping response, got {other:?}"),
+            }
+            if round % 2 == 1 {
+                OwlNativeBridge::shutdown();
+            }
+        }
+        OwlNativeBridge::shutdown();
     }
 }

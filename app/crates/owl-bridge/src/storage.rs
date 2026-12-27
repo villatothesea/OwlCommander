@@ -1,15 +1,24 @@
 //! Persistent JSON storage under `%APPDATA%\OwlCommander\` (or portable `Data\`) for settings,
 //! workspace session tabs/docks, remote SFTP bookmarks, search history, and
 //! complete read-only legacy GPUI OwlCommander config discovery & migration.
+#![allow(unsafe_code)]
 
 use crate::fs_provider::classify_extension;
 use crate::protocol::{RemoteBookmarkDto, YaziMgrConfigDto};
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write as _;
+use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use windows::Win32::Storage::FileSystem::{
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+};
+use windows::core::PCWSTR;
 
 /// Settings directory: `%APPDATA%\OwlCommander`, or `<exe_dir>\Data` in
 /// portable mode (ADR 0078, `data_paths`).
@@ -129,21 +138,134 @@ pub fn save_yazi_mgr_config(cfg: &YaziMgrConfigDto) -> Result<String> {
          linemode = \"{}\"\n",
         cfg.show_hidden, cfg.sort_dir_first, cfg.sort_by, cfg.sort_reverse, cfg.linemode
     );
-    fs::write(&toml_path, toml_body)?;
+    atomic_write_bytes(&toml_path, toml_body.as_bytes(), false)?;
     Ok(toml_path.to_string_lossy().into_owned())
 }
 
-pub fn load_json(file_name: &str) -> Option<Value> {
-    let path = config_dir().join(file_name);
-    let raw = fs::read_to_string(path).ok()?;
+fn file_lock_for(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = path.to_string_lossy().to_ascii_lowercase();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|p| p.into_inner());
+    Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+}
+
+fn wide_null(p: &Path) -> Vec<u16> {
+    p.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn move_file_replace_atomic(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let src_w = wide_null(src);
+    let dst_w = wide_null(dst);
+    let mut last_err = None;
+    for attempt in 0..6 {
+        let res = unsafe {
+            MoveFileExW(
+                PCWSTR(src_w.as_ptr()),
+                PCWSTR(dst_w.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        match res {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(std::io::Error::from_raw_os_error(e.code().0));
+                if attempt < 5 {
+                    std::thread::sleep(std::time::Duration::from_millis(8 * (attempt + 1)));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("MoveFileExW failed")))
+}
+
+fn backup_path_for(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".bak");
+    PathBuf::from(os)
+}
+
+/// Crash-safe atomic write with per-path mutex serialization, temp-file `sync_all`,
+/// optional `.bak` backup, and Windows `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` (BE-05).
+pub fn atomic_write_bytes(path: &Path, data: &[u8], keep_backup: bool) -> Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let lock = file_lock_for(path);
+    let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("create parent dir {}", parent.display()))?;
+    }
+
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config");
+    let tmp_path = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+
+    let write_res = (|| -> Result<()> {
+        let mut f = fs::File::create(&tmp_path)
+            .with_context(|| format!("create temp file {}", tmp_path.display()))?;
+        f.write_all(data)
+            .with_context(|| format!("write temp file {}", tmp_path.display()))?;
+        f.sync_all()
+            .with_context(|| format!("sync temp file {}", tmp_path.display()))?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    if keep_backup && path.is_file() {
+        let bak_path = backup_path_for(path);
+        let bak_tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.bak.tmp"));
+        if fs::copy(path, &bak_tmp).is_ok() {
+            if move_file_replace_atomic(&bak_tmp, &bak_path).is_err() {
+                let _ = fs::remove_file(&bak_tmp);
+            }
+        } else {
+            let _ = fs::remove_file(&bak_tmp);
+        }
+    }
+
+    if let Err(e) = move_file_replace_atomic(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e).with_context(|| format!("atomic replace {}", path.display()));
+    }
+    Ok(())
+}
+
+pub fn load_json_at(path: &Path) -> Option<Value> {
+    let lock = file_lock_for(path);
+    let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    if let Ok(raw) = fs::read_to_string(path)
+        && let Ok(val) = serde_json::from_str::<Value>(&raw)
+    {
+        return Some(val);
+    }
+    let bak = backup_path_for(path);
+    let raw = fs::read_to_string(&bak).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-pub fn save_json(file_name: &str, value: &Value) -> Result<String> {
-    let path = config_dir().join(file_name);
+pub fn save_json_at(path: &Path, value: &Value) -> Result<String> {
     let body = serde_json::to_string_pretty(value)?;
-    fs::write(&path, body)?;
+    atomic_write_bytes(path, body.as_bytes(), true)?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+pub fn load_json(file_name: &str) -> Option<Value> {
+    load_json_at(&config_dir().join(file_name))
+}
+
+pub fn save_json(file_name: &str, value: &Value) -> Result<String> {
+    save_json_at(&config_dir().join(file_name), value)
 }
 
 pub fn load_remote_bookmarks() -> Vec<RemoteBookmarkDto> {
@@ -1704,5 +1826,56 @@ mod tests {
         assert_eq!(bundle.searches[0]["q"], "dumping ground");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn atomic_save_json_survives_8_thread_concurrency_and_recovers_from_bak() {
+        let dir = std::env::temp_dir().join(format!(
+            "owl-atomic-storage-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("settings.json");
+
+        // 8 concurrent writers x 25 saves (= 200 writes) + continuous readers.
+        std::thread::scope(|s| {
+            for t in 0..8usize {
+                let p = target.clone();
+                s.spawn(move || {
+                    for iter in 0..25usize {
+                        let val = json!({
+                            "writer": t,
+                            "iter": iter,
+                            "payload": "x".repeat(512),
+                        });
+                        save_json_at(&p, &val).expect("atomic save must succeed");
+                        let loaded = load_json_at(&p).expect("concurrent load must parse");
+                        assert!(loaded.get("writer").is_some());
+                        assert!(loaded.get("payload").is_some());
+                    }
+                });
+            }
+        });
+
+        // No stray `.tmp` files left behind.
+        let tmp_files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(tmp_files.is_empty(), "leaked tmp files: {tmp_files:?}");
+        assert!(backup_path_for(&target).is_file(), "missing .bak backup");
+
+        // Corrupt primary file and verify transparent fallback to `.bak`.
+        fs::write(&target, b"{truncated-corrupt-json").unwrap();
+        let recovered = load_json_at(&target).expect("must recover from .bak");
+        assert!(recovered.get("writer").is_some());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

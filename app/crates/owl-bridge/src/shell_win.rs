@@ -36,7 +36,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 use windows_core::{BOOL, GUID};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
@@ -750,22 +749,15 @@ pub fn eject_drive(raw_path: &str) -> Result<()> {
     let script = format!(
         "$sh = New-Object -ComObject Shell.Application; $item = $sh.Namespace(17).ParseName('{drive}'); if ($null -eq $item) {{ exit 2 }}; $item.InvokeVerb('Eject')"
     );
-    let status = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &script,
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
+    let mut cmd = crate::proc_supervisor::SupervisedCommand::powershell_encoded(&script);
+    cmd.timeout(std::time::Duration::from_secs(15));
+    let out = cmd
+        .run()
         .context("Failed to run Windows drive Eject verb")?;
-    if !status.success() {
+    if out.timed_out {
+        bail!("Windows Shell eject timed out for {drive}");
+    }
+    if !out.success {
         bail!("Windows Shell could not eject {drive}");
     }
     Ok(())

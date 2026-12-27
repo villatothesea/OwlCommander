@@ -15,11 +15,11 @@ use crate::{
 };
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use yazi_gui_platform_windows::WindowsShellExecutor;
 
 /// Destination for unsolicited bridge push events (`watch.changed`,
@@ -61,6 +61,162 @@ fn write_line<W: Write>(out: &Mutex<W>, line: &str) {
     let _ = out.flush();
 }
 
+/// Three-tier RPC scheduling lane (R-100 Defense #2):
+/// prevents heavy background tasks from starving interactive directory listing
+/// or instant cancellation requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RpcLane {
+    /// Microsecond lock-free inline execution (zero thread hop, zero queueing).
+    FastPath,
+    /// Interactive UI lane (4 dedicated worker threads).
+    Interactive,
+    /// Heavy background lane (6 bounded worker threads).
+    Heavy,
+}
+
+pub const INTERACTIVE_LANE_THREADS: usize = 4;
+pub const HEAVY_LANE_THREADS: usize = 6;
+
+type BoxedJob = Box<dyn FnOnce() + Send + 'static>;
+
+struct LaneQueue {
+    jobs: VecDeque<BoxedJob>,
+    closed: bool,
+}
+
+struct WorkerLane {
+    state: Arc<(Mutex<LaneQueue>, Condvar)>,
+    handles: Mutex<Vec<std::thread::JoinHandle<()>>>,
+}
+
+impl WorkerLane {
+    fn start(name_prefix: &str, size: usize) -> Self {
+        let state = Arc::new((
+            Mutex::new(LaneQueue {
+                jobs: VecDeque::new(),
+                closed: false,
+            }),
+            Condvar::new(),
+        ));
+        let mut handles = Vec::with_capacity(size);
+        for i in 0..size {
+            let st = Arc::clone(&state);
+            if let Ok(h) = std::thread::Builder::new()
+                .name(format!("{name_prefix}-{i}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let (lock, cv) = &*st;
+                            let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+                            while q.jobs.is_empty() && !q.closed {
+                                q = cv.wait(q).unwrap_or_else(|p| p.into_inner());
+                            }
+                            if q.closed && q.jobs.is_empty() {
+                                return;
+                            }
+                            q.jobs.pop_front()
+                        };
+                        if let Some(f) = job {
+                            f();
+                        }
+                    }
+                })
+            {
+                handles.push(h);
+            }
+        }
+        Self {
+            state,
+            handles: Mutex::new(handles),
+        }
+    }
+
+    fn submit(&self, job: BoxedJob) -> bool {
+        let (lock, cv) = &*self.state;
+        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        if q.closed {
+            return false;
+        }
+        q.jobs.push_back(job);
+        cv.notify_one();
+        true
+    }
+
+    fn close_and_join(&self, drop_pending: bool) {
+        {
+            let (lock, cv) = &*self.state;
+            let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+            q.closed = true;
+            if drop_pending {
+                q.jobs.clear();
+            }
+            cv.notify_all();
+        }
+        let handles = std::mem::take(&mut *self.handles.lock().unwrap_or_else(|p| p.into_inner()));
+        for h in handles {
+            let _ = h.join();
+        }
+    }
+}
+
+/// Bounded dual-lane worker pool shared by `owl-bridge.exe` stdio and `owl-native`.
+pub struct RpcWorkerPool {
+    interactive: WorkerLane,
+    heavy: WorkerLane,
+}
+
+impl RpcWorkerPool {
+    pub fn start(name_prefix: &str) -> Self {
+        Self {
+            interactive: WorkerLane::start(&format!("{name_prefix}-ui"), INTERACTIVE_LANE_THREADS),
+            heavy: WorkerLane::start(&format!("{name_prefix}-bg"), HEAVY_LANE_THREADS),
+        }
+    }
+
+    pub fn submit(&self, lane: RpcLane, job: impl FnOnce() + Send + 'static) -> bool {
+        match lane {
+            RpcLane::FastPath => {
+                job();
+                true
+            }
+            RpcLane::Interactive => self.interactive.submit(Box::new(job)),
+            RpcLane::Heavy => self.heavy.submit(Box::new(job)),
+        }
+    }
+
+    pub fn shutdown_and_join(&self, drop_pending: bool) {
+        self.interactive.close_and_join(drop_pending);
+        self.heavy.close_and_join(drop_pending);
+    }
+}
+
+static ACTIVE_BRIDGES: AtomicUsize = AtomicUsize::new(0);
+
+/// Cached static metadata returned by Fast-Path `bridge.ping` (zero per-call OS syscalls).
+struct PingStaticInfo {
+    pid: u32,
+    cwd: Option<String>,
+    home: Option<String>,
+    config_dir: String,
+    yazi_toml_path: String,
+    keymap_path: String,
+}
+
+impl PingStaticInfo {
+    fn capture() -> Self {
+        Self {
+            pid: std::process::id(),
+            cwd: std::env::current_dir()
+                .ok()
+                .map(|d| d.to_string_lossy().into_owned()),
+            home: std::env::var("USERPROFILE").ok(),
+            config_dir: storage::config_dir().to_string_lossy().into_owned(),
+            yazi_toml_path: storage::yazi_toml_path().to_string_lossy().into_owned(),
+            keymap_path: storage::keymap_toml_path().to_string_lossy().into_owned(),
+        }
+    }
+}
+
 /// Transport-agnostic backend instance.
 ///
 /// Owns the single STA COM shell broker (`WindowsShellExecutor`), the
@@ -81,6 +237,9 @@ pub struct Bridge {
     elevation: Arc<ElevationBroker>,
     /// Last whole-volume `$MFT` snapshot for instant drill-down.
     mft_cache: MftCache,
+    /// Cached static paths + periodically refreshed theme for zero-syscall `bridge.ping`.
+    ping_static: PingStaticInfo,
+    prefers_dark: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     drive_monitor: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -115,9 +274,12 @@ impl Bridge {
             sysmon: SysMonitor::new(),
             elevation,
             mft_cache: Mutex::new(None),
+            ping_static: PingStaticInfo::capture(),
+            prefers_dark: Arc::new(AtomicBool::new(shell_win::windows_prefers_dark())),
             shutdown: Arc::new(AtomicBool::new(false)),
             drive_monitor: Mutex::new(None),
         });
+        ACTIVE_BRIDGES.fetch_add(1, Ordering::SeqCst);
         let monitor = spawn_drive_monitor(&bridge);
         *bridge
             .drive_monitor
@@ -156,8 +318,22 @@ impl Bridge {
     /// True when `req` is guaranteed to finish in microseconds purely in memory
     /// (never triggering disk walk, content I/O, or cold index loading).
     pub fn is_fast_path_request(&self, req: &RpcRequest) -> bool {
+        self.rpc_lane(req) == RpcLane::FastPath
+    }
+
+    /// Classify an RPC request into Fast-Path, Interactive, or Heavy Background lane.
+    pub fn rpc_lane(&self, req: &RpcRequest) -> RpcLane {
         match req.method.as_str() {
-            "bridge.ping" => true,
+            "bridge.ping" | "task.cancel" | "sys.disk_scan_cancel" | "clipboard.setText" => {
+                RpcLane::FastPath
+            }
+            "search.index_status" => {
+                if self.search_index.is_loaded() {
+                    RpcLane::FastPath
+                } else {
+                    RpcLane::Interactive
+                }
+            }
             "search.run" => {
                 let p = &req.params;
                 let search_content = p
@@ -165,28 +341,72 @@ impl Bridge {
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
                 let use_index = p.get("useIndex").and_then(|v| v.as_bool()).unwrap_or(true);
-                if search_content || !use_index {
-                    return false;
+                if !search_content && use_index {
+                    let mut roots = str_vec(p, "roots");
+                    if roots.is_empty()
+                        && let Some(single) = str_opt(p, "root")
+                    {
+                        roots.push(single);
+                    }
+                    if self.search_index.has_hot_v3_coverage(&roots) {
+                        return RpcLane::FastPath;
+                    }
                 }
-                let mut roots = str_vec(p, "roots");
-                if roots.is_empty()
-                    && let Some(single) = str_opt(p, "root")
-                {
-                    roots.push(single);
-                }
-                self.search_index.has_hot_v3_coverage(&roots)
+                RpcLane::Heavy
             }
-            _ => false,
+            "icon.batch"
+            | "icon.get"
+            | "fs.dirSize"
+            | "sys.disk_scan_start"
+            | "search.reindex"
+            | "dupes.find"
+            | "checksums.compute"
+            | "checksums.verify"
+            | "archive.pack"
+            | "archive.extract"
+            | "sync.compare"
+            | "sync.execute"
+            | "diff.compare"
+            | "split.split"
+            | "split.combine"
+            | "shell.exec"
+            | "remote.test"
+            | "remote.connect"
+            | "remote.disconnect"
+            | "deps.check"
+            | "update.check"
+            | "update.apply"
+            | "dnd.dragOut"
+            | "peer.firewall.check"
+            | "peer.firewall.allow"
+            | "peer.relay.probe"
+            | "peer.paired.pair"
+            | "peer.paired.connect"
+            | "peer.paired.disconnect"
+            | "peer.paired.remove"
+            | "peer.paired.rename" => RpcLane::Heavy,
+            _ => RpcLane::Interactive,
         }
     }
 
-    /// Stop background threads owned by the bridge (idempotent).
+    /// Stop background threads, elevation worker, and OwlPeer listeners (idempotent, BE-05).
     pub fn shutdown(&self) {
-        self.shutdown.store(true, Ordering::Relaxed);
+        let first_shutdown = !self.shutdown.swap(true, Ordering::SeqCst);
+        if let Ok(mut guard) = self.dir_size_cancels.lock() {
+            for (_, flag) in guard.drain() {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
         // Stop all active ReadDirectoryChangesW watchers cleanly.
         self.watcher.stop_all();
         // Cancel and join background index builds / warm-ups (ADR 0061).
         self.search_index.shutdown();
+        // Release elevated volume-handle donor worker.
+        self.elevation.stop();
+        // Only tear down the process-wide OwlPeer node when the last live Bridge exits.
+        if first_shutdown && ACTIVE_BRIDGES.fetch_sub(1, Ordering::SeqCst) == 1 {
+            owlpeer::PeerNode::shutdown_global();
+        }
         let handle = self
             .drive_monitor
             .lock()
@@ -247,13 +467,16 @@ fn search_index_dir() -> std::path::PathBuf {
 fn spawn_drive_monitor(bridge: &Arc<Bridge>) -> Option<std::thread::JoinHandle<()>> {
     // Hold only a weak reference so dropping the last external `Arc<Bridge>`
     // is never blocked by the monitor thread.
+    // BE-03: poll only `GetLogicalDrives()` kernel bitmask (< 2 µs, zero disk/SMB wake-up)
+    // and enumerate volumes ONLY when the drive bitmask actually changes.
     let weak = Arc::downgrade(bridge);
     let stop = Arc::clone(&bridge.shutdown);
+    let prefers_dark = Arc::clone(&bridge.prefers_dark);
     std::thread::Builder::new()
         .name("owl-drive-monitor".into())
         .spawn(move || {
             let mut last_mask = fs_provider::logical_drives_bitmask();
-            let mut last_drives = fs_provider::list_windows_drives();
+            let mut ticks = 0u32;
             while !stop.load(Ordering::Relaxed) {
                 for _ in 0..15 {
                     if stop.load(Ordering::Relaxed) {
@@ -262,14 +485,17 @@ fn spawn_drive_monitor(bridge: &Arc<Bridge>) -> Option<std::thread::JoinHandle<(
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
                 let mask = fs_provider::logical_drives_bitmask();
-                let next_drives = fs_provider::list_windows_drives();
-                if mask != last_mask || next_drives != last_drives {
+                if mask != last_mask {
                     last_mask = mask;
-                    last_drives = next_drives.clone();
+                    let next_drives = fs_provider::list_windows_drives();
                     let Some(bridge) = weak.upgrade() else { return };
                     if let Ok(val) = serde_json::to_value(&next_drives) {
                         bridge.emit_event("drives.changed", json!({ "drives": val }));
                     }
+                }
+                ticks = ticks.wrapping_add(1);
+                if ticks.is_multiple_of(2) {
+                    prefers_dark.store(shell_win::windows_prefers_dark(), Ordering::Relaxed);
                 }
             }
         })
@@ -357,12 +583,16 @@ pub fn parse_request_line(line: &str) -> std::result::Result<Option<RpcRequest>,
 }
 
 /// Run the NDJSON stdin/stdout transport used by `owl-bridge.exe`.
+///
+/// Uses the same three-tier RPC lane pool (Fast-Path inline, 4 Interactive threads,
+/// and 6 Heavy Background threads) as `owl-native`, eliminating unbounded per-request
+/// thread creation and preventing heavy jobs from starving `fs.list` or `task.cancel`.
 pub fn run_stdio() -> Result<()> {
     let stdout = Arc::new(Mutex::new(io::stdout()));
     let bridge = Bridge::start(Arc::new(NdjsonSink::new(Arc::clone(&stdout))))?;
+    let pool = RpcWorkerPool::start("owl-stdio");
 
     let stdin = io::stdin();
-    let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
     for line_res in stdin.lock().lines() {
         let Ok(line) = line_res else { break };
         let req = match parse_request_line(&line) {
@@ -374,32 +604,25 @@ pub fn run_stdio() -> Result<()> {
             }
         };
 
-        workers.retain(|h| !h.is_finished());
-
-        // Run each request on a lightweight worker thread so long scans/shell
-        // commands never stall fast directory listings or cancellation requests.
+        let lane = bridge.rpc_lane(&req);
+        if lane == RpcLane::FastPath {
+            write_line(&stdout, &bridge.respond_line(&req));
+            continue;
+        }
         let bridge_bg = Arc::clone(&bridge);
         let out_bg = Arc::clone(&stdout);
         let req_id = req.id;
-        match std::thread::Builder::new()
-            .name("owl-rpc-req".into())
-            .spawn(move || {
-                write_line(&out_bg, &bridge_bg.respond_line(&req));
-            }) {
-            Ok(h) => workers.push(h),
-            Err(e) => {
-                log::error!("owl-bridge: failed to spawn worker thread: {e}");
-                write_line(
-                    &stdout,
-                    &error_line(req_id, &format!("worker thread spawn failed: {e}")),
-                );
-            }
+        if !pool.submit(lane, move || {
+            write_line(&out_bg, &bridge_bg.respond_line(&req));
+        }) {
+            write_line(
+                &stdout,
+                &error_line(req_id, "bridge worker pool is shutting down"),
+            );
         }
     }
     bridge.shutdown();
-    for h in workers {
-        let _ = h.join();
-    }
+    pool.shutdown_and_join(false);
     Ok(())
 }
 
@@ -482,20 +705,24 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
         "bridge.ping" => Ok(json!({
             "version": env!("CARGO_PKG_VERSION"),
             "appVersion": app_update::APP_DISPLAY_VERSION,
-            "pid": std::process::id(),
+            "pid": state.ping_static.pid,
             "arch": std::env::consts::ARCH,
             "os": std::env::consts::OS,
             "staBroker": "active",
-            "systemColorMode": if shell_win::windows_prefers_dark() { "dark" } else { "light" },
-            "cwd": std::env::current_dir().ok().map(|d| d.to_string_lossy().into_owned()),
-            "home": std::env::var("USERPROFILE").ok(),
-            "configDir": storage::config_dir().to_string_lossy(),
-            "yaziTomlPath": storage::yazi_toml_path().to_string_lossy(),
-            "keymapPath": storage::keymap_toml_path().to_string_lossy(),
+            "systemColorMode": if state.prefers_dark.load(Ordering::Relaxed) { "dark" } else { "light" },
+            "cwd": state.ping_static.cwd,
+            "home": state.ping_static.home,
+            "configDir": state.ping_static.config_dir,
+            "yaziTomlPath": state.ping_static.yazi_toml_path,
+            "keymapPath": state.ping_static.keymap_path,
         })),
-        "system.theme" => Ok(json!({
-            "mode": if shell_win::windows_prefers_dark() { "dark" } else { "light" },
-        })),
+        "system.theme" => {
+            let dark = shell_win::windows_prefers_dark();
+            state.prefers_dark.store(dark, Ordering::Relaxed);
+            Ok(json!({
+                "mode": if dark { "dark" } else { "light" },
+            }))
+        }
 
         // --- Navigation & Providers ---
         "fs.drives" => Ok(serde_json::to_value(fs_provider::list_windows_drives())?),
@@ -1230,7 +1457,13 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
                 "elapsedMs": (elapsed_ms * 100.0).round() / 100.0,
             }))
         }
-        "search.index_status" => Ok(state.search_index.status()),
+        "search.index_status" => {
+            if state.search_index.is_loaded() {
+                Ok(state.search_index.status_snapshot())
+            } else {
+                Ok(state.search_index.status())
+            }
+        }
         "search.warm" => {
             let roots = str_vec(p, "roots");
             let started = state.search_index.warm(&roots);
@@ -1399,15 +1632,32 @@ fn handle_request(state: &Arc<Bridge>, req: &RpcRequest) -> Result<Value> {
             let cwd = str_param(p, "cwd")?;
             let selected = str_vec(p, "selectedPaths");
             let run_id = str_opt(p, "runId").unwrap_or_else(|| format!("sh-{}", req.id));
+            let timeout_ms = p
+                .get("timeoutMs")
+                .and_then(|v| v.as_u64())
+                .map(|ms| std::time::Duration::from_millis(ms.clamp(1_000, 600_000)))
+                .unwrap_or(std::time::Duration::from_secs(120));
+            let cancel = state.dispatcher.register_cancel(&run_id);
             let state_ev = Arc::clone(state);
-            let (exit_code, lines) = tools::run_shell_command(
+            let res = tools::run_shell_command_supervised(
                 &command,
                 &cwd,
                 &selected,
-                run_id,
+                run_id.clone(),
+                timeout_ms,
+                cancel,
                 Arc::new(move |ev, data| state_ev.emit_event(ev, data)),
-            )?;
-            Ok(json!({ "exitCode": exit_code, "lines": lines }))
+            );
+            state.dispatcher.unregister_cancel(&run_id);
+            let out = res?;
+            Ok(json!({
+                "exitCode": out.exit_code,
+                "lines": out.lines,
+                "truncated": out.truncated,
+                "timedOut": out.timed_out,
+                "cancelled": out.cancelled,
+                "runId": run_id,
+            }))
         }
 
         // --- Persistence & Config & Environment Probes ---
@@ -3095,5 +3345,144 @@ mod tests {
             .expect("stop");
         assert_eq!(stopped["running"], false);
         bridge.shutdown();
+    }
+
+    #[test]
+    fn rpc_lane_classification_and_dual_lane_isolation() {
+        struct NoopSink;
+        impl EventSink for NoopSink {
+            fn emit(&self, _event: &str, _data: Value) {}
+        }
+        let bridge = Bridge::start(Arc::new(NoopSink)).expect("bridge");
+
+        assert_eq!(
+            bridge.rpc_lane(&rpc(1, "bridge.ping", Value::Null)),
+            RpcLane::FastPath
+        );
+        assert_eq!(
+            bridge.rpc_lane(&rpc(2, "task.cancel", json!({"taskId": "t1"}))),
+            RpcLane::FastPath
+        );
+        assert_eq!(
+            bridge.rpc_lane(&rpc(3, "sys.disk_scan_cancel", json!({"scanId": "s1"}))),
+            RpcLane::FastPath
+        );
+        assert_eq!(
+            bridge.rpc_lane(&rpc(4, "clipboard.setText", json!({"text": "hi"}))),
+            RpcLane::FastPath
+        );
+        assert_eq!(
+            bridge.rpc_lane(&rpc(5, "fs.list", json!({"path": "C:\\"}))),
+            RpcLane::Interactive
+        );
+        assert_eq!(
+            bridge.rpc_lane(&rpc(6, "icon.batch", json!({"items": []}))),
+            RpcLane::Heavy
+        );
+        assert_eq!(
+            bridge.rpc_lane(&rpc(7, "fs.dirSize", json!({"path": "C:\\"}))),
+            RpcLane::Heavy
+        );
+        assert_eq!(
+            bridge.rpc_lane(&rpc(
+                8,
+                "shell.exec",
+                json!({"command": "echo hi", "cwd": "."})
+            )),
+            RpcLane::Heavy
+        );
+
+        // Saturate all 6 Heavy lane threads and verify Interactive lane still completes immediately.
+        let pool = RpcWorkerPool::start("test-lane");
+        let release = Arc::new(AtomicBool::new(false));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        for _ in 0..HEAVY_LANE_THREADS {
+            let rel = Arc::clone(&release);
+            let tx = entered_tx.clone();
+            assert!(pool.submit(RpcLane::Heavy, move || {
+                let _ = tx.send(());
+                while !rel.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }));
+        }
+        for _ in 0..HEAVY_LANE_THREADS {
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("heavy worker entered");
+        }
+
+        let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+        let t0 = std::time::Instant::now();
+        assert!(pool.submit(RpcLane::Interactive, move || {
+            let _ = ui_tx.send(());
+        }));
+        ui_rx
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .expect("interactive lane must not starve under saturated heavy lane");
+        assert!(t0.elapsed().as_millis() < 250);
+
+        release.store(true, Ordering::Relaxed);
+        pool.shutdown_and_join(false);
+        bridge.shutdown();
+    }
+
+    #[test]
+    fn bridge_ping_under_8_heavy_threads_is_sub_millisecond() {
+        struct NoopSink;
+        impl EventSink for NoopSink {
+            fn emit(&self, _event: &str, _data: Value) {}
+        }
+        let bridge = Bridge::start(Arc::new(NoopSink)).expect("bridge");
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut load_threads = Vec::with_capacity(8);
+        for _ in 0..8 {
+            let s = Arc::clone(&stop);
+            load_threads.push(std::thread::spawn(move || {
+                let mut acc = 0u64;
+                while !s.load(Ordering::Relaxed) {
+                    for k in 0..10_000u64 {
+                        acc = acc.wrapping_mul(6364136223846793005).wrapping_add(k);
+                    }
+                    std::hint::black_box(acc);
+                    std::thread::yield_now();
+                }
+            }));
+        }
+
+        // Warm once, then measure 100 fast-path `bridge.ping` responses under 8-thread contention.
+        let _ = bridge.respond_line(&rpc(1, "bridge.ping", Value::Null));
+        let mut samples_us = Vec::with_capacity(100);
+        for i in 0..100u64 {
+            let t0 = std::time::Instant::now();
+            let line = bridge.respond_line(&rpc(i + 10, "bridge.ping", Value::Null));
+            samples_us.push(t0.elapsed().as_secs_f64() * 1_000_000.0);
+            assert!(line.contains(r#""ok":true"#));
+            assert!(line.contains(r#""systemColorMode""#));
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        for h in load_threads {
+            let _ = h.join();
+        }
+        bridge.shutdown();
+
+        samples_us.sort_by(|a, b| a.total_cmp(b));
+        let p50 = samples_us[samples_us.len() / 2];
+        let p99 = samples_us[(samples_us.len() * 99) / 100];
+        println!("[bridge.ping under 8 heavy threads] P50={p50:.1} µs, P99={p99:.1} µs");
+        assert!(
+            p50 < 500.0,
+            "bridge.ping P50 {p50:.1} µs exceeded budget under load"
+        );
+        let p99_budget = if cfg!(debug_assertions) {
+            5_000.0
+        } else {
+            1_000.0
+        };
+        assert!(
+            p99 < p99_budget,
+            "bridge.ping P99 {p99:.1} µs exceeded {p99_budget:.0} µs budget under load"
+        );
     }
 }

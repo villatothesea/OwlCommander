@@ -884,6 +884,21 @@ impl PeerNode {
         *lock(&GLOBAL) = Some(node);
     }
 
+    /// Stops the hosted listener and drops all active peer sessions if the
+    /// global node was initialized, without lazily creating one (BE-05).
+    pub fn shutdown_global() {
+        let node = lock(&GLOBAL).as_ref().map(Arc::clone);
+        if let Some(node) = node {
+            let _ = node.host_stop();
+            let drained: Vec<_> = {
+                let mut sessions = lock(&node.sessions);
+                sessions.drain().collect()
+            };
+            let _enter = node.rt.enter();
+            drop(drained);
+        }
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }
