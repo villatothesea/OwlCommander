@@ -13,6 +13,13 @@ import { effect, Image, List, Overlay, Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Command, ContextMenu, Dialog, Input, Menu, MenuItem, Switch } from "nsh/base";
 import { backend, type SearchHitDto, type SearchProgressDto } from "../backend";
+import {
+  pickFolderDialog,
+  pickOpenFileDialog,
+  pickSaveFileDialog,
+  readPickedTextFile,
+  writePickedTextFile,
+} from "../filePickers";
 import { EntryIcon, ShellIcon, SvgIcon, type IconName } from "../icons";
 import { LANGS, lang, langNativeName, t, tf } from "../lang";
 import { buildRemoteUrl, detectProvider, joinPath, leafName } from "../fsTypes";
@@ -894,7 +901,7 @@ const KEYBINDING_ROWS = KEYBINDING_CATALOG;
 
 /** Settings → About: the shipped v0.2.x stack (roadmap v0.2.02 item 8). */
 export const OSS_ATTRIBUTIONS = [
-  { name: "Native Shell (nsh)", license: "Apache-2.0", role: "TSX UI runtime, native window host and test driver (nsh-core 0.8)" },
+  { name: "Native Shell (nsh)", license: "Apache-2.0", role: "TSX UI runtime, native window host and test driver (nsh 0.11.1)" },
   { name: "Yazi", license: "MIT", role: "Frozen engine source: VFS, providers and keymap conventions" },
   { name: "HelixMono", license: "OFL-1.1", role: "Monospace tabular typography for sizes, dates & code" },
   { name: "Solar Icons", license: "CC BY 4.0", role: "Toolbar, navigation, dialog and Quick Access glyphs (480 Design)" },
@@ -1849,6 +1856,28 @@ export function SettingsDialogOverlay() {
                           />
                           <ActionBtn
                             small
+                            testID="theme-export-file"
+                            label={t("Export to File...")}
+                            tooltip={t("Save current theme JSON to a file")}
+                            onPress={() => {
+                              const json = exportThemeJson();
+                              pickSaveFileDialog({
+                                title: t("Export Theme JSON"),
+                                defaultName: `owl-theme-${currentVariantKey().replace(/[^a-zA-Z0-9_-]/g, "-")}.json`,
+                                filters: [{ name: "JSON", extensions: ["json"] }],
+                              })
+                                .then(async (dest) => {
+                                  if (!dest) return;
+                                  await writePickedTextFile(dest, json);
+                                  pushToast(t("Theme exported"), dest, "ok");
+                                })
+                                .catch((err) =>
+                                  pushToast(t("Export failed"), String(err?.message ?? err), "danger"),
+                                );
+                            }}
+                          />
+                          <ActionBtn
+                            small
                             label={t("Import JSON")}
                             tooltip={t("Open JSON theme import box")}
                             onPress={() => {
@@ -1856,6 +1885,32 @@ export function SettingsDialogOverlay() {
                                 themeJsonDraft.set(exportThemeJson());
                               }
                               themeJsonOpen.set(true);
+                            }}
+                          />
+                          <ActionBtn
+                            small
+                            testID="theme-import-file"
+                            label={t("Import from File...")}
+                            tooltip={t("Load and apply a theme JSON file")}
+                            onPress={() => {
+                              pickOpenFileDialog({
+                                title: t("Import Theme JSON"),
+                                filters: [{ name: "JSON", extensions: ["json"] }],
+                              })
+                                .then(async (srcPath) => {
+                                  if (!srcPath) return;
+                                  const raw = await readPickedTextFile(srcPath);
+                                  themeJsonDraft.set(raw);
+                                  if (importThemeJson(raw)) {
+                                    pushToast(t("Theme imported"), currentVariantKey(), "ok");
+                                    themeJsonOpen.set(false);
+                                  } else {
+                                    pushToast(t("Invalid theme JSON"), t("Check hex colors and JSON syntax"), "danger");
+                                  }
+                                })
+                                .catch((err) =>
+                                  pushToast(t("Import failed"), String(err?.message ?? err), "danger"),
+                                );
                             }}
                           />
                           <ActionBtn
@@ -3320,7 +3375,14 @@ export function SettingsDialogOverlay() {
                   </Text>
                 </View>
 
-                <Each of={filteredShortcuts()} key={(s) => s.id}>
+                <List
+                  testID="settings-keybindings-list"
+                  each={filteredShortcuts()}
+                  keyExtractor={(s) => s.id}
+                  estimatedItemSize={34}
+                  viewport="parent"
+                  contentStyle={{ padding: 0, gap: 0 }}
+                >
                   {(item) => {
                     const baseChord = () =>
                       keymapProfile() === "yazi"
@@ -3476,7 +3538,7 @@ export function SettingsDialogOverlay() {
                       </View>
                     );
                   }}
-                </Each>
+                </List>
               </View>
             </If>
 
@@ -3676,16 +3738,39 @@ export function SettingsDialogOverlay() {
                 <SectionHeader
                   label={t("LEGACY GPUI CONFIG IMPORT")}
                   right={
-                    <ActionBtn
-                      small
-                      primary
-                      label={legacyImportBusy() ? t("Importing...") : t("Import Legacy Config")}
-                      tooltip={t("Import legacy OwlCommander app-settings.json, session.json, and yazi.toml")}
-                      disabled={() => legacyImportBusy()}
-                      onPress={() => {
-                        runLegacyConfigImport(true).catch(() => {});
-                      }}
-                    />
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <ActionBtn
+                        small
+                        testID="legacy-import-choose-folder"
+                        label={t("Choose Data Folder...")}
+                        tooltip={t("Select a custom legacy OwlCommander Data folder to import")}
+                        disabled={() => legacyImportBusy()}
+                        onPress={() => {
+                          pickFolderDialog({
+                            title: t("Select Legacy Data Folder"),
+                            directory: legacySourceDir() || undefined,
+                          })
+                            .then((picked) => {
+                              if (picked) {
+                                runLegacyConfigImport(true, picked).catch(() => {});
+                              }
+                            })
+                            .catch((err) =>
+                              pushToast(t("Folder dialog failed"), String(err?.message ?? err), "danger"),
+                            );
+                        }}
+                      />
+                      <ActionBtn
+                        small
+                        primary
+                        label={legacyImportBusy() ? t("Importing...") : t("Import Legacy Config")}
+                        tooltip={t("Import legacy OwlCommander app-settings.json, session.json, and yazi.toml")}
+                        disabled={() => legacyImportBusy()}
+                        onPress={() => {
+                          runLegacyConfigImport(true).catch(() => {});
+                        }}
+                      />
+                    </View>
                   }
                 />
                 <View
@@ -5568,33 +5653,71 @@ export function MultiSearchOverlay() {
             </If>
 
             <If when={scopeKind() === "custom"}>
-              <View
-                style={{
-                  width: 220,
-                  height: 24,
-                  borderRadius: uiRadius(5),
-                  paddingLeft: 6,
-                  paddingRight: 6,
-                  backgroundColor: tokens().bg,
-                  borderWidth: 1,
-                  borderColor: tokens().borderStrong,
-                  justifyContent: "center",
-                }}
-              >
-                <Input
-                  value={customRoot()}
-                  placeholder={t("D:\\Projects")}
-                  onChange={(e) => customRoot.set(e.value)}
-                  onSubmit={() => rerunIfActive()}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <View
                   style={{
-                    height: 20,
-                    color: tokens().text,
-                    placeholderColor: tokens().faint,
-                    fontFamily: activeMonoFont(),
-                    fontSize: 11,
-                    backgroundColor: "transparent",
+                    width: 220,
+                    height: 24,
+                    borderRadius: uiRadius(5),
+                    paddingLeft: 6,
+                    paddingRight: 6,
+                    backgroundColor: tokens().bg,
+                    borderWidth: 1,
+                    borderColor: tokens().borderStrong,
+                    justifyContent: "center",
                   }}
-                />
+                >
+                  <Input
+                    testID="multi-search-custom-root-input"
+                    value={customRoot()}
+                    placeholder={t("D:\\Projects")}
+                    onChange={(e) => customRoot.set(e.value)}
+                    onSubmit={() => rerunIfActive()}
+                    style={{
+                      height: 20,
+                      color: tokens().text,
+                      placeholderColor: tokens().faint,
+                      fontFamily: activeMonoFont(),
+                      fontSize: 11,
+                      backgroundColor: "transparent",
+                    }}
+                  />
+                </View>
+                <View
+                  testID="multi-search-custom-root-browse"
+                  role="button"
+                  accessibilityLabel={t("Choose Custom Root Folder")}
+                  tooltip={tip(t("Browse for custom search root folder"))}
+                  onPress={() => {
+                    pickFolderDialog({
+                      title: t("Select Search Root Folder"),
+                      directory: customRoot().trim() || undefined,
+                    })
+                      .then((picked) => {
+                        if (picked) {
+                          customRoot.set(picked);
+                          rerunIfActive();
+                        }
+                      })
+                      .catch((err) =>
+                        pushToast(t("Folder dialog failed"), String(err?.message ?? err), "danger"),
+                      );
+                  }}
+                  hoverStyle={{ backgroundColor: tokens().hover }}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: uiRadius(5),
+                    backgroundColor: tokens().raised,
+                    borderWidth: 1,
+                    borderColor: tokens().borderStrong,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  <SvgIcon name="folder" size={13} color={tokens().iconFg} />
+                </View>
               </View>
             </If>
 

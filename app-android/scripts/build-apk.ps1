@@ -82,10 +82,25 @@ $Zipalign = Join-Path $BuildToolsDir "zipalign.exe"
 $Apksigner = Join-Path $BuildToolsDir "apksigner.bat"
 $D8 = Join-Path $BuildToolsDir "d8.bat"
 
-# Locate android.jar for compiling native Java helpers (Camera2 QrScannerOverlay)
+# Preflight: nsh 0.11.1 requires Android SDK platform android-36 (platforms\android-36\android.jar)
 $PlatformsRoot = Join-Path $Sdk "platforms"
-$AndroidJar = ""
-if (Test-Path $PlatformsRoot) {
+$Android36Jar = Join-Path $PlatformsRoot "android-36\android.jar"
+if (-not (Test-Path -LiteralPath $Android36Jar)) {
+    $SdkManager = Join-Path $Sdk "cmdline-tools\latest\bin\sdkmanager.bat"
+    if (Test-Path -LiteralPath $SdkManager) {
+        Write-Host "platforms;android-36 not found. Installing via sdkmanager.bat..."
+        "y" | & $SdkManager "--sdk_root=$Sdk" "platforms;android-36"
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Android36Jar)) {
+            throw "Failed to install platforms;android-36. Run: `"$SdkManager`" `"platforms;android-36`""
+        }
+    } else {
+        throw "Missing required Android SDK platform android-36 ($Android36Jar) for nsh 0.11.1. Install via: sdkmanager.bat `"platforms;android-36`""
+    }
+}
+
+# Locate android.jar for compiling native Java helpers (Camera2 QrScannerOverlay), preferring android-36
+$AndroidJar = $Android36Jar
+if (-not (Test-Path -LiteralPath $AndroidJar) -and (Test-Path $PlatformsRoot)) {
     $LatestPlatform = Get-ChildItem $PlatformsRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
     if ($LatestPlatform) {
         $CandJar = Join-Path $LatestPlatform.FullName "android.jar"

@@ -1,4 +1,4 @@
-import { batch, computed, pixelRatio, reduceMotion, signal } from "nsh";
+import { batch, computed, effect, pixelRatio, reduceMotion, signal } from "nsh";
 import { Application } from "nsh/desktop";
 import {
   backend,
@@ -685,9 +685,232 @@ export const UPDATE_RECHECK_MS = 10 * 60 * 1000;
 export const dependenciesLoading = signal<boolean>(false);
 export type PreviewTab = "preview" | "details";
 export const previewTab = signal<PreviewTab>("preview");
-export const shellIconsCache = signal<Record<string, string>>({});
-export const shellIconAccentsCache = signal<Record<string, string>>({});
+export const SHELL_ICON_CACHE_MAX = 4096;
+
+const shellIconValues = new Map<string, string>();
+const shellIconSignals = new Map<string, ReturnType<typeof signal<string | undefined>>>();
+const shellIconAccentValues = new Map<string, string>();
+const shellIconAccentSignals = new Map<string, ReturnType<typeof signal<string | undefined>>>();
+const dirBucketCounts = new Map<string, Map<string, number>>();
+const dirBucketBest = new Map<string, string | undefined>();
+const dirBucketSignals = new Map<string, ReturnType<typeof signal<string | undefined>>>();
 const shellIconsPending = new Set<string>();
+
+function getOrCreateIconSignal(key: string) {
+  let sig = shellIconSignals.get(key);
+  if (!sig) {
+    sig = signal<string | undefined>(shellIconValues.get(key));
+    shellIconSignals.set(key, sig);
+  }
+  return sig;
+}
+
+function getOrCreateAccentSignal(key: string) {
+  let sig = shellIconAccentSignals.get(key);
+  if (!sig) {
+    sig = signal<string | undefined>(shellIconAccentValues.get(key));
+    shellIconAccentSignals.set(key, sig);
+  }
+  return sig;
+}
+
+function getOrCreateDirBucketSignal(bucket: string) {
+  let sig = dirBucketSignals.get(bucket);
+  if (!sig) {
+    sig = signal<string | undefined>(dirBucketBest.get(bucket));
+    dirBucketSignals.set(bucket, sig);
+  }
+  return sig;
+}
+
+function dirKeyBucket(key: string): string | null {
+  if (!key.startsWith("dir:")) return null;
+  const second = key.indexOf(":", 4);
+  return second > 4 ? key.slice(4, second) : null;
+}
+
+function recomputeDirBucketBest(bucket: string): void {
+  const byUri = dirBucketCounts.get(bucket);
+  let best: string | undefined;
+  let bestN = 0;
+  if (byUri) {
+    for (const [uri, n] of byUri) {
+      if (n > bestN) {
+        best = uri;
+        bestN = n;
+      }
+    }
+  }
+  if (dirBucketBest.get(bucket) !== best) {
+    dirBucketBest.set(bucket, best);
+    const sig = dirBucketSignals.get(bucket);
+    if (sig) sig.set(best);
+  }
+}
+
+function adjustDirBucketCount(key: string, uri: string | undefined, delta: 1 | -1): void {
+  if (!uri) return;
+  const bucket = dirKeyBucket(key);
+  if (!bucket) return;
+  let byUri = dirBucketCounts.get(bucket);
+  if (!byUri) {
+    if (delta < 0) return;
+    byUri = new Map<string, number>();
+    dirBucketCounts.set(bucket, byUri);
+  }
+  const next = (byUri.get(uri) ?? 0) + delta;
+  if (next <= 0) byUri.delete(uri);
+  else byUri.set(uri, next);
+  recomputeDirBucketBest(bucket);
+}
+
+function setSingleIconEntry(key: string, uri: string): void {
+  const prev = shellIconValues.get(key);
+  if (prev === uri) {
+    // Refresh LRU recency without firing any signal.
+    shellIconValues.delete(key);
+    shellIconValues.set(key, uri);
+    return;
+  }
+  if (prev !== undefined) {
+    adjustDirBucketCount(key, prev, -1);
+    shellIconValues.delete(key);
+  }
+  shellIconValues.set(key, uri);
+  adjustDirBucketCount(key, uri, 1);
+  const sig = shellIconSignals.get(key);
+  if (sig) sig.set(uri);
+
+  while (shellIconValues.size > SHELL_ICON_CACHE_MAX) {
+    const oldestKey = shellIconValues.keys().next().value as string | undefined;
+    if (oldestKey === undefined) break;
+    const evictedUri = shellIconValues.get(oldestKey);
+    shellIconValues.delete(oldestKey);
+    adjustDirBucketCount(oldestKey, evictedUri, -1);
+    shellIconsAttempted.delete(oldestKey);
+    const evictedSig = shellIconSignals.get(oldestKey);
+    if (evictedSig) evictedSig.set(undefined);
+  }
+}
+
+function setSingleAccentEntry(key: string, accent: string): void {
+  const prev = shellIconAccentValues.get(key);
+  if (prev === accent) {
+    shellIconAccentValues.delete(key);
+    shellIconAccentValues.set(key, accent);
+    return;
+  }
+  if (prev !== undefined) shellIconAccentValues.delete(key);
+  shellIconAccentValues.set(key, accent);
+  const sig = shellIconAccentSignals.get(key);
+  if (sig) sig.set(accent);
+
+  while (shellIconAccentValues.size > SHELL_ICON_CACHE_MAX) {
+    const oldestKey = shellIconAccentValues.keys().next().value as string | undefined;
+    if (oldestKey === undefined) break;
+    shellIconAccentValues.delete(oldestKey);
+    const evictedSig = shellIconAccentSignals.get(oldestKey);
+    if (evictedSig) evictedSig.set(undefined);
+  }
+}
+
+/** O(1) non-reactive cache check for request deduplication. */
+export function hasShellIconCached(key: string): boolean {
+  return shellIconValues.has(key);
+}
+
+export function getShellIconCacheSize(): number {
+  return shellIconValues.size;
+}
+
+/** Fine-grained batch write: wakes ONLY the `<ShellIcon>` signals whose keys arrived. */
+export function setShellIconBatch(
+  icons?: Record<string, string>,
+  accents?: Record<string, string>,
+): void {
+  const hasIcons = Boolean(icons && Object.keys(icons).length > 0);
+  const hasAccents = Boolean(accents && Object.keys(accents).length > 0);
+  if (!hasIcons && !hasAccents) return;
+  batch(() => {
+    if (icons) {
+      for (const [key, uri] of Object.entries(icons)) {
+        if (uri) setSingleIconEntry(key, uri);
+      }
+    }
+    if (accents) {
+      for (const [key, accent] of Object.entries(accents)) {
+        if (accent) setSingleAccentEntry(key, accent);
+      }
+    }
+  });
+}
+
+function replaceIconCacheSnapshot(next: Record<string, string>): void {
+  batch(() => {
+    const nextKeys = new Set(Object.keys(next));
+    for (const [k, prevUri] of Array.from(shellIconValues.entries())) {
+      if (!nextKeys.has(k)) {
+        shellIconValues.delete(k);
+        adjustDirBucketCount(k, prevUri, -1);
+        const sig = shellIconSignals.get(k);
+        if (sig) sig.set(undefined);
+      }
+    }
+    for (const [k, uri] of Object.entries(next)) {
+      if (uri) setSingleIconEntry(k, uri);
+    }
+  });
+}
+
+function replaceAccentCacheSnapshot(next: Record<string, string>): void {
+  batch(() => {
+    const nextKeys = new Set(Object.keys(next));
+    for (const k of Array.from(shellIconAccentValues.keys())) {
+      if (!nextKeys.has(k)) {
+        shellIconAccentValues.delete(k);
+        const sig = shellIconAccentSignals.get(k);
+        if (sig) sig.set(undefined);
+      }
+    }
+    for (const [k, accent] of Object.entries(next)) {
+      if (accent) setSingleAccentEntry(k, accent);
+    }
+  });
+}
+
+function snapshotMap(map: Map<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of map) out[k] = v;
+  return out;
+}
+
+/**
+ * Compatibility façade over the fine-grained per-key LRU icon signal map (FE-05).
+ * Reads return a plain snapshot; writes diff and notify ONLY affected per-key signals.
+ */
+export const shellIconsCache = Object.assign(
+  (): Record<string, string> => snapshotMap(shellIconValues),
+  {
+    set(next: Record<string, string>): void {
+      replaceIconCacheSnapshot(next);
+    },
+    update(fn: (prev: Record<string, string>) => Record<string, string>): void {
+      replaceIconCacheSnapshot(fn(snapshotMap(shellIconValues)));
+    },
+  },
+);
+
+export const shellIconAccentsCache = Object.assign(
+  (): Record<string, string> => snapshotMap(shellIconAccentValues),
+  {
+    set(next: Record<string, string>): void {
+      replaceAccentCacheSnapshot(next);
+    },
+    update(fn: (prev: Record<string, string>) => Record<string, string>): void {
+      replaceAccentCacheSnapshot(fn(snapshotMap(shellIconAccentValues)));
+    },
+  },
+);
 
 export function getShellIconAccent(
   path: string,
@@ -695,14 +918,14 @@ export function getShellIconAccent(
   size = 16,
 ): string | undefined {
   if (!path || isDir) return undefined;
-  const cache = shellIconAccentsCache();
   const bucket = shellIconBucket(size);
   const primary = shellIconKey(path, isDir, bucket);
-  if (cache[primary]) return cache[primary];
+  const hit = getOrCreateAccentSignal(primary)();
+  if (hit) return hit;
   for (const fallback of [16, 20, 24, 32, 48, 64, 128] as const) {
     if (fallback === bucket) continue;
-    const hit = cache[shellIconKey(path, isDir, fallback)];
-    if (hit) return hit;
+    const val = shellIconAccentValues.get(shellIconKey(path, isDir, fallback));
+    if (val) return val;
   }
   return undefined;
 }
@@ -795,12 +1018,7 @@ function pumpShellIconBatches(): void {
     backend
       .getIconsBatch(batchReq)
       .then((res) => {
-        if (res?.icons && Object.keys(res.icons).length > 0) {
-          shellIconsCache.update((prev) => ({ ...prev, ...res.icons }));
-        }
-        if (res?.accents && Object.keys(res.accents).length > 0) {
-          shellIconAccentsCache.update((prev) => ({ ...prev, ...res.accents }));
-        }
+        setShellIconBatch(res?.icons, res?.accents);
         // Only a clean answer marks keys as attempted; a rejected RPC leaves
         // them retryable (the next render requests them again).
         for (const req of batchReq) {
@@ -834,48 +1052,30 @@ function flushShellIconsQueue(): void {
 }
 
 /**
- * The most common plain-folder shell icon already cached for a size bucket. Folder icons are
- * keyed per path (`dir:<bucket>:<path>`), so every newly entered folder starts uncached; while
- * its exact icon is in flight the row shows this standard Explorer folder icon instead of the
- * SVG glyph, so entering a folder no longer flashes glyph -> icon.
+ * Incremental per-bucket generic folder shell icon cache (FE-05).
  */
-export const genericDirIconByBucket = computed(() => {
-  const counts: Record<string, Map<string, number>> = {};
-  for (const [key, uri] of Object.entries(shellIconsCache())) {
-    const m = key.match(/^dir:(\d+):/);
-    if (!m || !uri) continue;
-    const bucket = m[1];
-    const byUri = counts[bucket] ?? (counts[bucket] = new Map());
-    byUri.set(uri, (byUri.get(uri) ?? 0) + 1);
-  }
+export function genericDirIconByBucket(): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [bucket, byUri] of Object.entries(counts)) {
-    let best = "";
-    let bestN = 0;
-    for (const [uri, n] of byUri) {
-      if (n > bestN) {
-        best = uri;
-        bestN = n;
-      }
-    }
-    if (best) out[bucket] = best;
+  for (const [bucket, uri] of dirBucketBest) {
+    if (uri) out[bucket] = uri;
   }
   return out;
-});
+}
 
 /**
- * Synchronous icon lookup for a row: the exact cached icon, else (folders) the cached generic
- * folder icon for the same bucket, else `undefined` (caller draws its extension glyph).
+ * Synchronous fine-grained icon lookup for a row: subscribes ONLY to this exact key's signal
+ * (and, while an uncached local directory is in flight, its size bucket's generic dir signal).
  */
 export function resolveShellIconUri(
   path: string,
   isDir: boolean,
   bucket: ShellIconBucket,
 ): string | undefined {
-  const exact = shellIconsCache()[shellIconKey(path, isDir, bucket)];
+  if (!path) return undefined;
+  const exact = getOrCreateIconSignal(shellIconKey(path, isDir, bucket))();
   if (exact) return exact;
   if (isDir && !path.includes("://")) {
-    return genericDirIconByBucket()[String(bucket)];
+    return getOrCreateDirBucketSignal(String(bucket))();
   }
   return undefined;
 }
@@ -889,14 +1089,13 @@ export function requestShellIcons(
   items: { path: string; isDir: boolean; size?: number }[],
 ): void {
   if (!backendLive() || items.length === 0) return;
-  const cached = shellIconsCache();
   let added = 0;
   for (const it of items) {
     if (!it.path) continue;
     const bucket = shellIconBucket(it.size ?? 18);
     const key = shellIconKey(it.path, it.isDir, bucket);
     if (
-      cached[key] ||
+      shellIconValues.has(key) ||
       shellIconsPending.has(key) ||
       shellIconsAttempted.has(key) ||
       shellIconsQueued.has(key)
@@ -2519,10 +2718,41 @@ export function leafIdsOf(node: PaneLayoutNode): string[] {
 export const allPaneIds = computed(() => leafIdsOf(paneLayout()));
 export const paneCount = computed(() => allPaneIds().length);
 
+// Per-pane fine-grained signal isolation: updating pane-1 (e.g. moving selection
+// with ArrowDown) never wakes pane-2/3/4 subscribers in multi-pane mode.
+type PaneSignal = { (): PaneState; set(v: PaneState): void };
+const paneSignalMap = new Map<string, PaneSignal>();
+let latestPanesSnapshot: Record<string, PaneState> = {};
+
+effect(() => {
+  const m = panesMap();
+  latestPanesSnapshot = m;
+  for (const [id, sig] of paneSignalMap) {
+    const v = m[id];
+    if (v && sig() !== v) {
+      sig.set(v);
+    }
+  }
+});
+
 export function getPaneState(paneId: string): PaneState {
+  const existing = paneSignalMap.get(paneId);
+  if (existing) return existing();
+  const hit = latestPanesSnapshot[paneId];
+  if (hit) {
+    const created = signal(hit) as PaneSignal;
+    paneSignalMap.set(paneId, created);
+    return created();
+  }
   const map = panesMap();
+  latestPanesSnapshot = map;
+  const fromMap = map[paneId];
+  if (fromMap) {
+    const created = signal(fromMap) as PaneSignal;
+    paneSignalMap.set(paneId, created);
+    return created();
+  }
   return (
-    map[paneId] ??
     map[activePaneId()] ??
     Object.values(map)[0] ??
     makePaneState(paneId, "D:\\Projects\\OwlCommander")
@@ -2530,10 +2760,18 @@ export function getPaneState(paneId: string): PaneState {
 }
 
 export function updatePane(paneId: string, fn: (p: PaneState) => PaneState) {
-  panesMap.update((m) => {
-    const existing = m[paneId];
-    if (!existing) return m;
-    return { ...m, [paneId]: fn(existing) };
+  batch(() => {
+    panesMap.update((m) => {
+      const existing = m[paneId];
+      if (!existing) return m;
+      const next = fn(existing);
+      if (next === existing) return m;
+      const nextMap = { ...m, [paneId]: next };
+      latestPanesSnapshot = nextMap;
+      const sig = paneSignalMap.get(paneId);
+      if (sig) sig.set(next);
+      return nextMap;
+    });
   });
 }
 
@@ -2895,52 +3133,124 @@ export function ensureFolderSize(path: string): {
   };
 }
 
+export interface PaneSelectionMeta {
+  readonly set: ReadonlySet<string>;
+  readonly totalBytes: number;
+  readonly fileCount: number;
+  readonly folderCount: number;
+  readonly selectedCount: number;
+  readonly folderPaths: readonly string[];
+}
+
+const EMPTY_SELECTION_SET: ReadonlySet<string> = new Set<string>();
+const EMPTY_SELECTION_META: PaneSelectionMeta = {
+  set: EMPTY_SELECTION_SET,
+  totalBytes: 0,
+  fileCount: 0,
+  folderCount: 0,
+  selectedCount: 0,
+  folderPaths: [],
+};
+
+interface PaneSelectionMetaCacheEntry {
+  list: FsEntry[];
+  selectedNames: string[];
+  base: string;
+  meta: PaneSelectionMeta;
+}
+const paneSelectionMetaCache = new Map<string, PaneSelectionMetaCacheEntry>();
+
+/** O(N) memoized selection metadata with O(1) Set.has lookup (eliminates O(N×S) .includes scans). */
+export function getPaneSelectionMeta(pane: PaneState): PaneSelectionMeta {
+  if (pane.selectedNames.length === 0) {
+    return EMPTY_SELECTION_META;
+  }
+  const base = currentPath(pane);
+  const list = sortedEntries(pane);
+  const prev = paneSelectionMetaCache.get(pane.id);
+  if (
+    prev &&
+    prev.list === list &&
+    prev.selectedNames === pane.selectedNames &&
+    prev.base === base
+  ) {
+    return prev.meta;
+  }
+  const set = new Set<string>(pane.selectedNames);
+  let totalBytes = 0;
+  let fileCount = 0;
+  let folderCount = 0;
+  const folderPaths: string[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!set.has(e.name)) continue;
+    if (e.kind === "file") {
+      fileCount++;
+      totalBytes += e.sizeBytes;
+    } else {
+      folderCount++;
+      folderPaths.push(entryFullPath(base, e));
+    }
+  }
+  const meta: PaneSelectionMeta = {
+    set,
+    totalBytes,
+    fileCount,
+    folderCount,
+    selectedCount: fileCount + folderCount,
+    folderPaths,
+  };
+  paneSelectionMetaCache.set(pane.id, {
+    list,
+    selectedNames: pane.selectedNames,
+    base,
+    meta,
+  });
+  return meta;
+}
+
+/** Reactive accessor for a pane's O(1) selection metadata. */
+export function paneSelectionMeta(paneId: string): PaneSelectionMeta {
+  return getPaneSelectionMeta(getPaneState(paneId));
+}
+
 export function ensureSelectionSize(pane: PaneState): {
   count: number;
   bytes: number;
   computing: boolean;
 } {
-  const base = currentPath(pane);
   const allDirs = dirs();
 
   // In Tree View, support selection at any depth via treeSelectedPath.
   if (pane.viewMode === "tree") {
     const tPath = treeSelectedPath()[pane.id];
     if (tPath) {
+      const normT = normalizeSizeKey(tPath);
       const tRow = treeRowsForPane(pane).find(
-        (r) => normalizeSizeKey(r.fullPath) === normalizeSizeKey(tPath),
+        (r) => normalizeSizeKey(r.fullPath) === normT,
       );
       if (tRow) {
         if (tRow.entry.kind === "file") {
           return { count: 1, bytes: tRow.entry.sizeBytes, computing: false };
         }
-        const dirRes = ensureSelectedFoldersSize([tRow.fullPath], 0, 1, allDirs);
-        return dirRes;
+        return ensureSelectedFoldersSize([tRow.fullPath], 0, 1, allDirs);
       }
     }
   }
 
-  const list = sortedEntries(pane);
-  const selected = list.filter((e) => pane.selectedNames.includes(e.name));
-  if (selected.length === 0) {
+  const meta = getPaneSelectionMeta(pane);
+  if (meta.selectedCount === 0) {
     return { count: 0, bytes: 0, computing: false };
   }
-
-  let fileBytes = 0;
-  const folderPaths: string[] = [];
-  for (const e of selected) {
-    if (e.kind === "file") {
-      fileBytes += e.sizeBytes;
-    } else {
-      folderPaths.push(entryFullPath(base, e));
-    }
+  if (meta.folderPaths.length === 0) {
+    return { count: meta.selectedCount, bytes: meta.totalBytes, computing: false };
   }
-
-  if (folderPaths.length === 0) {
-    return { count: selected.length, bytes: fileBytes, computing: false };
-  }
-
-  return ensureSelectedFoldersSize(folderPaths, fileBytes, selected.length, allDirs);
+  return ensureSelectedFoldersSize(
+    meta.folderPaths as string[],
+    meta.totalBytes,
+    meta.selectedCount,
+    allDirs,
+  );
 }
 
 let selectionSizeDebounceTimer: number | undefined;
@@ -3007,6 +3317,7 @@ function ensureSelectedFoldersSize(
 
 // --- Real File Tree View State (Recursive DFS, Lazy Loading, Chevron & Arrow Keys) ---
 export interface TreeRowItem {
+  key: string;
   entry: FsEntry;
   depth: number;
   parentPath: string;
@@ -3042,8 +3353,7 @@ export function treeToggleDir(paneId: string, fullPath: string): void {
   if (!currentlyExpanded && backendLive()) {
     const existing = dirs();
     const hasCached =
-      existing[fullPath] !== undefined ||
-      Object.keys(existing).some((k) => normalizeSizeKey(k) === norm);
+      existing[fullPath] !== undefined || dirsLowerIndex().has(norm);
     if (!hasCached && !treeLoadingPaths()[norm]) {
       treeLoadingPaths.update((prev) => ({ ...prev, [norm]: true }));
       backend
@@ -3202,70 +3512,161 @@ export function sortEntriesForPane(
   });
 }
 
+/** O(1) lowercase-normalized directory map rebuilt only when `dirs` reference updates. */
+export const dirsLowerIndex = computed<ReadonlyMap<string, FsEntry[]>>(() => {
+  const map = new Map<string, FsEntry[]>();
+  const all = dirs();
+  for (const [k, v] of Object.entries(all)) {
+    map.set(normalizeSizeKey(k), v);
+  }
+  return map;
+});
+
+/** O(1) case-insensitive directory entries lookup. */
+export function findDirEntries(p: string, allDirs?: Record<string, FsEntry[]>): FsEntry[] {
+  const current = dirs();
+  const source = allDirs ?? current;
+  const exact = source[p];
+  if (exact) return exact;
+  const norm = normalizeSizeKey(p);
+  if (source === current) {
+    return dirsLowerIndex().get(norm) ?? [];
+  }
+  for (const [k, v] of Object.entries(source)) {
+    if (normalizeSizeKey(k) === norm) return v;
+  }
+  return [];
+}
+
+interface TreeRowsCacheEntry {
+  rootKids: FsEntry[];
+  base: string;
+  expandedMap: Record<string, boolean> | undefined;
+  loadingMap: Record<string, boolean>;
+  hasExpanded: boolean;
+  dirsRef: Record<string, FsEntry[]> | null;
+  sortKey: SortKey;
+  sortDir: SortDir;
+  showHidden: boolean;
+  foldersFirst: boolean;
+  rows: TreeRowItem[];
+}
+const treeRowsCache = new Map<string, TreeRowsCacheEntry>();
+
 export function treeRowsForPane(pane: PaneState): TreeRowItem[] {
   const MAX_DEPTH = 6;
   const MAX_ROWS = 2000;
   const base = currentPath(pane);
-  const allDirs = dirs();
-  const expandedMap = expandedTreePaths()[pane.id] ?? {};
+  const expandedMap = expandedTreePaths()[pane.id];
   const loadingMap = treeLoadingPaths();
+  const rootKids = sortedEntries(pane);
+  const hidden = showHidden();
+  const fFirst = foldersFirst();
+  const hasExpanded =
+    expandedMap !== undefined && Object.keys(expandedMap).length > 0;
+  const dirsRef = hasExpanded ? dirs() : null;
 
-  const findDirEntries = (p: string): FsEntry[] => {
-    if (allDirs[p]) return allDirs[p];
-    const norm = normalizeSizeKey(p);
-    const matchKey = Object.keys(allDirs).find(
-      (k) => normalizeSizeKey(k) === norm,
-    );
-    return matchKey ? allDirs[matchKey] ?? [] : [];
-  };
+  const prev = treeRowsCache.get(pane.id);
+  if (
+    prev &&
+    prev.rootKids === rootKids &&
+    prev.base === base &&
+    prev.expandedMap === expandedMap &&
+    prev.loadingMap === loadingMap &&
+    prev.hasExpanded === hasExpanded &&
+    (!hasExpanded || prev.dirsRef === dirsRef) &&
+    prev.sortKey === pane.sortKey &&
+    prev.sortDir === pane.sortDir &&
+    prev.showHidden === hidden &&
+    prev.foldersFirst === fFirst
+  ) {
+    return prev.rows;
+  }
 
   const rows: TreeRowItem[] = [];
-  const rootKids = sortEntriesForPane(findDirEntries(base), pane, true);
-  const stack: {
-    kids: FsEntry[];
-    parentPath: string;
-    depth: number;
-    ix: number;
-  }[] = [{ kids: rootKids, parentPath: base, depth: 0, ix: 0 }];
-
-  while (stack.length > 0 && rows.length < MAX_ROWS) {
-    const frame = stack[stack.length - 1];
-    if (frame.ix >= frame.kids.length) {
-      stack.pop();
-      continue;
+  if (!hasExpanded) {
+    // Fast path for flat root tree (no expanded subfolders): O(min(N, MAX_ROWS)) without stack/sort overhead.
+    const limit = Math.min(rootKids.length, MAX_ROWS);
+    for (let i = 0; i < limit; i++) {
+      const entry = rootKids[i];
+      const isDir = entry.kind === "folder";
+      const fullPath =
+        isDir && entry.targetPath
+          ? entry.targetPath
+          : entryFullPath(base, entry);
+      rows.push({
+        key: `0:${fullPath}`,
+        entry,
+        depth: 0,
+        parentPath: base,
+        fullPath,
+        expanded: false,
+        loading: false,
+      });
     }
-    const entry = frame.kids[frame.ix++];
-    const isDir = entry.kind === "folder";
-    const fullPath =
-      isDir && entry.targetPath
-        ? entry.targetPath
-        : entryFullPath(frame.parentPath, entry);
-    const norm = normalizeSizeKey(fullPath);
-    const expanded = isDir && Boolean(expandedMap[norm]);
-    const loading = isDir && Boolean(loadingMap[norm]);
+  } else {
+    const exp = expandedMap!;
+    const stack: {
+      kids: FsEntry[];
+      parentPath: string;
+      depth: number;
+      ix: number;
+    }[] = [{ kids: rootKids, parentPath: base, depth: 0, ix: 0 }];
 
-    rows.push({
-      entry,
-      depth: frame.depth,
-      parentPath: frame.parentPath,
-      fullPath,
-      expanded,
-      loading,
-    });
+    while (stack.length > 0 && rows.length < MAX_ROWS) {
+      const frame = stack[stack.length - 1];
+      if (frame.ix >= frame.kids.length) {
+        stack.pop();
+        continue;
+      }
+      const entry = frame.kids[frame.ix++];
+      const isDir = entry.kind === "folder";
+      const fullPath =
+        isDir && entry.targetPath
+          ? entry.targetPath
+          : entryFullPath(frame.parentPath, entry);
+      const norm = normalizeSizeKey(fullPath);
+      const expanded = isDir && Boolean(exp[norm]);
+      const loading = isDir && Boolean(loadingMap[norm]);
 
-    if (expanded && frame.depth < MAX_DEPTH) {
-      const childRaw = findDirEntries(fullPath);
-      if (childRaw.length > 0) {
-        const childSorted = sortEntriesForPane(childRaw, pane, false);
-        stack.push({
-          kids: childSorted,
-          parentPath: fullPath,
-          depth: frame.depth + 1,
-          ix: 0,
-        });
+      rows.push({
+        key: `${frame.depth}:${fullPath}`,
+        entry,
+        depth: frame.depth,
+        parentPath: frame.parentPath,
+        fullPath,
+        expanded,
+        loading,
+      });
+
+      if (expanded && frame.depth < MAX_DEPTH) {
+        const childRaw = findDirEntries(fullPath);
+        if (childRaw.length > 0) {
+          const childSorted = sortEntriesForPane(childRaw, pane, false);
+          stack.push({
+            kids: childSorted,
+            parentPath: fullPath,
+            depth: frame.depth + 1,
+            ix: 0,
+          });
+        }
       }
     }
   }
+
+  treeRowsCache.set(pane.id, {
+    rootKids,
+    base,
+    expandedMap,
+    loadingMap,
+    hasExpanded,
+    dirsRef,
+    sortKey: pane.sortKey,
+    sortDir: pane.sortDir,
+    showHidden: hidden,
+    foldersFirst: fFirst,
+    rows,
+  });
   return rows;
 }
 
@@ -3276,13 +3677,11 @@ export function treeHandleArrow(direction: "left" | "right"): void {
   if (rows.length === 0) return;
 
   const currentSelPath = treeSelectedPath()[pane.id];
+  const selSet = currentSelPath ? null : getPaneSelectionMeta(pane).set;
+  const normSelPath = currentSelPath ? normalizeSizeKey(currentSelPath) : "";
   const idx = currentSelPath
-    ? rows.findIndex(
-        (r) => normalizeSizeKey(r.fullPath) === normalizeSizeKey(currentSelPath),
-      )
-    : rows.findIndex(
-        (r) => r.depth === 0 && pane.selectedNames.includes(r.entry.name),
-      );
+    ? rows.findIndex((r) => normalizeSizeKey(r.fullPath) === normSelPath)
+    : rows.findIndex((r) => r.depth === 0 && selSet!.has(r.entry.name));
   const curIdx = idx >= 0 ? idx : 0;
   const cur = rows[curIdx];
   if (!cur) return;
@@ -3315,62 +3714,155 @@ export function treeHandleArrow(direction: "left" | "right"): void {
   }
 }
 
-interface SortedEntriesCacheEntry {
+interface BaseSortedCacheEntry {
   raw: FsEntry[];
-  path: string;
   sortKey: SortKey;
   sortDir: SortDir;
-  filter: string;
-  filterSmartCase: boolean;
-  filterRegex: boolean;
   showHidden: boolean;
   foldersFirst: boolean;
   yaziSortBy: YaziSortBy;
   yaziSortReverse: boolean;
-  result: FsEntry[];
+  items: FsEntry[];
+  nameLower: string[];
+  typeLower: string[];
+  tagLower: string[];
 }
-const sortedEntriesCache = new Map<string, SortedEntriesCacheEntry>();
+// WeakMap keyed by raw directory array reference so panes 2/3/4 viewing the same
+// directory hit the pre-sorted stage in 0ms without duplicating O(N log N) sort work.
+const baseSortedByRaw = new WeakMap<FsEntry[], Map<string, BaseSortedCacheEntry>>();
 
-export function sortedEntries(pane: PaneState): FsEntry[] {
+function getBaseSortedStage(pane: PaneState): BaseSortedCacheEntry {
   const path = currentPath(pane);
-  const raw = dirs()[path] ?? [];
+  const raw = findDirEntries(path);
   const hidden = showHidden();
   const fFirst = foldersFirst();
   const ySort = yaziSortBy();
   const yRev = yaziSortReverse();
-  const prev = sortedEntriesCache.get(pane.id);
-  if (
-    prev &&
-    prev.raw === raw &&
-    prev.path === path &&
-    prev.sortKey === pane.sortKey &&
-    prev.sortDir === pane.sortDir &&
-    prev.filter === pane.filter &&
-    prev.filterSmartCase === pane.filterSmartCase &&
-    prev.filterRegex === pane.filterRegex &&
-    prev.showHidden === hidden &&
-    prev.foldersFirst === fFirst &&
-    prev.yaziSortBy === ySort &&
-    prev.yaziSortReverse === yRev
-  ) {
-    return prev.result;
+  const cfgKey = `${pane.sortKey}|${pane.sortDir}|${hidden ? 1 : 0}|${fFirst ? 1 : 0}|${ySort}|${yRev ? 1 : 0}`;
+  let variants = baseSortedByRaw.get(raw);
+  const cached = variants?.get(cfgKey);
+  if (cached) {
+    return cached;
   }
-  const result = sortEntriesForPane(raw, pane, true);
-  sortedEntriesCache.set(pane.id, {
+  const items = sortEntriesForPane(raw, pane, false);
+  const len = items.length;
+  const nameLower = new Array<string>(len);
+  const typeLower = new Array<string>(len);
+  const tagLower = new Array<string>(len);
+  for (let i = 0; i < len; i++) {
+    const e = items[i];
+    nameLower[i] = e.name.toLowerCase();
+    typeLower[i] = e.type.toLowerCase();
+    tagLower[i] = e.tag.toLowerCase();
+  }
+  const entry: BaseSortedCacheEntry = {
     raw,
-    path,
     sortKey: pane.sortKey,
     sortDir: pane.sortDir,
-    filter: pane.filter,
-    filterSmartCase: pane.filterSmartCase,
-    filterRegex: pane.filterRegex,
     showHidden: hidden,
     foldersFirst: fFirst,
     yaziSortBy: ySort,
     yaziSortReverse: yRev,
+    items,
+    nameLower,
+    typeLower,
+    tagLower,
+  };
+  if (!variants) {
+    variants = new Map<string, BaseSortedCacheEntry>();
+    baseSortedByRaw.set(raw, variants);
+  }
+  variants.set(cfgKey, entry);
+  return entry;
+}
+
+/** Stage 1: sorted & hidden-filtered directory entries (independent of filter keystrokes). */
+export function baseSortedEntries(pane: PaneState): FsEntry[] {
+  return getBaseSortedStage(pane).items;
+}
+
+interface VisibleEntriesCacheEntry {
+  stage: BaseSortedCacheEntry;
+  filter: string;
+  filterSmartCase: boolean;
+  filterRegex: boolean;
+  result: FsEntry[];
+}
+const visibleEntriesCache = new Map<string, VisibleEntriesCacheEntry>();
+
+/** Stage 2: single-pass O(N) filter over `baseSortedEntries` (zero re-sort on keystrokes). */
+export function visibleEntries(pane: PaneState): FsEntry[] {
+  const stage = getBaseSortedStage(pane);
+  const qRaw = pane.filter.trim();
+  if (!qRaw) {
+    return stage.items;
+  }
+  const prev = visibleEntriesCache.get(pane.id);
+  if (
+    prev &&
+    prev.stage === stage &&
+    prev.filter === pane.filter &&
+    prev.filterSmartCase === pane.filterSmartCase &&
+    prev.filterRegex === pane.filterRegex
+  ) {
+    return prev.result;
+  }
+
+  const caseSensitive = pane.filterSmartCase && /[A-Z]/.test(qRaw);
+  let regex: RegExp | null = null;
+  if (pane.filterRegex) {
+    try {
+      regex = new RegExp(qRaw, caseSensitive ? "" : "i");
+    } catch {
+      regex = null;
+    }
+  }
+  const qNorm = caseSensitive ? qRaw : qRaw.toLowerCase();
+  const { items, nameLower, typeLower, tagLower } = stage;
+  const result: FsEntry[] = [];
+
+  if (regex) {
+    for (let i = 0; i < items.length; i++) {
+      const e = items[i];
+      if (regex.test(e.name) || regex.test(e.type) || regex.test(e.tag)) {
+        result.push(e);
+      }
+    }
+  } else if (caseSensitive) {
+    for (let i = 0; i < items.length; i++) {
+      const e = items[i];
+      if (
+        e.name.includes(qNorm) ||
+        e.type.includes(qNorm) ||
+        e.tag.includes(qNorm)
+      ) {
+        result.push(e);
+      }
+    }
+  } else {
+    for (let i = 0; i < items.length; i++) {
+      if (
+        nameLower[i].includes(qNorm) ||
+        typeLower[i].includes(qNorm) ||
+        tagLower[i].includes(qNorm)
+      ) {
+        result.push(items[i]);
+      }
+    }
+  }
+
+  visibleEntriesCache.set(pane.id, {
+    stage,
+    filter: pane.filter,
+    filterSmartCase: pane.filterSmartCase,
+    filterRegex: pane.filterRegex,
     result,
   });
   return result;
+}
+
+export function sortedEntries(pane: PaneState): FsEntry[] {
+  return visibleEntries(pane);
 }
 
 export const activeSelectedEntry = computed<FsEntry | undefined>(() => {
@@ -3999,15 +4491,28 @@ export function schedulePersistSession() {
 
 let previewReqSeq = 0;
 let previewDebounceTimer: number | undefined;
+let previewLoadingTimer: number | undefined;
+let lastPreviewDispatchAt = 0;
+const PREVIEW_DEBOUNCE_MS = 60;
+const PREVIEW_LEADING_GAP_MS = 250;
+const PREVIEW_LOADING_DELAY_MS = 120;
+
+function clearPreviewTimers(): void {
+  if (previewDebounceTimer !== undefined) {
+    clearTimeout(previewDebounceTimer);
+    previewDebounceTimer = undefined;
+  }
+  if (previewLoadingTimer !== undefined) {
+    clearTimeout(previewLoadingTimer);
+    previewLoadingTimer = undefined;
+  }
+}
 
 export function refreshActivePreview() {
   if (!backendLive() || pinPreview()) return;
   const pane = activePaneState();
   const entry = activeSelectedEntry();
-  if (previewDebounceTimer !== undefined) {
-    clearTimeout(previewDebounceTimer);
-    previewDebounceTimer = undefined;
-  }
+  clearPreviewTimers();
   const seq = ++previewReqSeq;
   if (!entry) {
     activePreviewLoading.set(false);
@@ -4024,28 +4529,48 @@ export function refreshActivePreview() {
     pane.viewMode === "tree" ? treeSelectedPath()[pane.id] : undefined;
   const full = treeFull ?? entryFullPath(dirPath, entry);
   const byteLimit = previewByteLimitKb();
-  previewDebounceTimer = setTimeout(() => {
+
+  const dispatchRead = () => {
     previewDebounceTimer = undefined;
     if (seq !== previewReqSeq) return;
-    activePreviewLoading.set(true);
+    lastPreviewDispatchAt = Date.now();
+    // Keep the previous stable preview visible for 120ms before flashing a loading state (FE-07).
+    previewLoadingTimer = setTimeout(() => {
+      previewLoadingTimer = undefined;
+      if (seq === previewReqSeq) {
+        activePreviewLoading.set(true);
+      }
+    }, PREVIEW_LOADING_DELAY_MS);
     backend
       .readPreview(full, byteLimit, false)
       .then((res) => {
         if (seq === previewReqSeq) {
+          if (previewLoadingTimer !== undefined) {
+            clearTimeout(previewLoadingTimer);
+            previewLoadingTimer = undefined;
+          }
           activePreview.set(res);
+          activePreviewLoading.set(false);
         }
       })
       .catch(() => {
         if (seq === previewReqSeq) {
+          if (previewLoadingTimer !== undefined) {
+            clearTimeout(previewLoadingTimer);
+            previewLoadingTimer = undefined;
+          }
           activePreview.set(null);
-        }
-      })
-      .finally(() => {
-        if (seq === previewReqSeq) {
           activePreviewLoading.set(false);
         }
       });
-  }, 45);
+  };
+
+  const now = Date.now();
+  if (now - lastPreviewDispatchAt > PREVIEW_LEADING_GAP_MS) {
+    dispatchRead();
+  } else {
+    previewDebounceTimer = setTimeout(dispatchRead, PREVIEW_DEBOUNCE_MS);
+  }
 }
 
 export async function loadDirectoryFromBackend(
@@ -4964,19 +5489,98 @@ export function computeWorkspaceTabTargetIndex(
   return target;
 }
 
+export interface RafCoalesced<Args extends unknown[]> {
+  (...args: Args): void;
+  flush(): void;
+  cancel(): void;
+}
+
+/**
+ * Coalesces high-frequency pointer/drag events (250–1000Hz) to at most one
+ * `requestAnimationFrame` callback per frame, keeping only the latest coordinates (FE-06).
+ */
+export function rafCoalesce<Args extends unknown[]>(
+  fn: (...args: Args) => void,
+): RafCoalesced<Args> {
+  let pendingArgs: Args | null = null;
+  let rafId: number | undefined;
+  const run = () => {
+    rafId = undefined;
+    const args = pendingArgs;
+    pendingArgs = null;
+    if (args) fn(...args);
+  };
+  const scheduled = ((...args: Args) => {
+    pendingArgs = args;
+    if (rafId !== undefined) return;
+    if (typeof requestAnimationFrame === "function") {
+      rafId = requestAnimationFrame(run);
+    } else {
+      run();
+    }
+  }) as RafCoalesced<Args>;
+  scheduled.flush = () => {
+    if (rafId !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+    }
+    rafId = undefined;
+    const args = pendingArgs;
+    pendingArgs = null;
+    if (args) fn(...args);
+  };
+  scheduled.cancel = () => {
+    if (rafId !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+    }
+    rafId = undefined;
+    pendingArgs = null;
+  };
+  return scheduled;
+}
+
+export interface DragPreviewGuide {
+  kind: "sidebar" | "preview" | "bottom" | "split" | "col";
+  axis: "v" | "h";
+  pos: number;
+  targetSize?: number;
+  splitId?: string;
+  targetRatio?: number;
+  paneId?: string;
+  col?: "type" | "size" | "modified" | "ext" | "created" | "attributes";
+  targetColW?: number;
+}
+
+/**
+ * Lightweight drag guide line rendered in an `<Overlay>` while dragging dock /
+ * split / column handles. Center-pane layout stays frozen during pointer moves
+ * (zero mid-drag reflow) and commits once on `endDrag()` (`pointerup`).
+ */
+export const dragPreview = signal<DragPreviewGuide | null>(null);
+
 let dragEpoch = 0;
 let dragLastMoveTs = 0;
+
+const coalescedDragMove = rafCoalesce((pageX: number, pageY: number) => {
+  batch(() => updateDrag(pageX, pageY));
+});
+
+/** Coalesced RAF entry point for live mouse-move drag events (splitter, sidebar, preview, column resize). */
+export function scheduleDragUpdate(pageX: number, pageY: number) {
+  coalescedDragMove(pageX, pageY);
+}
 
 export function getDragEpoch(): number {
   return dragEpoch;
 }
 
 export function cancelActiveDrag(_reason?: string) {
+  coalescedDragMove.cancel();
   dragEpoch++;
   dragLastMoveTs = 0;
-  if (activeDrag() !== null) {
-    activeDrag.set(null);
-  }
+  batch(() => {
+    if (dragPreview() !== null) dragPreview.set(null);
+    if (activeDrag() !== null) activeDrag.set(null);
+  });
 }
 
 export function handleWindowFocusChange(focused: boolean) {
@@ -4999,7 +5603,10 @@ export function startDrag(drag: ActiveDrag, nowMs?: number) {
   if (drag.kind === "split" && drag.containerSize < MIN_PANE_W) return;
   dragEpoch++;
   dragLastMoveTs = nowMs ?? Date.now();
-  activeDrag.set(drag);
+  batch(() => {
+    dragPreview.set(null);
+    activeDrag.set(drag);
+  });
 }
 
 export function updateDrag(pageX: number, pageY: number, nowMs?: number) {
@@ -5015,20 +5622,36 @@ export function updateDrag(pageX: number, pageY: number, nowMs?: number) {
     return;
   }
   dragLastMoveTs = now;
+  const prev = dragPreview();
   if (d.kind === "sidebar") {
-    sidebarWidth.set(clampSidebarWidth(d.startSize + (pageX - d.startX)));
+    const targetSize = clampSidebarWidth(d.startSize + (pageX - d.startX));
+    const pos = Math.round(DOCK_OUTER_PADDING + targetSize);
+    if (prev && prev.kind === "sidebar" && prev.pos === pos && prev.targetSize === targetSize) return;
+    dragPreview.set({ kind: "sidebar", axis: "v", pos, targetSize });
   } else if (d.kind === "preview") {
-    previewWidth.set(clampPreviewWidth(d.startSize - (pageX - d.startX)));
+    const targetSize = clampPreviewWidth(d.startSize - (pageX - d.startX));
+    const pos = Math.round(windowViewport().width - DOCK_OUTER_PADDING - targetSize);
+    if (prev && prev.kind === "preview" && prev.pos === pos && prev.targetSize === targetSize) return;
+    dragPreview.set({ kind: "preview", axis: "v", pos, targetSize });
   } else if (d.kind === "bottom") {
-    bottomDockHeight.set(clampBottomDockHeight(d.startSize - (pageY - d.startY)));
+    const targetSize = clampBottomDockHeight(d.startSize - (pageY - d.startY));
+    const pos = Math.round(windowViewport().height - 26 - DOCK_OUTER_PADDING - targetSize);
+    if (prev && prev.kind === "bottom" && prev.pos === pos && prev.targetSize === targetSize) return;
+    dragPreview.set({ kind: "bottom", axis: "h", pos, targetSize });
   } else if (d.kind === "split") {
     const delta = d.dir === "h" ? pageX - d.startPos : pageY - d.startPos;
     const span = Math.max(MIN_PANE_W, d.containerSize);
-    setSplitRatio(d.splitId, d.startRatio + delta / span);
+    const targetRatio = d.startRatio + delta / span;
+    const axis = d.dir === "h" ? "v" : "h";
+    const pos = Math.round(d.dir === "h" ? pageX : pageY);
+    if (prev && prev.kind === "split" && prev.pos === pos && prev.targetRatio === targetRatio) return;
+    dragPreview.set({ kind: "split", axis, pos, splitId: d.splitId, targetRatio });
   } else if (d.kind === "col") {
     const dx = pageX - d.startX;
-    const nextW = d.startW + (d.invertDelta ? -dx : dx);
-    setPaneColumnWidth(d.paneId, d.col, nextW);
+    const targetColW = d.startW + (d.invertDelta ? -dx : dx);
+    const pos = Math.round(pageX);
+    if (prev && prev.kind === "col" && prev.pos === pos && prev.targetColW === targetColW) return;
+    dragPreview.set({ kind: "col", axis: "v", pos, paneId: d.paneId, col: d.col, targetColW });
   } else if (d.kind === "workspaceTab") {
     const dx = pageX - d.startX;
     const dragging = d.dragging || Math.abs(dx) >= TAB_DRAG_THRESHOLD_PX;
@@ -5048,19 +5671,41 @@ export function updateDrag(pageX: number, pageY: number, nowMs?: number) {
 }
 
 export function endDrag() {
+  coalescedDragMove.flush();
   const d = activeDrag();
+  const guide = dragPreview();
   dragLastMoveTs = 0;
-  if (!d) return;
+  if (!d) {
+    if (guide !== null) dragPreview.set(null);
+    return;
+  }
   if (d.kind === "workspaceTab") {
     batch(() => {
       if (d.dragging && d.targetIndex !== d.fromIndex) {
         moveWorkspaceTab(d.tabId, d.targetIndex);
       }
+      dragPreview.set(null);
       activeDrag.set(null);
     });
     return;
   }
-  activeDrag.set(null);
+  batch(() => {
+    if (guide) {
+      if (guide.kind === "sidebar" && guide.targetSize !== undefined) {
+        sidebarWidth.set(guide.targetSize);
+      } else if (guide.kind === "preview" && guide.targetSize !== undefined) {
+        previewWidth.set(guide.targetSize);
+      } else if (guide.kind === "bottom" && guide.targetSize !== undefined) {
+        bottomDockHeight.set(guide.targetSize);
+      } else if (guide.kind === "split" && guide.splitId && guide.targetRatio !== undefined) {
+        setSplitRatio(guide.splitId, guide.targetRatio);
+      } else if (guide.kind === "col" && guide.paneId && guide.col && guide.targetColW !== undefined) {
+        setPaneColumnWidth(guide.paneId, guide.col, guide.targetColW);
+      }
+    }
+    dragPreview.set(null);
+    activeDrag.set(null);
+  });
   syncActiveWorkspaceTab();
   schedulePersistSettings();
 }
@@ -5863,13 +6508,11 @@ export function moveSelectionBy(delta: -1 | 1) {
     const rows = treeRowsForPane(pane);
     if (rows.length === 0) return;
     const tPath = treeSelectedPath()[pane.id];
+    const selSet = tPath ? null : getPaneSelectionMeta(pane).set;
+    const normT = tPath ? normalizeSizeKey(tPath) : "";
     const idx = tPath
-      ? rows.findIndex(
-          (r) => normalizeSizeKey(r.fullPath) === normalizeSizeKey(tPath),
-        )
-      : rows.findIndex(
-          (r) => r.depth === 0 && pane.selectedNames.includes(r.entry.name),
-        );
+      ? rows.findIndex((r) => normalizeSizeKey(r.fullPath) === normT)
+      : rows.findIndex((r) => r.depth === 0 && selSet!.has(r.entry.name));
     const nextIdx =
       idx < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, idx + delta));
     treeSelectRow(pane.id, rows[nextIdx]);
@@ -5889,9 +6532,11 @@ export function openActiveSelection() {
   if (pane.viewMode === "tree") {
     const tPath = treeSelectedPath()[pane.id];
     const rows = treeRowsForPane(pane);
+    const selSet = tPath ? null : getPaneSelectionMeta(pane).set;
+    const normT = tPath ? normalizeSizeKey(tPath) : "";
     const cur = tPath
-      ? rows.find((r) => normalizeSizeKey(r.fullPath) === normalizeSizeKey(tPath))
-      : rows.find((r) => r.depth === 0 && pane.selectedNames.includes(r.entry.name));
+      ? rows.find((r) => normalizeSizeKey(r.fullPath) === normT)
+      : rows.find((r) => r.depth === 0 && selSet!.has(r.entry.name));
     if (cur) {
       if (cur.entry.kind === "folder") {
         treeHandleArrow("right");
@@ -6524,9 +7169,8 @@ export function openWithEntry(
 export function copyOrCutSelection(mode: "copy" | "cut") {
   const pane = activePaneState();
   const base = currentPath(pane);
-  const items = sortedEntries(pane).filter((e) =>
-    pane.selectedNames.includes(e.name),
-  );
+  const selSet = getPaneSelectionMeta(pane).set;
+  const items = sortedEntries(pane).filter((e) => selSet.has(e.name));
   if (items.length === 0) return;
   clipboard.set({ mode, items, sourceDir: base });
   if (backendLive()) {
@@ -6579,9 +7223,8 @@ export function transferSelectionToOppositePane(mode: "copy" | "move") {
   const srcPane = getPaneState(srcId);
   const srcBase = currentPath(srcPane);
   const dstDir = currentPath(getPaneState(dstId));
-  const items = sortedEntries(srcPane).filter((e) =>
-    srcPane.selectedNames.includes(e.name),
-  );
+  const selSet = getPaneSelectionMeta(srcPane).set;
+  const items = sortedEntries(srcPane).filter((e) => selSet.has(e.name));
   if (items.length === 0) return;
   if (backendLive()) {
     if (detectProvider(dstDir) === "archive" || detectProvider(dstDir) === "trash") {
@@ -6977,9 +7620,8 @@ export function executeConfirmedPermanentDelete(
 export function restoreSelectedFromTrash() {
   const pane = activePaneState();
   if (currentPath(pane) !== "trash://") return;
-  const selected = sortedEntries(pane).filter((e) =>
-    pane.selectedNames.includes(e.name),
-  );
+  const selSet = getPaneSelectionMeta(pane).set;
+  const selected = sortedEntries(pane).filter((e) => selSet.has(e.name));
   if (selected.length === 0) {
     pushToast("Select recycled items to restore", undefined, "warn");
     return;
@@ -7602,9 +8244,8 @@ export function createMockArchive(archiveName: string, format: string) {
   const clean = archiveName.trim() || `bundle.${format.toLowerCase()}`;
 
   if (backendLive()) {
-    const selected = sortedEntries(pane).filter((e) =>
-      pane.selectedNames.includes(e.name),
-    );
+    const selSet = getPaneSelectionMeta(pane).set;
+    const selected = sortedEntries(pane).filter((e) => selSet.has(e.name));
     const sources = (selected.length > 0 ? selected : sortedEntries(pane).slice(0, 1)).map(
       (e) => entryFullPath(path, e),
     );

@@ -18,6 +18,7 @@ import { FONT_SANS } from "../theme";
  */
 export const activeTipId = signal<symbol | null>(null);
 let activeTipTimer: number | undefined;
+let closeCurrentTipHost: (() => void) | null = null;
 let suppressTipsUntil = 0;
 
 function isTipSuppressed(): boolean {
@@ -42,6 +43,9 @@ export interface CursorTooltipState {
 }
 
 export const cursorTip = signal<CursorTooltipState | null>(null);
+let activeCursorTipKey: string | null = null;
+let lastCursorTipX = -1;
+let lastCursorTipY = -1;
 let cursorPending: {
   key: string;
   text: string;
@@ -50,6 +54,11 @@ let cursorPending: {
   timer: number;
 } | null = null;
 let cursorAutoHideTimer: number | undefined;
+
+/** O(1) plain-variable guard (zero signal reads) so row onMouseMove can short-circuit. */
+export function hasActiveOrPendingCursorTip(): boolean {
+  return activeCursorTipKey !== null || cursorPending !== null;
+}
 
 function cancelCursorTimers(): void {
   if (cursorPending) {
@@ -62,6 +71,12 @@ function cancelCursorTimers(): void {
   }
 }
 
+function dismissCurrentTipHost(): void {
+  const fn = closeCurrentTipHost;
+  closeCurrentTipHost = null;
+  if (fn) fn();
+}
+
 export function clearActiveTooltip(suppressMs = 0): void {
   if (suppressMs > 0) {
     const until = Date.now() + suppressMs;
@@ -71,28 +86,42 @@ export function clearActiveTooltip(suppressMs = 0): void {
     clearTimeout(activeTipTimer);
     activeTipTimer = undefined;
   }
+  dismissCurrentTipHost();
   if (activeTipId() !== null) {
     activeTipId.set(null);
   }
   cancelCursorTimers();
-  if (cursorTip() !== null) {
+  if (activeCursorTipKey !== null) {
+    activeCursorTipKey = null;
     cursorTip.set(null);
   }
 }
 
-export function setActiveTooltip(id: symbol | null, autoDismissMs = 4500): void {
+export function setActiveTooltip(
+  id: symbol | null,
+  autoDismissMs = 4500,
+  onCloseHost?: () => void,
+): void {
   if (activeTipTimer !== undefined) {
     clearTimeout(activeTipTimer);
     activeTipTimer = undefined;
   }
+  if (closeCurrentTipHost && closeCurrentTipHost !== onCloseHost) {
+    const prev = closeCurrentTipHost;
+    closeCurrentTipHost = null;
+    prev();
+  }
+  closeCurrentTipHost = id !== null ? (onCloseHost ?? null) : null;
   cancelCursorTimers();
-  if (cursorTip() !== null) {
+  if (activeCursorTipKey !== null) {
+    activeCursorTipKey = null;
     cursorTip.set(null);
   }
   activeTipId.set(id);
   if (id !== null && autoDismissMs > 0) {
     activeTipTimer = setTimeout(() => {
       if (activeTipId() === id) {
+        dismissCurrentTipHost();
         activeTipId.set(null);
       }
       activeTipTimer = undefined;
@@ -112,15 +141,17 @@ export function enterCursorTip(
     clearTimeout(activeTipTimer);
     activeTipTimer = undefined;
   }
+  dismissCurrentTipHost();
   if (activeTipId() !== null) {
     activeTipId.set(null);
   }
-  if (cursorTip()?.key !== key) {
+  if (activeCursorTipKey !== key) {
     if (cursorAutoHideTimer !== undefined) {
       clearTimeout(cursorAutoHideTimer);
       cursorAutoHideTimer = undefined;
     }
-    if (cursorTip() !== null) {
+    if (activeCursorTipKey !== null) {
+      activeCursorTipKey = null;
       cursorTip.set(null);
     }
   }
@@ -144,12 +175,16 @@ export function enterCursorTip(
     const snap = cursorPending;
     cursorPending = null;
     if (isTipSuppressed()) return;
-    cursorTip.set({ key: snap.key, text: snap.text, x: snap.x, y: snap.y });
+    activeCursorTipKey = snap.key;
+    lastCursorTipX = Math.round(snap.x);
+    lastCursorTipY = Math.round(snap.y);
+    cursorTip.set({ key: snap.key, text: snap.text, x: lastCursorTipX, y: lastCursorTipY });
     if (cursorAutoHideTimer !== undefined) {
       clearTimeout(cursorAutoHideTimer);
     }
     cursorAutoHideTimer = setTimeout(() => {
-      if (cursorTip()?.key === key) {
+      if (activeCursorTipKey === key) {
+        activeCursorTipKey = null;
         cursorTip.set(null);
       }
       cursorAutoHideTimer = undefined;
@@ -165,18 +200,24 @@ export function moveCursorTip(
   y: number,
 ): void {
   if (!text) return;
-  const active = cursorTip();
-  if (active && active.key === key) {
-    cursorTip.set({ key, text, x: Math.round(x), y: Math.round(y) });
+  // Fast O(1) short-circuit when no tooltip is open or pending.
+  if (activeCursorTipKey === null && cursorPending === null) return;
+  if (activeCursorTipKey === key) {
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    if (Math.abs(rx - lastCursorTipX) < 2 && Math.abs(ry - lastCursorTipY) < 2) {
+      return;
+    }
+    lastCursorTipX = rx;
+    lastCursorTipY = ry;
+    cursorTip.set({ key, text, x: rx, y: ry });
     return;
   }
   if (cursorPending && cursorPending.key === key) {
     cursorPending.text = text;
     cursorPending.x = x;
     cursorPending.y = y;
-    return;
   }
-  enterCursorTip(key, text, x, y);
 }
 
 export function leaveCursorTip(key?: string): void {
@@ -186,12 +227,13 @@ export function leaveCursorTip(key?: string): void {
       cursorPending = null;
     }
   }
-  if (!key || cursorTip()?.key === key) {
+  if (!key || activeCursorTipKey === key) {
     if (cursorAutoHideTimer !== undefined) {
       clearTimeout(cursorAutoHideTimer);
       cursorAutoHideTimer = undefined;
     }
-    if (cursorTip() !== null) {
+    if (activeCursorTipKey !== null) {
+      activeCursorTipKey = null;
       cursorTip.set(null);
     }
   }
@@ -275,19 +317,28 @@ export const TOOLTIP_DELAY_MS = DEFAULT_TOOLTIP_DELAY_MS;
 export function tip(text?: string): JSX.Element | undefined {
   if (!text) return undefined;
   const id = Symbol(text);
+  const localOpen = signal(false);
+  const closeSelf = () => {
+    if (localOpen()) localOpen.set(false);
+  };
   return (
     <Tooltip
-      open={activeTipId() === id}
+      open={localOpen()}
       delay={tooltipDelayMs()}
       onOpenChange={(ev) => {
         if (ev.open) {
           if (isTipSuppressed()) {
+            closeSelf();
             if (activeTipId() !== null) clearActiveTooltip();
             return;
           }
-          setActiveTooltip(id, 4500);
-        } else if (activeTipId() === id) {
-          clearActiveTooltip();
+          localOpen.set(true);
+          setActiveTooltip(id, 4500, closeSelf);
+        } else {
+          closeSelf();
+          if (activeTipId() === id) {
+            clearActiveTooltip();
+          }
         }
       }}
       style={{

@@ -63,6 +63,17 @@ function Invoke-Native([string]$exe, [string[]]$arguments, [string]$what) {
 }
 
 $nsh = Find-Tool "nsh.exe" @("$env:LOCALAPPDATA\nsh\bin\nsh.exe")
+$nshVersionRaw = (& $nsh --version 2>&1 | Out-String).Trim()
+if ($LASTEXITCODE -ne 0) { throw "Failed to query nsh version from $nsh" }
+if ($nshVersionRaw -notmatch '(\d+)\.(\d+)\.(\d+)') {
+	throw "Unable to parse nsh version output: $nshVersionRaw"
+}
+$nshVer = [Version]"$($Matches[1]).$($Matches[2]).$($Matches[3])"
+$minNshVer = [Version]"0.11.1"
+if ($nshVer -lt $minNshVer) {
+	throw "OwlCommander requires nsh >= $minNshVer, found $nshVer ($nshVersionRaw) at $nsh"
+}
+Write-Step "Using $nsh ($nshVersionRaw)"
 $python = Find-Tool "python.exe" @()
 $iscc = Find-Tool "ISCC.exe" @(
 	"$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",

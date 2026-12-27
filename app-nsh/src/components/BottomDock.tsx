@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh";
+import { List, Text, View } from "nsh";
 import { Input, Progress } from "nsh/base";
 import { SvgIcon } from "../icons";
 import { t, tf } from "../lang";
@@ -148,24 +148,23 @@ export function BottomDock() {
       </View>
 
       <If when={bottomDockTab() === "tasks"}>
-        <Scroll
+        <List
+          each={tasks()}
+          keyExtractor={(t) => t.id}
+          estimatedItemSize={54}
           onScroll={() => clearActiveTooltip()}
           onWheel={() => clearActiveTooltip()}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minHeight: 0 }}
           contentStyle={{ padding: 0, gap: 0 }}
+          empty={
+            <View style={{ padding: 18, alignItems: "center" }}>
+              <Text style={{ color: tokens().muted, fontSize: 12 }}>
+                {t("No active background operations")}
+              </Text>
+            </View>
+          }
         >
-          <If
-            when={tasks().length > 0}
-            else={
-              <View style={{ padding: 18, alignItems: "center" }}>
-                <Text style={{ color: tokens().muted, fontSize: 12 }}>
-                  {t("No active background operations")}
-                </Text>
-              </View>
-            }
-          >
-            <Each of={tasks()} key={(t) => t.id}>
-              {(task) => (
+          {(task) => (
                 <View
                   style={{
                     flexDirection: "row",
@@ -309,10 +308,8 @@ export function BottomDock() {
                     </View>
                   </If>
                 </View>
-              )}
-            </Each>
-          </If>
-        </Scroll>
+          )}
+        </List>
       </If>
 
       <If when={bottomDockTab() === "search"}>
@@ -527,23 +524,21 @@ export function BottomDock() {
               {tf("{n} hits", { n: displayHits().length })}
             </Text>
           </View>
-          <Scroll
+          <List
+            each={displayHits()}
+            keyExtractor={(h, idx) => `${idx}-${h.dirPath}-${h.name}`}
+            estimatedItemSize={28}
             onScroll={() => clearActiveTooltip()}
             onWheel={() => clearActiveTooltip()}
-            style={{ flex: 1 }}
+            style={{ flex: 1, minHeight: 0 }}
             contentStyle={{ padding: 0, gap: 0 }}
           >
-            <Each
-              of={displayHits()}
-              key={(h, idx) => `${idx}-${h.dirPath}-${h.name}`}
-            >
-              {(hit) => (
+            {(hit) => (
                 <View
                   onPress={() => {
                     void revealEntryInPane(activePaneId(), hit().dirPath, hit().name);
                   }}
                   role="button"
-                  tooltip={tip(tf("Jump to {name} in {path}", { name: hit().name, path: hit().dirPath }))}
                   hoverStyle={{ backgroundColor: tokens().hover }}
                   style={{
                     height: 28,
@@ -601,21 +596,22 @@ export function BottomDock() {
                     {hit().size}
                   </Text>
                 </View>
-              )}
-            </Each>
-          </Scroll>
+            )}
+          </List>
         </View>
       </If>
 
       <If when={bottomDockTab() === "log"}>
-        <Scroll
+        <List
+          each={activityLogs()}
+          keyExtractor={(_, idx) => String(idx)}
+          estimatedItemSize={24}
           onScroll={() => clearActiveTooltip()}
           onWheel={() => clearActiveTooltip()}
-          style={{ flex: 1 }}
+          style={{ flex: 1, minHeight: 0 }}
           contentStyle={{ padding: 0, gap: 0 }}
         >
-          <Each of={activityLogs()} key={(_, idx) => idx}>
-            {(line) => (
+          {(line) => (
               <View
                 style={{
                   paddingLeft: 12,
@@ -637,9 +633,8 @@ export function BottomDock() {
                   {line()}
                 </Text>
               </View>
-            )}
-          </Each>
-        </Scroll>
+          )}
+        </List>
       </If>
     </View>
   );

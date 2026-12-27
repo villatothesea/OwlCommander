@@ -1,4 +1,4 @@
-import { Easing, Image, Scroll, Text, Video, View, createAnimatedValue, effect, signal } from "nsh";
+import { computed, Easing, Image, List, Scroll, Text, Video, View, createAnimatedValue, effect, signal } from "nsh";
 import { Collapsible, Input } from "nsh/base";
 import { SvgIcon, type IconName } from "../icons";
 import { LOCAL_ROOT_URI, buildBreadcrumbs, resolveLocation } from "../mockData";
@@ -111,6 +111,28 @@ export function FileBrowserPane(props: { side: PaneSide }) {
     const cols = gridCols();
     return Math.max(76, Math.floor((innerW - gridGap * (cols - 1)) / cols));
   };
+  const selectedUriSet = computed(() => new Set(paneSig().selectedUris));
+  const gridRows = computed<FileEntry[][]>(() => {
+    if (!isGrid()) return [];
+    const list = entries();
+    const cols = Math.max(1, gridCols());
+    const rows: FileEntry[][] = [];
+    for (let i = 0; i < list.length; i += cols) {
+      rows.push(list.slice(i, i + cols));
+    }
+    return rows;
+  });
+  const liveVideoUris = computed<ReadonlySet<string>>(() => {
+    if (!isGrid()) return new Set<string>();
+    const set = new Set<string>();
+    for (const item of entries()) {
+      if (set.size >= MAX_LIVE_VIDEO_THUMBS) break;
+      if (isVideoEntry(item) && item.mediaSrc) {
+        set.add(item.uri);
+      }
+    }
+    return set;
+  });
 
   const toggleViewMode = () => {
     activePaneSide.set(props.side);
@@ -151,7 +173,7 @@ export function FileBrowserPane(props: { side: PaneSide }) {
       toggleSelectEntry(props.side, entry.uri);
       return;
     }
-    if (tapOpenMode() === "double" && !paneSig().selectedUris.includes(entry.uri)) {
+    if (tapOpenMode() === "double" && !selectedUriSet().has(entry.uri)) {
       updatePaneState(props.side, (p) => ({ ...p, selectedUris: [entry.uri] }));
       return;
     }
@@ -852,142 +874,138 @@ export function FileBrowserPane(props: { side: PaneSide }) {
         />
       </View>
 
-      {/* 3. CRISP PC-STYLE FILE LIST OR THUMBNAIL GRID */}
-      <Scroll testID={`pane-${props.side}-scroll`} style={{ flex: 1 }}>
-        <View
-          onLayout={(e) => {
-            const w = Math.round(e.bounds.size.width) - 20;
-            if (w > 140 && w !== measuredPaneW()) measuredPaneW.set(w);
-          }}
-          style={{ paddingBottom: 24 }}
+      {/* 3. CRISP PC-STYLE VIRTUALIZED FILE LIST OR ROW-CHUNKED THUMBNAIL GRID */}
+      <View
+        onLayout={(e) => {
+          const w = Math.round(e.bounds.size.width) - 20;
+          if (w > 140 && w !== measuredPaneW()) measuredPaneW.set(w);
+        }}
+        style={{ flex: 1, minHeight: 0 }}
+      >
+        <If
+          when={entries().length > 0}
+          else={
+            <View testID={`pane-${props.side}-scroll`} style={{ flex: 1, padding: 28, alignItems: "center", gap: 6 }}>
+              <SvgIcon name="folder" size={24} color={tk().faint} />
+              <Text style={{ fontSize: 13, fontWeight: "600", color: tk().muted }}>
+                {regexError() ? `正则错误：${regexError()}` : "空文件夹"}
+              </Text>
+            </View>
+          }
         >
           <If
-            when={entries().length > 0}
+            when={isGrid()}
             else={
-              <View style={{ padding: 28, alignItems: "center", gap: 6 }}>
-                <SvgIcon name="folder" size={24} color={tk().faint} />
-                <Text style={{ fontSize: 13, fontWeight: "600", color: tk().muted }}>
-                  {regexError() ? `正则错误：${regexError()}` : "空文件夹"}
-                </Text>
-              </View>
-            }
-          >
-            <If
-              when={isGrid()}
-              else={
-                <Each of={entries()} key={(e) => e.uri}>
-                  {(entry) => {
-                    const selected = () => paneSig().selectedUris.includes(entry().uri);
-                    const accent = () => entryAccentColor(entry(), tk());
-                    return (
+              <List
+                testID={`pane-${props.side}-scroll`}
+                each={entries()}
+                keyExtractor={(e) => e.uri}
+                estimatedItemSize={rowMinHeight()}
+                style={{ flex: 1, minHeight: 0 }}
+                contentStyle={{ paddingBottom: 24, gap: 0 }}
+              >
+                {(entry) => {
+                  const selected = () => selectedUriSet().has(entry().uri);
+                  const accent = () => entryAccentColor(entry(), tk());
+                  return (
+                    <View
+                      style={{
+                        minHeight: rowMinHeight(),
+                        paddingHorizontal: 10,
+                        paddingVertical: rowMinHeight() <= 50 ? 5 : 7,
+                        backgroundColor: selected() ? tk().sel : tk().bg,
+                        borderBottomWidth: 1,
+                        borderBottomColor: tk().gridLine,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 10,
+                      }}
+                    >
+                      {/* Leading Icon / Selection Checkbox */}
                       <View
+                        testID={`pane-${props.side}-check-${entry().name}`}
+                        onPress={() => toggleSelectEntry(props.side, entry().uri)}
+                        activeStyle={{ opacity: 0.78 }}
                         style={{
-                          minHeight: rowMinHeight(),
-                          paddingHorizontal: 10,
-                          paddingVertical: rowMinHeight() <= 50 ? 5 : 7,
-                          backgroundColor: selected() ? tk().sel : tk().bg,
-                          borderBottomWidth: 1,
-                          borderBottomColor: tk().gridLine,
-                          flexDirection: "row",
+                          width: 34,
+                          height: 34,
+                          borderRadius: uiR(5),
+                          backgroundColor: selected() ? tk().accent : tk().surface,
+                          borderWidth: 1,
+                          borderColor: selected() ? tk().accent : tk().border,
                           alignItems: "center",
-                          gap: 10,
+                          justifyContent: "center",
                         }}
                       >
-                        {/* Leading Icon / Selection Checkbox */}
-                        <View
-                          testID={`pane-${props.side}-check-${entry().name}`}
-                          onPress={() => toggleSelectEntry(props.side, entry().uri)}
-                          activeStyle={{ opacity: 0.78 }}
-                          style={{
-                            width: 34,
-                            height: 34,
-                            borderRadius: uiR(5),
-                            backgroundColor: selected() ? tk().accent : tk().surface,
-                            borderWidth: 1,
-                            borderColor: selected() ? tk().accent : tk().border,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
+                        <If
+                          when={selected()}
+                          else={(() => {
+                            const apkInfo = () => requestApkIcon(entry());
+                            return (
+                              <If
+                                when={Boolean(apkInfo()?.uri)}
+                                else={<SvgIcon name={entryIconName(entry())} size={18} color={accent()} />}
+                              >
+                                <Image
+                                  src={apkInfo()!.uri!}
+                                  style={{ width: 24, height: 24, borderRadius: 5, objectFit: "cover" }}
+                                />
+                              </If>
+                            );
+                          })()}
                         >
-                          <If
-                            when={selected()}
-                            else={(() => {
-                              const apkInfo = () => requestApkIcon(entry());
-                              return (
-                                <If
-                                  when={Boolean(apkInfo()?.uri)}
-                                  else={<SvgIcon name={entryIconName(entry())} size={18} color={accent()} />}
-                                >
-                                  <Image
-                                    src={apkInfo()!.uri!}
-                                    style={{ width: 24, height: 24, borderRadius: 5, objectFit: "cover" }}
-                                  />
-                                </If>
-                              );
-                            })()}
-                          >
-                            <SvgIcon name="check" size={16} color={tk().accentFg} />
-                          </If>
-                        </View>
+                          <SvgIcon name="check" size={16} color={tk().accentFg} />
+                        </If>
+                      </View>
 
-                        {/* Primary Name + Metadata (Long-Press or Right-Click opens Action Menu) */}
-                        <View
-                          testID={`pane-${props.side}-row-${entry().name}`}
-                          onPress={() => handleRowPress(entry())}
-                          onLongPress={() => handleRowLongPress(entry())}
-                          onContextMenu={() => handleRowLongPress(entry())}
-                          activeStyle={{ opacity: 0.78 }}
-                          style={{ flex: 1, gap: 2, paddingVertical: 2 }}
-                        >
-                          {renderEntryName(entry())}
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                            <Text
-                              style={{
-                                fontSize: 11,
-                                fontFamily: entry().kind === "file" ? FONT_MONO : undefined,
-                                color: tk().faint,
-                              }}
-                            >
-                              {entry().kind === "dir"
-                                ? `${entry().itemCount ?? 0} 项`
-                                : formatBytes(entry().size)}
-                            </Text>
-                            <Text style={{ fontSize: 11, color: tk().faint }}>·</Text>
-                            <Text style={{ fontSize: 11, color: tk().faint }}>
-                              {entry().modifiedAt}
-                            </Text>
-                          </View>
+                      {/* Primary Name + Metadata (Long-Press or Right-Click opens Action Menu) */}
+                      <View
+                        testID={`pane-${props.side}-row-${entry().name}`}
+                        onPress={() => handleRowPress(entry())}
+                        onLongPress={() => handleRowLongPress(entry())}
+                        onContextMenu={() => handleRowLongPress(entry())}
+                        activeStyle={{ opacity: 0.78 }}
+                        style={{ flex: 1, gap: 2, paddingVertical: 2 }}
+                      >
+                        {renderEntryName(entry())}
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontFamily: entry().kind === "file" ? FONT_MONO : undefined,
+                              color: tk().faint,
+                            }}
+                          >
+                            {entry().kind === "dir"
+                              ? `${entry().itemCount ?? 0} 项`
+                              : formatBytes(entry().size)}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: tk().faint }}>·</Text>
+                          <Text style={{ fontSize: 11, color: tk().faint }}>
+                            {entry().modifiedAt}
+                          </Text>
                         </View>
                       </View>
-                    );
-                  }}
-                </Each>
-              }
-            >
-              <View
-                testID={`pane-${props.side}-grid`}
-                style={{
-                  padding: 10,
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  gap: gridGap,
+                    </View>
+                  );
                 }}
+              </List>
+            }
+          >
+            <View testID={`pane-${props.side}-grid`} style={{ flex: 1, minHeight: 0 }}>
+              <List
+                testID={`pane-${props.side}-scroll`}
+                each={gridRows()}
+                keyExtractor={(_row, idx) => String(idx)}
+                estimatedItemSize={gridTileSize() + gridGap}
+                style={{ flex: 1, minHeight: 0 }}
+                contentStyle={{ padding: 10, gap: gridGap, paddingBottom: 24 }}
               >
-                {(() => {
-                  const liveVideoUris = () => {
-                    const set = new Set<string>();
-                    for (const item of entries()) {
-                      if (set.size >= MAX_LIVE_VIDEO_THUMBS) break;
-                      if (isVideoEntry(item) && item.mediaSrc) {
-                        set.add(item.uri);
-                      }
-                    }
-                    return set;
-                  };
-                  return (
-                    <Each of={entries()} key={(e) => e.uri}>
+                {(row) => (
+                  <View style={{ flexDirection: "row", gap: gridGap }}>
+                    <Each of={row()} key={(_, idx) => idx}>
                       {(entry) => {
-                        const selected = () => paneSig().selectedUris.includes(entry().uri);
+                        const selected = () => selectedUriSet().has(entry().uri);
                         const accent = () => entryAccentColor(entry(), tk());
                         const isImg = () => isImageEntry(entry());
                         const isVid = () => isVideoEntry(entry());
@@ -1182,13 +1200,13 @@ export function FileBrowserPane(props: { side: PaneSide }) {
                         );
                       }}
                     </Each>
-                  );
-                })()}
-              </View>
-            </If>
+                  </View>
+                )}
+              </List>
+            </View>
           </If>
-        </View>
-      </Scroll>
+        </If>
+      </View>
     </View>
   );
 }

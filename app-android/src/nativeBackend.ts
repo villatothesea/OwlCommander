@@ -20,9 +20,9 @@ import {
   zipRecordsToMembers,
 } from "./zipEngine";
 
-/** NSH 0.8.0 fs/promises writeFile single-call safety cap (8 MiB). */
+/** nsh 0.11.1 fs/promises writeFile single-call safety cap (8 MiB). */
 export const NSH_MAX_WRITE_BYTES = 8 * 1024 * 1024;
-/** NSH 0.8.0 fs/promises readFile safety cap (64 MiB). */
+/** nsh 0.11.1 fs/promises readFile safety cap (64 MiB). */
 export const NSH_MAX_READ_BYTES = 64 * 1024 * 1024;
 /** Text preview safety cap so huge logs never freeze the UI. */
 export const MAX_TEXT_PREVIEW_BYTES = 256 * 1024;

@@ -14,6 +14,7 @@ import {
   peerHostBusy,
   peerOffer,
   peerPairBusy,
+  peerShareRoot,
   probePeerRelays,
   refreshOwlPeer,
   removePairedHost,
@@ -39,6 +40,12 @@ import {
   type SearchHitDto,
   type SyncRowDto,
 } from "../backend";
+import {
+  pickFolderDialog,
+  pickOpenFileDialog,
+  pickSaveFileDialog,
+  writePickedTextFile,
+} from "../filePickers";
 import { SvgIcon, type IconName } from "../icons";
 import { encodeQrCode, qrMatrixToRowRuns } from "../qrEncoder";
 import {
@@ -882,14 +889,30 @@ function RemoteSftpDialog() {
 
             <View style={{ flexDirection: "row", gap: 10 }}>
               <If when={isSftp()}>
-                <FieldBox
-                  label="Identity Key (-i, optional)"
-                  testID="remote-key"
-                  value={() => keyPath()}
-                  placeholder={t("C:\\Users\\...\\id_ed25519")}
-                  mono
-                  onChange={(v) => keyPath.set(v)}
-                />
+                <View style={{ flex: 1, flexDirection: "row", alignItems: "flex-end", gap: 6 }}>
+                  <FieldBox
+                    label="Identity Key (-i, optional)"
+                    testID="remote-key"
+                    value={() => keyPath()}
+                    placeholder={t("C:\\Users\\...\\id_ed25519")}
+                    mono
+                    onChange={(v) => keyPath.set(v)}
+                  />
+                  <ModalBtn
+                    testID="remote-key-browse"
+                    label="Browse..."
+                    tooltip="Choose SSH private key file"
+                    onPress={() => {
+                      pickOpenFileDialog({
+                        title: t("Select SSH Identity Key"),
+                      })
+                        .then((picked) => {
+                          if (picked) keyPath.set(picked);
+                        })
+                        .catch((err) => pushToast(t("File dialog failed"), String(err?.message ?? err), "danger"));
+                    }}
+                  />
+                </View>
               </If>
               <If when={!isSftp()}>
                 <FieldBox
@@ -1293,6 +1316,31 @@ function OwlPeerPanel() {
             {relayRetryNote()}
           </Text>
         </If>
+        <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+          <FieldBox
+            label="Shared Root Folder (optional)"
+            testID="owlpeer-share-root"
+            value={() => peerShareRoot()}
+            placeholder={t("All drives (default)")}
+            mono
+            onChange={(v) => peerShareRoot.set(v)}
+          />
+          <ModalBtn
+            testID="owlpeer-share-root-browse"
+            label="Browse..."
+            tooltip="Choose local folder to share via OwlPeer"
+            onPress={() => {
+              pickFolderDialog({
+                title: t("Select OwlPeer Shared Root Folder"),
+                directory: peerShareRoot().trim() || undefined,
+              })
+                .then((picked) => {
+                  if (picked) peerShareRoot.set(picked);
+                })
+                .catch((err) => pushToast(t("Folder dialog failed"), String(err?.message ?? err), "danger"));
+            }}
+          />
+        </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text
             testID="owlpeer-offer-uri"
@@ -2637,8 +2685,47 @@ function ChecksumsDialog() {
   const algo = signal<"SHA-256" | "SHA-1" | "MD5" | "CRC32">(defaultChecksumAlgo());
   const rows = signal<ChecksumRowDto[]>([]);
   const computing = signal(false);
+  const customManifestPath = signal("");
 
-  const computeNow = (writeManifest: boolean) => {
+  const defaultManifestName = () => {
+    switch (algo()) {
+      case "SHA-1":
+        return "checksums.sha1";
+      case "MD5":
+        return "checksums.md5";
+      case "CRC32":
+        return "checksums.sfv";
+      default:
+        return "checksums.sha256";
+    }
+  };
+
+  const buildManifestText = () =>
+    rows()
+      .map((r) => `${r.hash}  ${r.name}`)
+      .join("\n") + (rows().length > 0 ? "\n" : "");
+
+  const saveManifestWithDialog = async () => {
+    if (rows().length === 0) {
+      pushToast(t("No digests yet"), t("Click Compute first to generate digests"), "warn");
+      return;
+    }
+    try {
+      const dest = await pickSaveFileDialog({
+        title: t("Save Checksum Manifest"),
+        defaultName: defaultManifestName(),
+        directory: currentPath(activePaneState()) || undefined,
+        filters: [{ name: "Checksum Manifest", extensions: ["sha256", "sha1", "md5", "sfv", "txt"] }],
+      });
+      if (!dest) return;
+      await writePickedTextFile(dest, buildManifestText());
+      pushToast(tf("Saved {algo} manifest", { algo: algo() }), dest, "ok");
+    } catch (err: any) {
+      pushToast(t("Save manifest failed"), String(err?.message ?? err), "danger");
+    }
+  };
+
+  const computeNow = (writeManifest: boolean, explicitManifestPath?: string) => {
     const pane = activePaneState();
     const dir = currentPath(pane);
     const list = sortedEntries(pane).filter((e) => e.kind === "file");
@@ -2657,15 +2744,22 @@ function ChecksumsDialog() {
           status: "ok",
         })),
       );
-      pushToast(tf("Computed {algo} checksums", { algo: algo() }), tf("{n} file(s)", { n: targets.length }), "ok");
+      pushToast(
+        isVerify() ? t("Verified manifest") : tf("Computed {algo} checksums", { algo: algo() }),
+        explicitManifestPath || tf("{n} file(s)", { n: targets.length }),
+        "ok",
+      );
       return;
     }
 
     computing.set(true);
     if (isVerify()) {
-      const manifest = activeSelectedEntry()
-        ? entryFullPath(dir, activeSelectedEntry()!)
-        : joinPath(dir, "checksums.sha256");
+      const manifest =
+        explicitManifestPath?.trim() ||
+        customManifestPath().trim() ||
+        (activeSelectedEntry()
+          ? entryFullPath(dir, activeSelectedEntry()!)
+          : joinPath(dir, "checksums.sha256"));
       backend
         .verifyChecksums(manifest)
         .then((res) => {
@@ -2714,11 +2808,40 @@ function ChecksumsDialog() {
               copyTextToClipboard(txt || t("No digests yet"), t("Copied checksums"));
             }}
           />
+          <If when={isVerify()}>
+            <ModalBtn
+              testID="checksums-verify-browse"
+              label="Browse..."
+              tooltip="Choose a checksum manifest file to verify"
+              onPress={() => {
+                pickOpenFileDialog({
+                  title: t("Select Checksum Manifest"),
+                  directory: currentPath(activePaneState()) || undefined,
+                  filters: [{ name: "Checksum Manifest", extensions: ["sha256", "sha1", "md5", "sfv", "txt"] }],
+                })
+                  .then((picked) => {
+                    if (picked) {
+                      customManifestPath.set(picked);
+                      computeNow(false, picked);
+                    }
+                  })
+                  .catch((err) => pushToast(t("File dialog failed"), String(err?.message ?? err), "danger"));
+              }}
+            />
+          </If>
           <ModalBtn
             label={computing() ? t("Hashing...") : isVerify() ? t("Verify Manifest") : t("Compute")}
             onPress={() => computeNow(false)}
           />
           <If when={!isVerify()}>
+            <ModalBtn
+              testID="checksums-save-manifest"
+              label="Save Manifest..."
+              tooltip="Save computed digests via system Save File dialog"
+              onPress={() => {
+                saveManifestWithDialog().catch(() => {});
+              }}
+            />
             <ModalBtn
               label="Write Manifest"
               primary

@@ -14,6 +14,7 @@ import {
   signal,
   type VideoRef,
 } from "nsh";
+import { TextView } from "nsh/base";
 import { SvgIcon, type IconName } from "../icons";
 import { renderPdfPageNative } from "../androidNativeBridge";
 import { getArchiveMembers, resolveLocation } from "../mockData";
@@ -2305,9 +2306,16 @@ function AudioPreviewStage(props: { entry: () => FileEntry; onNavigate: (next: F
   );
 }
 
+function isAndroidMarkdownEntry(entry: FileEntry): boolean {
+  const ext = (entry.ext ?? "").trim().replace(/^\./, "").toLowerCase();
+  if (ext === "md" || ext === "markdown" || ext === "mdx") return true;
+  return /\.(md|markdown|mdx)$/i.test(entry.name.trim());
+}
+
 function DocumentPreviewStage(props: { entry: () => FileEntry; kind: "pdf" | "text" }) {
   const monoMode = signal(true);
   const showLineNumbers = signal(true);
+  const mdViewMode = signal<"rendered" | "source">("rendered");
   const fontSize = signal(12);
   const pageIdx = signal(0);
   const pdfZoom = signal<1 | 1.5 | 2>(1);
@@ -2497,17 +2505,41 @@ function DocumentPreviewStage(props: { entry: () => FileEntry; kind: "pdf" | "te
     );
   }
 
-  const lines = () =>
-    (
-      props.entry().previewText ??
-      loadedText() ??
-      (isRealAndroidRuntime() ? "正在读取文件内容…" : `${props.entry().name}\n（暂无文本预览内容）`)
-    ).split(/\r?\n/);
+  const rawText = () =>
+    props.entry().previewText ??
+    loadedText() ??
+    (isRealAndroidRuntime() ? "正在读取文件内容…" : `${props.entry().name}\n（暂无文本预览内容）`);
+  const lines = () => rawText().split(/\r?\n/);
+  const isMd = () => isAndroidMarkdownEntry(props.entry());
 
   return (
     <View testID="preview-doc-viewer" style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
         <View style={{ flexDirection: "row", gap: 5 }}>
+          <If when={isMd()}>
+            <View
+              testID="preview-md-mode-toggle"
+              onPress={() => mdViewMode.set(mdViewMode() === "rendered" ? "source" : "rendered")}
+              style={{
+                paddingHorizontal: 9,
+                paddingVertical: 4,
+                borderRadius: uiR(5),
+                backgroundColor: mdViewMode() === "rendered" ? tokens().sel : tokens().surface,
+                borderWidth: 1,
+                borderColor: mdViewMode() === "rendered" ? tokens().accent : tokens().border,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: "600",
+                  color: mdViewMode() === "rendered" ? tokens().accent : tokens().muted,
+                }}
+              >
+                {mdViewMode() === "rendered" ? "渲染" : "源码"}
+              </Text>
+            </View>
+          </If>
           <View
             testID="preview-doc-mode"
             onPress={() => monoMode.set(!monoMode())}
@@ -2579,45 +2611,117 @@ function DocumentPreviewStage(props: { entry: () => FileEntry; kind: "pdf" | "te
 
       <Scroll
         style={{
-          maxHeight: 250,
+          maxHeight: 280,
           borderRadius: uiR(5),
           backgroundColor: tokens().bg,
           borderWidth: 1,
           borderColor: tokens().border,
         }}
       >
-        <View style={{ padding: 10, gap: 2 }}>
-          <Each of={lines()} key={(_, i) => i}>
-            {(line, idx) => (
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <If when={showLineNumbers()}>
-                  <Text
-                    style={{
-                      width: 24,
-                      textAlign: "right",
-                      fontSize: fontSize() - 1,
-                      fontFamily: FONT_MONO,
-                      color: tokens().faint,
-                    }}
-                  >
-                    {idx() + 1}
-                  </Text>
-                </If>
-                <Text
-                  style={{
-                    flex: 1,
-                    fontSize: fontSize(),
-                    fontFamily: monoMode() ? FONT_MONO : undefined,
-                    color: tokens().text,
-                    lineHeight: Math.round(fontSize() * 1.5),
-                  }}
-                >
-                  {line() || " "}
-                </Text>
-              </View>
-            )}
-          </Each>
-        </View>
+        <If
+          when={isMd() && mdViewMode() === "rendered"}
+          else={
+            <View style={{ padding: 10, gap: 2 }}>
+              <Each of={lines()} key={(_, i) => i}>
+                {(line, idx) => (
+                  <View style={{ flexDirection: "row", gap: 8 }}>
+                    <If when={showLineNumbers()}>
+                      <Text
+                        style={{
+                          width: 24,
+                          textAlign: "right",
+                          fontSize: fontSize() - 1,
+                          fontFamily: FONT_MONO,
+                          color: tokens().faint,
+                        }}
+                      >
+                        {idx() + 1}
+                      </Text>
+                    </If>
+                    <Text
+                      style={{
+                        flex: 1,
+                        fontSize: fontSize(),
+                        fontFamily: monoMode() ? FONT_MONO : undefined,
+                        color: tokens().text,
+                        lineHeight: Math.round(fontSize() * 1.5),
+                      }}
+                    >
+                      {line() || " "}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          }
+        >
+          <View testID="preview-md-rendered-body" style={{ padding: 12 }}>
+            <TextView
+              markdown={rawText()}
+              selectable
+              styles={{
+                root: {
+                  color: tokens().text,
+                  fontSize: fontSize(),
+                  lineHeight: Math.round(fontSize() * 1.55),
+                },
+                paragraph: {
+                  color: tokens().text,
+                  fontSize: fontSize(),
+                  lineHeight: Math.round(fontSize() * 1.55),
+                },
+                heading: {
+                  color: tokens().text,
+                  fontWeight: "600",
+                },
+                blockquote: {
+                  color: tokens().muted,
+                  backgroundColor: tokens().surface,
+                  borderLeftWidth: 3,
+                  borderLeftColor: tokens().accent,
+                  borderRadius: uiR(5),
+                  paddingLeft: 10,
+                  paddingRight: 10,
+                  paddingTop: 6,
+                  paddingBottom: 6,
+                },
+                code: {
+                  fontFamily: FONT_MONO,
+                  fontSize: Math.max(10, fontSize() - 1),
+                  color: tokens().text,
+                  backgroundColor: tokens().surface,
+                },
+                codeBlock: {
+                  backgroundColor: tokens().surface,
+                  borderWidth: 1,
+                  borderColor: tokens().border,
+                  borderRadius: uiR(5),
+                },
+                codeBlockCode: {
+                  fontFamily: FONT_MONO,
+                  fontSize: Math.max(10, fontSize() - 1),
+                  color: tokens().text,
+                },
+                link: {
+                  color: tokens().accent,
+                  textDecorationLine: "underline",
+                },
+                table: {
+                  borderColor: tokens().border,
+                },
+                tableHeaderCell: {
+                  color: tokens().text,
+                  fontWeight: "600",
+                  borderColor: tokens().border,
+                },
+                tableCell: {
+                  color: tokens().text,
+                  borderColor: tokens().border,
+                },
+              }}
+            />
+          </View>
+        </If>
       </Scroll>
     </View>
   );

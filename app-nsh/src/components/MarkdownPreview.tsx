@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { TextView } from "nsh/base";
 import { t } from "../lang";
 import { activeMonoFont, activeSansFont, tokens, uiFs, uiRadius } from "../state";
 import { tip } from "./Tip";
@@ -396,17 +397,11 @@ export function MarkdownPreview(props: {
   lines: () => readonly string[];
   comfortable?: boolean;
 }) {
-  const blocks = () => parseMarkdownBlocks(props.lines().slice(0, 200));
+  const source = () => props.lines().join("\n");
   const bodySize = () => (props.comfortable ? uiFs(13) : uiFs(12));
   const bodyLineH = () => Math.round(bodySize() * 1.55);
-
-  const headingFontSize = (level: number) => {
-    const bump = props.comfortable ? 1 : 0;
-    if (level === 1) return uiFs(16 + bump);
-    if (level === 2) return uiFs(14 + bump);
-    if (level === 3) return uiFs(13 + bump);
-    return uiFs(12 + bump);
-  };
+  const codeSize = () => Math.max(10, bodySize() - 1);
+  const bump = props.comfortable ? 1 : 0;
 
   return (
     <View
@@ -416,177 +411,102 @@ export function MarkdownPreview(props: {
         paddingRight: props.comfortable ? 14 : 12,
         paddingTop: props.comfortable ? 12 : 10,
         paddingBottom: props.comfortable ? 14 : 12,
-        gap: props.comfortable ? 9 : 7,
       }}
     >
-      <Each of={blocks()} key={blockKey}>
-        {(block) => {
-          const b = block();
-          if (b.kind === "heading") {
-            const fs = headingFontSize(b.level);
-            const lh = Math.round(fs * 1.35);
-            const showRule = b.level <= 2;
-            return (
-              <View
-                style={{
-                  paddingTop: b.level === 1 ? 2 : 4,
-                  paddingBottom: showRule ? 4 : 1,
-                  borderBottomWidth: showRule ? 1 : 0,
-                  borderBottomColor: tokens().border,
-                }}
-              >
-                <InlineRichText
-                  text={b.text}
-                  fontSize={fs}
-                  lineHeight={lh}
-                  baseWeight={600}
-                />
-              </View>
-            );
-          }
-
-          if (b.kind === "hr") {
-            return (
-              <View
-                style={{
-                  height: 1,
-                  width: "100%",
-                  backgroundColor: tokens().border,
-                  marginTop: 4,
-                  marginBottom: 4,
-                }}
-              />
-            );
-          }
-
-          if (b.kind === "blockquote") {
-            return (
-              <View
-                style={{
-                  paddingLeft: 10,
-                  paddingRight: 10,
-                  paddingTop: 6,
-                  paddingBottom: 6,
-                  gap: 4,
-                  backgroundColor: tokens().surface,
-                  borderLeftWidth: 3,
-                  borderLeftColor: tokens().accent,
-                  borderRadius: uiRadius(5),
-                }}
-              >
-                {b.lines.map((ln) => (
-                  <InlineRichText
-                    text={ln}
-                    fontSize={bodySize()}
-                    lineHeight={bodyLineH()}
-                    baseWeight={400}
-                    baseColor={() => tokens().muted}
-                  />
-                ))}
-              </View>
-            );
-          }
-
-          if (b.kind === "code") {
-            return (
-              <View
-                style={{
-                  backgroundColor: tokens().surface,
-                  borderWidth: 1,
-                  borderColor: tokens().border,
-                  borderRadius: uiRadius(5),
-                  overflow: "hidden",
-                }}
-              >
-                <If when={Boolean(b.lang)}>
-                  <View
-                    style={{
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 3,
-                      paddingBottom: 3,
-                      backgroundColor: tokens().headerBg,
-                      borderBottomWidth: 1,
-                      borderBottomColor: tokens().border,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: tokens().muted,
-                        fontFamily: activeMonoFont(),
-                        fontSize: 10,
-                        fontWeight: 600,
-                      }}
-                    >
-                      {b.lang}
-                    </Text>
-                  </View>
-                </If>
-                <View style={{ padding: 8, gap: 2 }}>
-                  {b.lines.map((ln) => (
-                    <Text
-                      style={{
-                        color: tokens().text,
-                        fontFamily: activeMonoFont(),
-                        fontSize: 11,
-                        lineHeight: 17,
-                        fontWeight: 400,
-                      }}
-                    >
-                      {ln || " "}
-                    </Text>
-                  ))}
-                </View>
-              </View>
-            );
-          }
-
-          if (b.kind === "listItem") {
-            return (
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "flex-start",
-                  paddingLeft: b.indent * 14,
-                  gap: 6,
-                }}
-              >
-                <Text
-                  style={{
-                    minWidth: b.ordered ? 18 : 12,
-                    color: b.ordered ? tokens().muted : tokens().accent,
-                    fontFamily: b.ordered ? activeMonoFont() : activeSansFont(),
-                    fontSize: bodySize(),
-                    lineHeight: bodyLineH(),
-                    fontWeight: 400,
-                    textAlign: b.ordered ? "right" : "center",
-                    flexShrink: 0,
-                  }}
-                >
-                  {b.marker}
-                </Text>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <InlineRichText
-                    text={b.text}
-                    fontSize={bodySize()}
-                    lineHeight={bodyLineH()}
-                    baseWeight={400}
-                  />
-                </View>
-              </View>
-            );
-          }
-
-          return (
-            <InlineRichText
-              text={b.text}
-              fontSize={bodySize()}
-              lineHeight={bodyLineH()}
-              baseWeight={400}
-            />
-          );
+      <TextView
+        markdown={source()}
+        selectable
+        styles={{
+          root: {
+            color: tokens().text,
+            fontFamily: activeSansFont(),
+            fontSize: bodySize(),
+            lineHeight: bodyLineH(),
+          },
+          paragraph: {
+            color: tokens().text,
+            fontFamily: activeSansFont(),
+            fontSize: bodySize(),
+            lineHeight: bodyLineH(),
+          },
+          heading: {
+            color: tokens().text,
+            fontFamily: activeSansFont(),
+            fontWeight: 600,
+          },
+          heading1: {
+            fontSize: uiFs(16 + bump),
+            lineHeight: Math.round(uiFs(16 + bump) * 1.35),
+            borderBottomWidth: 1,
+            borderBottomColor: tokens().border,
+            paddingBottom: 4,
+          },
+          heading2: {
+            fontSize: uiFs(14 + bump),
+            lineHeight: Math.round(uiFs(14 + bump) * 1.35),
+            borderBottomWidth: 1,
+            borderBottomColor: tokens().border,
+            paddingBottom: 3,
+          },
+          heading3: {
+            fontSize: uiFs(13 + bump),
+            lineHeight: Math.round(uiFs(13 + bump) * 1.35),
+          },
+          blockquote: {
+            color: tokens().muted,
+            backgroundColor: tokens().surface,
+            borderLeftWidth: 3,
+            borderLeftColor: tokens().accent,
+            borderRadius: uiRadius(5),
+            paddingLeft: 10,
+            paddingRight: 10,
+            paddingTop: 6,
+            paddingBottom: 6,
+          },
+          code: {
+            fontFamily: activeMonoFont(),
+            fontSize: codeSize(),
+            color: tokens().text,
+            backgroundColor: tokens().neutralPillBg,
+          },
+          codeBlock: {
+            backgroundColor: tokens().surface,
+            borderWidth: 1,
+            borderColor: tokens().border,
+            borderRadius: uiRadius(5),
+          },
+          codeBlockCode: {
+            fontFamily: activeMonoFont(),
+            fontSize: 11,
+            lineHeight: 17,
+            color: tokens().text,
+          },
+          link: {
+            color: tokens().accent,
+            textDecorationLine: "underline",
+          },
+          rule: {
+            borderTopColor: tokens().border,
+          },
+          table: {
+            borderColor: tokens().border,
+          },
+          tableHead: {
+            backgroundColor: tokens().headerBg,
+          },
+          tableHeaderCell: {
+            color: tokens().text,
+            fontWeight: 600,
+            fontSize: codeSize(),
+            borderColor: tokens().border,
+          },
+          tableCell: {
+            color: tokens().text,
+            fontSize: codeSize(),
+            borderColor: tokens().border,
+          },
         }}
-      </Each>
+      />
     </View>
   );
 }

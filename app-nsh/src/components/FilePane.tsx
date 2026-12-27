@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, keymap, List, Overlay, PanResponder, Scroll, signal, Text, View, windowSize } from "nsh";
+import { batch, cleanup, computed, effect, Image, keymap, List, Overlay, PanResponder, Scroll, signal, Text, View, windowSize } from "nsh";
 import { BackHandler } from "nsh/mobile";
 import { measureView } from "../measureView";
 import type { InputRef, JSX, ViewRef } from "nsh";
@@ -52,6 +52,7 @@ import {
   entryRowKey,
   equalizePanes,
   fileBadgeStyle,
+  getPaneSelectionMeta,
   getPaneState,
   getShellIconAccent,
   goUp,
@@ -94,6 +95,7 @@ import {
   menuItemAppliesToScene,
   pushToast,
   quickLookOpen,
+  rafCoalesce,
   refreshNewTemplates,
   refreshPane,
   registerOwlPerch,
@@ -119,6 +121,7 @@ import {
   tokens,
   trashSelected,
   treeRowsForPane,
+  type TreeRowItem,
   treeSelectedPath,
   treeSelectRow,
   treeToggleDir,
@@ -162,6 +165,7 @@ import {
 import {
   clearActiveTooltip,
   enterCursorTip,
+  hasActiveOrPendingCursorTip,
   leaveCursorTip,
   moveCursorTip,
   tip,
@@ -313,54 +317,27 @@ function ColResizeDivider(props: {
 
 /** Matches original GPUI `colored_size_label`: digits neutral, MB blue, GB/TB red/danger. */
 function ColoredSizeText(props: { label: () => string; selected: () => boolean }) {
-  const parts = () => {
-    const s = props.label().trim();
-    const m = s.match(/^([\d.,]+)\s*(B|KB|MB|GB|TB)$/i);
-    if (!m) return { num: s, unit: "", unitColor: tokens().muted };
-    const unit = m[2].toUpperCase();
-    const unitColor =
-      unit === "GB" || unit === "TB"
-        ? tokens().danger
-        : unit === "MB"
-          ? tokens().blue
-          : tokens().muted;
-    return { num: m[1], unit, unitColor };
+  const color = () => {
+    if (props.selected()) return tokens().text;
+    const s = props.label();
+    if (s.endsWith("GB") || s.endsWith("TB")) return tokens().danger;
+    if (s.endsWith("MB")) return tokens().blue;
+    return tokens().muted;
   };
   return (
-    <View
+    <Text
       style={{
+        numberOfLines: 1,
         flex: 1,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "flex-end",
-        gap: 3,
+        textAlign: "right",
+        color: color(),
+        fontFamily: activeMonoFont(),
+        fontSize: uiFs(12),
+        textAlignVertical: "center",
       }}
     >
-      <Text
-        style={{
-          numberOfLines: 1,
-          color: props.selected() ? tokens().text : tokens().muted,
-          fontFamily: activeMonoFont(),
-          fontSize: uiFs(12),
-          textAlignVertical: "center",
-        }}
-      >
-        {parts().num}
-      </Text>
-      <If when={Boolean(parts().unit)}>
-        <Text
-          style={{
-            numberOfLines: 1,
-            color: props.selected() ? tokens().text : parts().unitColor,
-            fontFamily: activeMonoFont(),
-            fontSize: uiFs(12),
-            textAlignVertical: "center",
-          }}
-        >
-          {parts().unit}
-        </Text>
-      </If>
-    </View>
+      {props.label()}
+    </Text>
   );
 }
 
@@ -517,32 +494,42 @@ function InlineRenameInput(props: { testID: string; centered?: boolean }) {
   );
 }
 
-function EntryRowContextMenu(props: {
+interface SharedEntryCtxTarget {
+  entry: FsEntry;
+  x: number;
+  y: number;
+  overrideFullPath?: string;
+  overrideParentDir?: string;
+}
+
+/**
+ * Single shared right-click menu host per FilePane (FE-02):
+ * zero per-row `<ContextMenu>` wrappers, zero menu nodes mounted while closed.
+ */
+function SharedEntryContextMenuHost(props: {
   paneId: () => string;
-  entry: () => FsEntry;
-  overrideFullPath?: () => string;
-  overrideParentDir?: () => string;
-  children: JSX.Element;
+  target: () => SharedEntryCtxTarget | null;
+  onClose: () => void;
 }) {
-  const menuOpen = signal(false);
+  const entry = () => props.target()?.entry;
   const fullPath = () => {
-    if (props.overrideFullPath) return props.overrideFullPath();
-    const base = props.overrideParentDir
-      ? props.overrideParentDir()
-      : currentPath(getPaneState(props.paneId()));
-    return entryFullPath(base, props.entry());
+    const tgt = props.target();
+    if (!tgt) return "";
+    if (tgt.overrideFullPath) return tgt.overrideFullPath;
+    const base = tgt.overrideParentDir ?? currentPath(getPaneState(props.paneId()));
+    return entryFullPath(base, tgt.entry);
   };
   const targetDir = () => {
-    const e = props.entry();
-    if (e.kind === "folder") return fullPath();
-    return props.overrideParentDir
-      ? props.overrideParentDir()
-      : currentPath(getPaneState(props.paneId()));
+    const tgt = props.target();
+    if (!tgt) return "";
+    if (tgt.entry.kind === "folder") return fullPath();
+    return tgt.overrideParentDir ?? currentPath(getPaneState(props.paneId()));
   };
   const openWithApps = () =>
     openWithCache()[fullPath().trim().toLowerCase()] ?? [];
   const isArchiveFile = () => {
-    const e = props.entry();
+    const e = entry();
+    if (!e) return false;
     return (
       e.kind === "file" &&
       (e.extCategory === "archive" ||
@@ -562,11 +549,12 @@ function EntryRowContextMenu(props: {
   // Follows Settings → Menus order, enabled toggles, scene scope, and custom
   // separators 1:1 so the real right-click menu matches the live preview.
   const orderedEntryMenuSlots = (): ResolvedMenuSlot[] => {
-    const entry = props.entry();
-    const isFolder = entry.kind === "folder";
+    const e = entry();
+    if (!e) return [];
+    const isFolder = e.kind === "folder";
     const scene = isFolder
       ? "folders"
-      : isProgramEntryName(entry.name)
+      : isProgramEntryName(e.name)
         ? "programs"
         : "files";
     const isArch = isArchiveFile();
@@ -621,13 +609,15 @@ function EntryRowContextMenu(props: {
         />
       );
     }
+    const curTarget = () => props.target();
     switch (s.id) {
       case "open":
         return (
           <MenuItem
-            onSelect={() =>
-              openEntry(props.paneId(), props.entry(), props.overrideParentDir?.())
-            }
+            onSelect={() => {
+              const t0 = curTarget();
+              if (t0) openEntry(props.paneId(), t0.entry, t0.overrideParentDir);
+            }}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={ctxItemStyle()}
           >
@@ -643,13 +633,10 @@ function EntryRowContextMenu(props: {
       case "run-as-admin":
         return (
           <MenuItem
-            onSelect={() =>
-              runEntryAsAdmin(
-                props.paneId(),
-                props.entry(),
-                props.overrideParentDir?.(),
-              )
-            }
+            onSelect={() => {
+              const t0 = curTarget();
+              if (t0) runEntryAsAdmin(props.paneId(), t0.entry, t0.overrideParentDir);
+            }}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={ctxItemStyle()}
           >
@@ -717,9 +704,10 @@ function EntryRowContextMenu(props: {
               />
             </If>
             <MenuItem
-              onSelect={() =>
-                openWithEntry(props.paneId(), props.entry(), props.overrideParentDir?.())
-              }
+              onSelect={() => {
+                const t0 = curTarget();
+                if (t0) openWithEntry(props.paneId(), t0.entry, t0.overrideParentDir);
+              }}
               hoverStyle={{ backgroundColor: tokens().hover }}
               style={ctxItemStyle()}
             >
@@ -814,13 +802,10 @@ function EntryRowContextMenu(props: {
       case "reveal":
         return (
           <MenuItem
-            onSelect={() =>
-              revealEntryInExplorer(
-                props.paneId(),
-                props.entry(),
-                props.overrideParentDir?.(),
-              )
-            }
+            onSelect={() => {
+              const t0 = curTarget();
+              if (t0) revealEntryInExplorer(props.paneId(), t0.entry, t0.overrideParentDir);
+            }}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={ctxItemStyle()}
           >
@@ -833,13 +818,10 @@ function EntryRowContextMenu(props: {
       case "properties":
         return (
           <MenuItem
-            onSelect={() =>
-              showEntryProperties(
-                props.paneId(),
-                props.entry(),
-                props.overrideParentDir?.(),
-              )
-            }
+            onSelect={() => {
+              const t0 = curTarget();
+              if (t0) showEntryProperties(props.paneId(), t0.entry, t0.overrideParentDir);
+            }}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={ctxItemStyle()}
           >
@@ -865,7 +847,10 @@ function EntryRowContextMenu(props: {
       case "copy-name":
         return (
           <MenuItem
-            onSelect={() => copyTextToClipboard(props.entry().name, "Copied name")}
+            onSelect={() => {
+              const e = entry();
+              if (e) copyTextToClipboard(e.name, "Copied name");
+            }}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={ctxItemStyle()}
           >
@@ -897,7 +882,10 @@ function EntryRowContextMenu(props: {
               {(g) => (
                 <MenuItem
                   testID={`ctx-add-to-group-${g().blockId}`}
-                  onSelect={() => addPathToDockBlock(g().blockId, fullPath(), props.entry())}
+                  onSelect={() => {
+                    const e = entry();
+                    if (e) addPathToDockBlock(g().blockId, fullPath(), e);
+                  }}
                   hoverStyle={{ backgroundColor: tokens().hover }}
                   style={ctxItemStyle()}
                 >
@@ -915,14 +903,16 @@ function EntryRowContextMenu(props: {
             />
             <MenuItem
               testID="ctx-add-to-new-group"
-              onSelect={() =>
+              onSelect={() => {
+                const e = entry();
+                if (!e) return;
                 activeDialog.set({
                   kind: "newDockGroup",
-                  groupKind: isLaunchableEntryName(props.entry().name) ? "apps" : "file",
+                  groupKind: isLaunchableEntryName(e.name) ? "apps" : "file",
                   addPath: fullPath(),
-                  addEntry: props.entry(),
-                })
-              }
+                  addEntry: e,
+                });
+              }}
               hoverStyle={{ backgroundColor: tokens().hover }}
               style={ctxItemStyle()}
             >
@@ -976,13 +966,10 @@ function EntryRowContextMenu(props: {
       case "rename":
         return (
           <MenuItem
-            onSelect={() =>
-              startInlineRename(
-                props.paneId(),
-                props.entry().name,
-                props.overrideParentDir?.(),
-              )
-            }
+            onSelect={() => {
+              const t0 = curTarget();
+              if (t0) startInlineRename(props.paneId(), t0.entry.name, t0.overrideParentDir);
+            }}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={ctxItemStyle()}
           >
@@ -1088,13 +1075,10 @@ function EntryRowContextMenu(props: {
       case "open-system-menu":
         return (
           <MenuItem
-            onSelect={() =>
-              openSystemShellMenu(
-                props.paneId(),
-                props.entry(),
-                props.overrideParentDir?.(),
-              )
-            }
+            onSelect={() => {
+              const t0 = curTarget();
+              if (t0) openSystemShellMenu(props.paneId(), t0.entry, t0.overrideParentDir);
+            }}
             hoverStyle={{ backgroundColor: tokens().hover }}
             style={ctxItemStyle()}
           >
@@ -1142,37 +1126,29 @@ function EntryRowContextMenu(props: {
   };
 
   return (
-    <ContextMenu
-      popupStyle={ctxPopupStyle(246)}
+    <Menu
+      open={props.target() !== null}
       onOpenChange={(ev) => {
-        if (ev.open) {
-          highlightEntryForContextMenu(
-            props.paneId(),
-            props.entry(),
-            props.overrideFullPath?.(),
-            props.overrideParentDir?.(),
-          );
-          if (showSystemShellMenu() && backendLive()) {
-            menuOpen.set(false);
-            openSystemShellMenu(
-              props.paneId(),
-              props.entry(),
-              props.overrideParentDir?.(),
-              40,
-            );
-            return;
-          }
-          menuOpen.set(true);
-          if (props.entry().kind === "file") {
-            loadOpenWithApps(fullPath());
-          }
-        } else {
-          menuOpen.set(false);
-        }
+        if (!ev.open) props.onClose();
       }}
-      trigger={props.children}
+      placement="bottom"
+      align="start"
+      offset={2}
+      popupStyle={ctxPopupStyle(246)}
+      trigger={
+        <View
+          style={{
+            position: "absolute",
+            left: props.target()?.x ?? 0,
+            top: props.target()?.y ?? 0,
+            width: 1,
+            height: 1,
+            pointerEvents: "none",
+          }}
+        />
+      }
     >
-      <If when={menuOpen()}>
+      <If when={props.target() !== null}>
         <If when={isTrashPane()}>
           <MenuItem
             onSelect={restoreSelectedFromTrash}
@@ -1192,7 +1168,7 @@ function EntryRowContextMenu(props: {
           {(slot) => renderOrderedSlot(slot)}
         </Each>
       </If>
-    </ContextMenu>
+    </Menu>
   );
 }
 
@@ -1354,7 +1330,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
   const draftPath = signal("");
   let panePerchRef: ViewRef | null = null;
   const pane = () => getPaneState(props.paneId());
-  const isActive = () => activePaneId() === props.paneId();
+  const isActive = computed(() => activePaneId() === props.paneId());
+  const viewModeSig = computed(() => pane().viewMode);
   const measurePanePerch = () => {
     if (!isActive()) return;
     measureView(panePerchRef)
@@ -1370,24 +1347,67 @@ function FilesPaneBody(props: { paneId: () => string }) {
       })
       .catch(() => {});
   };
-  const paneIdx = () => Math.max(1, allPaneIds().indexOf(props.paneId()) + 1);
-  const path = () => currentPath(pane());
-  const provider = () => detectProvider(path());
-  const parentPath = () => upPath(path(), backendLive());
-  const entries = () => sortedEntries(pane());
+  const paneIdx = computed(() => Math.max(1, allPaneIds().indexOf(props.paneId()) + 1));
+  const path = computed(() => currentPath(pane()));
+  const provider = computed(() => detectProvider(path()));
+  const parentPath = computed(() => upPath(path(), backendLive()));
+  const entries = computed(() => sortedEntries(pane()));
   const isRounded = () => roundedCorners();
-  let cachedSelNames: string[] | null = null;
-  let cachedSelSet = new Set<string>();
-  const selectedSet = () => {
-    const names = pane().selectedNames;
-    if (names !== cachedSelNames) {
-      cachedSelNames = names;
-      cachedSelSet = new Set(names);
+  const selectedSet = computed(() => getPaneSelectionMeta(pane()).set);
+  const rowH = computed(() =>
+    density() === "compact" ? 24 : density() === "comfy" ? 34 : 28,
+  );
+  const entryCtxTarget = signal<SharedEntryCtxTarget | null>(null);
+  const bgMenuOpen = signal(false);
+  const EMPTY_ENTRIES: FsEntry[] = [];
+  const EMPTY_TREE_ROWS: TreeRowItem[] = [];
+  const paneBodyW = signal(720);
+  const compactListCols = computed(() =>
+    Math.max(1, Math.floor((Math.max(220, paneBodyW()) - 12 + 4) / (248 + 4))),
+  );
+  const gridColsSig = computed(() => gridColumns(paneBodyW()));
+  const showColTypeSig = computed(() => pane().showColType);
+  const showColSizeSig = computed(() => pane().showColSize);
+  const showColModSig = computed(() => pane().showColMod);
+  const showColExtSig = computed(() => pane().showColExt);
+  const showColCreatedSig = computed(() => pane().showColCreated);
+  const showColAttrsSig = computed(() => pane().showColAttrs);
+  const hasExtraDetailsCols = computed(
+    () => showColExtSig() || showColCreatedSig() || showColAttrsSig(),
+  );
+
+  const openEntryContextMenu = (
+    ev: { pagePosition?: { x: number; y: number } } | undefined,
+    entry: FsEntry,
+    overrideFullPath?: string,
+    overrideParentDir?: string,
+  ) => {
+    clearActiveTooltip();
+    highlightEntryForContextMenu(
+      props.paneId(),
+      entry,
+      overrideFullPath,
+      overrideParentDir,
+    );
+    if (showSystemShellMenu() && backendLive()) {
+      entryCtxTarget.set(null);
+      openSystemShellMenu(props.paneId(), entry, overrideParentDir, 40);
+      return;
     }
-    return cachedSelSet;
+    const base = overrideParentDir ?? path();
+    const full = overrideFullPath ?? entryFullPath(base, entry);
+    if (entry.kind === "file") {
+      loadOpenWithApps(full);
+    }
+    const b = zone.box;
+    const x = ev?.pagePosition
+      ? Math.max(0, Math.round(ev.pagePosition.x - (b?.x ?? 0)))
+      : 48;
+    const y = ev?.pagePosition
+      ? Math.max(0, Math.round(ev.pagePosition.y - (b?.y ?? 0)))
+      : 48;
+    entryCtxTarget.set({ entry, x, y, overrideFullPath, overrideParentDir });
   };
-  const rowH = () =>
-    density() === "compact" ? 24 : density() === "comfy" ? 34 : 28;
 
   // --- Drag-drop zone, row drag and marquee (ADR 0076) ---
   let zoneRef: ViewRef | null = null;
@@ -1426,7 +1446,16 @@ function FilesPaneBody(props: { paneId: () => string }) {
       zone.box = m
         ? { x: m.pagePosition.x, y: m.pagePosition.y, w: m.bounds.size.width, h: m.bounds.size.height }
         : null;
-      if (zone.box) viewport.set({ w: zone.box.w, h: zone.box.h });
+      if (zone.box) {
+        const prev = viewport();
+        if (
+          !prev ||
+          Math.abs(prev.w - zone.box.w) >= 2 ||
+          Math.abs(prev.h - zone.box.h) >= 2
+        ) {
+          viewport.set({ w: zone.box.w, h: zone.box.h });
+        }
+      }
     });
   };
   // Pane ids repeat across workspace tabs, and only the active tab's panes
@@ -1480,15 +1509,34 @@ function FilesPaneBody(props: { paneId: () => string }) {
   // `listMountKey`), and a view switch mounts a fresh scroller at offset 0:
   // the tracked offset follows both instead of carrying over.
   let lastScrollKey: string | null = null;
+  let scrollResetRaf: number | undefined;
   effect(() => {
-    const key = `${path().toLowerCase()}|${pane().viewMode}`;
+    const key = `${path().toLowerCase()}|${viewModeSig()}`;
     if (lastScrollKey === null) {
       lastScrollKey = key;
       return;
     }
     if (key === lastScrollKey) return;
     lastScrollKey = key;
-    queueMicrotask(() => scrollToY(0));
+    scrollToY(0);
+    queueMicrotask(() => {
+      if (!zoneDisposed) scrollToY(0);
+    });
+    if (typeof requestAnimationFrame === "function") {
+      if (scrollResetRaf !== undefined && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(scrollResetRaf);
+      }
+      scrollResetRaf = requestAnimationFrame(() => {
+        scrollResetRaf = undefined;
+        if (!zoneDisposed) scrollToY(0);
+      });
+    }
+  });
+  cleanup(() => {
+    if (scrollResetRaf !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(scrollResetRaf);
+      scrollResetRaf = undefined;
+    }
   });
   // Inline rename (F2, New Folder) scrolls its row into view, so a new
   // folder sorted below the fold still shows its selected name.
@@ -1557,60 +1605,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
   };
   let lastPointer = { x: 0, y: 0 };
   let autoScrollTimer: ReturnType<typeof setInterval> | null = null;
-  let pressedRowName: string | null = null;
-  const rowDrag = (entry: () => FsEntry) =>
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onStartShouldSetPanResponderCapture: () => {
-        pressedRowName = entry().name;
-        return false;
-      },
-      onMoveShouldSetPanResponderCapture: (_e: unknown, g: { dx: number; dy: number }) =>
-        Math.hypot(g.dx, g.dy) >= FILE_DRAG_THRESHOLD_PX &&
-        !isRenamingEntry(props.paneId(), path(), entryFullPath(path(), entry()), entry().name),
-      onMoveShouldSetPanResponder: (_e: unknown, g: { dx: number; dy: number }) =>
-        Math.hypot(g.dx, g.dy) >= FILE_DRAG_THRESHOLD_PX &&
-        !isRenamingEntry(props.paneId(), path(), entryFullPath(path(), entry()), entry().name),
-      onPanResponderGrant: (
-        e: { modifiers?: { control: boolean; shift: boolean } },
-        g: { moveX: number; moveY: number },
-      ) => {
-        clearActiveTooltip();
-        const name = entry().name;
-        if (!selectedSet().has(name)) selectEntry(props.paneId(), name);
-        const modifiers = {
-          control: Boolean(e?.modifiers?.control),
-          shift: Boolean(e?.modifiers?.shift),
-        };
-        fileDrag.set({
-          sourcePaneId: props.paneId(),
-          sourceDir: path(),
-          names: getPaneState(props.paneId()).selectedNames.slice(),
-          x: g.moveX,
-          y: g.moveY,
-          modifiers,
-          target: null,
-          effect: fileDragEffect(path(), path(), modifiers),
-          outbound: false,
-        });
-        remeasureDropZones();
-      },
-      onPanResponderMove: (
-        e: { modifiers?: { control?: boolean; shift?: boolean } },
-        g: { moveX: number; moveY: number },
-      ) => moveFileDrag(g.moveX, g.moveY, e?.modifiers),
-      onPanResponderRelease: () => {
-        pressedRowName = null;
-        fileDragJustEnded = Date.now();
-        finishFileDrag(true);
-      },
-      onPanResponderTerminate: () => {
-        pressedRowName = null;
-        fileDragJustEnded = Date.now();
-        finishFileDrag(false);
-      },
-      onPanResponderTerminationRequest: () => false,
-    }).panHandlers;
+  let pressedRowEntry: FsEntry | null = null;
+  let activePanMode: "none" | "row" | "marquee" = "none";
   const toContent = (x: number, y: number) => {
     const b = zone.box ?? { x: 0, y: 0, w: 0, h: 0 };
     return { x: x - b.x, y: y - b.y + scrollTop() };
@@ -1631,13 +1627,32 @@ function FilesPaneBody(props: { paneId: () => string }) {
     const covered = idx.map((i) => list[i].name);
     const next = applyMarquee(m.base, covered, m.additive);
     const cur = pane().selectedNames;
-    if (next.length === cur.length && next.every((n, i) => n === cur[i])) return;
+    if (next.length === cur.length) {
+      const curSet = getPaneSelectionMeta(pane()).set;
+      let same = true;
+      for (let i = 0; i < next.length; i++) {
+        if (!curSet.has(next[i])) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return;
+    }
     updatePane(props.paneId(), (p) => ({
       ...p,
       selectedNames: next,
       anchorName: covered[0] ?? p.anchorName,
     }));
   };
+  const scheduleMarqueeMove = rafCoalesce((moveX: number, moveY: number) => {
+    const m = marquee();
+    if (!m) return;
+    const p = toContent(moveX, moveY);
+    batch(() => {
+      marquee.set({ ...m, x1: p.x, y1: p.y });
+      applyBand();
+    });
+  });
   const contentHeight = () => {
     const n = entries().length;
     if (pane().viewMode === "grid") {
@@ -1664,39 +1679,78 @@ function FilesPaneBody(props: { paneId: () => string }) {
     marquee.set({ ...m, x1: p.x, y1: p.y });
     applyBand();
   };
-  const pointerStartedOnRow = (x0: number, y0: number) => {
-    if (pressedRowName !== null) return true;
+  const entryAtPoint = (x0: number, y0: number): FsEntry | null => {
+    if (pressedRowEntry !== null) return pressedRowEntry;
     const b = zone.box;
-    if (!b || !pointInRect(x0, y0, b)) return false;
-    return (
-      itemIndexAt(
-        pane().viewMode as "details" | "grid" | "tree",
-        x0 - b.x,
-        y0 - b.y + scrollTop(),
-        {
-          rowH: rowH(),
-          width: b.w,
-          count: entries().length,
-        },
-      ) !== null
+    if (!b || !pointInRect(x0, y0, b)) return null;
+    const idx = itemIndexAt(
+      pane().viewMode as "details" | "grid" | "tree",
+      x0 - b.x,
+      y0 - b.y + scrollTop(),
+      {
+        rowH: rowH(),
+        width: b.w,
+        count: entries().length,
+      },
     );
+    return idx !== null ? entries()[idx] ?? null : null;
   };
+  const shouldClaimPanePan = (g: { x0: number; y0: number; dx: number; dy: number }) => {
+    if (Math.hypot(g.dx, g.dy) < FILE_DRAG_THRESHOLD_PX) return false;
+    const hit = entryAtPoint(g.x0, g.y0);
+    if (hit) {
+      if (isRenamingEntry(props.paneId(), path(), entryFullPath(path(), hit), hit.name)) {
+        return false;
+      }
+      pressedRowEntry = hit;
+      activePanMode = "row";
+      return true;
+    }
+    if (pane().viewMode !== "tree" && fileDrag() === null) {
+      activePanMode = "marquee";
+      return true;
+    }
+    return false;
+  };
+  // Single pane-level PanResponder for both row drag and marquee selection
+  // (eliminates allocating a PanResponder + 9 closures per mounted list cell).
   const marqueePan = PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     onStartShouldSetPanResponderCapture: () => {
-      pressedRowName = null;
+      pressedRowEntry = null;
+      activePanMode = "none";
       return false;
     },
+    onMoveShouldSetPanResponderCapture: (_e: unknown, g: { x0: number; y0: number; dx: number; dy: number }) =>
+      shouldClaimPanePan(g),
     onMoveShouldSetPanResponder: (_e: unknown, g: { x0: number; y0: number; dx: number; dy: number }) =>
-      pane().viewMode !== "tree" &&
-      fileDrag() === null &&
-      !pointerStartedOnRow(g.x0, g.y0) &&
-      Math.hypot(g.dx, g.dy) >= FILE_DRAG_THRESHOLD_PX,
+      shouldClaimPanePan(g),
     onPanResponderGrant: (
-      e: { modifiers?: { control: boolean } },
+      e: { modifiers?: { control: boolean; shift: boolean } },
       g: { x0: number; y0: number; moveX: number; moveY: number },
     ) => {
       clearActiveTooltip();
+      if (activePanMode === "row" && pressedRowEntry) {
+        const name = pressedRowEntry.name;
+        if (!selectedSet().has(name)) selectEntry(props.paneId(), name);
+        const modifiers = {
+          control: Boolean(e?.modifiers?.control),
+          shift: Boolean(e?.modifiers?.shift),
+        };
+        fileDrag.set({
+          sourcePaneId: props.paneId(),
+          sourceDir: path(),
+          names: getPaneState(props.paneId()).selectedNames.slice(),
+          x: g.moveX,
+          y: g.moveY,
+          modifiers,
+          target: null,
+          effect: fileDragEffect(path(), path(), modifiers),
+          outbound: false,
+        });
+        remeasureDropZones();
+        return;
+      }
       activePaneId.set(props.paneId());
       measureZone();
       const additive = Boolean(e?.modifiers?.control);
@@ -1713,28 +1767,50 @@ function FilesPaneBody(props: { paneId: () => string }) {
       });
       applyBand();
     },
-    onPanResponderMove: (_e: unknown, g: { moveX: number; moveY: number }) => {
-      const m = marquee();
-      if (!m) return;
+    onPanResponderMove: (
+      e: { modifiers?: { control?: boolean; shift?: boolean } },
+      g: { moveX: number; moveY: number },
+    ) => {
+      if (activePanMode === "row") {
+        moveFileDrag(g.moveX, g.moveY, e?.modifiers);
+        return;
+      }
+      if (!marquee()) return;
       lastPointer = { x: g.moveX, y: g.moveY };
-      const p = toContent(g.moveX, g.moveY);
-      marquee.set({ ...m, x1: p.x, y1: p.y });
-      applyBand();
+      scheduleMarqueeMove(g.moveX, g.moveY);
       const b = zone.box;
       if (b && autoScrollStep(g.moveY, b.y, b.h) !== 0 && autoScrollTimer === null) {
         autoScrollTimer = setInterval(autoScrollTick, 40);
       }
     },
     onPanResponderRelease: () => {
+      if (activePanMode === "row") {
+        activePanMode = "none";
+        pressedRowEntry = null;
+        fileDragJustEnded = Date.now();
+        finishFileDrag(true);
+        return;
+      }
+      scheduleMarqueeMove.flush();
       stopAutoScroll();
-      pressedRowName = null;
+      activePanMode = "none";
+      pressedRowEntry = null;
       fileDragJustEnded = Date.now();
       marquee.set(null);
       refreshActivePreview();
     },
     onPanResponderTerminate: () => {
+      if (activePanMode === "row") {
+        activePanMode = "none";
+        pressedRowEntry = null;
+        fileDragJustEnded = Date.now();
+        finishFileDrag(false);
+        return;
+      }
+      scheduleMarqueeMove.cancel();
       stopAutoScroll();
-      pressedRowName = null;
+      activePanMode = "none";
+      pressedRowEntry = null;
       marquee.set(null);
     },
     onPanResponderTerminationRequest: () => false,
@@ -1797,11 +1873,17 @@ function FilesPaneBody(props: { paneId: () => string }) {
     }
   };
 
-  const findMatches = () => {
+  const findMatches = computed(() => {
+    if (!pane().findOpen) return EMPTY_ENTRIES;
     const q = pane().findQuery.trim().toLowerCase();
-    if (!q) return [];
-    return entries().filter((e) => e.name.toLowerCase().includes(q));
-  };
+    if (!q) return EMPTY_ENTRIES;
+    const list = entries();
+    const out: FsEntry[] = [];
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].name.toLowerCase().includes(q)) out.push(list[i]);
+    }
+    return out;
+  });
 
   const stepFind = (delta: -1 | 1) => {
     const matches = findMatches();
@@ -1812,7 +1894,92 @@ function FilesPaneBody(props: { paneId: () => string }) {
     selectEntry(props.paneId(), matches[nextIdx].name);
   };
 
-  const treeRows = () => treeRowsForPane(pane());
+  const treeRows = computed(() => {
+    if (pane().viewMode !== "tree") return EMPTY_TREE_ROWS;
+    return treeRowsForPane(pane());
+  });
+
+  // Progressive 2-frame mount handoff for large directories (> 24 items):
+  // separates old-view teardown / new-pane chrome mount (Frame 0) from initial
+  // cell binding (Frame 1 -> Frame 2) so view switching and Add Pane stay <= 16.6ms/frame.
+  const PROGRESSIVE_THRESHOLD = 24;
+  const renderCap = signal<number>(
+    entries().length > PROGRESSIVE_THRESHOLD ? 0 : Number.POSITIVE_INFINITY,
+  );
+  let renderCapRaf1: number | undefined;
+  let renderCapRaf2: number | undefined;
+  let renderCapRaf3: number | undefined;
+  let renderCapRaf4: number | undefined;
+  const cancelRenderCapRafs = () => {
+    if (typeof cancelAnimationFrame === "function") {
+      if (renderCapRaf1 !== undefined) cancelAnimationFrame(renderCapRaf1);
+      if (renderCapRaf2 !== undefined) cancelAnimationFrame(renderCapRaf2);
+      if (renderCapRaf3 !== undefined) cancelAnimationFrame(renderCapRaf3);
+      if (renderCapRaf4 !== undefined) cancelAnimationFrame(renderCapRaf4);
+    }
+    renderCapRaf1 = undefined;
+    renderCapRaf2 = undefined;
+    renderCapRaf3 = undefined;
+    renderCapRaf4 = undefined;
+  };
+  const scheduleProgressiveFill = (mode: string) => {
+    cancelRenderCapRafs();
+    if (entries().length <= PROGRESSIVE_THRESHOLD) {
+      renderCap.set(Number.POSITIVE_INFINITY);
+      return;
+    }
+    renderCap.set(0);
+    const step1 = mode === "grid" ? 4 : mode === "list" ? 10 : 6;
+    const step2 = mode === "grid" ? 8 : mode === "list" ? 20 : 12;
+    const step3 = mode === "grid" ? 12 : mode === "list" ? 30 : 18;
+    if (typeof requestAnimationFrame !== "function") {
+      renderCap.set(Number.POSITIVE_INFINITY);
+      return;
+    }
+    renderCapRaf1 = requestAnimationFrame(() => {
+      renderCapRaf1 = undefined;
+      renderCap.set(step1);
+      renderCapRaf2 = requestAnimationFrame(() => {
+        renderCapRaf2 = undefined;
+        renderCap.set(step2);
+        renderCapRaf3 = requestAnimationFrame(() => {
+          renderCapRaf3 = undefined;
+          renderCap.set(step3);
+          renderCapRaf4 = requestAnimationFrame(() => {
+            renderCapRaf4 = undefined;
+            renderCap.set(Number.POSITIVE_INFINITY);
+          });
+        });
+      });
+    });
+  };
+  let prevRenderMode: string | null = null;
+  effect(() => {
+    const mode = pane().viewMode;
+    if (prevRenderMode === null) {
+      prevRenderMode = mode;
+      if (renderCap() < Number.POSITIVE_INFINITY) {
+        scheduleProgressiveFill(mode);
+      }
+      return;
+    }
+    if (mode !== prevRenderMode) {
+      prevRenderMode = mode;
+      scheduleProgressiveFill(mode);
+    }
+  });
+  cleanup(() => cancelRenderCapRafs());
+
+  const listEntries = computed(() => {
+    const all = entries();
+    const cap = renderCap();
+    return cap >= all.length ? all : all.slice(0, cap);
+  });
+  const visibleTreeRows = computed(() => {
+    const all = treeRows();
+    const cap = renderCap();
+    return cap >= all.length ? all : all.slice(0, cap);
+  });
 
   const isBriefCols = () =>
     !pane().showColType &&
@@ -1831,21 +1998,26 @@ function FilesPaneBody(props: { paneId: () => string }) {
 
   // Multi-pane: Type / Size / Modified shrink to their content with 1px side padding while at
   // their default widths, so every saved pixel goes to Name. A user-resized width always wins.
-  const compactCols = () => isCompactPaneColumns();
-  const metaPadX = () => (compactCols() ? COMPACT_COL_PAD : DEFAULT_COL_PAD);
-  const effectiveColTypeW = () =>
+  const compactCols = computed(() => isCompactPaneColumns());
+  const metaPadX = computed(() => (compactCols() ? COMPACT_COL_PAD : DEFAULT_COL_PAD));
+  const effectiveColTypeW = computed(() =>
     compactCols() && pane().colTypeW === DEFAULT_COL_TYPE_W
       ? compactColumnWidth("type")
-      : pane().colTypeW;
-  const effectiveColSizeW = () =>
+      : pane().colTypeW,
+  );
+  const effectiveColSizeW = computed(() =>
     compactCols() && pane().colSizeW === DEFAULT_COL_SIZE_W
       ? compactColumnWidth("size")
-      : pane().colSizeW;
-  const effectiveColModW = () =>
+      : pane().colSizeW,
+  );
+  const effectiveColModW = computed(() =>
     compactCols() && pane().colModW === DEFAULT_COL_MOD_W
       ? compactColumnWidth("modified")
-      : Math.max(MIN_COL_DATE_W, pane().colModW);
-  const effectiveColCreatedW = () => Math.max(MIN_COL_DATE_W, pane().colCreatedW);
+      : Math.max(MIN_COL_DATE_W, pane().colModW),
+  );
+  const effectiveColCreatedW = computed(() => Math.max(MIN_COL_DATE_W, pane().colCreatedW));
+  const colExtWSig = computed(() => pane().colExtW);
+  const colAttrsWSig = computed(() => pane().colAttrsW);
 
   return (
     <View
@@ -2931,6 +3103,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
         >
           <SvgIcon name="filter" size={15} color={tokens().blue} />
           <Input
+            testID={`filter-input-${props.paneId()}`}
             value={pane().filter}
             autoFocus
             placeholder={t("type to filter - Esc clears")}
@@ -3074,6 +3247,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
         >
           <SvgIcon name="search" size={15} color={tokens().accent} />
           <Input
+            testID={`find-input-${props.paneId()}`}
             value={pane().findQuery}
             autoFocus
             placeholder={t("Find in pane...")}
@@ -3423,7 +3597,9 @@ function FilesPaneBody(props: { paneId: () => string }) {
         style={{ flex: 1, minHeight: 0 }}
         popupStyle={ctxPopupStyle(232)}
         onOpenChange={(ev) => {
+          bgMenuOpen.set(ev.open);
           if (ev.open) {
+            entryCtxTarget.set(null);
             activePaneId.set(props.paneId());
             refreshNewTemplates().catch(() => {});
           }
@@ -3498,7 +3674,11 @@ function FilesPaneBody(props: { paneId: () => string }) {
                 zoneRef = r;
               }}
               {...marqueePan}
-              onLayout={() => measureZone()}
+              onLayout={(e) => {
+                const w = Math.round(e.bounds.size.width);
+                if (w > 0 && w !== paneBodyW()) paneBodyW.set(w);
+                measureZone();
+              }}
               onFileDragEnter={() => {
                 externalOver.set(true);
                 measureZone();
@@ -3515,26 +3695,27 @@ function FilesPaneBody(props: { paneId: () => string }) {
               accessibilityValue={{ text: marquee() ? "marquee" : dropHere() ? "drop-target" : "idle" }}
               style={{ flex: 1, minHeight: 0 }}
             >
-            <If
-              when={entries().length === 0}
-              else={
-                <If
-                  when={pane().viewMode === "grid"}
-                  else={
-                    <If
-                      when={pane().viewMode === "tree"}
-                      else={
-                        <If
-                          when={pane().viewMode === "list"}
-                          else={
-                            // One list per directory: a fresh scroller opens each listing
-                            // at its top instead of inheriting the last one's offset,
-                            // which a shorter listing showed as two rows over blank space.
-                            <Each of={[listMountKey()]} key={(k) => k}>
-                              {() => (
+            <If when={entries().length === 0}>
+              <View
+                style={{
+                  flex: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 8,
+                }}
+              >
+                <SvgIcon name="folder" size={32} color={tokens().muted} />
+                <Text style={{ color: tokens().muted, fontFamily: activeSansFont(), fontSize: 12 }}>
+                  Empty directory
+                </Text>
+              </View>
+            </If>
+            <If when={entries().length > 0 && viewModeSig() === "details"}>
+              <Each of={[listMountKey()]} key={(k) => k}>
+                {() => (
                             <List
-                              each={entries()}
-                              keyExtractor={(entry) => entryRowKey(path(), entry)}
+                              each={listEntries()}
+                              keyExtractor={(entry) => entry.name}
                               ref={(r) => { scrollerRef = r; }}
                               estimatedItemSize={rowH()}
                               onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
@@ -3544,9 +3725,10 @@ function FilesPaneBody(props: { paneId: () => string }) {
                           footer={<View style={{ height: MARQUEE_STRIP_PX }} />}
                         >
                           {(entryAccessor, index) => {
-                            const selected = () =>
-                              selectedSet().has(entryAccessor().name);
-                            const activeSel = () => selected() && isActive();
+                            const selected = computed(() =>
+                              selectedSet().has(entryAccessor().name),
+                            );
+                            const activeSel = computed(() => selected() && isActive());
                             const entryPath = () =>
                               entryFullPath(path(), entryAccessor());
                             const badge = () =>
@@ -3583,11 +3765,10 @@ function FilesPaneBody(props: { paneId: () => string }) {
                             };
 
                             return (
-                              <EntryRowContextMenu
-                                paneId={props.paneId}
-                                entry={entryAccessor}
-                              >
                                 <View
+                                  onContextMenu={(e) =>
+                                    openEntryContextMenu(e, entryAccessor())
+                                  }
                                   onMouseUp={(e) => {
                                     if (e.button === "right") {
                                       highlightEntryForContextMenu(
@@ -3606,16 +3787,17 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                       e.pagePosition.y,
                                     )
                                   }
-                                  onMouseMove={(e) =>
+                                  onMouseMove={(e) => {
+                                    if (!hasActiveOrPendingCursorTip()) return;
                                     moveCursorTip(
                                       rowTipKey(),
                                       entryAccessor().name,
                                       e.pagePosition.x,
                                       e.pagePosition.y,
-                                    )
-                                  }
+                                    );
+                                  }}
                                   onMouseLeave={() => leaveCursorTip(rowTipKey())}
-                                  {...rowDrag(entryAccessor)}
+                                  onTouchStart={() => { pressedRowEntry = entryAccessor(); }}
                                   onPress={(e) =>
                                     handleRowPress(e, entryAccessor())
                                   }
@@ -3642,6 +3824,14 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                             ? tokens().bandBg
                                             : "transparent",
                                     borderWidth: dropRowHere() ? 1 : 0,
+                                    borderLeftWidth: dropRowHere() ? 1 : isRounded() ? 0 : 2,
+                                    borderLeftColor: dropRowHere()
+                                      ? tokens().accent
+                                      : activeSel()
+                                        ? tokens().accent
+                                        : selected()
+                                          ? tokens().borderStrong
+                                          : "transparent",
                                     borderBottomWidth: dropRowHere()
                                       ? 1
                                       : showPaneGridLines()
@@ -3653,21 +3843,6 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                     cursor: "pointer",
                                   }}
                                 >
-                                  <If when={!isRounded()}>
-                                    <View
-                                      style={{
-                                        width: 2,
-                                        height: "100%",
-                                        backgroundColor: activeSel()
-                                          ? tokens().accent
-                                          : selected()
-                                            ? tokens().borderStrong
-                                            : "transparent",
-                                        flexShrink: 0,
-                                      }}
-                                    />
-                                  </If>
-
                                   {/* Name Cell */}
                                   <View
                                     style={{
@@ -3728,40 +3903,6 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                     </If>
                                   </View>
 
-                                  <If
-                                    when={pane().viewMode === "details"}
-                                    else={
-                                      <View
-                                        style={{
-                                          flexDirection: "row",
-                                          alignItems: "center",
-                                          gap: 8,
-                                          paddingLeft: 8,
-                                          paddingRight: 10,
-                                          flexShrink: 0,
-                                          opacity: contentOpacity(),
-                                        }}
-                                      >
-                                        <If when={yaziLinemode() !== "none"}>
-                                          <Text
-                                            style={{
-                                              numberOfLines: 1,
-                                              minWidth: 62,
-                                              color: tokens().muted,
-                                              fontFamily: activeMonoFont(),
-                                              fontSize: uiFs(12),
-                                              textAlign: "right",
-                                              textAlignVertical: "center",
-                                            }}
-                                          >
-                                            {yaziLinemode() === "mtime"
-                                              ? entryAccessor().modified
-                                              : entryAccessor().sizeLabel}
-                                          </Text>
-                                        </If>
-                                      </View>
-                                    }
-                                  >
                                     <View
                                       style={{
                                         flexDirection: "row",
@@ -3771,17 +3912,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                         opacity: contentOpacity(),
                                       }}
                                     >
-                                      <If when={pane().showColType}>
-                                        <View
-                                          style={{
-                                            width: 1,
-                                            height: "100%",
-                                            backgroundColor: showPaneGridLines()
-                                              ? tokens().gridLine
-                                              : "transparent",
-                                            flexShrink: 0,
-                                          }}
-                                        />
+                                      <If when={showColTypeSig()}>
                                         <View
                                           testID={`cell-type-${props.paneId()}-${entryAccessor().name}`}
                                           style={{
@@ -3789,127 +3920,51 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                             height: "100%",
                                             paddingLeft: metaPadX(),
                                             paddingRight: metaPadX(),
+                                            borderLeftWidth: showPaneGridLines() ? 1 : 0,
+                                            borderLeftColor: tokens().gridLine,
                                             justifyContent: "center",
                                             alignItems: "flex-start",
                                             overflow: "hidden",
                                           }}
                                         >
-                                          <If
-                                            when={fileBadgeStyle() === "dot"}
-                                            else={
-                                              <View
-                                                style={{
-                                                  height: 18,
-                                                  borderRadius: uiRadius(5),
-                                                  paddingLeft: 5,
-                                                  paddingRight: 5,
-                                                  backgroundColor: badge().bg,
-                                                  borderWidth: 1,
-                                                  borderColor: badge().border,
-                                                  alignItems: "center",
-                                                  justifyContent: "center",
-                                                }}
-                                              >
-                                                <Text
-                                                  style={{
-                                                    numberOfLines: 1,
-                                                    color: badge().fg,
-                                                    fontFamily: activeMonoFont(),
-                                                    fontSize: 11,
-                                                    fontWeight: 700,
-                                                    textAlignVertical: "center",
-                                                  }}
-                                                >
-                                                  {entryAccessor().kind === "folder"
-                                                    ? "FOLDER"
-                                                    : entryAccessor().tag}
-                                                </Text>
-                                              </View>
-                                            }
-                                          >
-                                            <View
-                                              style={{
-                                                flexDirection: "row",
-                                                alignItems: "center",
-                                                gap: 5,
-                                              }}
-                                            >
-                                              <View
-                                                style={{
-                                                  width: 6,
-                                                  height: 6,
-                                                  backgroundColor: badge().fg,
-                                                  flexShrink: 0,
-                                                }}
-                                              />
-                                              <Text
-                                                style={{
-                                                  numberOfLines: 1,
-                                                  color: tokens().muted,
-                                                  fontFamily: activeMonoFont(),
-                                                  fontSize: 11,
-                                                  textAlignVertical: "center",
-                                                }}
-                                              >
-                                                {entryAccessor().kind === "folder"
-                                                  ? "FOLDER"
-                                                  : entryAccessor().tag}
-                                              </Text>
-                                            </View>
-                                          </If>
-                                        </View>
-                                      </If>
-
-                                      <If when={pane().showColExt}>
-                                        <View
-                                          style={{
-                                            width: 1,
-                                            height: "100%",
-                                            backgroundColor: showPaneGridLines()
-                                              ? tokens().gridLine
-                                              : "transparent",
-                                            flexShrink: 0,
-                                          }}
-                                        />
-                                        <View
-                                          style={{
-                                            width: pane().colExtW,
-                                            height: "100%",
-                                            paddingLeft: 8,
-                                            paddingRight: 8,
-                                            justifyContent: "center",
-                                            overflow: "hidden",
-                                          }}
-                                        >
-                                          <Text
+                                          <View
                                             style={{
-                                              numberOfLines: 1,
-                                              color: tokens().muted,
-                                              fontFamily: activeMonoFont(),
-                                              fontSize: 11,
-                                              textAlignVertical: "center",
+                                              height: 18,
+                                              borderRadius: uiRadius(5),
+                                              paddingLeft: fileBadgeStyle() === "dot" ? 0 : 5,
+                                              paddingRight: fileBadgeStyle() === "dot" ? 0 : 5,
+                                              backgroundColor:
+                                                fileBadgeStyle() === "dot"
+                                                  ? "transparent"
+                                                  : badge().bg,
+                                              borderWidth: fileBadgeStyle() === "dot" ? 0 : 1,
+                                              borderColor: badge().border,
+                                              alignItems: "center",
+                                              justifyContent: "center",
                                             }}
                                           >
-                                            {entryAccessor().ext
-                                              ? `.${entryAccessor().ext}`
-                                              : entryAccessor().kind === "folder"
-                                                ? "—"
-                                                : entryAccessor().tag.toLowerCase()}
-                                          </Text>
+                                            <Text
+                                              style={{
+                                                numberOfLines: 1,
+                                                color:
+                                                  fileBadgeStyle() === "dot"
+                                                    ? tokens().muted
+                                                    : badge().fg,
+                                                fontFamily: activeMonoFont(),
+                                                fontSize: 11,
+                                                fontWeight: fileBadgeStyle() === "dot" ? 400 : 700,
+                                                textAlignVertical: "center",
+                                              }}
+                                            >
+                                              {entryAccessor().kind === "folder"
+                                                ? "FOLDER"
+                                                : entryAccessor().tag}
+                                            </Text>
+                                          </View>
                                         </View>
                                       </If>
 
-                                      <If when={pane().showColSize}>
-                                        <View
-                                          style={{
-                                            width: 1,
-                                            height: "100%",
-                                            backgroundColor: showPaneGridLines()
-                                              ? tokens().gridLine
-                                              : "transparent",
-                                            flexShrink: 0,
-                                          }}
-                                        />
+                                      <If when={showColSizeSig()}>
                                         <View
                                           testID={`cell-size-${props.paneId()}-${entryAccessor().name}`}
                                           style={{
@@ -3920,6 +3975,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                             justifyContent: "flex-end",
                                             paddingLeft: metaPadX(),
                                             paddingRight: metaPadX(),
+                                            borderLeftWidth: showPaneGridLines() ? 1 : 0,
+                                            borderLeftColor: tokens().gridLine,
                                             overflow: "hidden",
                                           }}
                                         >
@@ -3930,17 +3987,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                         </View>
                                       </If>
 
-                                      <If when={pane().showColMod}>
-                                        <View
-                                          style={{
-                                            width: 1,
-                                            height: "100%",
-                                            backgroundColor: showPaneGridLines()
-                                              ? tokens().gridLine
-                                              : "transparent",
-                                            flexShrink: 0,
-                                          }}
-                                        />
+                                      <If when={showColModSig()}>
                                         <View
                                           testID={`cell-modified-${props.paneId()}-${entryAccessor().name}`}
                                           style={{
@@ -3950,6 +3997,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                             alignItems: "center",
                                             paddingLeft: metaPadX(),
                                             paddingRight: metaPadX(),
+                                            borderLeftWidth: showPaneGridLines() ? 1 : 0,
+                                            borderLeftColor: tokens().gridLine,
                                             overflow: "hidden",
                                           }}
                                         >
@@ -3967,219 +4016,224 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                           </Text>
                                         </View>
                                       </If>
-                                      <If when={pane().showColCreated}>
-                                        <View
-                                          style={{
-                                            width: 1,
-                                            height: "100%",
-                                            backgroundColor: showPaneGridLines()
-                                              ? tokens().gridLine
-                                              : "transparent",
-                                            flexShrink: 0,
-                                          }}
-                                        />
-                                        <View
-                                          style={{
-                                            width: effectiveColCreatedW(),
-                                            height: "100%",
-                                            paddingLeft: 8,
-                                            paddingRight: 8,
-                                            justifyContent: "center",
-                                            overflow: "hidden",
-                                          }}
-                                        >
-                                          <Text
+                                      <If when={hasExtraDetailsCols()}>
+                                        <If when={showColExtSig()}>
+                                          <View
                                             style={{
-                                              numberOfLines: 1,
-                                              color: tokens().muted,
-                                              fontFamily: activeMonoFont(),
-                                              fontSize: 11,
-                                              textAlignVertical: "center",
+                                              width: colExtWSig(),
+                                              height: "100%",
+                                              paddingLeft: 8,
+                                              paddingRight: 8,
+                                              borderLeftWidth: showPaneGridLines() ? 1 : 0,
+                                              borderLeftColor: tokens().gridLine,
+                                              justifyContent: "center",
+                                              overflow: "hidden",
                                             }}
                                           >
-                                            {entryAccessor().created ?? entryAccessor().modified}
-                                          </Text>
-                                        </View>
-                                      </If>
-
-                                      <If when={pane().showColAttrs}>
-                                        <View
-                                          style={{
-                                            width: 1,
-                                            height: "100%",
-                                            backgroundColor: showPaneGridLines()
-                                              ? tokens().gridLine
-                                              : "transparent",
-                                            flexShrink: 0,
-                                          }}
-                                        />
-                                        <View
-                                          style={{
-                                            width: pane().colAttrsW,
-                                            height: "100%",
-                                            paddingLeft: 8,
-                                            paddingRight: 8,
-                                            justifyContent: "center",
-                                            overflow: "hidden",
-                                          }}
-                                        >
-                                          <Text
+                                            <Text
+                                              style={{
+                                                numberOfLines: 1,
+                                                color: tokens().muted,
+                                                fontFamily: activeMonoFont(),
+                                                fontSize: 11,
+                                                textAlignVertical: "center",
+                                              }}
+                                            >
+                                              {entryAccessor().ext
+                                                ? `.${entryAccessor().ext}`
+                                                : entryAccessor().kind === "folder"
+                                                  ? "—"
+                                                  : entryAccessor().tag.toLowerCase()}
+                                            </Text>
+                                          </View>
+                                        </If>
+                                        <If when={showColCreatedSig()}>
+                                          <View
                                             style={{
-                                              numberOfLines: 1,
-                                              color: tokens().muted,
-                                              fontFamily: activeMonoFont(),
-                                              fontSize: 11,
-                                              textAlignVertical: "center",
+                                              width: effectiveColCreatedW(),
+                                              height: "100%",
+                                              paddingLeft: 8,
+                                              paddingRight: 8,
+                                              borderLeftWidth: showPaneGridLines() ? 1 : 0,
+                                              borderLeftColor: tokens().gridLine,
+                                              justifyContent: "center",
+                                              overflow: "hidden",
                                             }}
                                           >
-                                            {entryAccessor().attributes ??
-                                              (entryAccessor().kind === "folder" ? "D----" : "-A---")}
-                                          </Text>
-                                        </View>
+                                            <Text
+                                              style={{
+                                                numberOfLines: 1,
+                                                color: tokens().muted,
+                                                fontFamily: activeMonoFont(),
+                                                fontSize: 11,
+                                                textAlignVertical: "center",
+                                              }}
+                                            >
+                                              {entryAccessor().created ?? entryAccessor().modified}
+                                            </Text>
+                                          </View>
+                                        </If>
+                                        <If when={showColAttrsSig()}>
+                                          <View
+                                            style={{
+                                              width: colAttrsWSig(),
+                                              height: "100%",
+                                              paddingLeft: 8,
+                                              paddingRight: 8,
+                                              borderLeftWidth: showPaneGridLines() ? 1 : 0,
+                                              borderLeftColor: tokens().gridLine,
+                                              justifyContent: "center",
+                                              overflow: "hidden",
+                                            }}
+                                          >
+                                            <Text
+                                              style={{
+                                                numberOfLines: 1,
+                                                color: tokens().muted,
+                                                fontFamily: activeMonoFont(),
+                                                fontSize: 11,
+                                                textAlignVertical: "center",
+                                              }}
+                                            >
+                                              {entryAccessor().attributes ??
+                                                (entryAccessor().kind === "folder" ? "D----" : "-A---")}
+                                            </Text>
+                                          </View>
+                                        </If>
                                       </If>
                                     </View>
-                                  </If>
                                 </View>
-                              </EntryRowContextMenu>
                             );
                           }}
                         </List>
-                          )}
-                        </Each>
-                          }
-                        >
-                          <Scroll
+                )}
+              </Each>
+            </If>
+            <If when={entries().length > 0 && viewModeSig() === "list"}>
+                          <List
                             testID={`compact-list-${props.paneId()}`}
+                            each={listEntries()}
+                            numColumns={compactListCols()}
+                            keyExtractor={(entry) => entry.name}
+                            ref={(r) => { scrollerRef = r; }}
+                            estimatedItemSize={rowH() + 4}
                             onScroll={() => clearActiveTooltip(280)}
                             onWheel={() => clearActiveTooltip(280)}
                             style={{ flex: 1, minHeight: 0 }}
-                            contentStyle={{
-                              flexDirection: "row",
-                              flexWrap: "wrap",
-                              alignContent: "flex-start",
-                              padding: 6,
-                              gap: 4,
-                            }}
+                            contentStyle={{ padding: 6, gap: 4 }}
                           >
-                            <Each
-                              of={entries()}
-                              key={(entry) => entryRowKey(path(), entry)}
-                            >
-                              {(entryAccessor) => {
-                                const selected = () =>
-                                  pane().selectedNames.includes(entryAccessor().name);
-                                const activeSel = () => selected() && isActive();
-                                const entryPath = () =>
-                                  entryFullPath(path(), entryAccessor());
-                                return (
-                                  <EntryRowContextMenu
-                                    paneId={props.paneId}
-                                    entry={entryAccessor}
-                                  >
-                                    <View
-                                      testID={`compact-item-${props.paneId()}-${entryAccessor().name}`}
-                                      onMouseUp={(e) => {
-                                        if (e.button === "right") {
-                                          highlightEntryForContextMenu(
-                                            props.paneId(),
-                                            entryAccessor(),
-                                          );
+                            {(entryAccessor) => {
+                                    const selected = computed(() =>
+                                      selectedSet().has(entryAccessor().name),
+                                    );
+                                    const activeSel = computed(() => selected() && isActive());
+                                    const entryPath = () =>
+                                      entryFullPath(path(), entryAccessor());
+                                    return (
+                                      <View
+                                        testID={`compact-item-${props.paneId()}-${entryAccessor().name}`}
+                                        onContextMenu={(e) =>
+                                          openEntryContextMenu(e, entryAccessor())
                                         }
-                                      }}
-                                      onPress={(e) => {
-                                        if (e.clickCount >= 2 || paneClickMode() === "open") {
-                                          openEntry(props.paneId(), entryAccessor());
-                                        } else {
-                                          selectEntry(props.paneId(), entryAccessor().name, {
-                                            ctrl: e.modifiers.control,
-                                            shift: e.modifiers.shift,
-                                          });
-                                        }
-                                      }}
-                                      hoverStyle={{
-                                        backgroundColor: selected()
-                                          ? activeSel()
-                                            ? tokens().sel
-                                            : tokens().selInactive
-                                          : tokens().hover,
-                                      }}
-                                      style={{
-                                        width: 212,
-                                        height: rowH(),
-                                        flexDirection: "row",
-                                        alignItems: "center",
-                                        gap: 6,
-                                        paddingLeft: 8,
-                                        paddingRight: 8,
-                                        borderRadius: uiRadius(4),
-                                        backgroundColor: selected()
-                                          ? activeSel()
-                                            ? tokens().sel
-                                            : tokens().selInactive
-                                          : "transparent",
-                                        borderWidth: 1,
-                                        borderColor: activeSel()
-                                          ? tokens().accent
-                                          : "transparent",
-                                        cursor: "pointer",
-                                      }}
-                                    >
-                                      <If when={showFileIcons()}>
-                                        <EntryIcon
-                                          kind={entryAccessor().kind}
-                                          extCategory={entryAccessor().extCategory}
-                                          tag={entryAccessor().tag}
-                                          fullPath={entryPath()}
-                                          size={15}
-                                          tokens={tokens()}
-                                        />
-                                      </If>
-                                      <Text
+                                        onMouseUp={(e) => {
+                                          if (e.button === "right") {
+                                            highlightEntryForContextMenu(
+                                              props.paneId(),
+                                              entryAccessor(),
+                                            );
+                                          }
+                                        }}
+                                        onPress={(e) => {
+                                          if (e.clickCount >= 2 || paneClickMode() === "open") {
+                                            openEntry(props.paneId(), entryAccessor());
+                                          } else {
+                                            selectEntry(props.paneId(), entryAccessor().name, {
+                                              ctrl: e.modifiers.control,
+                                              shift: e.modifiers.shift,
+                                            });
+                                          }
+                                        }}
+                                        hoverStyle={{
+                                          backgroundColor: selected()
+                                            ? activeSel()
+                                              ? tokens().sel
+                                              : tokens().selInactive
+                                            : tokens().hover,
+                                        }}
                                         style={{
-                                          flex: 1,
-                                          numberOfLines: 1,
-                                          color: tokens().text,
-                                          fontFamily: activeSansFont(),
-                                          fontSize: uiFs(12),
-                                          fontWeight: entryAccessor().kind === "folder" ? 600 : 400,
+                                          height: rowH(),
+                                          flexDirection: "row",
+                                          alignItems: "center",
+                                          gap: 6,
+                                          paddingLeft: 8,
+                                          paddingRight: 8,
+                                          borderRadius: uiRadius(4),
+                                          backgroundColor: selected()
+                                            ? activeSel()
+                                              ? tokens().sel
+                                              : tokens().selInactive
+                                            : "transparent",
+                                          borderWidth: 1,
+                                          borderColor: activeSel()
+                                            ? tokens().accent
+                                            : "transparent",
+                                          cursor: "pointer",
                                         }}
                                       >
-                                        {entryAccessor().name}
-                                      </Text>
-                                      <Text
-                                        style={{
-                                          color: tokens().muted,
-                                          fontFamily: activeMonoFont(),
-                                          fontSize: 10,
-                                          flexShrink: 0,
-                                        }}
-                                      >
-                                        {entryAccessor().kind === "folder"
-                                          ? "DIR"
-                                          : entryAccessor().sizeLabel}
-                                      </Text>
-                                    </View>
-                                  </EntryRowContextMenu>
-                                );
-                              }}
-                            </Each>
-                          </Scroll>
-                        </If>
-                      }
-                    >
-                      {/* File Tree View Mode (Recursive DFS up to MAX_DEPTH = 6, Chevron + Double-Click Expand/Collapse) */}
-                      <Scroll
+                                        <If when={showFileIcons()}>
+                                          <EntryIcon
+                                            kind={entryAccessor().kind}
+                                            extCategory={entryAccessor().extCategory}
+                                            tag={entryAccessor().tag}
+                                            fullPath={entryPath()}
+                                            size={15}
+                                            tokens={tokens()}
+                                          />
+                                        </If>
+                                        <Text
+                                          style={{
+                                            flex: 1,
+                                            numberOfLines: 1,
+                                            color: tokens().text,
+                                            fontFamily: activeSansFont(),
+                                            fontSize: uiFs(12),
+                                            fontWeight: entryAccessor().kind === "folder" ? 600 : 400,
+                                          }}
+                                        >
+                                          {entryAccessor().name}
+                                        </Text>
+                                        <Text
+                                          style={{
+                                            color: tokens().muted,
+                                            fontFamily: activeMonoFont(),
+                                            fontSize: 10,
+                                            flexShrink: 0,
+                                          }}
+                                        >
+                                          {entryAccessor().kind === "folder"
+                                            ? "DIR"
+                                            : entryAccessor().sizeLabel}
+                                        </Text>
+                                      </View>
+                                    );
+                            }}
+                          </List>
+            </If>
+            <If when={entries().length > 0 && viewModeSig() === "tree"}>
+                      {/* File Tree View Mode (Virtualized <List> over recursive DFS up to MAX_DEPTH = 6) */}
+                      <List
+                        testID={`file-tree-${props.paneId()}`}
+                        each={visibleTreeRows()}
+                        keyExtractor={(r) => r.key}
+                        ref={(r) => { scrollerRef = r; }}
+                        estimatedItemSize={rowH()}
                         onScroll={() => clearActiveTooltip(280)}
                         onWheel={() => clearActiveTooltip(280)}
-                        style={{ flex: 1 }}
-                        contentStyle={{ paddingBottom: 12 }}
+                        style={{ flex: 1, minHeight: 0 }}
+                        contentStyle={{ paddingBottom: 12, gap: 0 }}
                       >
-                        <Each
-                          of={treeRows()}
-                          key={(r) => `${r.depth}-${r.fullPath}`}
-                        >
-                          {(row) => {
-                            const selected = () => {
+                        {(row) => {
+                            const selected = computed(() => {
                               const tSel = treeSelectedPath()[props.paneId()];
                               if (tSel) {
                                 return (
@@ -4189,9 +4243,9 @@ function FilesPaneBody(props: { paneId: () => string }) {
                               }
                               return (
                                 row().depth === 0 &&
-                                pane().selectedNames.includes(row().entry.name)
+                                selectedSet().has(row().entry.name)
                               );
-                            };
+                            });
                             const badge = () =>
                               badgePaletteForEntry(
                                 row().entry.kind,
@@ -4215,13 +4269,15 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                   : 1;
                             const isDir = () => row().entry.kind === "folder";
                             return (
-                              <EntryRowContextMenu
-                                paneId={props.paneId}
-                                entry={() => row().entry}
-                                overrideFullPath={() => row().fullPath}
-                                overrideParentDir={() => row().parentPath}
-                              >
                                 <View
+                                  onContextMenu={(e) =>
+                                    openEntryContextMenu(
+                                      e,
+                                      row().entry,
+                                      row().fullPath,
+                                      row().parentPath,
+                                    )
+                                  }
                                   hoverStyle={{
                                     backgroundColor: selected()
                                       ? isActive()
@@ -4245,53 +4301,36 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                     borderColor: tokens().gridLine,
                                   }}
                                 >
-                                  <If when={row().depth > 0}>
-                                    <View
-                                      style={{
-                                        width: 1,
-                                        height: "100%",
-                                        backgroundColor: tokens().borderStrong,
-                                        marginRight: 3,
-                                        flexShrink: 0,
-                                      }}
-                                    />
-                                  </If>
-                                  {/* Clickable Chevron Hit Target (folders toggle expand/collapse in place without navigating) */}
-                                  <If
-                                    when={isDir()}
-                                    else={
-                                      <View style={{ width: 18, height: 18, flexShrink: 0 }} />
+                                  {/* Clickable Chevron Hit Target (always mounted to avoid cell-recycle mount/unmount churn) */}
+                                  <View
+                                    onPress={() => {
+                                      if (isDir()) treeToggleDir(props.paneId(), row().fullPath);
+                                    }}
+                                    role={isDir() ? "button" : undefined}
+                                    accessibilityLabel={
+                                      isDir()
+                                        ? `${row().expanded ? "Collapse" : "Expand"} ${row().entry.name}`
+                                        : undefined
                                     }
+                                    hoverStyle={isDir() ? { backgroundColor: tokens().hoverStrong } : undefined}
+                                    style={{
+                                      width: 18,
+                                      height: 18,
+                                      borderRadius: uiRadius(5),
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      flexShrink: 0,
+                                      opacity: isDir() ? 1 : 0,
+                                      pointerEvents: isDir() ? "auto" : "none",
+                                      cursor: isDir() ? "pointer" : "default",
+                                      transform: [{ rotate: row().expanded ? "90deg" : "0deg" }],
+                                      transitionProperty: "transform",
+                                      transitionDuration: 140,
+                                      transitionTimingFunction: "ease-out",
+                                    }}
                                   >
-                                    <View
-                                      onPress={() =>
-                                        treeToggleDir(props.paneId(), row().fullPath)
-                                      }
-                                      role="button"
-                                      accessibilityLabel={`${row().expanded ? "Collapse" : "Expand"} ${row().entry.name}`}
-                                      tooltip={tip(
-                                        row().expanded
-                                          ? `Collapse ${row().entry.name}`
-                                          : `Expand ${row().entry.name}`,
-                                      )}
-                                      hoverStyle={{ backgroundColor: tokens().hoverStrong }}
-                                      style={{
-                                        width: 18,
-                                        height: 18,
-                                        borderRadius: uiRadius(5),
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        flexShrink: 0,
-                                        cursor: "pointer",
-                                        transform: [{ rotate: row().expanded ? "90deg" : "0deg" }],
-                                        transitionProperty: "transform",
-                                        transitionDuration: 140,
-                                        transitionTimingFunction: "ease-out",
-                                      }}
-                                    >
-                                      <SvgIcon name="chevronRight" size={11} color={tokens().muted} />
-                                    </View>
-                                  </If>
+                                    <SvgIcon name="chevronRight" size={11} color={tokens().muted} />
+                                  </View>
                                   {/* Row Body: single-click selects in place; double-click folder expands/collapses in place, file opens */}
                                   <View
                                     onMouseUp={(e) => {
@@ -4314,14 +4353,15 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                         e.pagePosition.y,
                                       )
                                     }
-                                    onMouseMove={(e) =>
+                                    onMouseMove={(e) => {
+                                      if (!hasActiveOrPendingCursorTip()) return;
                                       moveCursorTip(
                                         `tree:${props.paneId()}:${row().fullPath}`,
                                         row().fullPath,
                                         e.pagePosition.x,
                                         e.pagePosition.y,
-                                      )
-                                    }
+                                      );
+                                    }}
                                     onMouseLeave={() =>
                                       leaveCursorTip(
                                         `tree:${props.paneId()}:${row().fullPath}`,
@@ -4360,63 +4400,53 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                       flexDirection: "row",
                                       alignItems: "center",
                                       gap: 7,
+                                      opacity: rowOpacity(),
                                       cursor: "pointer",
                                     }}
                                   >
-                                    <View
-                                      style={{
-                                        opacity: rowOpacity(),
-                                        flexDirection: "row",
-                                        alignItems: "center",
-                                        gap: 7,
-                                        flex: 1,
-                                        minWidth: 0,
-                                      }}
-                                    >
-                                      <If when={showFileIcons()}>
-                                        <EntryIcon
-                                          kind={row().entry.kind}
-                                          extCategory={row().entry.extCategory}
-                                          tag={row().entry.tag}
-                                          targetPath={row().entry.targetPath}
-                                          fullPath={row().fullPath}
-                                          size={16}
-                                          tokens={tokens()}
-                                        />
-                                      </If>
-                                      <If
-                                        when={isRenamingEntry(
-                                          props.paneId(),
-                                          row().parentPath,
-                                          row().fullPath,
-                                          row().entry.name,
-                                        )}
-                                        else={
-                                          <Text
-                                            style={{
-                                              numberOfLines: 1,
-                                              flex: 1,
-                                              color: selected()
+                                    <If when={showFileIcons()}>
+                                      <EntryIcon
+                                        kind={row().entry.kind}
+                                        extCategory={row().entry.extCategory}
+                                        tag={row().entry.tag}
+                                        targetPath={row().entry.targetPath}
+                                        fullPath={row().fullPath}
+                                        size={16}
+                                        tokens={tokens()}
+                                      />
+                                    </If>
+                                    <If
+                                      when={isRenamingEntry(
+                                        props.paneId(),
+                                        row().parentPath,
+                                        row().fullPath,
+                                        row().entry.name,
+                                      )}
+                                      else={
+                                        <Text
+                                          style={{
+                                            numberOfLines: 1,
+                                            flex: 1,
+                                            color: selected()
+                                              ? tokens().text
+                                              : row().depth === 0
                                                 ? tokens().text
-                                                : row().depth === 0
-                                                  ? tokens().text
-                                                  : tokens().muted,
-                                              fontFamily: activeSansFont(),
-                                              fontSize: uiFs(12),
-                                              fontWeight: 400,
-                                              textAlignVertical: "center",
-                                            }}
-                                          >
-                                            {row().entry.name}
-                                            {row().loading ? " …" : ""}
-                                          </Text>
-                                        }
-                                      >
-                                        <InlineRenameInput
-                                          testID={`inline-rename-input-${props.paneId()}`}
-                                        />
-                                      </If>
-                                    </View>
+                                                : tokens().muted,
+                                            fontFamily: activeSansFont(),
+                                            fontSize: uiFs(12),
+                                            fontWeight: 400,
+                                            textAlignVertical: "center",
+                                          }}
+                                        >
+                                          {row().entry.name}
+                                          {row().loading ? " …" : ""}
+                                        </Text>
+                                      }
+                                    >
+                                      <InlineRenameInput
+                                        testID={`inline-rename-input-${props.paneId()}`}
+                                      />
+                                    </If>
                                     <View
                                       style={{
                                         height: 18,
@@ -4428,7 +4458,6 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                         borderColor: badge().border,
                                         alignItems: "center",
                                         justifyContent: "center",
-                                        opacity: rowOpacity(),
                                       }}
                                     >
                                       <Text
@@ -4443,281 +4472,277 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                         {isDir() ? "FOLDER" : row().entry.tag}
                                       </Text>
                                     </View>
-                                    <View style={{ width: 68, opacity: rowOpacity() }}>
-                                      <ColoredSizeText
-                                        label={() => row().entry.sizeLabel}
-                                        selected={selected}
-                                      />
-                                    </View>
+                                    <Text
+                                      style={{
+                                        width: 68,
+                                        flexShrink: 0,
+                                        numberOfLines: 1,
+                                        textAlign: "right",
+                                        color: selected()
+                                          ? tokens().text
+                                          : row().entry.sizeLabel.endsWith("GB") || row().entry.sizeLabel.endsWith("TB")
+                                            ? tokens().danger
+                                            : row().entry.sizeLabel.endsWith("MB")
+                                              ? tokens().blue
+                                              : tokens().muted,
+                                        fontFamily: activeMonoFont(),
+                                        fontSize: uiFs(12),
+                                        textAlignVertical: "center",
+                                      }}
+                                    >
+                                      {row().entry.sizeLabel}
+                                    </Text>
                                   </View>
                                 </View>
-                              </EntryRowContextMenu>
                             );
                           }}
-                        </Each>
-                      </Scroll>
-                    </If>
-                  }
-                >
-                  {/* Modern Rounded Grid Cards View (HiDPI 128px icons) */}
-                  <Each of={[listMountKey()]} key={(k) => k}>
-                    {() => (
-                  <Scroll
+                      </List>
+            </If>
+            <If when={entries().length > 0 && viewModeSig() === "grid"}>
+                  {/* Modern Rounded Grid Cards View (Native numColumns Virtualized <List>, HiDPI 128px icons) */}
+                  <List
+                    testID={`grid-list-${props.paneId()}`}
+                    each={listEntries()}
+                    numColumns={gridColsSig()}
+                    keyExtractor={(entry) => entry.name}
                     ref={(r) => { scrollerRef = r; }}
+                    estimatedItemSize={GRID_CARD_H + GRID_GAP}
                     onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
                     onWheel={() => clearActiveTooltip(280)}
-                    style={{ flex: 1 }}
+                    style={{ flex: 1, minHeight: 0 }}
                     contentStyle={{
-                      flexDirection: "row",
-                      flexWrap: "wrap",
-                      gap: 10,
-                      padding: 12,
+                      padding: GRID_PAD,
+                      gap: GRID_GAP,
                     }}
+                    footer={<View style={{ height: MARQUEE_STRIP_PX }} />}
                   >
-                    <Each of={entries()} key={(entry) => entryRowKey(path(), entry)}>
-                      {(entry) => {
-                        const selected = () =>
-                          selectedSet().has(entry().name);
-                        const badge = () =>
-                          badgePaletteForEntry(
-                            entry().kind,
-                            entry().extCategory,
-                            tokens(),
-                            {
-                              ext: entry().ext,
-                              tag: entry().tag,
-                              name: entry().name,
-                              iconAccent: getShellIconAccent(
-                                entryFullPath(path(), entry()),
-                                entry().kind === "folder",
-                                40,
-                              ),
-                            },
-                          );
-                        const cardOpacity = () =>
-                          isCutEntry(entry()) ? 0.5 : entry().hidden ? 0.55 : 1;
-                        const dropCardHere = () => {
-                          const d = fileDrag();
-                          return Boolean(
-                            d &&
-                              !d.outbound &&
-                              d.target &&
-                              d.target.paneId === props.paneId() &&
-                              d.target.folderName === entry().name,
-                          );
-                        };
+                    {(entry) => {
+                            const selected = computed(() =>
+                              selectedSet().has(entry().name),
+                            );
+                            const badge = () =>
+                              badgePaletteForEntry(
+                                entry().kind,
+                                entry().extCategory,
+                                tokens(),
+                                {
+                                  ext: entry().ext,
+                                  tag: entry().tag,
+                                  name: entry().name,
+                                  iconAccent: getShellIconAccent(
+                                    entryFullPath(path(), entry()),
+                                    entry().kind === "folder",
+                                    40,
+                                  ),
+                                },
+                              );
+                            const cardOpacity = () =>
+                              isCutEntry(entry()) ? 0.5 : entry().hidden ? 0.55 : 1;
+                            const dropCardHere = () => {
+                              const d = fileDrag();
+                              return Boolean(
+                                d &&
+                                  !d.outbound &&
+                                  d.target &&
+                                  d.target.paneId === props.paneId() &&
+                                  d.target.folderName === entry().name,
+                              );
+                            };
 
-                        return (
-                          <EntryRowContextMenu paneId={props.paneId} entry={entry}>
-                            <View
-                              onMouseUp={(e) => {
-                                if (e.button === "right") {
-                                  highlightEntryForContextMenu(
-                                    props.paneId(),
-                                    entry(),
-                                  );
-                                } else {
-                                  handleMiddleClickFolder(e, entry());
-                                }
-                              }}
-                              onMouseEnter={(e) =>
-                                enterCursorTip(
-                                  `grid:${props.paneId()}:${entry().name}`,
-                                  entry().name,
-                                  e.pagePosition.x,
-                                  e.pagePosition.y,
-                                )
-                              }
-                              onMouseMove={(e) =>
-                                moveCursorTip(
-                                  `grid:${props.paneId()}:${entry().name}`,
-                                  entry().name,
-                                  e.pagePosition.x,
-                                  e.pagePosition.y,
-                                )
-                              }
-                              onMouseLeave={() =>
-                                leaveCursorTip(`grid:${props.paneId()}:${entry().name}`)
-                              }
-                              {...rowDrag(entry)}
-                              onPress={(e) => handleRowPress(e, entry())}
-                              role="button"
-                              hoverStyle={{
-                                backgroundColor: selected()
-                                  ? tokens().sel
-                                  : tokens().hover,
-                                borderColor: selected()
-                                  ? tokens().accent
-                                  : tokens().borderStrong,
-                              }}
-                              style={{
-                                width: 136,
-                                height: 122,
-                                borderRadius: uiRadius(5),
-                                justifyContent: "space-between",
-                                backgroundColor: dropCardHere()
-                                  ? tokens().sel
-                                  : selected()
-                                    ? isActive()
-                                      ? tokens().sel
-                                      : tokens().selInactive
-                                    : tokens().raised,
-                                borderWidth: dropCardHere() ? 2 : 1,
-                                borderColor:
-                                  dropCardHere() || (selected() && isActive())
-                                    ? tokens().accent
-                                    : tokens().border,
-                                overflow: "hidden",
-                                cursor: "pointer",
-                              }}
-                            >
+                            return (
                               <View
+                                onContextMenu={(e) =>
+                                  openEntryContextMenu(e, entry())
+                                }
+                                onMouseUp={(e) => {
+                                  if (e.button === "right") {
+                                    highlightEntryForContextMenu(
+                                      props.paneId(),
+                                      entry(),
+                                    );
+                                  } else {
+                                    handleMiddleClickFolder(e, entry());
+                                  }
+                                }}
+                                onMouseEnter={(e) =>
+                                  enterCursorTip(
+                                    `grid:${props.paneId()}:${entry().name}`,
+                                    entry().name,
+                                    e.pagePosition.x,
+                                    e.pagePosition.y,
+                                  )
+                                }
+                                onMouseMove={(e) => {
+                                  if (!hasActiveOrPendingCursorTip()) return;
+                                  moveCursorTip(
+                                    `grid:${props.paneId()}:${entry().name}`,
+                                    entry().name,
+                                    e.pagePosition.x,
+                                    e.pagePosition.y,
+                                  );
+                                }}
+                                onMouseLeave={() =>
+                                  leaveCursorTip(`grid:${props.paneId()}:${entry().name}`)
+                                }
+                                onTouchStart={() => { pressedRowEntry = entry(); }}
+                                onPress={(e) => handleRowPress(e, entry())}
+                                role="button"
+                                hoverStyle={{
+                                  backgroundColor: selected()
+                                    ? tokens().sel
+                                    : tokens().hover,
+                                  borderColor: selected()
+                                    ? tokens().accent
+                                    : tokens().borderStrong,
+                                }}
                                 style={{
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  justifyContent: "flex-end",
-                                  paddingLeft: 8,
-                                  paddingRight: 8,
-                                  paddingTop: 6,
-                                  opacity: cardOpacity(),
+                                  width: 136,
+                                  height: 122,
+                                  borderRadius: uiRadius(5),
+                                  justifyContent: "space-between",
+                                  backgroundColor: dropCardHere()
+                                    ? tokens().sel
+                                    : selected()
+                                      ? isActive()
+                                        ? tokens().sel
+                                        : tokens().selInactive
+                                      : tokens().raised,
+                                  borderWidth: dropCardHere() ? 2 : 1,
+                                  borderColor:
+                                    dropCardHere() || (selected() && isActive())
+                                      ? tokens().accent
+                                      : tokens().border,
+                                  overflow: "hidden",
+                                  cursor: "pointer",
                                 }}
                               >
                                 <View
                                   style={{
-                                    height: 18,
-                                    borderRadius: uiRadius(5),
-                                    paddingLeft: 5,
-                                    paddingRight: 5,
-                                    backgroundColor: badge().bg,
-                                    borderWidth: 1,
-                                    borderColor: badge().border,
+                                    flexDirection: "row",
                                     alignItems: "center",
-                                    justifyContent: "center",
+                                    justifyContent: "flex-end",
+                                    paddingLeft: 8,
+                                    paddingRight: 8,
+                                    paddingTop: 6,
+                                    opacity: cardOpacity(),
+                                  }}
+                                >
+                                  <View
+                                    style={{
+                                      height: 18,
+                                      borderRadius: uiRadius(5),
+                                      paddingLeft: 5,
+                                      paddingRight: 5,
+                                      backgroundColor: badge().bg,
+                                      borderWidth: 1,
+                                      borderColor: badge().border,
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                    }}
+                                  >
+                                    <Text
+                                      style={{
+                                        color: badge().fg,
+                                        fontFamily: activeMonoFont(),
+                                        fontSize: 10,
+                                        fontWeight: 700,
+                                        textAlignVertical: "center",
+                                      }}
+                                    >
+                                      {entry().kind === "folder" ? "DIR" : entry().tag}
+                                    </Text>
+                                  </View>
+                                </View>
+
+                                <View
+                                  style={{
+                                    alignItems: "center",
+                                    gap: 5,
+                                    paddingLeft: 8,
+                                    paddingRight: 8,
+                                    opacity: cardOpacity(),
+                                  }}
+                                >
+                                  <If when={showFileIcons()}>
+                                    <EntryIcon
+                                      kind={entry().kind}
+                                      extCategory={entry().extCategory}
+                                      tag={entry().tag}
+                                      targetPath={entry().targetPath}
+                                      fullPath={entryFullPath(path(), entry())}
+                                      size={40}
+                                      tokens={tokens()}
+                                    />
+                                  </If>
+                                  <If
+                                    when={isRenamingEntry(
+                                      props.paneId(),
+                                      path(),
+                                      entryFullPath(path(), entry()),
+                                      entry().name,
+                                    )}
+                                    else={
+                                      <Text
+                                        style={{
+                                          numberOfLines: 1,
+                                          color: tokens().text,
+                                          fontFamily: activeSansFont(),
+                                          fontSize: uiFs(12),
+                                          textAlign: "center",
+                                          fontWeight: 400,
+                                        }}
+                                      >
+                                        {entry().name}
+                                      </Text>
+                                    }
+                                  >
+                                    <InlineRenameInput
+                                      testID={`inline-rename-input-${props.paneId()}`}
+                                      centered
+                                    />
+                                  </If>
+                                </View>
+
+                                {/* Edge-to-edge card footer divider */}
+                                <View
+                                  style={{
+                                    flexDirection: "row",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    paddingLeft: 8,
+                                    paddingRight: 8,
+                                    paddingTop: 4,
+                                    paddingBottom: 5,
+                                    borderTopWidth: 1,
+                                    borderColor: tokens().gridLine,
+                                    opacity: cardOpacity(),
                                   }}
                                 >
                                   <Text
                                     style={{
-                                      color: badge().fg,
-                                      fontFamily: activeMonoFont(),
+                                      color: tokens().muted,
+                                      fontFamily: activeSansFont(),
                                       fontSize: 10,
-                                      fontWeight: 700,
-                                      textAlignVertical: "center",
+                                      numberOfLines: 1,
                                     }}
                                   >
-                                    {entry().kind === "folder" ? "DIR" : entry().tag}
+                                    {entry().modified}
+                                  </Text>
+                                  <Text
+                                    style={{
+                                      color: tokens().muted,
+                                      fontFamily: activeMonoFont(),
+                                      fontSize: 11,
+                                      fontWeight: 600,
+                                    }}
+                                  >
+                                    {entry().sizeLabel}
                                   </Text>
                                 </View>
                               </View>
-
-                              <View
-                                style={{
-                                  alignItems: "center",
-                                  gap: 5,
-                                  paddingLeft: 8,
-                                  paddingRight: 8,
-                                  opacity: cardOpacity(),
-                                }}
-                              >
-                                <If when={showFileIcons()}>
-                                  <EntryIcon
-                                    kind={entry().kind}
-                                    extCategory={entry().extCategory}
-                                    tag={entry().tag}
-                                    targetPath={entry().targetPath}
-                                    fullPath={entryFullPath(path(), entry())}
-                                    size={40}
-                                    tokens={tokens()}
-                                  />
-                                </If>
-                                <If
-                                  when={isRenamingEntry(
-                                    props.paneId(),
-                                    path(),
-                                    entryFullPath(path(), entry()),
-                                    entry().name,
-                                  )}
-                                  else={
-                                    <Text
-                                      style={{
-                                        numberOfLines: 1,
-                                        color: tokens().text,
-                                        fontFamily: activeSansFont(),
-                                        fontSize: uiFs(12),
-                                        textAlign: "center",
-                                        fontWeight: 400,
-                                      }}
-                                    >
-                                      {entry().name}
-                                    </Text>
-                                  }
-                                >
-                                  <InlineRenameInput
-                                    testID={`inline-rename-input-${props.paneId()}`}
-                                    centered
-                                  />
-                                </If>
-                              </View>
-
-                              {/* Edge-to-edge card footer divider */}
-                              <View
-                                style={{
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  paddingLeft: 8,
-                                  paddingRight: 8,
-                                  paddingTop: 4,
-                                  paddingBottom: 5,
-                                  borderTopWidth: 1,
-                                  borderColor: tokens().gridLine,
-                                  opacity: cardOpacity(),
-                                }}
-                              >
-                                <Text
-                                  style={{
-                                    color: tokens().muted,
-                                    fontFamily: activeSansFont(),
-                                    fontSize: 10,
-                                    numberOfLines: 1,
-                                  }}
-                                >
-                                  {entry().modified}
-                                </Text>
-                                <Text
-                                  style={{
-                                    color: tokens().muted,
-                                    fontFamily: activeMonoFont(),
-                                    fontSize: 11,
-                                    fontWeight: 600,
-                                  }}
-                                >
-                                  {entry().sizeLabel}
-                                </Text>
-                              </View>
-                            </View>
-                          </EntryRowContextMenu>
-                        );
-                      }}
-                    </Each>
-                  </Scroll>
-                    )}
-                  </Each>
-                </If>
-              }
-            >
-              <View
-                style={{
-                  flex: 1,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                }}
-              >
-                <SvgIcon name="folder" size={32} color={tokens().muted} />
-                <Text style={{ color: tokens().muted, fontFamily: activeSansFont(), fontSize: 12 }}>
-                  Empty directory
-                </Text>
-              </View>
+                            );
+                    }}
+                  </List>
             </If>
             <If when={dropHere()}>
               <View
@@ -4750,10 +4775,16 @@ function FilesPaneBody(props: { paneId: () => string }) {
                 }}
               />
             </If>
+            <SharedEntryContextMenuHost
+              paneId={props.paneId}
+              target={() => entryCtxTarget()}
+              onClose={() => entryCtxTarget.set(null)}
+            />
             </View>
           </View>
         }
       >
+        <If when={bgMenuOpen()}>
         {/* Pane Background Right-Click Menu */}
         <MenuItem
           onSelect={() => refreshPane(props.paneId())}
@@ -5027,6 +5058,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
             <SvgIcon name="paneClose" size={15} color={tokens().danger} />
             <Text style={{ flex: 1, color: tokens().danger, fontSize: 12 }}>{t("Close Pane")}</Text>
           </MenuItem>
+        </If>
         </If>
       </ContextMenu>
     </View>

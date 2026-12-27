@@ -450,73 +450,78 @@ export function PreviewPane() {
                         overflow: "hidden",
                       }}
                     >
-                      {[
-                        { label: "Size", value: entry().sizeLabel, mono: true },
-                        { label: "Modified", value: entry().modified, mono: true },
-                        {
-                          label: "Created",
-                          value: entry().created || entry().modified,
-                          mono: true,
-                        },
-                        {
-                          label: "Type",
-                          value: entry().type,
-                          mono: false,
-                        },
-                        {
-                          label: "Attributes",
-                          value: entry().permissions ?? (entry().hidden ? t("Hidden") : t("Normal")),
-                          mono: true,
-                        },
-                        {
-                          label: "Provider",
-                          value: provider().toUpperCase(),
-                          mono: true,
-                        },
-                        {
-                          label: "Location",
-                          value: path(),
-                          mono: true,
-                        },
-                      ].map((row, idx, arr) => (
-                        <View
-                          style={{
-                            minHeight: 30,
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 10,
-                            paddingLeft: 12,
-                            paddingRight: 12,
-                            borderBottomWidth: idx < arr.length - 1 ? 1 : 0,
-                            borderColor: tokens().gridLine,
-                          }}
-                        >
-                          <Text
+                      <Each
+                        of={[
+                          { label: "Size", value: entry().sizeLabel, mono: true },
+                          { label: "Modified", value: entry().modified, mono: true },
+                          {
+                            label: "Created",
+                            value: entry().created || entry().modified,
+                            mono: true,
+                          },
+                          {
+                            label: "Type",
+                            value: entry().type,
+                            mono: false,
+                          },
+                          {
+                            label: "Attributes",
+                            value: entry().permissions ?? (entry().hidden ? t("Hidden") : t("Normal")),
+                            mono: true,
+                          },
+                          {
+                            label: "Provider",
+                            value: provider().toUpperCase(),
+                            mono: true,
+                          },
+                          {
+                            label: "Location",
+                            value: path(),
+                            mono: true,
+                          },
+                        ]}
+                        key={(row) => row.label}
+                      >
+                        {(row, idx) => (
+                          <View
                             style={{
-                              color: tokens().muted,
-                              fontFamily: activeSansFont(),
-                              fontSize: 12,
-                              fontWeight: 600,
-                              flexShrink: 0,
+                              minHeight: 30,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 10,
+                              paddingLeft: 12,
+                              paddingRight: 12,
+                              borderBottomWidth: idx() < 6 ? 1 : 0,
+                              borderColor: tokens().gridLine,
                             }}
                           >
-                            {t(row.label)}
-                          </Text>
-                          <Text
-                            style={{
-                              numberOfLines: 1,
-                              flex: 1,
-                              color: tokens().text,
-                              fontFamily: row.mono ? activeMonoFont() : activeSansFont(),
-                              fontSize: 11,
-                              textAlign: "right",
-                            }}
-                          >
-                            {row.value}
-                          </Text>
-                        </View>
-                      ))}
+                            <Text
+                              style={{
+                                color: tokens().muted,
+                                fontFamily: activeSansFont(),
+                                fontSize: 12,
+                                fontWeight: 600,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {t(row().label)}
+                            </Text>
+                            <Text
+                              style={{
+                                numberOfLines: 1,
+                                flex: 1,
+                                color: tokens().text,
+                                fontFamily: row().mono ? activeMonoFont() : activeSansFont(),
+                                fontSize: 11,
+                                textAlign: "right",
+                              }}
+                            >
+                              {row().value}
+                            </Text>
+                          </View>
+                        )}
+                      </Each>
                     </View>
                   </View>
                 );

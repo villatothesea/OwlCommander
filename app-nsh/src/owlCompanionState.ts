@@ -842,14 +842,24 @@ export function coolDownOwl(now: number = Date.now()): boolean {
   return false;
 }
 
+let lastOwlPointerTs = 0;
+
 export function updateOwlPointer(x: number, y: number) {
-  const nowMs = Date.now();
-  owlLastActivityAt = nowMs;
+  if (!showOwlCompanion()) {
+    if (owlPupilTarget !== null) {
+      owlPupilTarget = null;
+      setOwlPoseIfChanged(computeCurrentOwlPose(Date.now()));
+    }
+    return;
+  }
   // The pointer moving again wakes an owl that dozed off on its own (not a chosen nap).
   if (owlEmotion() === "sleepy" && !owlNapping() && owlPresent()) {
+    const nowMs = Date.now();
+    owlLastActivityAt = nowMs;
     wakeOwl(nowMs, true);
   }
-  if (!showOwlCompanion() || owlMode() === "flying" || owlMode() === "leaving") {
+  const mode = owlMode();
+  if (mode === "flying" || mode === "leaving") {
     if (owlPupilTarget !== null) {
       owlPupilTarget = null;
       setOwlPoseIfChanged(computeCurrentOwlPose(Date.now()));
@@ -862,6 +872,23 @@ export function updateOwlPointer(x: number, y: number) {
   const hy = pos.y - OWL_H * 0.62;
   const dx = x - hx;
   const dy = y - hy;
+  // Pure-arithmetic bounding-box fast path (FE-06): 95% of far pointer moves do
+  // zero Math.hypot and zero Date.now() work.
+  if (Math.abs(dx) >= 150 || Math.abs(dy) >= 200) {
+    if (owlPupilTarget !== null) {
+      const nowMs = Date.now();
+      owlLastActivityAt = nowMs;
+      owlPupilTarget = null;
+      setOwlPoseIfChanged(computeCurrentOwlPose(nowMs));
+    }
+    return;
+  }
+  const nowMs = Date.now();
+  owlLastActivityAt = nowMs;
+  if (nowMs - lastOwlPointerTs < 16 && owlPupilTarget !== null) {
+    return;
+  }
+  lastOwlPointerTs = nowMs;
   const d = Math.hypot(dx, dy);
   if (d < 140) {
     const k = Math.min(1, d / 60) * 10;
@@ -875,10 +902,10 @@ export function updateOwlPointer(x: number, y: number) {
       return;
     }
     owlPupilTarget = [nextPx, nextPy];
-    setOwlPoseIfChanged(computeCurrentOwlPose(Date.now()));
+    setOwlPoseIfChanged(computeCurrentOwlPose(nowMs));
   } else if (owlPupilTarget !== null) {
     owlPupilTarget = null;
-    setOwlPoseIfChanged(computeCurrentOwlPose(Date.now()));
+    setOwlPoseIfChanged(computeCurrentOwlPose(nowMs));
   }
 }
 

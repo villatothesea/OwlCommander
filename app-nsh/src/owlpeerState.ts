@@ -73,6 +73,8 @@ export function copyWithFeedback(
 export const peerOffer = signal<PeerOfferDto | null>(null);
 export const peerHostBusy = signal(false);
 export const peerPairBusy = signal(false);
+/** Optional local folder root shared by this PC's OwlPeer host (empty = full drives). */
+export const peerShareRoot = signal("");
 /** Host ids with a connect in flight. */
 export const peerConnectingIds = signal<string[]>([]);
 export const owlPeerError = signal<string | null>(null);
@@ -131,7 +133,7 @@ function mockPeerHostStatus(running: boolean): PeerHostStatusDto {
         : "Windows Firewall: no inbound allow rule for OwlCommander.exe TCP 19427 (Private profile)",
     firewallChecking: false,
     autoStart: peerHostAutoStart(),
-    shareRoot: null,
+    shareRoot: peerShareRoot().trim() || null,
     authorized: prev?.authorized ?? [],
     activeSessions: 0,
   };
@@ -392,11 +394,13 @@ export function startPeerHost(quiet = false): Promise<void> {
     });
   }
   peerHostBusy.set(true);
+  const customRoot = peerShareRoot().trim();
   return backend
     .peerHostStart({
       relays: peerRelays(),
       relay: true,
       useSystemProxy: peerRelayUseSystemProxy(),
+      ...(customRoot ? { shareRoot: customRoot } : {}),
     })
     .then((st) => {
       peerHostStatus.set(st);

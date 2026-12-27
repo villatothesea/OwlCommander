@@ -2,11 +2,11 @@ import { Image, View } from "nsh";
 import type { ImageAsset, JSX, ViewStyle } from "nsh";
 import {
   folderIconStyle,
+  hasShellIconCached,
   requestShellIcons,
   shellIconBucket,
   shellIconKey,
   resolveShellIconUri,
-  shellIconsCache,
 } from "./state";
 import { mixHex, type OwlTokens } from "./theme";
 import { isRemoteUrl } from "./fsTypes";
@@ -230,34 +230,31 @@ export function ShellIcon(props: {
   const bucket = () => shellIconBucket(s());
   const uri = () => {
     const key = shellIconKey(props.path, props.isDir, bucket());
-    if (!shellIconsCache()[key] && props.path) {
+    if (!hasShellIconCached(key) && props.path) {
       requestShellIcons([{ path: props.path, isDir: props.isDir, size: s() }]);
     }
     return resolveShellIconUri(props.path, props.isDir, bucket());
   };
+  const fallbackAsset = () =>
+    ICONS[props.fallbackIcon ?? (props.isDir ? "folderFill" : "fileText")];
   return (
-    <If
-      when={Boolean(uri())}
-      else={
-        <SvgIcon
-          testID={props.testID ? `${props.testID}-fallback` : undefined}
-          name={props.fallbackIcon ?? (props.isDir ? "folderFill" : "fileText")}
-          size={s()}
-          color={props.fallbackColor}
-        />
+    <Image
+      testID={
+        uri()
+          ? props.testID
+          : props.testID
+            ? `${props.testID}-fallback`
+            : undefined
       }
-    >
-      <Image
-        testID={props.testID}
-        src={uri()!}
-        style={{
-          width: s(),
-          height: s(),
-          objectFit: "contain",
-          flexShrink: 0,
-        }}
-      />
-    </If>
+      src={uri() ?? fallbackAsset()}
+      style={{
+        width: s(),
+        height: s(),
+        tintColor: uri() ? undefined : props.fallbackColor,
+        objectFit: "contain",
+        flexShrink: 0,
+      }}
+    />
   );
 }
 
@@ -343,22 +340,12 @@ export function EntryIcon(props: {
     fallbackSolarIconForEntry(props.kind, props.extCategory, props.targetPath);
 
   return (
-    <View
-      style={{
-        width: s(),
-        height: s(),
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-      }}
-    >
-      <ShellIcon
-        path={queryPath()}
-        isDir={props.kind === "folder"}
-        size={s()}
-        fallbackIcon={fallbackIcon()}
-        fallbackColor={fallbackColor()}
-      />
-    </View>
+    <ShellIcon
+      path={queryPath()}
+      isDir={props.kind === "folder"}
+      size={s()}
+      fallbackIcon={fallbackIcon()}
+      fallbackColor={fallbackColor()}
+    />
   );
 }

@@ -1925,18 +1925,21 @@ function DiskScanView(props: { paneId: () => string }) {
   );
 
   const tree = () => (
-    <Scroll
+    <List
       testID={`disk-tree-${props.paneId()}`}
+      each={treeRows()}
+      keyExtractor={(row) => `${row.node.path}|${row.node.name}`}
+      estimatedItemSize={24}
       style={{
         flex: layout() === "split" ? 0.85 : 1,
         minWidth: 0,
+        minHeight: 0,
         borderRightWidth: layout() === "split" ? 1 : 0,
         borderColor: tokens().border,
       }}
       contentStyle={{ padding: 0, gap: 0 }}
     >
-      <Each of={treeRows()} key={(row) => `${row.node.path}|${row.node.name}`}>
-        {(row) => (
+      {(row) => (
           <View
             testID={`disk-tree-row-${row().node.name}`}
             role="button"
@@ -2054,9 +2057,8 @@ function DiskScanView(props: { paneId: () => string }) {
               {pct(row().node)}
             </Text>
           </View>
-        )}
-      </Each>
-    </Scroll>
+      )}
+    </List>
   );
 
   return (

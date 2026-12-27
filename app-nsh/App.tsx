@@ -1,4 +1,4 @@
-import { computed, effect, keymap, mount, Scroll, setColorScheme, signal, View } from "nsh";
+import { computed, effect, keymap, mount, Overlay, Scroll, setColorScheme, signal, View } from "nsh";
 import type { PressEvent } from "nsh";
 import { Application, currentWindow, displays, Tray, Window } from "nsh/desktop";
 import owlLogoPng from "./assets/owl-logo.png";
@@ -36,6 +36,7 @@ import {
   createFolderInline,
   customKeybindings,
   cycleActivePane,
+  dragPreview,
   endDrag,
   flushPersistSettings,
   goBack,
@@ -72,6 +73,7 @@ import {
   dockHandleGeometry,
   nativeAppearance,
   resolvedNativeAppearance,
+  scheduleDragUpdate,
   searchPopupOpen,
   toggleSearchPopup,
   selectAllInActivePane,
@@ -93,7 +95,6 @@ import {
   treeHandleArrow,
   uiRadius,
   undoEdit,
-  updateDrag,
   updateOwlPointer,
   updatePane,
   startupReady,
@@ -169,109 +170,65 @@ function setupDesktopIntegration() {
 }
 
 /**
- * Smooth ease-out cubic [0..1] open/close progress driver for collapsible docks.
- * Stages initial mount at 0.001 for 1 RAF so heavy dock layout settles before
- * the animation clock starts, cancels stale RAF handles on rapid toggles,
- * snaps cleanly to 0 or 1 at completion, and leaves zero timers running at rest.
+ * Zero-reflow dock open/close driver (FE-06):
+ * Keeps the outer container at its full target width/height while mounted (so
+ * opening or closing never triggers 60fps reflow of the center multi-pane file
+ * list or treemap) and animates compositor `opacity` + `translate` only.
  */
 function usePanelSlide(
   open: () => boolean,
-  openDurationMs = 230,
-  closeDurationMs = 200,
-): () => number {
-  let currentVal = open() ? 1 : 0;
-  const progress = signal<number>(currentVal);
-  let rafId: number | undefined;
-  let stageRafId: number | undefined;
-  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  _openDurationMs = 160,
+  closeDurationMs = 150,
+): { mounted: () => boolean; visible: () => boolean } {
+  const mounted = signal<boolean>(open());
+  const visible = signal<boolean>(open());
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  let enterRaf: number | undefined;
   let initialized = false;
 
   const stop = () => {
-    if (stageRafId !== undefined) {
-      cancelAnimationFrame(stageRafId);
-      stageRafId = undefined;
+    if (enterRaf !== undefined) {
+      cancelAnimationFrame(enterRaf);
+      enterRaf = undefined;
     }
-    if (rafId !== undefined) {
-      cancelAnimationFrame(rafId);
-      rafId = undefined;
-    }
-    if (fallbackTimer !== undefined) {
-      clearTimeout(fallbackTimer);
-      fallbackTimer = undefined;
+    if (closeTimer !== undefined) {
+      clearTimeout(closeTimer);
+      closeTimer = undefined;
     }
   };
 
-  const setVal = (v: number) => {
-    currentVal = v;
-    progress.set(v);
-  };
-
   effect(() => {
-    const focused = windowFocused();
-    const minimized = windowMinimized();
-    if (currentVal <= 0 || currentVal >= 1) return;
-    if (!focused || minimized) {
-      stop();
-      setVal(open() ? 1 : 0);
-    } else if (stageRafId === undefined && rafId === undefined) {
-      setVal(open() ? 1 : 0);
-    }
-  });
-
-  effect(() => {
-    const target = open() ? 1 : 0;
+    const isOpen = open();
     if (!initialized) {
       initialized = true;
-      setVal(target);
+      mounted.set(isOpen);
+      visible.set(isOpen);
       return;
     }
     stop();
-    const startVal = currentVal;
-    if (Math.abs(target - startVal) < 0.001 || !windowFocused() || windowMinimized()) {
-      setVal(target);
+    if (!windowFocused() || windowMinimized()) {
+      mounted.set(isOpen);
+      visible.set(isOpen);
       return;
     }
-    const nowFn = () =>
-      typeof performance !== "undefined" ? performance.now() : Date.now();
-    const durationMs = target === 1 ? openDurationMs : closeDurationMs;
-    const deadlineMs = Math.max(260, durationMs + 40);
-
-    fallbackTimer = setTimeout(() => {
-      stop();
-      setVal(target);
-    }, deadlineMs);
-
-    const runAnimation = (fromVal: number) => {
-      const startAt = nowFn();
-      const step = () => {
-        const elapsed = Math.max(0, nowFn() - startAt);
-        const t = Math.min(1, elapsed / durationMs);
-        const eased = 1 - Math.pow(1 - t, 3);
-        const next = fromVal + (target - fromVal) * eased;
-        if (t >= 1) {
-          stop();
-          setVal(target);
-          return;
-        }
-        setVal(next);
-        rafId = requestAnimationFrame(step);
-      };
-      rafId = requestAnimationFrame(step);
-    };
-
-    if (target === 1 && startVal <= 0.001) {
-      setVal(0.001);
-      stageRafId = requestAnimationFrame(() => {
-        stageRafId = undefined;
-        runAnimation(0.001);
+    if (isOpen) {
+      mounted.set(true);
+      visible.set(false);
+      enterRaf = requestAnimationFrame(() => {
+        enterRaf = undefined;
+        visible.set(true);
       });
     } else {
-      runAnimation(startVal);
+      visible.set(false);
+      closeTimer = setTimeout(() => {
+        closeTimer = undefined;
+        mounted.set(false);
+      }, closeDurationMs);
     }
     return stop;
   });
 
-  return progress;
+  return { mounted, visible };
 }
 
 function DockResizeHandle(props: {
@@ -348,96 +305,188 @@ function DockResizeHandle(props: {
   );
 }
 
-function PaneTreeView(props: { node: () => PaneLayoutNode }) {
-  const boxSize = signal({ width: 900, height: 600 });
-  const isLeaf = () => props.node().kind === "leaf";
-  const leafPaneId = () => {
-    const n = props.node();
-    return n.kind === "leaf" ? n.paneId : activePaneId();
-  };
-  const splitNode = () =>
-    props.node() as Extract<PaneLayoutNode, { kind: "split" }>;
-  const isDraggingThis = () => {
-    const d = activeDrag();
-    return (
-      d?.kind === "split" &&
-      props.node().kind === "split" &&
-      d.splitId === splitNode().id
-    );
-  };
+interface FlatPaneRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
-  const firstMinW = () => paneMinCols(splitNode().first) * MIN_PANE_W;
-  const secondMinW = () => paneMinCols(splitNode().second) * MIN_PANE_W;
-  const firstMinH = () => paneMinRows(splitNode().first) * MIN_PANE_H;
-  const secondMinH = () => paneMinRows(splitNode().second) * MIN_PANE_H;
+interface FlatSplitHandle {
+  id: string;
+  dir: "h" | "v";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  ratio: number;
+  span: number;
+}
+
+function computeFlatPaneLayout(
+  root: PaneLayoutNode,
+  totalW: number,
+  totalH: number,
+): {
+  ids: string[];
+  leaves: Record<string, FlatPaneRect>;
+  handles: FlatSplitHandle[];
+} {
+  const ids: string[] = [];
+  const leaves: Record<string, FlatPaneRect> = {};
+  const handles: FlatSplitHandle[] = [];
+  const walk = (n: PaneLayoutNode, x: number, y: number, w: number, h: number) => {
+    if (n.kind === "leaf") {
+      ids.push(n.paneId);
+      leaves[n.paneId] = { x, y, w: Math.max(0, w), h: Math.max(0, h) };
+      return;
+    }
+    const handleSize = 1;
+    if (n.dir === "h") {
+      const innerW = Math.max(0, w - handleSize);
+      const min1 = paneMinCols(n.first) * MIN_PANE_W;
+      const min2 = paneMinCols(n.second) * MIN_PANE_W;
+      let w1 = Math.round(innerW * n.ratio);
+      if (innerW >= min1 + min2) {
+        w1 = Math.max(min1, Math.min(innerW - min2, w1));
+      } else if (min1 + min2 > 0) {
+        w1 = Math.round((innerW * min1) / (min1 + min2));
+      }
+      const w2 = Math.max(0, innerW - w1);
+      handles.push({
+        id: n.id,
+        dir: "h",
+        x: x + w1,
+        y,
+        w: handleSize,
+        h,
+        ratio: n.ratio,
+        span: Math.max(MIN_PANE_W, w),
+      });
+      walk(n.first, x, y, w1, h);
+      walk(n.second, x + w1 + handleSize, y, w2, h);
+    } else {
+      const innerH = Math.max(0, h - handleSize);
+      const min1 = paneMinRows(n.first) * MIN_PANE_H;
+      const min2 = paneMinRows(n.second) * MIN_PANE_H;
+      let h1 = Math.round(innerH * n.ratio);
+      if (innerH >= min1 + min2) {
+        h1 = Math.max(min1, Math.min(innerH - min2, h1));
+      } else if (min1 + min2 > 0) {
+        h1 = Math.round((innerH * min1) / (min1 + min2));
+      }
+      const h2 = Math.max(0, innerH - h1);
+      handles.push({
+        id: n.id,
+        dir: "v",
+        x,
+        y: y + h1,
+        w,
+        h: handleSize,
+        ratio: n.ratio,
+        span: Math.max(MIN_PANE_H, h),
+      });
+      walk(n.first, x, y, w, h1);
+      walk(n.second, x, y + h1 + handleSize, w, h2);
+    }
+  };
+  walk(root, 0, 0, totalW, totalH);
+  return { ids, leaves, handles };
+}
+
+/**
+ * Flat keyed pane workspace: renders every leaf `<FilePane>` under a stable
+ * `key={paneId}` so splitting/adding panes 3 & 4 NEVER unmounts or remounts
+ * existing panes (zero teardown/rebuild spike on `Add Pane`).
+ */
+function PaneTreeView(props: { node: () => PaneLayoutNode }) {
+  const boxSize = signal({ width: 920, height: 680 });
+  const flat = computed(() => {
+    const b = boxSize();
+    return computeFlatPaneLayout(props.node(), b.width, b.height);
+  });
 
   return (
-    <If
-      when={isLeaf()}
-      else={
-        <View
-          onLayout={(e) => {
-            const w = Math.round(e.bounds.size.width);
-            const h = Math.round(e.bounds.size.height);
-            if (w >= MIN_PANE_W && h >= MIN_PANE_H) {
-              boxSize.set({ width: w, height: h });
-            }
-          }}
-          style={{
-            flex: 1,
-            minWidth: paneMinCols(splitNode()) * MIN_PANE_W,
-            minHeight: paneMinRows(splitNode()) * MIN_PANE_H,
-            flexDirection: splitNode().dir === "h" ? "row" : "column",
-            backgroundColor: tokens().bg,
-          }}
-        >
-          <View
-            style={{
-              flex: splitNode().ratio,
-              minWidth: firstMinW(),
-              minHeight: splitNode().dir === "v" ? firstMinH() : 0,
-              overflow: "hidden",
-            }}
-          >
-            <PaneTreeView node={() => splitNode().first} />
-          </View>
-
-          <DockResizeHandle
-            axis={splitNode().dir === "h" ? "horizontal" : "vertical"}
-            testID={`split-resize-handle-${splitNode().id}`}
-            active={isDraggingThis}
-            tooltip={t("Drag to resize panes · Double-click to equalize")}
-            onStartDrag={(e) => {
-              const s = splitNode();
-              const span = s.dir === "h" ? boxSize().width : boxSize().height;
-              if (span < MIN_PANE_W) return;
-              startDrag({
-                kind: "split",
-                splitId: s.id,
-                dir: s.dir,
-                startPos: s.dir === "h" ? e.pagePosition.x : e.pagePosition.y,
-                startRatio: s.ratio,
-                containerSize: span,
-              });
-            }}
-            onDoubleClick={() => resetSplitRatio(splitNode().id)}
-          />
-
-          <View
-            style={{
-              flex: 1 - splitNode().ratio,
-              minWidth: secondMinW(),
-              minHeight: splitNode().dir === "v" ? secondMinH() : 0,
-              overflow: "hidden",
-            }}
-          >
-            <PaneTreeView node={() => splitNode().second} />
-          </View>
-        </View>
-      }
+    <View
+      onLayout={(e) => {
+        const w = Math.round(e.bounds.size.width);
+        const h = Math.round(e.bounds.size.height);
+        if (w >= MIN_PANE_W && h >= MIN_PANE_H) {
+          const prev = boxSize();
+          if (Math.abs(prev.width - w) >= 1 || Math.abs(prev.height - h) >= 1) {
+            boxSize.set({ width: w, height: h });
+          }
+        }
+      }}
+      style={{
+        flex: 1,
+        position: "relative",
+        minWidth: paneMinCols(props.node()) * MIN_PANE_W,
+        minHeight: paneMinRows(props.node()) * MIN_PANE_H,
+        backgroundColor: tokens().bg,
+        overflow: "hidden",
+      }}
     >
-      <FilePane paneId={leafPaneId} />
-    </If>
+      <Each of={flat().ids} key={(id) => id}>
+        {(id) => {
+          const rect = () =>
+            flat().leaves[id()] ?? { x: 0, y: 0, w: MIN_PANE_W, h: MIN_PANE_H };
+          return (
+            <View
+              style={{
+                position: "absolute",
+                left: rect().x,
+                top: rect().y,
+                width: rect().w,
+                height: rect().h,
+                overflow: "hidden",
+              }}
+            >
+              <FilePane paneId={id} />
+            </View>
+          );
+        }}
+      </Each>
+      <Each of={flat().handles} key={(h) => h.id}>
+        {(handle) => {
+          const isDraggingThis = () => {
+            const d = activeDrag();
+            return d?.kind === "split" && d.splitId === handle().id;
+          };
+          return (
+            <View
+              style={{
+                position: "absolute",
+                left: handle().x,
+                top: handle().y,
+                width: handle().w,
+                height: handle().h,
+              }}
+            >
+              <DockResizeHandle
+                axis={handle().dir === "h" ? "horizontal" : "vertical"}
+                testID={`split-resize-handle-${handle().id}`}
+                active={isDraggingThis}
+                tooltip={t("Drag to resize panes · Double-click to equalize")}
+                onStartDrag={(e) => {
+                  const h = handle();
+                  if (h.span < MIN_PANE_W) return;
+                  startDrag({
+                    kind: "split",
+                    splitId: h.id,
+                    dir: h.dir,
+                    startPos: h.dir === "h" ? e.pagePosition.x : e.pagePosition.y,
+                    startRatio: h.ratio,
+                    containerSize: h.span,
+                  });
+                }}
+                onDoubleClick={() => resetSplitRatio(handle().id)}
+              />
+            </View>
+          );
+        }}
+      </Each>
+    </View>
   );
 }
 
@@ -666,9 +715,9 @@ function OwlCommanderApp() {
     () => paneMode() !== "single" && availWithoutPreview() < requiredCenterWidth(),
   );
 
-  const leftProgress = usePanelSlide(showSidebar, 230, 200);
-  const rightProgress = usePanelSlide(effectiveShowPreview, 230, 200);
-  const bottomProgress = usePanelSlide(showBottomDock, 230, 200);
+  const leftSlide = usePanelSlide(showSidebar, 160, 150);
+  const rightSlide = usePanelSlide(effectiveShowPreview, 160, 150);
+  const bottomSlide = usePanelSlide(showBottomDock, 160, 150);
 
   return (
     <View
@@ -678,6 +727,22 @@ function OwlCommanderApp() {
         setWindowViewport(e.bounds.size.width, e.bounds.size.height)
       }
       onPressDown={() => clearActiveTooltip()}
+      onTouchMove={(e) => {
+        const drag = activeDrag();
+        if (drag && !(drag.kind === "workspaceTab" && drag.source === "pan")) {
+          if (!windowFocused()) {
+            endDrag();
+          } else {
+            scheduleDragUpdate(e.pageX, e.pageY);
+          }
+        }
+      }}
+      onTouchEnd={() => {
+        if (activeDrag()) {
+          clearActiveTooltip();
+          endDrag();
+        }
+      }}
       onTouchCancel={() => cancelActiveDrag("pointerCancel")}
       onTouchCancelCapture={() => cancelActiveDrag("pointerCancel")}
       onMouseMove={(e) => {
@@ -689,9 +754,9 @@ function OwlCommanderApp() {
           if (!windowFocused() || e.pressedButton !== "left") {
             endDrag();
           } else {
-            updateDrag(e.pagePosition.x, e.pagePosition.y);
+            scheduleDragUpdate(e.pagePosition.x, e.pagePosition.y);
           }
-        } else {
+        } else if (showOwlCompanion()) {
           updateOwlPointer(e.pagePosition.x, e.pagePosition.y);
         }
       }}
@@ -724,12 +789,12 @@ function OwlCommanderApp() {
         }}
       >
         <View style={{ flex: 1, minHeight: 220, flexDirection: "row" }}>
-          <If when={leftProgress() > 0}>
+          <If when={leftSlide.mounted()}>
             <View
               testID="left-dock-container"
               accessibilityValue={{ text: String(uiRadius(5)) }}
               style={{
-                width: Math.round(sidebarWidth() * leftProgress()),
+                width: sidebarWidth(),
                 height: "100%",
                 flexShrink: 0,
                 overflow: "hidden",
@@ -747,11 +812,11 @@ function OwlCommanderApp() {
                   width: sidebarWidth(),
                   flex: 1,
                   minHeight: 0,
-                  opacity: Math.min(1, leftProgress() * 1.25),
-                  transform:
-                    leftProgress() >= 0.999
-                      ? undefined
-                      : [{ translateX: -Math.round((1 - leftProgress()) * 14) }],
+                  opacity: leftSlide.visible() ? 1 : 0,
+                  transform: leftSlide.visible() ? undefined : [{ translateX: -10 }],
+                  transitionProperty: "opacity, transform",
+                  transitionDuration: 150,
+                  transitionTimingFunction: "ease-out",
                 }}
               >
                 <LeftDock />
@@ -761,7 +826,7 @@ function OwlCommanderApp() {
               axis="horizontal"
               testID="sidebar-resize-handle"
               gap={{ lead: DOCK_CARD_INSET.right, trail: 0 }}
-              scale={leftProgress}
+              scale={() => 1}
               active={() => activeDrag()?.kind === "sidebar"}
               tooltip={t("Drag to resize Side Dock · Double-click to restore")}
               onStartDrag={(e) =>
@@ -819,12 +884,12 @@ function OwlCommanderApp() {
             </If>
           </View>
 
-          <If when={rightProgress() > 0}>
+          <If when={rightSlide.mounted()}>
             <DockResizeHandle
               axis="horizontal"
               testID="preview-resize-handle"
               gap={{ lead: 0, trail: DOCK_CARD_INSET.left }}
-              scale={rightProgress}
+              scale={() => 1}
               active={() => activeDrag()?.kind === "preview"}
               tooltip={t("Drag to resize Preview Dock · Double-click to restore")}
               onStartDrag={(e) =>
@@ -840,7 +905,7 @@ function OwlCommanderApp() {
               testID="right-dock-container"
               accessibilityValue={{ text: String(uiRadius(5)) }}
               style={{
-                width: Math.round(previewWidth() * rightProgress()),
+                width: previewWidth(),
                 height: "100%",
                 flexShrink: 0,
                 overflow: "hidden",
@@ -856,15 +921,15 @@ function OwlCommanderApp() {
                   width: previewWidth(),
                   flex: 1,
                   minHeight: 0,
-                  opacity: Math.min(1, rightProgress() * 1.25),
-                  transform:
-                    rightProgress() >= 0.999
-                      ? undefined
-                      : [{ translateX: Math.round((1 - rightProgress()) * 14) }],
+                  opacity: rightSlide.visible() ? 1 : 0,
+                  transform: rightSlide.visible() ? undefined : [{ translateX: 10 }],
+                  transitionProperty: "opacity, transform",
+                  transitionDuration: 150,
+                  transitionTimingFunction: "ease-out",
                 }}
               >
                 <LazyGate
-                  when={() => rightProgress() > 0}
+                  when={() => rightSlide.mounted()}
                   load={() => import("./src/components/PreviewPane")}
                   render={(m) => <m.PreviewPane />}
                 />
@@ -873,12 +938,12 @@ function OwlCommanderApp() {
           </If>
         </View>
 
-        <If when={bottomProgress() > 0}>
+        <If when={bottomSlide.mounted()}>
           <DockResizeHandle
             axis="vertical"
             testID="bottom-resize-handle"
             gap={{ lead: DOCK_CARD_INSET.bottom, trail: 0 }}
-            scale={bottomProgress}
+            scale={() => 1}
             active={() => activeDrag()?.kind === "bottom"}
             tooltip={t("Drag to resize Bottom Dock · Double-click to restore")}
             onStartDrag={(e) =>
@@ -894,31 +959,31 @@ function OwlCommanderApp() {
             testID="bottom-dock-container"
             accessibilityValue={{ text: String(uiRadius(5)) }}
             style={{
-              height: Math.round(bottomDockHeight() * bottomProgress()),
+              height: bottomDockHeight(),
               width: "100%",
               flexShrink: 0,
               overflow: "hidden",
               pointerEvents: showBottomDock() ? "auto" : "none",
               backgroundColor: tokens().surface,
               borderRadius: uiRadius(5),
-              borderWidth: bottomProgress() > 0.05 ? 1 : 0,
+              borderWidth: 1,
               borderColor: tokens().border,
-              boxShadow: bottomProgress() > 0.15 ? studioCardShadow() : undefined,
+              boxShadow: studioCardShadow(),
             }}
           >
             <View
               style={{
                 height: bottomDockHeight(),
                 width: "100%",
-                opacity: Math.min(1, bottomProgress() * 1.25),
-                transform:
-                  bottomProgress() >= 0.999
-                    ? undefined
-                    : [{ translateY: Math.round((1 - bottomProgress()) * 10) }],
+                opacity: bottomSlide.visible() ? 1 : 0,
+                transform: bottomSlide.visible() ? undefined : [{ translateY: 8 }],
+                transitionProperty: "opacity, transform",
+                transitionDuration: 150,
+                transitionTimingFunction: "ease-out",
               }}
             >
               <LazyGate
-                when={() => bottomProgress() > 0}
+                when={() => bottomSlide.mounted()}
                 load={() => import("./src/components/BottomDock")}
                 render={(m) => <m.BottomDock />}
               />
@@ -994,6 +1059,23 @@ function OwlCommanderApp() {
         load={() => import("./src/components/ToolDialogs")}
         render={(m) => <m.ToolDialogsLayer />}
       />
+      <If when={dragPreview() !== null}>
+        <Overlay>
+          <View
+            testID="drag-resize-preview-guide"
+            style={{
+              position: "absolute",
+              pointerEvents: "none",
+              left: dragPreview()?.axis === "v" ? Math.max(0, (dragPreview()?.pos ?? 0) - 1) : 0,
+              top: dragPreview()?.axis === "h" ? Math.max(0, (dragPreview()?.pos ?? 0) - 1) : 0,
+              width: dragPreview()?.axis === "v" ? 2 : "100%",
+              height: dragPreview()?.axis === "h" ? 2 : "100%",
+              backgroundColor: tokens().accent,
+              opacity: 0.85,
+            }}
+          />
+        </Overlay>
+      </If>
       <CursorTooltipOverlay />
       <FileDragGhostOverlay />
       <ToastLayer />

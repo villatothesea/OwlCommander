@@ -7,7 +7,11 @@
 // IMPORTANT: Never modifies app-nsh/ in place. All web-safe staging adaptations happen inside web-demo/.stage/.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync as rawReadFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+
+// Normalize Windows CRLF -> LF on all UTF-8 source reads so staging anchors match under core.autocrlf=true.
+const readFileSync = (p, enc) =>
+  enc === "utf8" ? rawReadFileSync(p, "utf8").replace(/\r\n/g, "\n") : rawReadFileSync(p, enc);
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,8 +22,10 @@ const stage = join(here, ".stage");
 const out = join(here, "dist");
 const homepageDemo = join(root, "Homepage", "demo");
 const stageOnly = process.argv.includes("--stage");
-const devNsh = "D:\\MyWords\\VibeCoding\\Assets\\nsh-qs\\target\\release\\nsh.exe";
-const nsh = process.env.NSH ?? (existsSync(devNsh) ? devNsh : "nsh");
+const localNsh = process.env.LOCALAPPDATA
+  ? join(process.env.LOCALAPPDATA, "nsh", "bin", "nsh.exe")
+  : "";
+const nsh = process.env.NSH ?? (localNsh && existsSync(localNsh) ? localNsh : "nsh");
 
 const log = (s) => console.log(`[web-demo] ${s}`);
 
@@ -611,26 +617,11 @@ execFileSync(nsh, ["check", "App.tsx"], { cwd: stage, stdio: "inherit" });
 execFileSync(nsh, ["check"], { cwd: stage, stdio: "inherit" });
 
 rmSync(out, { recursive: true, force: true });
-const nshRoot = resolve(dirname(nsh), "..", "..");
-const prebuiltWasmDir = join(nshRoot, "target", "wasm32-unknown-unknown", "web");
-const webAssetsDir = join(nshRoot, "crates", "nsh-platform-web", "web");
 const runtimeEnv = { ...process.env };
-if (
-  !runtimeEnv.NSH_RUNTIME &&
-  existsSync(join(prebuiltWasmDir, "nsh-browser.wasm")) &&
-  existsSync(join(webAssetsDir, "nsh.js"))
-) {
-  const rtRoot = join(stage, ".nsh-runtime");
-  const rtWeb = join(rtRoot, "web");
-  mkdirSync(rtWeb, { recursive: true });
-  cpSync(join(prebuiltWasmDir, "nsh-browser.wasm"), join(rtWeb, "nsh-browser.wasm"));
-  if (existsSync(join(prebuiltWasmDir, "nsh-syntaxes.bin"))) {
-    cpSync(join(prebuiltWasmDir, "nsh-syntaxes.bin"), join(rtWeb, "nsh-syntaxes.bin"));
-  }
-  cpSync(join(webAssetsDir, "nsh.js"), join(rtWeb, "nsh.js"));
-  cpSync(join(webAssetsDir, "browser"), join(rtWeb, "browser"), { recursive: true });
-  runtimeEnv.NSH_RUNTIME = rtRoot;
-  log(`using prebuilt NSH web runtime from ${prebuiltWasmDir}`);
+const explicitRuntimeDir = process.env.NSH_WEB_RUNTIME_DIR?.trim();
+if (explicitRuntimeDir && existsSync(explicitRuntimeDir)) {
+  runtimeEnv.NSH_RUNTIME = explicitRuntimeDir;
+  log(`using explicit NSH_WEB_RUNTIME_DIR=${explicitRuntimeDir}`);
 }
 log("running nsh package demo/Main.tsx --target web...");
 execFileSync(nsh, ["package", "demo/Main.tsx", "--target", "web", "--out", out], {
@@ -641,7 +632,7 @@ execFileSync(nsh, ["package", "demo/Main.tsx", "--target", "web", "--out", out],
 
 // 5. Post-process packaged HTML/CSS/assets for instant pre-paint theme sync,
 //    bundled inline SVG icons (eliminating 100+ icon HTTP requests), parallel
-//    WASM/chunk preloading, and zero dead deploy bloat (.gz/.br sidecars & unused syntaxes.bin).
+//    WASM/chunk preloading, and zero dead deploy bloat (.gz/.br sidecars).
 const pkgDir = join(out, "OwlCommander");
 const shortHash = (buf) => createHash("sha256").update(buf).digest("hex").slice(0, 10);
 
@@ -683,21 +674,14 @@ const themeInlineScript =
   '<script>(function(){function a(t){if(!t||typeof t!=="string")return;var m=t.indexOf("dark")>=0?"dark":t.indexOf("light")>=0?"light":null;if(m)document.documentElement.setAttribute("data-demo-theme",m);}try{a(new URLSearchParams((location.hash||"").replace(/^#/,"")).get("theme"));}catch(e){}window.addEventListener("message",function(ev){var d=ev&&ev.data;if(d&&typeof d==="object"&&(d.type==="owl-demo-theme"||d.type==="owl-demo-set"))a(d.theme);});})();</script>';
 
 // 5b. Parse #nsh-app JSON, inline all .svg icon assets into ONE immutable content-hashed
-//     script (`demo-icons.<hash>.js`), drop unused `nsh-syntaxes.*.bin`, and expand
-//     #nsh-fetch + <link rel="modulepreload"> to collapse the serial boot waterfall.
+//     script (`demo-icons.<hash>.js`), preserve `nsh-syntaxes.*.bin` for nsh 0.11.1
+//     `<TextView markdown>` syntax highlighting, and expand #nsh-fetch + modulepreload.
 const indexPath = join(pkgDir, "index.html");
 let indexHtml = readFileSync(indexPath, "utf8");
 const appJsonRe = /(<script type="application\/json" id="nsh-app">)([\s\S]*?)(<\/script>)/;
 const appMatch = appJsonRe.exec(indexHtml);
 if (!appMatch) throw new Error("[web-demo] could not locate #nsh-app manifest in packaged index.html");
 const nshApp = JSON.parse(appMatch[2]);
-
-// Drop unused code-editor syntax bundle (~900 KiB, never referenced by OwlCommander).
-if (nshApp.data?.syntaxes) {
-  const synPath = join(pkgDir, nshApp.data.syntaxes);
-  if (existsSync(synPath)) rmSync(synPath, { force: true });
-  delete nshApp.data.syntaxes;
-}
 
 // Inline every .svg asset into one immutable JS bundle so boot makes 1 request instead of 100+.
 // Store compact raw SVG strings (not pre-percent-encoded) so brotli compresses ~40% tighter,
@@ -817,7 +801,7 @@ const manifest = {
 };
 writeFileSync(join(pkgDir, "demo-manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 log(
-  `optimized package: stripped ${removedSidecars} .gz/.br sidecars & syntaxes.bin, inlined ${inlinedSvgCount} SVGs (${(inlinedSvgRawBytes / 1024).toFixed(1)} KiB -> ${(Buffer.byteLength(iconsScript) / 1024).toFixed(1)} KiB raw in ${iconsScriptName}), preloaded ${criticalFetch.size} fetch + ${modulePreloads.length} module assets`,
+  `optimized package: stripped ${removedSidecars} .gz/.br sidecars, preserved syntaxes.bin, inlined ${inlinedSvgCount} SVGs (${(inlinedSvgRawBytes / 1024).toFixed(1)} KiB -> ${(Buffer.byteLength(iconsScript) / 1024).toFixed(1)} KiB raw in ${iconsScriptName}), preloaded ${criticalFetch.size} fetch + ${modulePreloads.length} module assets`,
 );
 
 // 6. Copy built package cleanly into Homepage/demo/
