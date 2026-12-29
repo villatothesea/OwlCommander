@@ -43,7 +43,16 @@
     <ol class="tl">
       <li class="tl-item" data-reveal>
         <div class="tl-card">
-          <div class="tl-head"><span class="tl-ver">0.2.08</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-27</time></div>
+          <div class="tl-head"><span class="tl-ver">0.2.09</span><span class="tl-tag">latest</span><time class="tl-date">2026-12-29</time></div>
+          <ul class="tl-list">
+            <li>Per-tab pane view, layout, and async navigation isolation: isolates pane view state, scroll position, inline rename, split layout, and navigation sequence tracking per workspace tab, keeps background system-monitor scans scoped safely, and clears cached state when closing tabs.</li>
+            <li>Duplicate pane ID self-healing and left-split fix: detects and self-heals duplicate paneId/splitId entries across workspace layouts, prevents ID collisions when splitting panes relative to an existing pane, and keeps pane signal bindings connected across tab switches and drive changes to prevent blank panes.</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl-item" data-reveal>
+        <div class="tl-card">
+          <div class="tl-head"><span class="tl-ver">0.2.08</span><time class="tl-date">2026-12-27</time></div>
           <ul class="tl-list">
             <li>NSH 0.11.1 upgrade and UI smoothness improvements: upgrades the desktop runtime and native bridge to nsh 0.11.1 (enforcing nsh &gt;= 0.11.1 in Windows packaging), refactors virtualized file lists, view switching, drag resizing, previews, tooltips, and dialogs to reduce layout thrash, and adds Gate G1/G2 10k-entry smoothness regression tests.</li>
             <li>Backend hardening and performance optimizations (R-100): adds a dedicated process supervisor, native Recycle Bin batching, OwlIndex v3 delta and ranking optimizations (P50 &lt;= 250 us), cached ping responses, and tighter validation across storage, remote providers, NTFS indexing, and owl-native.</li>
