@@ -947,3 +947,306 @@ test("P1 same-directory tab switch resets scrollTop & keeps drag/hit coordinates
   await app.wait(60);
   expect(app.shows("id:file-tree-pane-1")).toBe(true);
 });
+
+test("C-020 Bug 1: VILLA real 6-tab pinned session (shared mid-left) isolates LeftDock drive switch across 3 Personal <-> 2 Music <-> 5 PPT <-> 1 VideCoding", async () => {
+  await ensureMockFixtures();
+  const origListDir = backend.listDir.bind(backend);
+  const origWatchPane = backend.watchPane.bind(backend);
+  const origSaveStorage = backend.saveStorage.bind(backend);
+  const origGetIconsBatch = backend.getIconsBatch.bind(backend);
+  const origWasLive = backendLive();
+
+  const backendStub = backend as unknown as {
+    listDir: (path: string) => Promise<ReturnType<typeof makeMockListDirRes>>;
+    watchPane: () => Promise<void>;
+    saveStorage: () => Promise<void>;
+    getIconsBatch: () => Promise<{ icons: Record<string, string>; accents: Record<string, string> }>;
+  };
+  backendStub.listDir = (path) => Promise.resolve(makeMockListDirRes(path));
+  backendStub.watchPane = () => Promise.resolve();
+  backendStub.saveStorage = () => Promise.resolve();
+  backendStub.getIconsBatch = () => Promise.resolve({ icons: {}, accents: {} });
+
+  try {
+    backendLive.set(true);
+    applySessionObject(
+      {
+        activeWorkspaceTabId: "legacy-tab-11",
+        workspaceTabs: [
+          {
+            id: "legacy-tab-1",
+            title: "VideCoding",
+            pinned: true,
+            accent: "#c23a74",
+            activePane: "mid-10",
+            leftPath: "D:\\",
+            rightPath: "E:\\Villa\\VibeCoding\\ANNA",
+            paneMode: "dual",
+            panes: [
+              { id: "mid-left", path: "D:\\" },
+              { id: "mid-10", path: "E:\\Villa\\VibeCoding\\ANNA" },
+              { id: "mid-right", path: "E:\\Music\\Projects\\Hello Again" },
+              { id: "mid-4", path: "E:\\Villa\\VibeCoding\\QuairMatrix\\samples" },
+            ],
+            layout: {
+              kind: "split",
+              id: "legacy-split-3",
+              dir: "h",
+              ratio: 0.66,
+              first: {
+                kind: "split",
+                id: "legacy-split-1",
+                dir: "h",
+                ratio: 0.5,
+                first: { kind: "leaf", paneId: "mid-left" },
+                second: { kind: "leaf", paneId: "mid-10" },
+              },
+              second: {
+                kind: "split",
+                id: "legacy-split-2",
+                dir: "v",
+                ratio: 0.5,
+                first: { kind: "leaf", paneId: "mid-right" },
+                second: { kind: "leaf", paneId: "mid-4" },
+              },
+            },
+          },
+          {
+            id: "legacy-tab-10",
+            title: "Music",
+            pinned: true,
+            accent: "#4fab78",
+            activePane: "mid-left",
+            leftPath: "C:\\",
+            rightPath: "E:\\Music\\Projects\\Hello Again",
+            paneMode: "dual",
+            panes: [
+              { id: "mid-left", path: "C:\\" },
+              { id: "mid-right", path: "E:\\Music\\Projects\\Hello Again" },
+              { id: "pane-3", path: "C:\\Users\\tx_vi\\Desktop\\PPT" },
+            ],
+            layout: {
+              kind: "split",
+              id: "legacy-split-4",
+              dir: "h",
+              ratio: 0.5,
+              first: { kind: "leaf", paneId: "mid-left" },
+              second: {
+                kind: "split",
+                id: "split-2",
+                dir: "v",
+                ratio: 0.5,
+                first: { kind: "leaf", paneId: "mid-right" },
+                second: { kind: "leaf", paneId: "pane-3" },
+              },
+            },
+          },
+          {
+            id: "legacy-tab-11",
+            title: "Personal",
+            pinned: true,
+            accent: "#a0ab4f",
+            activePane: "mid-left",
+            leftPath: "C:\\",
+            rightPath: "D:\\Programs\\CatCursor",
+            paneMode: "dual",
+            panes: [
+              { id: "mid-left", path: "C:\\" },
+              { id: "mid-6", path: "D:\\Programs\\CatCursor" },
+              { id: "mid-right", path: "E:\\Music\\Projects\\Hello Again" },
+              { id: "mid-7", path: "E:\\Villa\\Personal\\oTHETS" },
+              { id: "mid-5", path: "E:\\Villa\\Personal\\Writing" },
+              { id: "mid-8", path: "E:\\Villa\\Work\\2611" },
+            ],
+            layout: {
+              kind: "split",
+              id: "legacy-split-9",
+              dir: "h",
+              ratio: 0.33,
+              first: {
+                kind: "split",
+                id: "legacy-split-5",
+                dir: "v",
+                ratio: 0.5,
+                first: { kind: "leaf", paneId: "mid-left" },
+                second: { kind: "leaf", paneId: "mid-6" },
+              },
+              second: {
+                kind: "split",
+                id: "legacy-split-8",
+                dir: "v",
+                ratio: 0.5,
+                first: {
+                  kind: "split",
+                  id: "legacy-split-6",
+                  dir: "h",
+                  ratio: 0.5,
+                  first: { kind: "leaf", paneId: "mid-right" },
+                  second: { kind: "leaf", paneId: "mid-7" },
+                },
+                second: {
+                  kind: "split",
+                  id: "legacy-split-7",
+                  dir: "h",
+                  ratio: 0.5,
+                  first: { kind: "leaf", paneId: "mid-5" },
+                  second: { kind: "leaf", paneId: "mid-8" },
+                },
+              },
+            },
+          },
+          {
+            id: "ws-mx8e3ga4-1",
+            title: "PPT",
+            accent: "#6C5CE7",
+            activePane: "pane-3",
+            leftPath: "C:\\Users\\tx_vi\\Desktop\\PPT",
+            rightPath: "C:\\Users\\tx_vi\\Desktop\\PPT",
+            paneMode: "dual",
+            panes: [
+              { id: "pane-3", path: "C:\\Users\\tx_vi\\Desktop\\PPT" },
+              { id: "pane-3", path: "C:\\Users\\tx_vi\\Desktop\\PPT" },
+            ],
+            layout: {
+              kind: "split",
+              id: "split-2",
+              dir: "h",
+              ratio: 0.5,
+              first: { kind: "leaf", paneId: "pane-3" },
+              second: { kind: "leaf", paneId: "pane-3" },
+            },
+          },
+        ],
+      },
+      true,
+    );
+
+    // On 3 Personal (pinned), switch mid-left to E:\ (simulating clicking Composing (E:) in LeftDock)
+    expect(getPaneState("mid-left").path).toBe("C:\\");
+    await navigatePane("mid-left", "E:\\");
+    expect(getPaneState("mid-left").path).toBe("E:\\");
+
+    // Switch to 2 Music (pinned): mid-left MUST stay C:\, NOT E:\!
+    selectWorkspaceTab("legacy-tab-10");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(getPaneState("mid-left").path).toBe("C:\\");
+    expect(getPaneState("mid-right").path).toBe("E:\\Music\\Projects\\Hello Again");
+
+    // Switch to 1 VideCoding (pinned): mid-left MUST stay D:\!
+    selectWorkspaceTab("legacy-tab-1");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(getPaneState("mid-left").path).toBe("D:\\");
+
+    // Switch through 5 PPT (which does NOT have mid-left!), then back to 3 Personal & 2 Music
+    selectWorkspaceTab("ws-mx8e3ga4-1");
+    await new Promise((r) => setTimeout(r, 15));
+    selectWorkspaceTab("legacy-tab-11");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(getPaneState("mid-left").path).toBe("E:\\");
+
+    selectWorkspaceTab("legacy-tab-10");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(getPaneState("mid-left").path).toBe("C:\\");
+  } finally {
+    backendLive.set(origWasLive);
+    backendStub.listDir = origListDir as unknown as typeof backendStub.listDir;
+    backendStub.watchPane = origWatchPane as unknown as typeof backendStub.watchPane;
+    backendStub.saveStorage = origSaveStorage as unknown as typeof backendStub.saveStorage;
+    backendStub.getIconsBatch = origGetIconsBatch as unknown as typeof backendStub.getIconsBatch;
+  }
+
+  // Headless UI: click LeftDock DRIVES on ws-1 -> switch to ws-2 -> switch through ws-3 -> back to ws-1 & ws-2
+  const app = await open("./App.tsx", { width: 1440, height: 900, platform: "windows" });
+  await app.press("id:leftdock-drive-drv-c");
+  await app.wait(60);
+  expect(app.shows("id:file-pane-pathbar-pane-1 >> text:C:")).toBe(true);
+
+  await app.press("id:workspace-tab-ws-2");
+  await app.wait(60);
+  expect(app.shows("id:file-pane-pathbar-pane-1 >> text:docs")).toBe(true);
+  expect(app.shows("id:file-pane-pathbar-pane-1 >> text:C:")).toBe(false);
+
+  await app.press("id:workspace-tab-ws-3");
+  await app.wait(60);
+  await app.press("id:workspace-tab-ws-1");
+  await app.wait(60);
+  expect(app.shows("id:file-pane-pathbar-pane-1 >> text:C:")).toBe(true);
+
+  await app.press("id:workspace-tab-ws-2");
+  await app.wait(60);
+  expect(app.shows("id:file-pane-pathbar-pane-1 >> text:docs")).toBe(true);
+});
+
+test("C-020 Bug 2: duplicate paneId in persisted session.json self-heals AND single-pane Add Pane Left renders two live interactive panes", async () => {
+  await ensureMockFixtures();
+
+  // Part A: VILLA's exact corrupted 5 PPT tab with duplicate leaf paneId "pane-3" on both sides of split-2
+  applySessionObject(
+    {
+      activeWorkspaceTabId: "ws-mx8e3ga4-1",
+      workspaceTabs: [
+        {
+          id: "ws-mx8e3ga4-1",
+          title: "PPT",
+          accent: "#6C5CE7",
+          activePane: "pane-3",
+          leftPath: "C:\\Users\\tx_vi\\Desktop\\PPT",
+          rightPath: "C:\\Users\\tx_vi\\Desktop\\PPT",
+          paneMode: "dual",
+          panes: [
+            { id: "pane-3", path: "C:\\Users\\tx_vi\\Desktop\\PPT" },
+            { id: "pane-3", path: "C:\\Users\\tx_vi\\Desktop\\PPT" },
+          ],
+          layout: {
+            kind: "split",
+            id: "split-2",
+            dir: "h",
+            ratio: 0.5,
+            first: { kind: "leaf", paneId: "pane-3" },
+            second: { kind: "leaf", paneId: "pane-3" },
+          },
+        },
+      ],
+    },
+    true,
+  );
+
+  // Must self-heal into 2 distinct leaf paneIds so neither half renders as a dead black void
+  const healedIds = allPaneIds();
+  expect(healedIds.length).toBe(2);
+  expect(new Set(healedIds).size).toBe(2);
+  expect(getPaneState(healedIds[0]).path).toBe("C:\\Users\\tx_vi\\Desktop\\PPT");
+  expect(getPaneState(healedIds[1]).path).toBe("C:\\Users\\tx_vi\\Desktop\\PPT");
+
+  // Part B: Headless UI — start from a single-pane tab (ws-3) and Add Pane Left; both panes must render live with pathbars, files & context menu
+  const app = await open("./App.tsx", { width: 1440, height: 900, platform: "windows" });
+  await app.press("id:workspace-tab-ws-3");
+  await app.wait(60);
+  expect(app.shows("id:file-pane-pathbar-pane-1")).toBe(true);
+
+  await app.press("Layout");
+  await app.wait(50);
+  await app.press("Add Pane Left");
+  await app.wait(80);
+
+  // Both panes (newly added left pane + original right pane-1) must render live side-by-side
+  const rightPaneBox = app.layout("id:file-pane-pane-1");
+  expect(rightPaneBox).not.toBeNull();
+  const centerBox = app.layout("id:center-panes-container")!;
+  expect(rightPaneBox!.x).toBeGreaterThan(centerBox.x + centerBox.width * 0.35);
+
+  // Find the newly added left pane (pane-3 or next seq) and verify it has pathbar, file list, and working context menu
+  const leftId = ["pane-2", "pane-3", "pane-4", "pane-5", "pane-6"].find((pid) =>
+    app.shows(`id:file-pane-${pid}`),
+  );
+  expect(leftId).toBeDefined();
+  const leftPaneBox = app.layout(`id:file-pane-${leftId!}`)!;
+  expect(leftPaneBox.width).toBeGreaterThan(200);
+  expect(leftPaneBox.x).toBeLessThan(rightPaneBox!.x);
+  expect(app.shows(`id:file-pane-pathbar-${leftId!}`)).toBe(true);
+  expect(app.shows(`id:file-list-${leftId!}`)).toBe(true);
+
+  await app.rightClick(`id:file-list-${leftId!}`);
+  await app.wait(60);
+  expect(app.shows("text:Refresh")).toBe(true);
+});
