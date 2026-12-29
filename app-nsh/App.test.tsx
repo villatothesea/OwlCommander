@@ -1750,9 +1750,12 @@ test("eliminates pane flash on active/switched tab click, centers PathBar pills/
   expect(panesMap()).toBe(panesBefore);
   expect(getPaneState(curPaneId).selectedNames).toEqual(["AGENTS.md"]);
 
-  // Switching to another tab with a matching layout preserves paneLayout reference & pane viewMode
+  // Switching to another tab with a matching layout preserves paneLayout reference
+  // (no pane unmount flash) while keeping each tab's pane viewMode strictly isolated
   selectWorkspaceTab(otherTab.id);
   expect(paneLayout()).toBe(layoutBefore);
+  expect(getPaneState(curPaneId).viewMode).toBe("details");
+  selectWorkspaceTab(curTabId);
   expect(getPaneState(curPaneId).viewMode).toBe("grid");
   // Restore details mode on module state
   updatePane(curPaneId, (p) => ({ ...p, viewMode: "details" }));

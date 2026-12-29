@@ -12,6 +12,7 @@ import { detectProvider, leafName, upPath } from "./fsTypes";
 import { t, tf } from "./lang";
 import {
   activePaneId,
+  activeWorkspaceTabId,
   addLog,
   backendLive,
   collectProcessSubtreePids,
@@ -47,6 +48,17 @@ function startProcessPolling() {
     }
     if (!pendingEndTask()) refreshProcesses().catch(() => {});
   }, 3000);
+}
+
+export function isProcessPollingActive(): boolean {
+  return processTimer !== undefined;
+}
+
+export function stopProcessPollingForTest(): void {
+  if (processTimer !== undefined) {
+    clearInterval(processTimer);
+    processTimer = undefined;
+  }
 }
 
 export const processList = signal<ProcessDto[]>([]);
@@ -521,12 +533,38 @@ export function findDiskScanNode(
   return null;
 }
 
+function hasActiveScanInTab(tabId: string, paneId: string, scanId: string): boolean {
+  if (activeWorkspaceTabId() === tabId) {
+    return diskScans()[paneId]?.scanId === scanId;
+  }
+  return sysmonByTab.get(tabId)?.diskScans[paneId]?.scanId === scanId;
+}
+
+function patchDiskScanForTab(
+  tabId: string,
+  paneId: string,
+  scanId: string,
+  patch: Partial<DiskScanPaneState>,
+): boolean {
+  if (activeWorkspaceTabId() === tabId) {
+    if (diskScans()[paneId]?.scanId !== scanId) return false;
+    patchDiskScan(paneId, patch);
+    return true;
+  }
+  const saved = sysmonByTab.get(tabId);
+  const cur = saved?.diskScans[paneId];
+  if (!saved || !cur || cur.scanId !== scanId) return false;
+  saved.diskScans = { ...saved.diskScans, [paneId]: { ...cur, ...patch } };
+  return true;
+}
+
 export async function startDiskScan(
   paneId: string,
   root: string,
   focusPath = root,
   opts: { useCache?: boolean; keepPrevious?: boolean } = {},
 ): Promise<DiskScanResultDto | null> {
+  const originTabId = activeWorkspaceTabId();
   const scanId = `disk-scan-${paneId}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   // Removals stay valid only while replies come from the same index.
   const removed = opts.useCache ? (diskScans()[paneId]?.removed ?? []) : [];
@@ -556,8 +594,18 @@ export async function startDiskScan(
       mockElevated = true;
       elevationStatus.update((s) => ({ ...s, workerConnected: true }));
     }
+    if (!hasActiveScanInTab(originTabId, paneId, scanId)) return null;
     const res = m.mockDiskScan(dirs(), root, scanId, 4, { elevated: mockElevated });
-    patchDiskScan(paneId, { loading: false, result: res, focusPath, uiTimings: { rpcMs: 0, applyMs: 0 } });
+    if (
+      !patchDiskScanForTab(originTabId, paneId, scanId, {
+        loading: false,
+        result: res,
+        focusPath,
+        uiTimings: { rpcMs: 0, applyMs: 0 },
+      })
+    ) {
+      return null;
+    }
     return res;
   }
   try {
@@ -565,13 +613,14 @@ export async function startDiskScan(
     const raw = await backend.diskScanStart({ root, scanId, useCache: opts.useCache, autoElevate });
     const rpcMs = Date.now() - t0;
     if (autoElevate) refreshElevationStatus().catch(() => {});
-    if (diskScans()[paneId]?.scanId !== scanId) return null;
+    if (!hasActiveScanInTab(originTabId, paneId, scanId)) return null;
     const t1 = Date.now();
     const res =
       raw.fromCache && removed.length > 0 ? { ...raw, tree: applyDiskScanRemovals(raw.tree, removed) } : raw;
-    patchDiskScan(paneId, { loading: false, result: res, focusPath });
     const uiTimings: DiskScanUiTimings = { rpcMs, applyMs: Date.now() - t1 };
-    patchDiskScan(paneId, { uiTimings });
+    if (!patchDiskScanForTab(originTabId, paneId, scanId, { loading: false, result: res, focusPath, uiTimings })) {
+      return null;
+    }
     addLog(`[diskscan] timings ${root}: ${diskScanTimingLine(res.timings, uiTimings)}`);
     addLog(
       `[diskscan] ${root} -> ${res.totalBytes} bytes in ${res.elapsedMs} ms via ${res.method ?? "fast-scan"}${
@@ -580,9 +629,10 @@ export async function startDiskScan(
     );
     return res;
   } catch (err) {
-    if (diskScans()[paneId]?.scanId === scanId) {
-      patchDiskScan(paneId, { loading: false, error: (err as Error).message });
-    }
+    patchDiskScanForTab(originTabId, paneId, scanId, {
+      loading: false,
+      error: (err as Error).message,
+    });
     return null;
   }
 }
@@ -737,21 +787,91 @@ export async function deleteDiskScanNode(
 }
 
 
+const sysmonByTab = new Map<
+  string,
+  {
+    taskSelectedPids: Record<string, number | null>;
+    diskScans: Record<string, DiskScanPaneState>;
+  }
+>();
+
+export function sysmonCachedTabIds(): string[] {
+  return [...sysmonByTab.keys()];
+}
+
 export function sysmonHooksOnTasks() {
   refreshProcesses().catch(() => {});
   startProcessPolling();
 }
-sysmonHooks.onEnterTasks = sysmonHooksOnTasks;
-sysmonHooks.onEnterDiskScan = (paneId) => {
+
+export function sysmonHooksOnEnterDiskScan(paneId: string) {
   if (!diskScans()[paneId]) {
     startDiskScan(paneId, defaultDiskScanRoot(paneId)).catch(() => {});
   }
-};
+}
+
+sysmonHooks.onEnterTasks = sysmonHooksOnTasks;
+sysmonHooks.onEnterDiskScan = sysmonHooksOnEnterDiskScan;
 sysmonHooks.onDiskProgress = (ev) => {
   for (const [paneId, st] of Object.entries(diskScans())) {
-    if (st.scanId === ev.scanId && st.loading) patchDiskScan(paneId, { progress: ev });
+    if (st.scanId === ev.scanId && st.loading) {
+      patchDiskScan(paneId, { progress: ev });
+      return;
+    }
+  }
+  for (const saved of sysmonByTab.values()) {
+    for (const [paneId, st] of Object.entries(saved.diskScans)) {
+      if (st.scanId === ev.scanId && st.loading) {
+        saved.diskScans = { ...saved.diskScans, [paneId]: { ...st, progress: ev } };
+        return;
+      }
+    }
   }
 };
 sysmonHooks.onHydrateMockProcesses = (procs) => {
   if (processList().length === 0) processList.set(procs);
+};
+sysmonHooks.onSwapWorkspaceTab = (prevTabId, nextTabId) => {
+  if (prevTabId && prevTabId !== nextTabId) {
+    sysmonByTab.set(prevTabId, {
+      taskSelectedPids: { ...taskSelectedPids() },
+      diskScans: { ...diskScans() },
+    });
+  }
+  const saved = sysmonByTab.get(nextTabId);
+  batch(() => {
+    taskSelectedPids.set(saved ? { ...saved.taskSelectedPids } : {});
+    diskScans.set(saved ? { ...saved.diskScans } : {});
+  });
+};
+sysmonHooks.onCloneWorkspaceTab = (srcTabId, dstTabId) => {
+  const srcLive = srcTabId === activeWorkspaceTabId();
+  const srcPids = srcLive ? taskSelectedPids() : sysmonByTab.get(srcTabId)?.taskSelectedPids;
+  const srcScans = srcLive ? diskScans() : sysmonByTab.get(srcTabId)?.diskScans;
+  const clonedScans: Record<string, DiskScanPaneState> = {};
+  if (srcScans) {
+    for (const [pid, st] of Object.entries(srcScans)) {
+      if (!st.result && st.loading) continue;
+      clonedScans[pid] = {
+        ...st,
+        loading: false,
+        progress: null,
+        removed: st.removed ? [...st.removed] : undefined,
+      };
+    }
+  }
+  sysmonByTab.set(dstTabId, {
+    taskSelectedPids: srcPids ? { ...srcPids } : {},
+    diskScans: clonedScans,
+  });
+};
+sysmonHooks.onResetWorkspaceTabs = () => {
+  sysmonByTab.clear();
+  batch(() => {
+    taskSelectedPids.set({});
+    diskScans.set({});
+  });
+};
+sysmonHooks.onCloseWorkspaceTab = (tabId) => {
+  sysmonByTab.delete(tabId);
 };

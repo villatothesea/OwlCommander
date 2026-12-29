@@ -31,6 +31,7 @@ import {
   activeMonoFont,
   activePaneId,
   activeSansFont,
+  activeWorkspaceTabId,
   addPaneRelative,
   addWorkspaceTab,
   allPaneIds,
@@ -1414,8 +1415,20 @@ function FilesPaneBody(props: { paneId: () => string }) {
   let scrollerRef: { scrollTo(o: { x?: number; y?: number; animated?: boolean }): void } | null =
     null;
   const scrollTop = signal(0);
-  /** Remounts the details list / grid scroller per directory (fresh offset 0). */
-  const listMountKey = () => path().toLowerCase();
+  /** Remounts list scrollers per tab + directory (fresh offset 0). */
+  const listMountKey = () => `${activeWorkspaceTabId()}|${path().toLowerCase()}`;
+  let lastObservedTabId = activeWorkspaceTabId();
+  effect(() => {
+    const tabId = activeWorkspaceTabId();
+    if (tabId !== lastObservedTabId) {
+      lastObservedTabId = tabId;
+      scrollTop.set(0);
+      entryCtxTarget.set(null);
+      bgMenuOpen.set(false);
+      marquee.set(null);
+      draftPath.set("");
+    }
+  });
   /** The list viewport's measured size (the drop zone the list fills). */
   const viewport = signal<{ w: number; h: number } | null>(null);
   const externalOver = signal(false);
@@ -1471,11 +1484,9 @@ function FilesPaneBody(props: { paneId: () => string }) {
   // maximized, a dock closed, a split dragged) or its listing got shorter,
   // shows only its last couple of rows at the top over blank space.
   const scrollToY = (y: number) => {
-    if (pane().viewMode !== "tree") {
-      try {
-        scrollerRef?.scrollTo({ y, animated: false });
-      } catch {}
-    }
+    try {
+      scrollerRef?.scrollTo({ y, animated: false });
+    } catch {}
     scrollTop.set(y);
   };
   /** The offset clamped to the current content, or null when it already fits. */
@@ -1511,7 +1522,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
   let lastScrollKey: string | null = null;
   let scrollResetRaf: number | undefined;
   effect(() => {
-    const key = `${path().toLowerCase()}|${viewModeSig()}`;
+    const key = `${activeWorkspaceTabId()}|${path().toLowerCase()}|${viewModeSig()}`;
     if (lastScrollKey === null) {
       lastScrollKey = key;
       return;
@@ -4110,6 +4121,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
               </Each>
             </If>
             <If when={entries().length > 0 && viewModeSig() === "list"}>
+              <Each of={[listMountKey()]} key={(k) => k}>
+                {() => (
                           <List
                             testID={`compact-list-${props.paneId()}`}
                             each={listEntries()}
@@ -4117,7 +4130,7 @@ function FilesPaneBody(props: { paneId: () => string }) {
                             keyExtractor={(entry) => entry.name}
                             ref={(r) => { scrollerRef = r; }}
                             estimatedItemSize={rowH() + 4}
-                            onScroll={() => clearActiveTooltip(280)}
+                            onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
                             onWheel={() => clearActiveTooltip(280)}
                             style={{ flex: 1, minHeight: 0 }}
                             contentStyle={{ padding: 6, gap: 4 }}
@@ -4218,16 +4231,20 @@ function FilesPaneBody(props: { paneId: () => string }) {
                                     );
                             }}
                           </List>
+                )}
+              </Each>
             </If>
             <If when={entries().length > 0 && viewModeSig() === "tree"}>
-                      {/* File Tree View Mode (Virtualized <List> over recursive DFS up to MAX_DEPTH = 6) */}
+              {/* File Tree View Mode (Virtualized <List> over recursive DFS up to MAX_DEPTH = 6) */}
+              <Each of={[listMountKey()]} key={(k) => k}>
+                {() => (
                       <List
                         testID={`file-tree-${props.paneId()}`}
                         each={visibleTreeRows()}
                         keyExtractor={(r) => r.key}
                         ref={(r) => { scrollerRef = r; }}
                         estimatedItemSize={rowH()}
-                        onScroll={() => clearActiveTooltip(280)}
+                        onScroll={(e) => { clearActiveTooltip(280); scrollTop.set(e.offset.y); }}
                         onWheel={() => clearActiveTooltip(280)}
                         style={{ flex: 1, minHeight: 0 }}
                         contentStyle={{ paddingBottom: 12, gap: 0 }}
@@ -4497,9 +4514,13 @@ function FilesPaneBody(props: { paneId: () => string }) {
                             );
                           }}
                       </List>
+                )}
+              </Each>
             </If>
             <If when={entries().length > 0 && viewModeSig() === "grid"}>
-                  {/* Modern Rounded Grid Cards View (Native numColumns Virtualized <List>, HiDPI 128px icons) */}
+              {/* Modern Rounded Grid Cards View (Native numColumns Virtualized <List>, HiDPI 128px icons) */}
+              <Each of={[listMountKey()]} key={(k) => k}>
+                {() => (
                   <List
                     testID={`grid-list-${props.paneId()}`}
                     each={listEntries()}
@@ -4743,6 +4764,8 @@ function FilesPaneBody(props: { paneId: () => string }) {
                             );
                     }}
                   </List>
+                )}
+              </Each>
             </If>
             <If when={dropHere()}>
               <View

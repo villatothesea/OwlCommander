@@ -274,6 +274,40 @@ export const TAB_COLOR_ROWS: { name: string; color: string }[][] = [
 export const TAB_COLOR_SWATCHES: { name: string; color: string }[] =
   TAB_COLOR_ROWS.flat();
 
+export interface WorkspaceTabPaneSnapshot {
+  id: string;
+  path: string;
+  history?: string[];
+  historyIndex?: number;
+  selectedNames?: string[];
+  anchorName?: string | null;
+  viewMode?: ViewMode;
+  sortKey?: SortKey;
+  sortDir?: SortDir;
+  filter?: string;
+  filterOpen?: boolean;
+  filterSmartCase?: boolean;
+  filterRegex?: boolean;
+  findOpen?: boolean;
+  findQuery?: string;
+  findIndex?: number;
+  colTypeW?: number;
+  colSizeW?: number;
+  colModW?: number;
+  colExtW?: number;
+  colCreatedW?: number;
+  colAttrsW?: number;
+  showColType?: boolean;
+  showColSize?: boolean;
+  showColMod?: boolean;
+  showColExt?: boolean;
+  showColCreated?: boolean;
+  showColAttrs?: boolean;
+  paneViewMode?: PaneViewMode;
+  treeExpanded?: Record<string, boolean>;
+  treeSelected?: string;
+}
+
 export interface WorkspaceTab {
   id: string;
   title: string;
@@ -283,7 +317,7 @@ export interface WorkspaceTab {
   rightPath: string;
   paneMode: PaneMode;
   accent?: string;
-  panes?: { id: string; path: string }[];
+  panes?: WorkspaceTabPaneSnapshot[];
   layout?: PaneLayoutNode;
   activePane?: string;
 }
@@ -1363,6 +1397,7 @@ export function paneViewMode(paneId: string): PaneViewMode {
 export function setPaneViewMode(paneId: string, mode: PaneViewMode) {
   paneViewModes.update((prev) => ({ ...prev, [paneId]: mode }));
   activePaneId.set(paneId);
+  schedulePersistSession();
   if (mode === "tasks") {
     if (sysmonHooks.onEnterTasks) sysmonHooks.onEnterTasks();
     else void import("./sysmonState").then((m) => m.sysmonHooksOnTasks());
@@ -1426,6 +1461,10 @@ export const sysmonHooks: {
   onEnterDiskScan?: (paneId: string) => void;
   onDiskProgress?: (ev: DiskScanProgressDto) => void;
   onHydrateMockProcesses?: (procs: ProcessDto[]) => void;
+  onSwapWorkspaceTab?: (prevTabId: string | null, nextTabId: string) => void;
+  onCloneWorkspaceTab?: (srcTabId: string, dstTabId: string) => void;
+  onResetWorkspaceTabs?: () => void;
+  onCloseWorkspaceTab?: (tabId: string) => void;
 } = {};
 
 export interface SearchHistoryItem {
@@ -2724,15 +2763,39 @@ type PaneSignal = { (): PaneState; set(v: PaneState): void };
 const paneSignalMap = new Map<string, PaneSignal>();
 let latestPanesSnapshot: Record<string, PaneState> = {};
 
-effect(() => {
-  const m = panesMap();
-  latestPanesSnapshot = m;
+function syncPaneSignals(nextMap: Record<string, PaneState>): void {
+  latestPanesSnapshot = nextMap;
   for (const [id, sig] of paneSignalMap) {
-    const v = m[id];
-    if (v && sig() !== v) {
-      sig.set(v);
+    const v = nextMap[id];
+    if (v) {
+      if (sig() !== v) sig.set(v);
+    } else {
+      paneSignalMap.delete(id);
     }
   }
+}
+
+function setPanesMap(nextMap: Record<string, PaneState>): void {
+  batch(() => {
+    syncPaneSignals(nextMap);
+    panesMap.set(nextMap);
+  });
+}
+
+function updatePanesMap(
+  fn: (m: Record<string, PaneState>) => Record<string, PaneState>,
+): void {
+  batch(() => {
+    panesMap.update((m) => {
+      const next = fn(m);
+      if (next !== m) syncPaneSignals(next);
+      return next;
+    });
+  });
+}
+
+effect(() => {
+  syncPaneSignals(panesMap());
 });
 
 export function getPaneState(paneId: string): PaneState {
@@ -2760,12 +2823,29 @@ export function getPaneState(paneId: string): PaneState {
 }
 
 export function updatePane(paneId: string, fn: (p: PaneState) => PaneState) {
+  let viewOrColsChanged = false;
   batch(() => {
     panesMap.update((m) => {
       const existing = m[paneId];
       if (!existing) return m;
       const next = fn(existing);
       if (next === existing) return m;
+      viewOrColsChanged =
+        next.viewMode !== existing.viewMode ||
+        next.sortKey !== existing.sortKey ||
+        next.sortDir !== existing.sortDir ||
+        next.colTypeW !== existing.colTypeW ||
+        next.colSizeW !== existing.colSizeW ||
+        next.colModW !== existing.colModW ||
+        next.colExtW !== existing.colExtW ||
+        next.colCreatedW !== existing.colCreatedW ||
+        next.colAttrsW !== existing.colAttrsW ||
+        next.showColType !== existing.showColType ||
+        next.showColSize !== existing.showColSize ||
+        next.showColMod !== existing.showColMod ||
+        next.showColExt !== existing.showColExt ||
+        next.showColCreated !== existing.showColCreated ||
+        next.showColAttrs !== existing.showColAttrs;
       const nextMap = { ...m, [paneId]: next };
       latestPanesSnapshot = nextMap;
       const sig = paneSignalMap.get(paneId);
@@ -2773,6 +2853,9 @@ export function updatePane(paneId: string, fn: (p: PaneState) => PaneState) {
       return nextMap;
     });
   });
+  if (viewOrColsChanged) {
+    schedulePersistSession();
+  }
 }
 
 export const activePaneState = computed<PaneState>(() =>
@@ -4136,99 +4219,393 @@ function resolveInitialSelectionForPath(path: string): string[] {
   return cached && cached.length > 0 ? [cached[0].name] : [];
 }
 
-function updatePaneForTabSwitch(existing: PaneState | undefined, id: string, targetPath: string): PaneState {
-  if (!existing) {
-    const sel = resolveInitialSelectionForPath(targetPath);
-    return makePaneState(id, targetPath, sel[0]);
+const VALID_VIEW_MODES: ReadonlySet<ViewMode> = new Set(["details", "list", "grid", "tree"]);
+const VALID_SORT_KEYS: ReadonlySet<SortKey> = new Set([
+  "name",
+  "ext",
+  "size",
+  "modified",
+  "created",
+  "attributes",
+  "type",
+]);
+const VALID_PANE_VIEW_MODES: ReadonlySet<PaneViewMode> = new Set(["files", "tasks", "diskscan"]);
+
+function clonePaneLayout(node: PaneLayoutNode): PaneLayoutNode {
+  if (node.kind === "leaf") {
+    return { kind: "leaf", paneId: node.paneId };
   }
-  if (existing.path === targetPath) {
-    return existing;
-  }
-  const sel = resolveInitialSelectionForPath(targetPath);
   return {
-    ...existing,
-    path: targetPath,
-    history: [targetPath],
-    historyIndex: 0,
-    selectedNames: sel,
-    anchorName: sel[0] ?? null,
-    editingAddress: false,
+    kind: "split",
+    id: node.id,
+    dir: node.dir,
+    ratio: node.ratio,
+    first: clonePaneLayout(node.first),
+    second: clonePaneLayout(node.second),
   };
 }
 
-function applyTabPanesAndLayout(tab: WorkspaceTab) {
-  const prevMap = panesMap();
-  if (tab.layout && Array.isArray(tab.panes) && tab.panes.length > 0) {
-    const nextMap: Record<string, PaneState> = {};
-    let mapChanged = false;
-    for (const tp of tab.panes) {
-      const prev = prevMap[tp.id];
-      const next = updatePaneForTabSwitch(prev, tp.id, tp.path);
-      nextMap[tp.id] = next;
-      if (next !== prev) mapChanged = true;
-    }
-    const leaves = leafIdsOf(tab.layout);
-    for (const lid of leaves) {
-      if (!nextMap[lid]) {
-        const prev = prevMap[lid];
-        const next = updatePaneForTabSwitch(prev, lid, tab.leftPath);
-        nextMap[lid] = next;
-        if (next !== prev) mapChanged = true;
-      }
-    }
-    const prevKeys = Object.keys(prevMap);
-    const nextKeys = Object.keys(nextMap);
-    if (
-      mapChanged ||
-      prevKeys.length !== nextKeys.length ||
-      prevKeys.some((k) => !(k in nextMap))
-    ) {
-      panesMap.set(nextMap);
-    }
-    const span = availableCenterPaneSpan();
-    const safeLayout = normalizeLayoutRatios(tab.layout, span.width, span.height);
-    if (!paneLayoutEqual(paneLayout(), safeLayout)) {
-      paneLayout.set(safeLayout);
-    }
-    const nextMode = leaves.length <= 1 ? "single" : "dual";
-    if (paneMode() !== nextMode) {
-      paneMode.set(nextMode);
-    }
-    const targetActive =
-      tab.activePane && nextMap[tab.activePane]
-        ? tab.activePane
-        : leaves[0] ?? tab.panes[0].id;
-    if (activePaneId() !== targetActive) {
-      activePaneId.set(targetActive);
-    }
+function cloneTabPaneSnapshot(tp: WorkspaceTabPaneSnapshot): WorkspaceTabPaneSnapshot {
+  return {
+    ...tp,
+    ...(tp.history ? { history: [...tp.history] } : {}),
+    ...(tp.selectedNames ? { selectedNames: [...tp.selectedNames] } : {}),
+    ...(tp.treeExpanded ? { treeExpanded: { ...tp.treeExpanded } } : {}),
+  };
+}
+
+function scanLayoutSeqs(node: PaneLayoutNode) {
+  if (node.kind === "leaf") {
+    const m = /^pane-(\d+)$/.exec(node.paneId);
+    if (m) paneSeq = Math.max(paneSeq, Number(m[1]) + 1);
     return;
   }
+  const sm = /^split-(\d+)$/.exec(node.id);
+  if (sm) splitSeq = Math.max(splitSeq, Number(sm[1]) + 1);
+  scanLayoutSeqs(node.first);
+  scanLayoutSeqs(node.second);
+}
 
-  const nextMode = tab.paneMode ?? "dual";
+function advancePaneAndSplitSeqs(tabs: readonly WorkspaceTab[]) {
+  for (const tab of tabs) {
+    if (tab.layout) scanLayoutSeqs(tab.layout);
+    if (Array.isArray(tab.panes)) {
+      for (const tp of tab.panes) {
+        const m = /^pane-(\d+)$/.exec(tp.id);
+        if (m) paneSeq = Math.max(paneSeq, Number(m[1]) + 1);
+      }
+    }
+  }
+}
+
+function snapshotPaneState(pid: string, pane: PaneState): WorkspaceTabPaneSnapshot {
+  const mode = paneViewModes()[pid];
+  const expanded = expandedTreePaths()[pid];
+  const hasExpanded = expanded && Object.keys(expanded).length > 0;
+  const treeSel = treeSelectedPath()[pid];
+  return {
+    id: pid,
+    path: pane.path,
+    history: [...pane.history],
+    historyIndex: pane.historyIndex,
+    selectedNames: [...pane.selectedNames],
+    anchorName: pane.anchorName,
+    viewMode: pane.viewMode,
+    sortKey: pane.sortKey,
+    sortDir: pane.sortDir,
+    filter: pane.filter,
+    filterOpen: pane.filterOpen,
+    filterSmartCase: pane.filterSmartCase,
+    filterRegex: pane.filterRegex,
+    findOpen: pane.findOpen,
+    findQuery: pane.findQuery,
+    findIndex: pane.findIndex,
+    colTypeW: pane.colTypeW,
+    colSizeW: pane.colSizeW,
+    colModW: pane.colModW,
+    colExtW: pane.colExtW,
+    colCreatedW: pane.colCreatedW,
+    colAttrsW: pane.colAttrsW,
+    showColType: pane.showColType,
+    showColSize: pane.showColSize,
+    showColMod: pane.showColMod,
+    showColExt: pane.showColExt,
+    showColCreated: pane.showColCreated,
+    showColAttrs: pane.showColAttrs,
+    ...(mode && mode !== "files" ? { paneViewMode: mode } : {}),
+    ...(hasExpanded ? { treeExpanded: { ...expanded } } : {}),
+    ...(treeSel ? { treeSelected: treeSel } : {}),
+  };
+}
+
+function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function paneStateEqual(a: PaneState | undefined, b: PaneState): boolean {
+  if (!a) return false;
+  return (
+    a.id === b.id &&
+    a.path === b.path &&
+    a.historyIndex === b.historyIndex &&
+    a.anchorName === b.anchorName &&
+    a.viewMode === b.viewMode &&
+    a.sortKey === b.sortKey &&
+    a.sortDir === b.sortDir &&
+    a.filter === b.filter &&
+    a.filterOpen === b.filterOpen &&
+    a.filterSmartCase === b.filterSmartCase &&
+    a.filterRegex === b.filterRegex &&
+    a.findOpen === b.findOpen &&
+    a.findQuery === b.findQuery &&
+    a.findIndex === b.findIndex &&
+    a.editingAddress === b.editingAddress &&
+    (a.addressError ?? null) === (b.addressError ?? null) &&
+    a.colTypeW === b.colTypeW &&
+    a.colSizeW === b.colSizeW &&
+    a.colModW === b.colModW &&
+    a.colExtW === b.colExtW &&
+    a.colCreatedW === b.colCreatedW &&
+    a.colAttrsW === b.colAttrsW &&
+    a.showColType === b.showColType &&
+    a.showColSize === b.showColSize &&
+    a.showColMod === b.showColMod &&
+    a.showColExt === b.showColExt &&
+    a.showColCreated === b.showColCreated &&
+    a.showColAttrs === b.showColAttrs &&
+    stringArraysEqual(a.history, b.history) &&
+    stringArraysEqual(a.selectedNames, b.selectedNames)
+  );
+}
+
+function restorePaneFromSnapshot(
+  existing: PaneState | undefined,
+  id: string,
+  snap: WorkspaceTabPaneSnapshot | undefined,
+  fallbackPath: string,
+): PaneState {
+  const targetPath = snap?.path || fallbackPath;
+  const mask = defaultListColumnsMask();
+  const base = makePaneState(id, targetPath);
+  const rawHistory =
+    Array.isArray(snap?.history) && snap.history.length > 0
+      ? snap.history.filter((h): h is string => typeof h === "string" && h.length > 0)
+      : [];
+  const history = rawHistory.length > 0 ? rawHistory : [targetPath];
+  const rawHistoryIndex =
+    typeof snap?.historyIndex === "number" && Number.isFinite(snap.historyIndex)
+      ? Math.trunc(snap.historyIndex)
+      : history.length - 1;
+  const historyIndex = Math.max(0, Math.min(history.length - 1, rawHistoryIndex));
+  const selectedNames = Array.isArray(snap?.selectedNames)
+    ? snap.selectedNames.filter((n): n is string => typeof n === "string")
+    : resolveInitialSelectionForPath(targetPath);
+  const anchorName =
+    snap && snap.anchorName !== undefined
+      ? snap.anchorName
+      : (selectedNames[0] ?? null);
+
+  const next: PaneState = {
+    ...base,
+    path: targetPath,
+    history,
+    historyIndex,
+    selectedNames,
+    anchorName,
+    viewMode:
+      snap?.viewMode && VALID_VIEW_MODES.has(snap.viewMode)
+        ? snap.viewMode
+        : base.viewMode,
+    sortKey:
+      snap?.sortKey && VALID_SORT_KEYS.has(snap.sortKey)
+        ? snap.sortKey
+        : base.sortKey,
+    sortDir:
+      snap?.sortDir === "asc" || snap?.sortDir === "desc"
+        ? snap.sortDir
+        : base.sortDir,
+    filter: typeof snap?.filter === "string" ? snap.filter : "",
+    filterOpen: Boolean(snap?.filterOpen),
+    filterSmartCase:
+      typeof snap?.filterSmartCase === "boolean" ? snap.filterSmartCase : true,
+    filterRegex: Boolean(snap?.filterRegex),
+    findOpen: Boolean(snap?.findOpen),
+    findQuery: typeof snap?.findQuery === "string" ? snap.findQuery : "",
+    findIndex:
+      typeof snap?.findIndex === "number" && Number.isFinite(snap.findIndex)
+        ? Math.max(0, Math.trunc(snap.findIndex))
+        : 0,
+    editingAddress: false,
+    addressError: null,
+    colTypeW:
+      typeof snap?.colTypeW === "number" && Number.isFinite(snap.colTypeW)
+        ? snap.colTypeW
+        : base.colTypeW,
+    colSizeW:
+      typeof snap?.colSizeW === "number" && Number.isFinite(snap.colSizeW)
+        ? snap.colSizeW
+        : base.colSizeW,
+    colModW:
+      typeof snap?.colModW === "number" && Number.isFinite(snap.colModW)
+        ? snap.colModW
+        : base.colModW,
+    colExtW:
+      typeof snap?.colExtW === "number" && Number.isFinite(snap.colExtW)
+        ? snap.colExtW
+        : base.colExtW,
+    colCreatedW:
+      typeof snap?.colCreatedW === "number" && Number.isFinite(snap.colCreatedW)
+        ? snap.colCreatedW
+        : base.colCreatedW,
+    colAttrsW:
+      typeof snap?.colAttrsW === "number" && Number.isFinite(snap.colAttrsW)
+        ? snap.colAttrsW
+        : base.colAttrsW,
+    showColType:
+      typeof snap?.showColType === "boolean" ? snap.showColType : (mask & 4) !== 0,
+    showColSize:
+      typeof snap?.showColSize === "boolean" ? snap.showColSize : (mask & 1) !== 0,
+    showColMod:
+      typeof snap?.showColMod === "boolean" ? snap.showColMod : (mask & 2) !== 0,
+    showColExt:
+      typeof snap?.showColExt === "boolean" ? snap.showColExt : (mask & 8) !== 0,
+    showColCreated:
+      typeof snap?.showColCreated === "boolean" ? snap.showColCreated : (mask & 16) !== 0,
+    showColAttrs:
+      typeof snap?.showColAttrs === "boolean" ? snap.showColAttrs : (mask & 32) !== 0,
+  };
+  return paneStateEqual(existing, next) ? existing! : next;
+}
+
+function defaultTabLayoutAndPanes(tab: WorkspaceTab): {
+  layout: PaneLayoutNode;
+  panes: WorkspaceTabPaneSnapshot[];
+  paneMode: PaneMode;
+  activePane: string;
+} {
+  const mode: PaneMode = tab.paneMode ?? "dual";
+  const rightPath = tab.rightPath || tab.leftPath;
+  if (mode === "single") {
+    return {
+      layout: { kind: "leaf", paneId: "pane-1" },
+      panes: [{ id: "pane-1", path: tab.leftPath }],
+      paneMode: "single",
+      activePane: "pane-1",
+    };
+  }
+  return {
+    layout: {
+      kind: "split",
+      id: "split-1",
+      dir: "h",
+      ratio: 0.5,
+      first: { kind: "leaf", paneId: "pane-1" },
+      second: { kind: "leaf", paneId: "pane-2" },
+    },
+    panes: [
+      { id: "pane-1", path: tab.leftPath },
+      { id: "pane-2", path: rightPath },
+    ],
+    paneMode: "dual",
+    activePane: "pane-1",
+  };
+}
+
+function activateRestoredPaneViewModes(modes: Record<string, PaneViewMode>) {
+  let hasTasks = false;
+  const diskScanPanes: string[] = [];
+  for (const [pid, mode] of Object.entries(modes)) {
+    if (mode === "tasks") hasTasks = true;
+    else if (mode === "diskscan") diskScanPanes.push(pid);
+  }
+  const expectedTabId = activeWorkspaceTabId();
+  const expectedEpoch = workspaceTabEpoch;
+  const stillSameTab = () =>
+    activeWorkspaceTabId() === expectedTabId && workspaceTabEpoch === expectedEpoch;
+  if (hasTasks) {
+    if (sysmonHooks.onEnterTasks) sysmonHooks.onEnterTasks();
+    else {
+      void import("./sysmonState").then((m) => {
+        if (stillSameTab()) m.sysmonHooksOnTasks();
+      });
+    }
+  }
+  for (const pid of diskScanPanes) {
+    if (sysmonHooks.onEnterDiskScan) sysmonHooks.onEnterDiskScan(pid);
+    else {
+      void import("./sysmonState").then((m) => {
+        if (stillSameTab()) m.sysmonHooksOnEnterDiskScan(pid);
+      });
+    }
+  }
+}
+
+function applyTabPanesAndLayout(tab: WorkspaceTab, prevTabId?: string | null) {
+  if (inlineRename() !== null) {
+    inlineRename.set(null);
+  }
+  const prevMap = panesMap();
+  const hasExplicit = Boolean(tab.layout && Array.isArray(tab.panes) && tab.panes.length > 0);
+  const resolved = hasExplicit
+    ? {
+        layout: tab.layout!,
+        panes: tab.panes!,
+        paneMode: tab.paneMode,
+        activePane: tab.activePane,
+      }
+    : defaultTabLayoutAndPanes(tab);
+
+  const snapById = new Map<string, WorkspaceTabPaneSnapshot>();
+  for (const tp of resolved.panes) {
+    snapById.set(tp.id, tp);
+  }
+
+  const leaves = leafIdsOf(resolved.layout);
+  const nextMap: Record<string, PaneState> = {};
+  const nextPaneViewModes: Record<string, PaneViewMode> = {};
+  const nextExpandedTree: Record<string, Record<string, boolean>> = {};
+  const nextTreeSelected: Record<string, string> = {};
+  let mapChanged = false;
+
+  for (const lid of leaves) {
+    const snap = snapById.get(lid);
+    const prev = prevMap[lid];
+    const next = restorePaneFromSnapshot(prev, lid, snap, tab.leftPath);
+    nextMap[lid] = next;
+    if (next !== prev) mapChanged = true;
+
+    if (snap?.paneViewMode && VALID_PANE_VIEW_MODES.has(snap.paneViewMode) && snap.paneViewMode !== "files") {
+      nextPaneViewModes[lid] = snap.paneViewMode;
+    }
+    if (snap?.treeExpanded && Object.keys(snap.treeExpanded).length > 0) {
+      nextExpandedTree[lid] = { ...snap.treeExpanded };
+    }
+    if (typeof snap?.treeSelected === "string" && snap.treeSelected.length > 0) {
+      nextTreeSelected[lid] = snap.treeSelected;
+    }
+  }
+
+  const prevKeys = Object.keys(prevMap);
+  const nextKeys = Object.keys(nextMap);
+  if (
+    mapChanged ||
+    prevKeys.length !== nextKeys.length ||
+    prevKeys.some((k) => !(k in nextMap))
+  ) {
+    setPanesMap(nextMap);
+  }
+
+  paneViewModes.set(nextPaneViewModes);
+  expandedTreePaths.set(nextExpandedTree);
+  treeSelectedPath.set(nextTreeSelected);
+
+  if (prevTabId !== undefined && prevTabId !== tab.id) {
+    sysmonHooks.onSwapWorkspaceTab?.(prevTabId, tab.id);
+  }
+
+  const span = availableCenterPaneSpan();
+  const safeLayout = normalizeLayoutRatios(resolved.layout, span.width, span.height);
+  if (!paneLayoutEqual(paneLayout(), safeLayout)) {
+    paneLayout.set(clonePaneLayout(safeLayout));
+  }
+  const nextMode: PaneMode =
+    leaves.length <= 1 ? "single" : (resolved.paneMode ?? "dual");
   if (paneMode() !== nextMode) {
     paneMode.set(nextMode);
   }
-  const ids = allPaneIds();
-  const firstId = ids[0] ?? "pane-1";
-  const secondId = ids[1] ?? "pane-2";
-  const prevFirst = prevMap[firstId];
-  const nextFirst = updatePaneForTabSwitch(prevFirst, firstId, tab.leftPath);
-  const prevSecond = prevMap[secondId];
-  const nextSecond =
-    prevSecond || nextMode === "dual"
-      ? updatePaneForTabSwitch(prevSecond, secondId, tab.rightPath)
-      : undefined;
-
-  if (nextFirst !== prevFirst || (nextSecond && nextSecond !== prevSecond)) {
-    panesMap.update((m) => ({
-      ...m,
-      [firstId]: nextFirst,
-      ...(nextSecond ? { [secondId]: nextSecond } : {}),
-    }));
+  const targetActive =
+    resolved.activePane && nextMap[resolved.activePane]
+      ? resolved.activePane
+      : (leaves[0] ?? resolved.panes[0]?.id ?? "pane-1");
+  if (activePaneId() !== targetActive) {
+    activePaneId.set(targetActive);
   }
-  if (activePaneId() !== firstId) {
-    activePaneId.set(firstId);
-  }
+  scanLayoutSeqs(safeLayout);
+  activateRestoredPaneViewModes(nextPaneViewModes);
 }
 
 export function applySessionObject(v: Record<string, any>, allowRestoreTabs = true): boolean {
@@ -4256,15 +4633,22 @@ export function applySessionObject(v: Record<string, any>, allowRestoreTabs = tr
       const span = availableCenterPaneSpan();
       const sanitizedTabs: WorkspaceTab[] = v.workspaceTabs.map((tab: WorkspaceTab) =>
         tab && tab.layout
-          ? { ...tab, layout: normalizeLayoutRatios(tab.layout, span.width, span.height) }
+          ? {
+              ...tab,
+              panes: Array.isArray(tab.panes) ? tab.panes.map(cloneTabPaneSnapshot) : tab.panes,
+              layout: clonePaneLayout(normalizeLayoutRatios(tab.layout, span.width, span.height)),
+            }
           : tab,
       );
+      advancePaneAndSplitSeqs(sanitizedTabs);
       workspaceTabs.set(sanitizedTabs);
       const activeId =
         typeof v.activeWorkspaceTabId === "string"
           ? v.activeWorkspaceTabId
           : sanitizedTabs[0].id;
+      workspaceTabEpoch += 1;
       activeWorkspaceTabId.set(activeId);
+      sysmonHooks.onResetWorkspaceTabs?.();
       const activeTab =
         sanitizedTabs.find((t: WorkspaceTab) => t.id === activeId) ??
         sanitizedTabs[0];
@@ -4476,7 +4860,7 @@ export function schedulePersistSession() {
   persistSessionTimer = setTimeout(() => {
     backend
       .saveStorage("session", {
-        workspaceTabs: workspaceTabs(),
+        workspaceTabs: buildSyncedWorkspaceTabs(),
         activeWorkspaceTabId: activeWorkspaceTabId(),
         pinnedFileGroups: pinnedFileGroups(),
         appGroups: appGroups(),
@@ -4573,6 +4957,9 @@ export function refreshActivePreview() {
   }
 }
 
+let workspaceTabEpoch = 0;
+const paneLoadSeq = new Map<string, number>();
+
 export async function loadDirectoryFromBackend(
   path: string,
   paneId?: string,
@@ -4580,6 +4967,10 @@ export async function loadDirectoryFromBackend(
   opts: { quiet?: boolean; onError?: (msg: string) => void } = {},
 ): Promise<boolean> {
   if (!backendLive() || path.startsWith("search://")) return false;
+  const startTabId = activeWorkspaceTabId();
+  const startTabEpoch = workspaceTabEpoch;
+  const loadSeq = paneId ? (paneLoadSeq.get(paneId) ?? 0) + 1 : 0;
+  if (paneId) paneLoadSeq.set(paneId, loadSeq);
   try {
     const res = await backend.listDir(path, keyPath);
     const mapped = res.entries.map(dtoToFsEntry);
@@ -4594,8 +4985,15 @@ export async function loadDirectoryFromBackend(
       prevCap?.deleteReason === res.deleteReason;
     const needCapUpdate = !sameCap || prevCapMap[path] !== prevCap;
 
+    const isStalePaneLoad = Boolean(
+      paneId &&
+        (activeWorkspaceTabId() !== startTabId ||
+          workspaceTabEpoch !== startTabEpoch ||
+          paneLoadSeq.get(paneId) !== loadSeq),
+    );
+
     let nextPanePatch: PaneState | null = null;
-    if (paneId) {
+    if (paneId && !isStalePaneLoad) {
       const p = panesMap()[paneId];
       if (p) {
         const validSel = p.selectedNames.filter((n) =>
@@ -4650,6 +5048,9 @@ export async function loadDirectoryFromBackend(
         }
       });
     }
+    if (isStalePaneLoad) {
+      return false;
+    }
     if (paneId && res.provider === "local") {
       backend.watchPane(paneId, res.path).catch(() => {});
     }
@@ -4666,16 +5067,25 @@ export async function loadDirectoryFromBackend(
     }
     return true;
   } catch (err) {
+    const isStalePaneLoad = Boolean(
+      paneId &&
+        (activeWorkspaceTabId() !== startTabId ||
+          workspaceTabEpoch !== startTabEpoch ||
+          paneLoadSeq.get(paneId) !== loadSeq),
+    );
     const msg = err instanceof Error ? err.message : String(err);
-    if (!opts.quiet) pushToast("Cannot open location", msg, "danger");
-    opts.onError?.(msg);
-    addLog(`[fs] error listing ${path}: ${msg}`);
+    if (!isStalePaneLoad) {
+      if (!opts.quiet) pushToast("Cannot open location", msg, "danger");
+      opts.onError?.(msg);
+      addLog(`[fs] error listing ${path}: ${msg}`);
+    }
     return false;
   }
 }
 
 export function refreshPane(paneId: string) {
   const path = currentPath(getPaneState(paneId));
+  navSeq.set(paneId, (navSeq.get(paneId) ?? 0) + 1);
   if (backendLive()) {
     loadDirectoryFromBackend(path, paneId).then((ok) => {
       if (ok) addLog(`[fs] refreshed ${path}`);
@@ -5322,7 +5732,7 @@ export function addPaneRelative(
   };
 
   batch(() => {
-    panesMap.update((m) => ({
+    updatePanesMap((m) => ({
       ...m,
       [newId]: makePaneState(newId, newPath),
     }));
@@ -5352,8 +5762,26 @@ export function closePane(targetPaneId?: string) {
   const balancedTree = equalizeNode(nextTree);
   batch(() => {
     paneLayout.set(balancedTree);
-    panesMap.update((m) => {
+    updatePanesMap((m) => {
       const next = { ...m };
+      delete next[id];
+      return next;
+    });
+    paneViewModes.update((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    expandedTreePaths.update((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    treeSelectedPath.update((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
       delete next[id];
       return next;
     });
@@ -5374,20 +5802,29 @@ export function closePane(targetPaneId?: string) {
 }
 
 export function equalizePanes() {
-  paneLayout.update((tree) => equalizeNode(tree));
+  batch(() => {
+    paneLayout.update((tree) => equalizeNode(tree));
+    syncActiveWorkspaceTab();
+  });
   addLog("[layout] equalized all pane splits");
   pushToast("Equalized pane splits", undefined, "ok");
 }
 
 export function setSplitRatio(splitId: string, ratio: number) {
   const span = availableCenterPaneSpan();
-  paneLayout.update((tree) =>
-    updateSplitRatioNode(tree, splitId, ratio, span.width, span.height),
-  );
+  batch(() => {
+    paneLayout.update((tree) =>
+      updateSplitRatioNode(tree, splitId, ratio, span.width, span.height),
+    );
+    syncActiveWorkspaceTab();
+  });
 }
 
 export function resetSplitRatio(splitId: string) {
-  paneLayout.update((tree) => resetSingleSplitNode(tree, splitId));
+  batch(() => {
+    paneLayout.update((tree) => resetSingleSplitNode(tree, splitId));
+    syncActiveWorkspaceTab();
+  });
   addLog(`[layout] reset split ${splitId}`);
 }
 
@@ -5712,49 +6149,55 @@ export function endDrag() {
 
 // --- Workspace Tabs & Tab Colors ---
 
-function syncActiveWorkspaceTab() {
+function buildSyncedWorkspaceTabs(): WorkspaceTab[] {
   const wsId = activeWorkspaceTabId();
   const ids = allPaneIds();
   const lp = getPaneState(ids[0] ?? activePaneId()).path;
   const rp = getPaneState(ids[1] ?? ids[0] ?? activePaneId()).path;
   const pm = paneMode();
   const title = leafName(activePaneState().path);
-  const savedPanes = ids.map((pid) => ({ id: pid, path: getPaneState(pid).path }));
-  const savedLayout = paneLayout();
+  const savedPanes = ids.map((pid) => snapshotPaneState(pid, getPaneState(pid)));
+  const savedLayout = clonePaneLayout(paneLayout());
   const savedActive = activePaneId();
-  workspaceTabs.update((tabs) =>
-    tabs.map((t) =>
-      t.id === wsId
-        ? {
-            ...t,
-            title: t.pinned || t.customTitle ? t.title : title,
-            leftPath: lp,
-            rightPath: rp,
-            paneMode: pm,
-            panes: savedPanes,
-            layout: savedLayout,
-            activePane: savedActive,
-          }
-        : t,
-    ),
+  return workspaceTabs().map((t) =>
+    t.id === wsId
+      ? {
+          ...t,
+          title: t.pinned || t.customTitle ? t.title : title,
+          leftPath: lp,
+          rightPath: rp,
+          paneMode: pm,
+          panes: savedPanes,
+          layout: savedLayout,
+          activePane: savedActive,
+        }
+      : t,
   );
+}
+
+function syncActiveWorkspaceTab() {
+  workspaceTabs.set(buildSyncedWorkspaceTabs());
   schedulePersistSession();
 }
 
 export function selectWorkspaceTab(id: string) {
-  if (activeWorkspaceTabId() === id) return;
+  const prevTabId = activeWorkspaceTabId();
+  if (prevTabId === id) return;
   const target = workspaceTabs().find((t) => t.id === id);
   if (!target) return;
+  const prevStillOpen = workspaceTabs().some((t) => t.id === prevTabId);
   batch(() => {
-    syncActiveWorkspaceTab();
-    applyTabPanesAndLayout(target);
+    if (prevStillOpen) syncActiveWorkspaceTab();
+    workspaceTabEpoch += 1;
     activeWorkspaceTabId.set(id);
+    applyTabPanesAndLayout(target, prevStillOpen ? prevTabId : null);
   });
   if (backendLive()) {
     for (const pid of allPaneIds()) {
       loadDirectoryFromBackend(getPaneState(pid).path, pid).catch(() => {});
     }
   }
+  refreshActivePreview();
   schedulePersistSession();
 }
 
@@ -5781,44 +6224,71 @@ export function togglePinWorkspaceTab(id: string) {
 let wsTabCounter = 0;
 
 export function addWorkspaceTab(path?: string) {
+  const prevTabId = activeWorkspaceTabId();
   const lp = path ?? activePaneState().path;
   const ids = allPaneIds();
   const rp = getPaneState(ids[1] ?? ids[0]).path;
+  const pm = paneMode();
   const id = `ws-${Date.now().toString(36)}-${++wsTabCounter}`;
+  const baseTab: WorkspaceTab = {
+    id,
+    title: leafName(lp),
+    leftPath: lp,
+    rightPath: rp,
+    paneMode: pm,
+  };
+  const fresh = defaultTabLayoutAndPanes(baseTab);
+  const newTab: WorkspaceTab = {
+    ...baseTab,
+    panes: fresh.panes,
+    layout: fresh.layout,
+    activePane: fresh.activePane,
+  };
   batch(() => {
     syncActiveWorkspaceTab();
-    workspaceTabs.update((tabs) => [
-      ...tabs,
-      {
-        id,
-        title: leafName(lp),
-        leftPath: lp,
-        rightPath: rp,
-        paneMode: paneMode(),
-      },
-    ]);
+    workspaceTabs.update((tabs) => [...tabs, newTab]);
+    workspaceTabEpoch += 1;
     activeWorkspaceTabId.set(id);
-    if (path) {
-      navigatePane(activePaneId(), path);
-    }
+    applyTabPanesAndLayout(newTab, prevTabId);
   });
+  if (backendLive()) {
+    for (const pid of allPaneIds()) {
+      loadDirectoryFromBackend(getPaneState(pid).path, pid).catch(() => {});
+    }
+  }
   schedulePersistSession();
 }
 
 export function duplicateWorkspaceTab(id: string) {
-  const src = workspaceTabs().find((t) => t.id === id);
-  if (!src) return;
+  const prevTabId = activeWorkspaceTabId();
   const nextId = `ws-${Date.now().toString(36)}-${++wsTabCounter}`;
+  let duplicatedTitle = "";
   batch(() => {
     syncActiveWorkspaceTab();
-    workspaceTabs.update((tabs) => [
-      ...tabs,
-      { ...src, id: nextId, title: `${src.title} (2)` },
-    ]);
+    const src = workspaceTabs().find((t) => t.id === id);
+    if (!src) return;
+    duplicatedTitle = src.title;
+    const cloned: WorkspaceTab = {
+      ...src,
+      id: nextId,
+      title: `${src.title} (2)`,
+      panes: src.panes ? src.panes.map(cloneTabPaneSnapshot) : undefined,
+      layout: src.layout ? clonePaneLayout(src.layout) : undefined,
+    };
+    workspaceTabs.update((tabs) => [...tabs, cloned]);
+    sysmonHooks.onCloneWorkspaceTab?.(id, nextId);
+    workspaceTabEpoch += 1;
     activeWorkspaceTabId.set(nextId);
+    applyTabPanesAndLayout(cloned, prevTabId);
   });
+  if (!duplicatedTitle) return;
+  if (backendLive()) {
+    for (const pid of allPaneIds()) {
+      loadDirectoryFromBackend(getPaneState(pid).path, pid).catch(() => {});
+    }
+  }
   schedulePersistSession();
-  pushToast("Duplicated workspace tab", src.title, "ok");
+  pushToast("Duplicated workspace tab", duplicatedTitle, "ok");
 }
 
 export function closeWorkspaceTab(id: string, force = false) {
@@ -5845,6 +6315,7 @@ export function closeWorkspaceTab(id: string, force = false) {
   const next = curr.filter((t) => t.id !== id);
   if (next.length === 0) return;
   workspaceTabs.set(next);
+  sysmonHooks.onCloseWorkspaceTab?.(id);
   if (activeWorkspaceTabId() === id) {
     const fallback = next[Math.min(Math.max(0, idx - 1), next.length - 1)];
     if (fallback) {
@@ -5863,8 +6334,12 @@ export function closeOtherWorkspaceTabs(id: string) {
     pushToast("No unpinned tabs to close", target.title, "info");
     return;
   }
+  const keptIds = new Set(kept.map((t) => t.id));
   batch(() => {
     workspaceTabs.set(kept);
+    for (const tab of curr) {
+      if (!keptIds.has(tab.id)) sysmonHooks.onCloseWorkspaceTab?.(tab.id);
+    }
     if (activeWorkspaceTabId() !== id) {
       selectWorkspaceTab(id);
     }
@@ -6681,6 +7156,8 @@ export function navigatePane(
 ): Promise<boolean> {
   const path = rawPath.trim();
   if (!path) return Promise.resolve(false);
+  const startTabId = activeWorkspaceTabId();
+  const startTabEpoch = workspaceTabEpoch;
   const seq = (navSeq.get(paneId) ?? 0) + 1;
   navSeq.set(paneId, seq);
 
@@ -6688,11 +7165,20 @@ export function navigatePane(
     activePaneId.set(paneId);
     addLog(`[nav] ${paneId} -> ${path}`);
     let failure = "";
-    return loadDirectoryFromBackend(path, paneId, undefined, {
+    const loadPromise = loadDirectoryFromBackend(path, paneId, undefined, {
       quiet: true,
       onError: (msg) => (failure = msg),
-    }).then((ok) => {
-      if (navSeq.get(paneId) !== seq) return ok;
+    });
+    const loadSeq = paneLoadSeq.get(paneId) ?? 0;
+    return loadPromise.then((ok) => {
+      if (
+        activeWorkspaceTabId() !== startTabId ||
+        workspaceTabEpoch !== startTabEpoch ||
+        navSeq.get(paneId) !== seq ||
+        paneLoadSeq.get(paneId) !== loadSeq
+      ) {
+        return false;
+      }
       if (!ok) {
         rejectPaneNavigation(paneId, path, failure || t("Cannot open location"));
         return false;
@@ -6718,6 +7204,7 @@ export function goBack(paneId: string) {
   if (pane.historyIndex <= 0) return;
   const nextIdx = pane.historyIndex - 1;
   const target = pane.history[nextIdx];
+  navSeq.set(paneId, (navSeq.get(paneId) ?? 0) + 1);
   batch(() => {
     updatePane(paneId, (p) => ({
       ...p,
@@ -6737,6 +7224,7 @@ export function goForward(paneId: string) {
   if (pane.historyIndex >= pane.history.length - 1) return;
   const nextIdx = pane.historyIndex + 1;
   const target = pane.history[nextIdx];
+  navSeq.set(paneId, (navSeq.get(paneId) ?? 0) + 1);
   batch(() => {
     updatePane(paneId, (p) => ({
       ...p,
@@ -8454,7 +8942,7 @@ export function swapPanes() {
   const a = ids[0];
   const b = ids[1];
   batch(() => {
-    panesMap.update((m) => {
+    updatePanesMap((m) => {
       const pa = m[a];
       const pb = m[b];
       if (!pa || !pb) return m;
